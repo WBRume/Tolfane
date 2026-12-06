@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.domains.auth.models.user import User
 from app.domains.skill.routers import skill as skill_router
+from app.domains.system_config.services import system_config_service
 from app.domains.workflow.models.provision_job import ProvisionJobType
 from app.domains.workflow.routers import provision as provision_router
 from app.domains.workspace.routers import workspace as workspace_router
@@ -37,7 +39,7 @@ def _override_db() -> Iterator[_FakeDb]:
 
 
 def _override_user():
-    return SimpleNamespace(id="user-1", display_name="tester")
+    return SimpleNamespace(id="user-1", display_name="tester", is_admin=False)
 
 
 def _fake_job(**overrides):
@@ -65,11 +67,19 @@ def _fake_job(**overrides):
     return SimpleNamespace(**payload)
 
 
-def test_create_workspace_returns_accepted_payload(monkeypatch):
+def test_create_workspace_returns_accepted_payload(db, tmp_path, monkeypatch):
+    user = User(id="user-1", email="user@example.test", display_name="User", hashed_password="x", is_admin=True)
+    db.add(user)
+    db.commit()
+    system_config_service.set_config_value(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+
+    def dependency_db():
+        yield db
+
     app = FastAPI()
     app.include_router(workspace_router.router, prefix="/api")
-    app.dependency_overrides[workspace_router.get_db] = _override_db
-    app.dependency_overrides[workspace_router.get_current_user] = _override_user
+    app.dependency_overrides[workspace_router.get_db] = dependency_db
+    app.dependency_overrides[workspace_router.get_current_user] = lambda: user
 
     async def _noop(_job_id: str):
         return None

@@ -23,12 +23,11 @@ const { t } = useI18n()
           </div>
           <span>{{ t('diagnosis.code_path_tab') }}</span>
         </div>
-        <p class="diag-panel-subtitle">{{ t('diagnosis.code_path_label') }}</p>
       </div>
     </header>
 
     <div class="diag-body diag-body-stack">
-      <section class="diag-section">
+      <section v-if="props.model.showCodePath" class="diag-section">
         <h4 class="diag-section-label">{{ t('diagnosis.code_path_label') }}</h4>
         <pre v-if="props.model.codePath" class="diag-code-path">{{ props.model.codePath }}</pre>
         <div v-else-if="props.model.reposLoading" class="diag-state">

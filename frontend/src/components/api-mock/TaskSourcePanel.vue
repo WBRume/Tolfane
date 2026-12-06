@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CloudUpload, RefreshCw, DatabaseZap, Upload } from '@/components/icons'
 import BaseSelect from '@/components/BaseSelect.vue'
+import { useAuthStore } from '@/stores/auth'
 import type { ApiMockProject, ApiMockSourceVersion } from '@/types/apiMock'
 
 type TaskOption = {
@@ -19,6 +20,7 @@ type JobState = {
 }
 
 const { t } = useI18n()
+const auth = useAuthStore()
 
 const props = withDefaults(defineProps<{
   tasks: TaskOption[]
@@ -196,7 +198,7 @@ watch(() => props.project?.proxy_base_url, refreshProxyBase)
           {{ $t('common.save') }}
         </button>
       </div>
-      <p class="hint">{{ project?.temp_workspace_path }}</p>
+      <p v-if="auth.user?.is_admin && project?.temp_workspace_path" class="hint">{{ project.temp_workspace_path }}</p>
     </div>
 
     <div class="import-box">

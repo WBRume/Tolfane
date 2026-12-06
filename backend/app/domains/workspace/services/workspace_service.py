@@ -5,16 +5,16 @@ Workspace service.
 import datetime
 import json
 import os
-import re
 import secrets
 from types import SimpleNamespace
 from typing import Any, Optional
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.server_paths import redact_repository_url, redact_server_text
 from app.domains.auth.models.user import (
     User,
     Workspace,
@@ -28,6 +28,12 @@ from app.domains.management.models.management import (
 )
 from app.domains.task.services import git_worktree_service
 from app.domains.workspace.models.invite_link import WorkspaceInviteLink
+from app.domains.workspace.services.workspace_creation import (
+    can_user_create_workspace as can_user_create_workspace,
+)
+from app.domains.workspace.services.workspace_creation import (
+    slugify_workspace_dir_name,
+)
 from app.workspace_host import client as workspace_host
 
 PERMISSION_FIELD_MAP: dict[WorkspacePermission, str] = {
@@ -219,20 +225,20 @@ def can_delete_workspace(db: Session, workspace_id: str, user_id: str) -> bool:
     return role == WorkspaceRole.OWNER
 
 
-def serialize_workspace_repository(row) -> dict[str, object]:
+def serialize_workspace_repository(row, *, include_server_paths: bool = True) -> dict[str, object]:
     return {
         "id": row.id,
         "workspace_id": row.workspace_id,
         "repository_id": row.repository_id,
-        "repo_url": row.repo_url,
+        "repo_url": row.repo_url if include_server_paths else redact_repository_url(row.repo_url),
         "repo_name": row.repo_name,
         "repo_slug": row.repo_slug,
         "branch_name": row.branch_name,
         "ref_type": row.ref_type,
-        "base_dir": row.base_dir,
+        "base_dir": row.base_dir if include_server_paths else None,
         "state": row.state.value if hasattr(row.state, "value") else str(row.state),
         "base_commit_sha": row.base_commit_sha,
-        "error_message": row.error_message,
+        "error_message": row.error_message if include_server_paths else redact_server_text(row.error_message),
         "created_at": row.created_at,
     }
 
@@ -278,8 +284,12 @@ def serialize_workspace_products(project) -> list[dict[str, object]]:
     return products
 
 
-def serialize_workspace(workspace: Workspace, member: WorkspaceMember) -> dict[str, object]:
-    repositories = [serialize_workspace_repository(row) for row in workspace.repositories]
+def serialize_workspace(
+    workspace: Workspace, member: WorkspaceMember, *, include_server_paths: bool
+) -> dict[str, object]:
+    repositories = [
+        serialize_workspace_repository(row, include_server_paths=include_server_paths) for row in workspace.repositories
+    ]
     project = workspace.project
     permissions = _permission_set_from_json(member.permissions_json, member.role)
     return {
@@ -289,8 +299,10 @@ def serialize_workspace(workspace: Workspace, member: WorkspaceMember) -> dict[s
         "avatar_svg": workspace.avatar_svg,
         "can_edit_avatar": WorkspacePermission.MANAGE_MEMBERS in permissions,
         "description": workspace.description,
-        "project_path": workspace.project_path,
-        "git_repo_url": workspace.git_repo_url,
+        "project_path": workspace.project_path if include_server_paths else None,
+        "git_repo_url": workspace.git_repo_url
+        if include_server_paths
+        else redact_repository_url(workspace.git_repo_url),
         "project_id": workspace.project_id,
         "owner_id": workspace.owner_id,
         "agent_backend": workspace.agent_backend,
@@ -346,13 +358,6 @@ def _normalize_optional(value: str | None) -> str | None:
     return normalized or None
 
 
-def slugify_workspace_dir_name(name: str) -> str:
-    """将工作区名称转换为文件系统安全的目录名；无法转换时回退为 workspace。"""
-    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "-", str(name or "")).strip()
-    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-. ")
-    return cleaned or "workspace"
-
-
 def _is_path_within(path: str, base: str) -> bool:
     """判断 path 是否位于 base 之内（允许等于 base）。
 
@@ -397,59 +402,6 @@ def apply_workspace_root_dir_policy(
             status_code=400,
         )
     return project_path
-
-
-def preflight_workspace_conflicts(
-    db: Session,
-    name: str | None = None,
-    project_path: str | None = None,
-) -> dict[str, Any]:
-    """创建工作区前的冲突预检（仅供参考，不阻断创建）。
-
-    - 工作区重名：已存在同名工作区；
-    - 目录被引用：目标目录与已有工作区目录重叠（相同或互为父子目录）。
-    """
-    normalized_name = str(name or "").strip()
-    normalized_path = _normalize_optional(project_path)
-
-    name_rows: list[Workspace] = []
-    if normalized_name:
-        # 全局校验（不限当前用户）：防止用户 B 创建与用户 A 已建工作区同名的场景；
-        # 工作区名称按大小写不敏感比较。
-        name_rows = db.query(Workspace).filter(func.lower(Workspace.name) == normalized_name.lower()).all()
-
-    path_rows: list[Workspace] = []
-    if normalized_path:
-        candidates = (
-            db.query(Workspace).options(joinedload(Workspace.owner)).filter(Workspace.project_path.isnot(None)).all()
-        )
-        for row in candidates:
-            other = str(row.project_path or "").strip()
-            if not other:
-                continue
-            if _is_path_within(normalized_path, other) or _is_path_within(other, normalized_path):
-                path_rows.append(row)
-
-    def _brief(row: Workspace, with_path: bool = False) -> dict[str, str]:
-        owner = row.owner
-        owner_name = ""
-        if owner is not None:
-            owner_name = str(getattr(owner, "display_name", "") or getattr(owner, "email", "") or "")
-        info: dict[str, str] = {
-            "id": row.id,
-            "name": row.name,
-            "owner_name": owner_name,
-        }
-        if with_path:
-            info["project_path"] = str(row.project_path or "")
-        return info
-
-    return {
-        "name_conflict": bool(name_rows),
-        "name_conflict_workspaces": [_brief(row) for row in name_rows],
-        "path_conflict": bool(path_rows),
-        "path_conflict_workspaces": [_brief(row, with_path=True) for row in path_rows],
-    }
 
 
 def _create_custom_repository_workspace(
@@ -789,7 +741,10 @@ def list_user_workspace_summaries(db: Session, user: User) -> list[dict[str, obj
         .all()
     )
 
-    return [serialize_workspace(workspace, by_workspace[workspace.id]) for workspace in workspaces]
+    return [
+        serialize_workspace(workspace, by_workspace[workspace.id], include_server_paths=user.is_admin)
+        for workspace in workspaces
+    ]
 
 
 def get_workspace(db: Session, workspace_id: str, user: User) -> Workspace | None:
@@ -804,7 +759,7 @@ def get_workspace_summary(db: Session, workspace_id: str, user: User) -> dict[st
     if not pair:
         return None
     workspace, member = pair
-    return serialize_workspace(workspace, member)
+    return serialize_workspace(workspace, member, include_server_paths=user.is_admin)
 
 
 def add_member(

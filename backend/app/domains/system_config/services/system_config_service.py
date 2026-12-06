@@ -15,10 +15,10 @@ from app.domains.system_config.models.system_config import SystemConfig
 #       并手动选择仓库与各仓库使用的分支。
 CONFIG_PROJECT_PRODUCT_MANAGEMENT_ENABLED = "project_product_management_enabled"
 
-# 工作区根目录。为空时保持原有逻辑：用户创建工作区时手动输入根目录。
-# 设置后：新建工作区路径默认为 根目录/workspace/工作区名称，
-#       且仅允许位于 根目录/workspace 之内。
+# 传统部署的工作区根目录。托管部署使用节点自己的数据根目录。
 CONFIG_WORKSPACE_ROOT_DIR = "workspace_root_dir"
+CONFIG_WORKSPACE_CREATE_POLICY = "workspace_create_policy"
+CONFIG_WORKSPACE_ALLOW_DUPLICATE_NAME = "workspace_allow_duplicate_name"
 
 # 工作区根目录下固定的工作区容器目录名
 WORKSPACE_BASE_SEGMENT = "workspace"
@@ -46,6 +46,15 @@ def _workspace_root_dir_env_default() -> str:
     return str(getattr(settings, "WORKSPACE_ROOT_DIR", "") or "").strip()
 
 
+def _parse_bool(raw: str) -> bool:
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _validate_create_policy(value: str) -> None:
+    if value not in {"admin_only", "authorized_users"}:
+        raise SystemConfigError("请选择仅管理员创建或有权限用户创建")
+
+
 # 公开配置项白名单：key -> (默认值, 说明, 解析函数)
 _CONFIG_SPECS: dict[str, dict[str, Any]] = {
     CONFIG_PROJECT_PRODUCT_MANAGEMENT_ENABLED: {
@@ -54,7 +63,7 @@ _CONFIG_SPECS: dict[str, dict[str, Any]] = {
             "新建工作区时是否启用项目管理/产品管理选择功能；"
             "关闭后屏蔽相关页面，改为直接填写项目与产品名称并手动选择仓库分支"
         ),
-        "parser": lambda raw: str(raw).strip().lower() in {"1", "true", "yes", "on"},
+        "parser": _parse_bool,
     },
     CONFIG_WORKSPACE_ROOT_DIR: {
         "default": "",
@@ -62,14 +71,25 @@ _CONFIG_SPECS: dict[str, dict[str, Any]] = {
         "description": (
             "工作区根目录；env（WORKSPACE_ROOT_DIR）提供默认值，"
             "界面保存的配置非空时覆盖 env 默认值，清空后回退 env 默认值；"
-            "两处均为空时不启用根目录约束，工作区路径由创建时指定；"
-            "生效时新建工作区路径默认为 根目录/workspace/工作区名称，"
-            "且仅允许位于 根目录/workspace 之内"
+            "传统部署两处均为空时无法新建工作区；"
+            "配置后在根目录的 workspace 子目录内自动分配路径"
         ),
         "type": "str",
         "allow_empty": True,
         "parser": lambda raw: str(raw).strip(),
         "validator": _validate_workspace_root_dir,
+    },
+    CONFIG_WORKSPACE_CREATE_POLICY: {
+        "default": "admin_only",
+        "description": "工作区创建权限",
+        "type": "str",
+        "parser": str.strip,
+        "validator": _validate_create_policy,
+    },
+    CONFIG_WORKSPACE_ALLOW_DUPLICATE_NAME: {
+        "default": "false",
+        "description": "允许创建同名工作区",
+        "parser": _parse_bool,
     },
 }
 
@@ -145,7 +165,7 @@ def set_config_value(db: Session, key: str, value: str, updated_by: str = "") ->
     return row
 
 
-def list_public_configs(db: Session) -> dict[str, Any]:
+def list_public_configs(db: Session, *, include_server_paths: bool = False) -> dict[str, Any]:
     """返回前端可见的配置项（已按类型解析）。"""
     result: dict[str, Any] = {}
     for key in _CONFIG_SPECS:
@@ -154,6 +174,14 @@ def list_public_configs(db: Session) -> dict[str, Any]:
         result[key] = spec["parser"](raw)
     from app.workspace_host import client as workspace_host
 
-    if profile := workspace_host.current_profile():
-        result["managed_workspace_base"] = workspace_host.new_path(profile, "workspaces")
+    result["workspace_root_configured"] = bool(result[CONFIG_WORKSPACE_ROOT_DIR] or workspace_host.enabled())
+    if include_server_paths:
+        try:
+            if profile := workspace_host.current_profile():
+                result["managed_workspace_base"] = workspace_host.new_path(profile, "workspaces")
+        except (ValueError, OSError):
+            # Administrators can still change configuration while the node is unavailable.
+            pass
+    else:
+        result.pop(CONFIG_WORKSPACE_ROOT_DIR)
     return result

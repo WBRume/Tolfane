@@ -328,7 +328,7 @@ class WorkspaceCreate(BaseModel):
 
 
 class WorkspacePreflight(BaseModel):
-    """创建工作区前的冲突预检入参：重名 / 目录已被其他工作区引用。"""
+    """Check the workspace name and preview the server-assigned directory."""
 
     name: str = Field(..., min_length=1, max_length=200)
     project_path: str | None = None

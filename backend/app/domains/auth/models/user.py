@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import deferred, relationship
@@ -64,6 +65,7 @@ class User(Base):
     avatar_svg = Column(Text, nullable=True)
     avatar_image = deferred(Column(LargeBinary, nullable=True))
     is_admin = Column(Boolean, nullable=False, default=False)
+    can_create_workspace = Column(Boolean, nullable=False, default=False, server_default=false())
     asset_display_mode = Column(String(16), nullable=False, server_default="table")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

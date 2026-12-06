@@ -1,37 +1,45 @@
 import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
+import { shallowRef } from 'vue'
 import api from '@/utils/api'
 
-/**
- * 系统配置（DB 支撑的功能开关）。
- * - projectProductManagementEnabled：新建工作区时是否启用“项目管理/产品管理”选择功能。
- *   开启：按既有流程选择项目与产品。
- *   关闭（默认）：屏蔽项目管理/产品管理页面；新建工作区直接填写项目与产品名称，并可选仓库与分支。
- * - workspaceRootDir：工作区根目录。为空时保持原有逻辑（用户手动输入根目录）；
- *   设置后新建工作区路径默认为 根目录/workspace/工作区名称，且仅允许位于该目录之内。
- */
+export type WorkspaceCreatePolicy = 'admin_only' | 'authorized_users'
+
+interface SystemConfigs {
+  project_product_management_enabled: boolean
+  workspace_root_dir?: string
+  managed_workspace_base?: string
+  workspace_root_configured: boolean
+  workspace_create_policy: WorkspaceCreatePolicy
+  workspace_allow_duplicate_name: boolean
+}
+
 export const useSystemConfigStore = defineStore('systemConfig', () => {
-  const projectProductManagementEnabled = ref(false)
-  const workspaceRootDir = ref('')
+  const projectProductManagementEnabled = shallowRef(false)
+  const workspaceRootDir = shallowRef('')
   const managedWorkspaceBase = shallowRef('')
-  const loaded = ref(false)
+  const workspaceRootConfigured = shallowRef(false)
+  const workspaceCreatePolicy = shallowRef<WorkspaceCreatePolicy>('admin_only')
+  const workspaceAllowDuplicateName = shallowRef(false)
+  const loaded = shallowRef(false)
   let pending: Promise<void> | null = null
+
+  function apply(data: Partial<SystemConfigs>) {
+    projectProductManagementEnabled.value = data.project_product_management_enabled === true
+    workspaceRootDir.value = data.workspace_root_dir ?? ''
+    managedWorkspaceBase.value = data.managed_workspace_base ?? ''
+    workspaceRootConfigured.value = data.workspace_root_configured === true
+    workspaceCreatePolicy.value = data.workspace_create_policy === 'authorized_users' ? 'authorized_users' : 'admin_only'
+    workspaceAllowDuplicateName.value = data.workspace_allow_duplicate_name === true
+    loaded.value = true
+  }
 
   const load = async (force = false): Promise<void> => {
     if (loaded.value && !force) return
     if (pending) return pending
     pending = (async () => {
       try {
-        const res = await api.get('/system-configs')
-        const data = res.data || {}
-        if (typeof data.project_product_management_enabled === 'boolean') {
-          projectProductManagementEnabled.value = data.project_product_management_enabled
-        }
-        if (typeof data.workspace_root_dir === 'string') {
-          workspaceRootDir.value = data.workspace_root_dir
-        }
-        managedWorkspaceBase.value = typeof data.managed_workspace_base === 'string' ? data.managed_workspace_base : ''
-        loaded.value = true
+        const { data } = await api.get<SystemConfigs>('/system-configs')
+        apply(data)
       } catch {
         // 拉取失败时保持默认，不阻塞主流程
       } finally {
@@ -42,30 +50,30 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
   }
 
   const updateProjectProductManagementEnabled = async (value: boolean): Promise<void> => {
-    const res = await api.put('/system-configs/project_product_management_enabled', { value })
-    const data = res.data || {}
-    if (typeof data.project_product_management_enabled === 'boolean') {
-      projectProductManagementEnabled.value = data.project_product_management_enabled
-    }
-    loaded.value = true
+    await update('project_product_management_enabled', value)
   }
 
   const updateWorkspaceRootDir = async (value: string): Promise<void> => {
-    const res = await api.put('/system-configs/workspace_root_dir', { value })
-    const data = res.data || {}
-    if (typeof data.workspace_root_dir === 'string') {
-      workspaceRootDir.value = data.workspace_root_dir
-    }
-    loaded.value = true
+    await update('workspace_root_dir', value)
+  }
+
+  async function update(key: keyof SystemConfigs, value: string | boolean) {
+    const { data } = await api.put<SystemConfigs>(`/system-configs/${key}`, { value })
+    apply(data)
   }
 
   return {
     projectProductManagementEnabled,
     workspaceRootDir,
     managedWorkspaceBase,
+    workspaceRootConfigured,
+    workspaceCreatePolicy,
+    workspaceAllowDuplicateName,
     loaded,
     load,
     updateProjectProductManagementEnabled,
     updateWorkspaceRootDir,
+    updateWorkspaceCreatePolicy: (value: WorkspaceCreatePolicy) => update('workspace_create_policy', value),
+    updateWorkspaceAllowDuplicateName: (value: boolean) => update('workspace_allow_duplicate_name', value),
   }
 })

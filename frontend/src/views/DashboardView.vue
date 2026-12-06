@@ -12,10 +12,12 @@ import {
 } from '@/components/icons'
 import api from '@/utils/api'
 import DioramaWorkbench from '@/components/dashboard/DioramaWorkbench.vue'
+import { useAuthStore } from '@/stores/auth'
 
 const NewTaskModal = defineAsyncComponent(() => import('@/components/task-create/NewTaskModal.vue'))
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const wsId = computed(() => String(route.params.wsId || ''))
 
 const emptyOverview = {
@@ -99,7 +101,7 @@ watch(wsId, (id, _, onCleanup) => {
       <div class="header-title-group">
         <h1 class="dashboard-title">{{ $t('dashboard.title') }}</h1>
         <div class="workspace-meta">
-          <span v-if="workspace?.project_path" class="meta-item" :title="workspace.project_path">
+          <span v-if="auth.user?.is_admin && workspace?.project_path" class="meta-item" :title="workspace.project_path">
             <TerminalSquare class="meta-icon" />
             <span class="meta-text">{{ workspace.project_path }}</span>
           </span>

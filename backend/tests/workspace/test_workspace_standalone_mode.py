@@ -276,6 +276,8 @@ def test_standalone_multi_repo_job_clones_repos_end_to_end(db, tmp_path, monkeyp
     source_b = _init_source_repo(tmp_path / "src-repo-b", "b.txt")
 
     user = _seed_user(db)
+    user.is_admin = True
+    system_config_service.set_config_value(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
     db.add_all(
         [
             SddManagementRepository(
@@ -303,14 +305,12 @@ def test_standalone_multi_repo_job_clones_repos_end_to_end(db, tmp_path, monkeyp
     monkeypatch.setattr(provision_job_service, "queue_provision_jobs", _passthrough)
     monkeypatch.setattr(provision_job_service, "lock_workspace_repo_creation", _passthrough)
 
-    ws_root = tmp_path / "ws-root"
     job = provision_job_service.create_job(
         db,
         job_type=provision_job_service.ProvisionJobType.CREATE_WORKSPACE,
         creator_id=user.id,
         context_json={
             "name": "Standalone WS",
-            "project_path": str(ws_root),
             "project_name": "客户A",
             "product_name": "Billing V8",
             "repositories": [
@@ -332,6 +332,7 @@ def test_standalone_multi_repo_job_clones_repos_end_to_end(db, tmp_path, monkeyp
     workspace = db.query(Workspace).filter(Workspace.id == finished.workspace_id).first()
     assert workspace is not None
     assert workspace.custom_project_name == "客户A"
+    assert workspace.project_path == str(tmp_path / "workspace" / "Standalone WS")
     repos = {row.repo_slug: row for row in workspace.repositories}
     assert set(repos) == {"repo-a", "repo-b"}
     expected_files = {"repo-a": "a.txt", "repo-b": "b.txt"}
@@ -495,7 +496,11 @@ def test_create_task_rejects_empty_repository_selection(db):
 # ──────────────────────── API level ────────────────────────
 
 
-def _build_test_app(db):
+def _build_test_app(db, tmp_path):
+    user = _seed_user(db)
+    user.is_admin = True
+    system_config_service.set_config_value(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+
     app = FastAPI()
     app.include_router(workspace_router.router, prefix="/api")
 
@@ -503,7 +508,7 @@ def _build_test_app(db):
         yield db
 
     def _override_user():
-        return SimpleNamespace(id="user-1", display_name="tester")
+        return user
 
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_current_user] = _override_user
@@ -537,9 +542,9 @@ def _fake_job():
     )
 
 
-def test_create_workspace_api_rejects_project_selection_when_disabled(db, monkeypatch):
+def test_create_workspace_api_rejects_project_selection_when_disabled(db, monkeypatch, tmp_path):
     _disable_mgmt_selection(db)
-    app = _build_test_app(db)
+    app = _build_test_app(db, tmp_path)
     monkeypatch.setattr(workspace_router.provision_job_service, "create_job", lambda *a, **k: _fake_job())
 
     client = TestClient(app)
@@ -558,9 +563,9 @@ def test_create_workspace_api_rejects_project_selection_when_disabled(db, monkey
     assert "disabled" in resp.json()["detail"]
 
 
-def test_create_workspace_api_standalone_requires_names_but_allows_empty_repos_when_disabled(db, monkeypatch):
+def test_create_workspace_api_standalone_requires_names_but_allows_empty_repos_when_disabled(db, monkeypatch, tmp_path):
     _disable_mgmt_selection(db)
-    app = _build_test_app(db)
+    app = _build_test_app(db, tmp_path)
     monkeypatch.setattr(workspace_router.provision_job_service, "create_job", lambda *a, **k: _fake_job())
 
     async def _noop(_job_id):
@@ -589,9 +594,9 @@ def test_create_workspace_api_standalone_requires_names_but_allows_empty_repos_w
     assert resp.status_code == 202, resp.text
 
 
-def test_create_workspace_api_standalone_accepted_and_context_payload(db, monkeypatch):
+def test_create_workspace_api_standalone_accepted_and_context_payload(db, monkeypatch, tmp_path):
     _disable_mgmt_selection(db)
-    app = _build_test_app(db)
+    app = _build_test_app(db, tmp_path)
     captured = {}
 
     def _create_job(*args, **kwargs):
@@ -629,7 +634,7 @@ def test_create_workspace_api_standalone_accepted_and_context_payload(db, monkey
     assert not context["project_id"]
 
 
-def test_create_workspace_api_legacy_flow_when_enabled(db, monkeypatch):
+def test_create_workspace_api_legacy_flow_when_enabled(db, monkeypatch, tmp_path):
     # 配置项默认关闭；显式开启后恢复原有（项目/产品选择）流程
     db.add(
         SystemConfig(
@@ -638,7 +643,7 @@ def test_create_workspace_api_legacy_flow_when_enabled(db, monkeypatch):
         )
     )
     db.commit()
-    app = _build_test_app(db)
+    app = _build_test_app(db, tmp_path)
 
     async def _noop(_job_id):
         return None

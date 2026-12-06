@@ -40,13 +40,14 @@ class UserAssetDisplayPreference(BaseModel):
     mode: AssetDisplayMode
 
 
-class UserResponse(BaseModel):
+class UserProfileResponse(BaseModel):
     id: str
     email: str
     display_name: str
     avatar_url: str | None = None
     avatar_svg: str | None = None
     is_admin: bool = False
+    can_create_workspace: bool = False
     asset_display_mode: AssetDisplayMode = "table"
     created_at: datetime
     # OAuth 增量（接口 11 / GET /auth/me）：已绑定的三方 provider 名列表，如 ["github"]。
@@ -54,3 +55,7 @@ class UserResponse(BaseModel):
     bound_providers: list[str] = []
 
     model_config = {"from_attributes": True}
+
+
+class UserResponse(UserProfileResponse):
+    effective_can_create_workspace: bool = False

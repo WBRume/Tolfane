@@ -10,6 +10,7 @@ from sqlalchemy import case, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.transaction_lock import lock_write_transaction
 from app.domains.auth.errors import RegisterEmailNotAllowedError
 from app.domains.auth.models.user import User
 from app.domains.auth.schemas.auth import TokenResponse
@@ -106,6 +107,7 @@ def register_user(db: Session, email: str, password: str, display_name: str) -> 
     email = normalize_email(email)
     assert_email_allowed(email)
 
+    lock_write_transaction(db, "platform-user-permissions")
     existing = db.query(User).filter(User.email == email).first()
     if existing:
         raise ValueError("This email has already been registered")

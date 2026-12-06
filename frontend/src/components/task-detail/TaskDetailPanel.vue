@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { taskDisplayStatus, taskStatusKey } from '@/utils/taskStatus'
 import { useI18n } from 'vue-i18n'
 import { useTaskInspection } from '@/composables/useTaskInspection'
+import { useAuthStore } from '@/stores/auth'
 import TaskRepositoryDetails from './TaskRepositoryDetails.vue'
 
 const props = withDefaults(defineProps<{
@@ -11,6 +13,8 @@ const props = withDefaults(defineProps<{
 }>(), { showDescription: true })
 const { t } = useI18n()
 const { detail, loading, failed, reload } = useTaskInspection(() => props.workspaceId, () => props.taskId)
+const auth = useAuthStore()
+const showPaths = computed(() => Boolean(auth.user?.is_admin || detail.value?.task.execution_location === 'LOCAL'))
 </script>
 
 <template>
@@ -30,10 +34,10 @@ const { detail, loading, failed, reload } = useTaskInspection(() => props.worksp
           <div><dt>{{ t('task_inspection.creator') }}</dt><dd>{{ detail.task.creator_name || detail.task.creator_id }}</dd></div>
           <div><dt>{{ t('task_inspection.created_at') }}</dt><dd>{{ detail.task.created_at }}</dd></div>
           <div><dt>{{ t('task_inspection.execution_location') }}</dt><dd>{{ t(detail.task.execution_location === 'LOCAL' ? 'task_inspection.local' : 'task_inspection.server') }}</dd></div>
-          <div class="full-width"><dt>{{ t('task_inspection.task_path') }}</dt><dd>{{ detail.project_path || t('task_inspection.not_recorded') }}</dd></div>
+          <div v-if="showPaths" class="full-width"><dt>{{ t('task_inspection.task_path') }}</dt><dd>{{ detail.project_path || t('task_inspection.not_recorded') }}</dd></div>
         </dl>
       </div>
-      <TaskRepositoryDetails :repositories="detail.repositories" />
+      <TaskRepositoryDetails :repositories="detail.repositories" :show-paths="showPaths" />
     </template>
   </section>
 </template>

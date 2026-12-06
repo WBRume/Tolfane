@@ -58,6 +58,15 @@ class WorkspaceHost:
             raise GitWorktreeError("工作区必须是托管工作区目录的直接子目录。", status_code=400)
         return workspace
 
+    def existing_workspace_dirs(self, names: list[str]) -> list[str]:
+        if not 1 <= len(names) <= 32 or any(
+            not 1 <= len(name) <= 150 or name in {".", ".."} or re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
+            for name in names
+        ):
+            raise GitWorktreeError("工作区目录名无效。", status_code=422)
+        base = self.layout.root / "workspaces"
+        return [name for name in names if os.path.lexists(base / name)]
+
     def _prepare(self, workspace: Path, spec: RepositorySpec, *, checkout: bool) -> dict:
         with self._prepare_group(workspace, [spec], checkout=checkout) as entries:
             return entries[0]
@@ -193,8 +202,10 @@ class WorkspaceHost:
         return inside(root, root / f"{key}.json")
 
     def prepare_workspace(
-        self, workspace_path: str, workspace_id: str, repositories: list[RepositorySpec]
+        self, workspace_path: str, workspace_id: str, repositories: list[RepositorySpec], exclusive: bool = False
     ) -> list[dict]:
+        if exclusive and Path(workspace_path).is_symlink():
+            raise GitWorktreeError("工作区目录已被占用。", status_code=409, code="WORKSPACE_PATH_CONFLICT")
         workspace = self.workspace(workspace_path)
         record = self._workspace_record(workspace)
         owner = segment(workspace_id)
@@ -206,6 +217,14 @@ class WorkspaceHost:
             if previous and previous["sources"] == requested and workspace.is_dir():
                 return previous["entries"]
             had_directory = workspace.exists()
+            if exclusive and not previous:
+                try:
+                    workspace.mkdir(parents=True, exist_ok=False)
+                except FileExistsError as exc:
+                    raise GitWorktreeError(
+                        "工作区目录已被占用。", status_code=409, code="WORKSPACE_PATH_CONFLICT"
+                    ) from exc
+                had_directory = False
             try:
                 try:
                     return self._bind_workspace(workspace, repositories, record, owner, requested, not had_directory)
@@ -252,9 +271,11 @@ class WorkspaceHost:
             else:
                 record.unlink(missing_ok=True)
 
-    def create_workspace(self, workspace_path: str, url: str | None = None, workspace_id: str | None = None) -> None:
+    def create_workspace(
+        self, workspace_path: str, url: str | None = None, workspace_id: str | None = None, exclusive: bool = False
+    ) -> None:
         if workspace_id:
-            self.prepare_workspace(workspace_path, workspace_id, [RepositorySpec(url=url)] if url else [])
+            self.prepare_workspace(workspace_path, workspace_id, [RepositorySpec(url=url)] if url else [], exclusive)
             return
         workspace = self.workspace(workspace_path)
         if url:

@@ -22,7 +22,12 @@ def list_active_provision_jobs(
 ):
     """当前用户（仅创建人）名下未终态的任务创建 job，用于前端准备浮窗状态恢复。"""
     jobs = provision_job_service.list_active_jobs_for_creator(db, current_user.id)
-    return [ProvisionJobResponse(**provision_job_service.serialize_active_job(db, job)) for job in jobs]
+    return [
+        ProvisionJobResponse(
+            **provision_job_service.serialize_active_job(db, job, include_server_paths=current_user.is_admin)
+        )
+        for job in jobs
+    ]
 
 
 @router.post("/{job_id}/cancel", response_model=ProvisionJobResponse)
@@ -47,7 +52,7 @@ def cancel_provision_job(
     if not provision_job_service.request_cancel(db, job, message="Task creation cancelled by user"):
         raise HTTPException(status_code=409, detail="Provision job already finished")
 
-    return ProvisionJobResponse(**provision_job_service.serialize_job(job))
+    return ProvisionJobResponse(**provision_job_service.serialize_job(job, include_server_paths=current_user.is_admin))
 
 
 @router.get("/{job_id}", response_model=ProvisionJobResponse)
@@ -67,4 +72,4 @@ def get_provision_job(
     elif not is_creator:
         raise HTTPException(status_code=403, detail="No access to this provision job")
 
-    return ProvisionJobResponse(**provision_job_service.serialize_job(job))
+    return ProvisionJobResponse(**provision_job_service.serialize_job(job, include_server_paths=current_user.is_admin))

@@ -9,7 +9,7 @@ Serves centers distinguished by route meta.center:
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Package, FolderKanban, GitFork, ServerCog, Wrench, BookMarked, Briefcase, Layers, SlidersHorizontal } from '@/components/icons'
+import { Package, FolderKanban, GitFork, ServerCog, Wrench, BookMarked, Briefcase, Layers, SlidersHorizontal, UserIcon } from '@/components/icons'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemConfigStore } from '@/stores/systemConfig'
@@ -104,6 +104,13 @@ const opsNavItems = computed(() => [
     to: '/ops/rag-queue',
     active: routeName.value === 'ragQueueList' || routeName.value === 'ragQueueDetail',
   },
+  ...(isAdmin.value ? [{
+    key: 'users',
+    label: t('ops_users.title'),
+    icon: UserIcon,
+    to: '/ops/users',
+    active: routeName.value === 'opsUsers',
+  }] : []),
 ])
 
 const knowledgeNavItems = computed(() => [

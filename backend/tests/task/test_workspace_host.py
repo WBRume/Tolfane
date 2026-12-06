@@ -1007,6 +1007,17 @@ def test_agent_auth_scope_and_idempotent_replay(tmp_path, monkeypatch):
         assert http.post("/v1/operations", json=bad).status_code == 422
         assert len(list((tmp_path / "node" / "locks").iterdir())) == 1
 
+        probe = {
+            **command,
+            "operation_id": "12340000-0000-4000-8000-000000000004",
+            "name": "workspace.existing_dirs",
+            "payload": {"names": ["valid", "未使用"]},
+        }
+        assert http.post("/v1/operations", json=probe).json() == {"result": ["valid"]}
+        probe["payload"] = {"names": ["../valid"]}
+        assert http.post("/v1/operations", json=probe).status_code == 422
+        assert not (tmp_path / "node" / "receipts" / f"{probe['operation_id']}.json").exists()
+
         expired = tmp_path / "node" / "receipts" / f"{first_id}.json"
         os.utime(expired, (0, 0))
         collect = {

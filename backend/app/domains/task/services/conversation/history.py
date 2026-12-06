@@ -6,6 +6,7 @@ from sqlalchemy import func as sqlfunc
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.server_paths import redact_server_log, redact_server_paths
 from app.core.timestamps import utc_isoformat
 from app.domains.auth.models.user import User, WorkspaceMember
 from app.domains.task.models.chat import ChatMessage
@@ -54,12 +55,14 @@ def sort_chat_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
     )
 
 
-def export_task_session(db: Session, task_id: str, workspace_id: str) -> dict | None:
+def export_task_session(
+    db: Session, task_id: str, workspace_id: str, *, include_server_paths: bool = True
+) -> dict | None:
     task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
     if not task:
         return None
 
-    return {
+    payload = {
         "task_name": task.name,
         "description": task.description,
         "status": task.status,
@@ -76,11 +79,19 @@ def export_task_session(db: Session, task_id: str, workspace_id: str) -> dict | 
             }
             for msg in sort_chat_messages(list(task.messages or []))
         ],
-        "logs": [
-            {"log_type": log.log_type, "content": log.content, "created_at": log.created_at.isoformat()}
-            for log in task.execution_logs
-        ],
     }
+    show_paths = include_server_paths or task.execution_location == "LOCAL"
+    if not show_paths:
+        payload = redact_server_paths(payload)
+    payload["logs"] = [
+        {
+            "log_type": log.log_type,
+            "content": log.content if show_paths else redact_server_log(log.content),
+            "created_at": log.created_at.isoformat(),
+        }
+        for log in task.execution_logs
+    ]
+    return payload
 
 
 def get_task_history(
@@ -93,6 +104,7 @@ def get_task_history(
     *,
     log_session_turn_id: str | None = None,
     log_page: int = 1,
+    include_server_paths: bool = True,
 ) -> dict:
     task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
 
@@ -137,6 +149,7 @@ def get_task_history(
     )
     msg_query = list(reversed(rows_desc))
     messages = serialize_history_messages(db, task, msg_query, workspace_id, task_id)
+    show_paths = include_server_paths or task.execution_location == "LOCAL"
 
     has_more = offset_from_end + len(msg_query) < total
 
@@ -166,15 +179,15 @@ def get_task_history(
         {
             "id": log.id,
             "type": log.log_type.value if hasattr(log.log_type, "value") else log.log_type,
-            "content": log.content,
+            "content": log.content if show_paths else redact_server_log(log.content),
             "created_at": utc_isoformat(log.created_at),
             "session_turn_id": log.session_turn_id,
         }
         for log in log_rows
     ]
 
-    return {
-        "messages": messages,
+    payload = {
+        "messages": messages if show_paths else redact_server_paths(messages),
         "logs": logs,
         "page": page,
         "page_size": page_size,
@@ -182,6 +195,7 @@ def get_task_history(
         "has_more": has_more,
         "logs_has_more": logs_has_more,
     }
+    return payload
 
 
 def clear_task_history(db: Session, task_id: str, workspace_id: str) -> dict:

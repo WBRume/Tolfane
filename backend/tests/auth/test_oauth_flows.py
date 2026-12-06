@@ -133,6 +133,16 @@ def test_path_c_complete_register_creates_user_and_identity(db, github_mock):
     assert identity.provider_email is None
 
 
+def test_first_oauth_registrant_can_create_workspaces(db, github_mock, full_client: TestClient):
+    params = run_login_flow(db, github_mock, profile=github_profile(uid=7101, email=None))
+    tokens = oauth_service.complete_register(db, params["ticket"], "first@example.com", "First-Pass-1", "First")
+    response = full_client.get("/api/auth/me", headers={"Authorization": f"Bearer {tokens.access_token}"})
+    assert response.status_code == 200, response.text
+    assert response.json()["is_admin"]
+    assert response.json()["effective_can_create_workspace"]
+    assert not response.json()["can_create_workspace"]
+
+
 def test_path_c_with_provider_email_prefills_suggestion(db, github_mock, client: TestClient):
     """三方有 email 但未注册 → REGISTER_REQUIRED，resolve 预填 suggested_*。"""
     make_user(db, email="seed@example.com", password="Seed-Pass-1")

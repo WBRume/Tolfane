@@ -54,11 +54,11 @@ def _http(url: str, token: str, timeout: float) -> httpx.Client:
     )
 
 
-def _request(method, path, payload=None):
+def _request(method, path, payload=None, *, timeout=None, recover_result=True):
     http = _configured_http()
-    timeout = settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+    timeout = timeout or settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
     deadline = time.monotonic() + timeout
-    operation_id = payload.get("operation_id") if payload is not None else None
+    operation_id = payload.get("operation_id") if recover_result and payload is not None else None
     for attempt in range(2):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -166,7 +166,7 @@ def _configured_http() -> httpx.Client:
 
 @lru_cache(maxsize=4)
 def _remote_identity(url: str, node_id: str, strategy: str) -> dict:
-    remote = _request("GET", "v1/health")
+    remote = _request("GET", "v1/health", timeout=min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS))
     if (remote["node_id"], remote["strategy"]) != (node_id, strategy):
         raise GitWorktreeError(
             "工作区节点或存储策略与 API 配置不匹配。", status_code=503, code="WORKSPACE_AGENT_MISMATCH"
@@ -347,6 +347,15 @@ def call(name: str, /, *, profile: dict | None = None, operation_key: str | None
         envelope = {"operation_id": operation_id, "node_id": current["node_id"], "name": name, "payload": payload}
         if name in provision.OPERATIONS and (activity := git_progress.current()) is not None:
             return _run_preparation(envelope, activity)
+        if name == "workspace.existing_dirs":
+            reply = _request(
+                "POST",
+                "v1/operations",
+                envelope,
+                timeout=min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS),
+                recover_result=False,
+            )
+            return reply["result"]
         return _request("POST", "v1/operations", envelope)["result"]
     from .operations import dispatch
 

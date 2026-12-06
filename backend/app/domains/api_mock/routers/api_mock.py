@@ -185,7 +185,15 @@ def get_project(
     db: Session = Depends(get_db),
 ):
     _require_view_permission(db, ws_id, current_user)
-    return _get_or_create_project(db, ws_id, task_id, current_user)
+    project = _get_or_create_project(db, ws_id, task_id, current_user)
+    return _project_response(project, current_user)
+
+
+def _project_response(project, user: User) -> ApiMockProjectResponse:
+    response = ApiMockProjectResponse.model_validate(project)
+    if not user.is_admin:
+        response.temp_workspace_path = None
+    return response
 
 
 @router.get("/projects/{task_id}/context", response_model=ApiMockContextResponse)
@@ -236,12 +244,13 @@ def update_project(
         _require_publish_permission(db, ws_id, current_user)
 
     project = _get_or_create_project(db, ws_id, task_id, current_user)
-    return api_mock_service.update_project_settings(
+    result = api_mock_service.update_project_settings(
         db,
         project,
         proxy_enabled=data.proxy_enabled,
         proxy_base_url=data.proxy_base_url,
     )
+    return _project_response(result, current_user)
 
 
 @router.post("/projects/{task_id}/sync", response_model=ApiMockSyncStartResponse)

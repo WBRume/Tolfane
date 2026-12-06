@@ -6,6 +6,10 @@ import sys
 from pathlib import Path
 
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, text
 
 from alembic import command
 
@@ -32,6 +36,24 @@ def test_postgres_migrations_run_from_default_versions_directory(monkeypatch):
     downgrade = output.getvalue()
     assert "ALTER CONSTRAINT case_playbook_links_source_run_id_fkey ENFORCED" in downgrade
     assert "DROP TABLE search_pg_passages" in downgrade
+
+
+def test_workspace_permission_migration_backfills_sqlite_users(monkeypatch):
+    monkeypatch.chdir(Path(__file__).parents[1])
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("8c28af5a0ae2")
+    with create_engine("sqlite://").begin() as connection:
+        connection.execute(text("CREATE TABLE users (id TEXT PRIMARY KEY, is_admin BOOLEAN NOT NULL)"))
+        connection.execute(text("INSERT INTO users (id, is_admin) VALUES ('member', 0), ('admin', 1)"))
+        with Operations.context(MigrationContext.configure(connection)):
+            revision.module.upgrade()
+            assert connection.execute(
+                text("SELECT id, is_admin, can_create_workspace FROM users ORDER BY id")
+            ).all() == [
+                ("admin", 1, 0),
+                ("member", 0, 0),
+            ]
+            revision.module.downgrade()
+            assert connection.execute(text("SELECT * FROM users ORDER BY id")).all() == [("admin", 1), ("member", 0)]
 
 
 def test_alembic_registers_every_declared_domain_table():

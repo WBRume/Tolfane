@@ -19,7 +19,7 @@ def get_system_configs(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return system_config_service.list_public_configs(db)
+    return system_config_service.list_public_configs(db, include_server_paths=current_user.is_admin)
 
 
 @router.put("/{key}")
@@ -54,4 +54,4 @@ def update_system_config(
         user_id=current_user.id,
         value=data.value,
     )
-    return system_config_service.list_public_configs(db)
+    return system_config_service.list_public_configs(db, include_server_paths=True)

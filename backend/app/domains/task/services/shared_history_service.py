@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
+from app.core.server_paths import redact_server_paths
 from app.domains.task.models.chat import ChatMessage, MessageType
 from app.domains.task.models.session_share import TaskSessionShare
 from app.domains.task.models.task import SddTask
@@ -157,6 +158,8 @@ def load_shared_history(
     # 与内部历史一致：向前翻页，块内按落库顺序正序
     msg_query = list(reversed(rows_desc))
     messages = [_project_message(msg) for msg in msg_query]
+    if task.execution_location != "LOCAL":
+        messages = redact_server_paths(messages)
 
     next_offset = offset + len(rows_desc)
     has_more = next_offset < total

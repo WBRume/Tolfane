@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
@@ -12,10 +13,12 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from starlette.types import Message
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db
+from app.core.server_paths import redact_server_paths
 from app.core.timestamps import utc_isoformat
 from app.domains.ai.schemas.websocket import WSChatPayload, WSMessage
 from app.domains.ai.services import chat_message_idempotency_service
@@ -39,6 +42,32 @@ from app.domains.websocket.ws.manager import ConnectionManager, manager
 from app.engine.session import TaskAgentEngine, get_engine
 
 task_logger = get_logger(__name__, category="task_execution")
+_PATH_BEARING_FRAMES = {
+    "chat_message",
+    "error",
+    "log",
+    "result",
+    "spec_bootstrap_update",
+    "status",
+    "thinking",
+    "tool_result",
+    "tool_use",
+}
+
+
+def restrict_task_server_paths(websocket: WebSocket) -> WebSocket:
+    async def send(message: Message) -> None:
+        if message["type"] == "websocket.send" and (text := message.get("text")):
+            try:
+                frame = json.loads(text)
+            except json.JSONDecodeError:
+                frame = None
+            if isinstance(frame, dict) and frame.get("type") in _PATH_BEARING_FRAMES:
+                frame["payload"] = redact_server_paths(frame.get("payload"))
+                message = {**message, "text": json.dumps(frame, ensure_ascii=False, separators=(",", ":"))}
+        await websocket.send(message)
+
+    return WebSocket(websocket.scope, receive=websocket.receive, send=send)
 
 
 @dataclass(frozen=True)

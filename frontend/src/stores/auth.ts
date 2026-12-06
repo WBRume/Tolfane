@@ -13,6 +13,8 @@ type AuthUser = {
   avatar_url?: string | null
   avatar_svg?: string | null
   is_admin?: boolean
+  can_create_workspace?: boolean
+  effective_can_create_workspace?: boolean
   created_at?: string
   asset_display_mode?: AssetDisplayMode
   /** 已绑定的三方 provider 名列表（GET /auth/me 增量字段） */
@@ -27,6 +29,7 @@ export const useAuthStore = defineStore('auth', () => {
   const assetDisplayMode = computed<AssetDisplayMode>(() => user.value?.asset_display_mode ?? 'table')
   
   const isAuthenticated = computed(() => !!token.value)
+  const canCreateWorkspace = computed(() => Boolean(user.value?.is_admin || user.value?.effective_can_create_workspace))
   
   function setToken(newToken: string) {
     adoptToken(newToken)
@@ -108,6 +111,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { token, user, boundProviders, isAuthenticated, assetDisplayMode, savingAssetDisplay, setAssetDisplayMode,
+  return { token, user, boundProviders, isAuthenticated, canCreateWorkspace, assetDisplayMode, savingAssetDisplay, setAssetDisplayMode,
     setToken, adoptToken, logout, clearSession, setUser, setBoundProviders, fetchCurrentUser }
 })

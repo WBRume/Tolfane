@@ -4,12 +4,13 @@
  * 文档资产：任务上传的需求/日志等辅助文档（asset_type=DIAGNOSIS_DOC）
  * 代码路径：任务 project_path + 工作区关联仓库
  */
-import { readonly, ref, watch } from 'vue'
+import { computed, readonly, ref, shallowRef, watch } from 'vue'
 import type { ShallowUnwrapRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/utils/api'
 import { formatApiError } from '@/utils/error'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
 
 export interface DiagnosisDocItem {
   id: string
@@ -31,6 +32,7 @@ export interface WorkspaceRepoInfo {
 
 export function useDiagnosisDocs(options: { wsId: () => string; taskId: () => string }) {
   const { t } = useI18n()
+  const auth = useAuthStore()
 
   const docs = ref<DiagnosisDocItem[]>([])
   const docsLoading = ref(false)
@@ -40,6 +42,8 @@ export function useDiagnosisDocs(options: { wsId: () => string; taskId: () => st
   const uploading = ref(false)
 
   const codePath = ref('')
+  const localTask = shallowRef(false)
+  const showCodePath = computed(() => Boolean(auth.user?.is_admin || localTask.value))
   const repos = ref<WorkspaceRepoInfo[]>([])
   const reposLoading = ref(false)
 
@@ -114,7 +118,9 @@ export function useDiagnosisDocs(options: { wsId: () => string; taskId: () => st
     reposLoading.value = true
     try {
       const taskRes = await api.get(`/workspaces/${wsId}/tasks/${taskId}`)
-      codePath.value = String(taskRes.data?.project_path || '')
+      if (wsId !== options.wsId() || taskId !== options.taskId()) return
+      localTask.value = taskRes.data?.execution_location === 'LOCAL'
+      codePath.value = showCodePath.value ? String(taskRes.data?.project_path || '') : ''
       const wsRes = await api.get(`/workspaces/${wsId}`)
       repos.value = (wsRes.data?.repositories || []).map((item: Record<string, any>) => ({
         id: item.id ? String(item.id) : undefined,
@@ -142,6 +148,7 @@ export function useDiagnosisDocs(options: { wsId: () => string; taskId: () => st
       docs.value = []
       activeDoc.value = null
       codePath.value = ''
+      localTask.value = false
       repos.value = []
     },
   )
@@ -153,6 +160,7 @@ export function useDiagnosisDocs(options: { wsId: () => string; taskId: () => st
     activeDocLoading,
     uploading,
     codePath,
+    showCodePath,
     repos,
     reposLoading,
     loadDocs,

@@ -65,7 +65,7 @@ const {
 })
 
 onMounted(async () => {
-  await wsStore.fetchWorkspaces()
+  await Promise.all([wsStore.fetchWorkspaces(), authStore.fetchCurrentUser()])
   loading.value = false
 })
 
@@ -168,7 +168,7 @@ const confirmDeleteWorkspace = async () => {
               @reset="resetFilters"
             />
           </div>
-          <button class="btn-primary flex items-center gap-2" @click="showCreateModal = true">
+          <button v-if="authStore.canCreateWorkspace" class="btn-primary flex items-center gap-2" @click="showCreateModal = true">
             <Plus class="w-4 h-4" /> {{ $t('workspaces.new_workspace') }}
           </button>
         </div>
@@ -190,8 +190,8 @@ const confirmDeleteWorkspace = async () => {
       <div v-else-if="wsStore.workspaces.length === 0" class="empty-state glass-panel">
         <Briefcase class="w-12 h-12 text-muted mb-4" />
         <h3>{{ $t('workspaces.no_workspaces') }}</h3>
-        <p>{{ $t('workspaces.empty_desc') }}</p>
-        <button class="btn-primary mt-4" @click="showCreateModal = true">{{ $t('workspaces.create_button') }}</button>
+        <p>{{ $t(authStore.canCreateWorkspace ? 'workspaces.empty_desc' : 'workspaces.create_access_required') }}</p>
+        <button v-if="authStore.canCreateWorkspace" class="btn-primary mt-4" @click="showCreateModal = true">{{ $t('workspaces.create_button') }}</button>
       </div>
 
       <div v-else-if="filteredWorkspaces.length === 0" class="empty-state glass-panel">
@@ -279,7 +279,7 @@ const confirmDeleteWorkspace = async () => {
     </main>
 
     <WorkspaceCreateWorkflowDialog
-      :show="showCreateModal"
+      :show="showCreateModal && authStore.canCreateWorkspace"
       @close="showCreateModal = false"
       @created="handleWorkspaceCreated"
     />
@@ -288,8 +288,8 @@ const confirmDeleteWorkspace = async () => {
       :show="showDeleteConfirm"
       :title="$t('workspaces.delete_ws')"
       :message="$t('workspaces.delete_confirm', { name: wsToDelete?.name || '' })"
-      :emphasis-label="$t('workspaces.delete_path_label')"
-      :emphasis-value="wsToDelete?.project_path || $t('workspaces.path_not_set')"
+      :emphasis-label="authStore.user?.is_admin ? $t('workspaces.delete_path_label') : undefined"
+      :emphasis-value="authStore.user?.is_admin ? wsToDelete?.project_path : undefined"
       :description="$t('workspaces.delete_warning')"
       :cancel-text="$t('workspaces.keep_it')"
       :confirm-text="$t('workspaces.delete_permanently')"

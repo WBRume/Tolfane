@@ -10,8 +10,12 @@ from app.workspace_host.layout import inside, read_json, write_json
 
 
 class WorkspaceFiles:
-    def __init__(self, path: str, workspace_id: str):
-        self.root = Path(path).expanduser().resolve()
+    def __init__(self, path: str, workspace_id: str, *, exclusive: bool = False):
+        selected = Path(path).expanduser()
+        if exclusive and (selected.is_symlink() or selected.parent.is_symlink()):
+            raise git.GitWorktreeError("工作区目录已被占用。", code="WORKSPACE_PATH_CONFLICT")
+        self.root = selected.resolve()
+        self.exclusive = exclusive
         if self.root == self.root.parent:
             raise git.GitWorktreeError("工作区目录不能是文件系统根目录。", status_code=400)
         identity = hashlib.sha256(workspace_id.encode()).hexdigest()[:24]
@@ -50,19 +54,23 @@ class WorkspaceFiles:
         return any(item["path"] == str(path) and item["identity"] == self._identity(path) for item in self._records())
 
     def prepare_root(self) -> None:
+        if self.exclusive and self.root.exists() and not self._owns(self.root):
+            raise git.GitWorktreeError("工作区目录已被占用。", code="WORKSPACE_PATH_CONFLICT")
         if not self.root.is_dir():
             staged = self._prepare_stage("root")
             staged.mkdir()
             self._publish(staged, self.root, empty_only=True)
 
     def prepare_unbound(self, url: str | None) -> None:
+        if self.exclusive and self.root.exists() and not self._owns(self.root):
+            raise git.GitWorktreeError("工作区目录已被占用。", code="WORKSPACE_PATH_CONFLICT")
         if url and self.root.exists():
             if self._owns(self.root):
                 git.ensure_workspace_repo_matches_remote(str(self.root), url)
                 return
             raise git.GitWorktreeError("工作区目录已被占用。", code="WORKSPACE_PATH_CONFLICT")
         existing = self.root.is_dir()
-        if not url and existing and git.is_git_repository(str(self.root)):
+        if not url and existing and git.is_git_repository_root(str(self.root)):
             return
         staged = self._prepare_stage("root")
         try:

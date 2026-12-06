@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import (
@@ -18,6 +19,8 @@ from app.core.distributed_lock import (
 )
 from app.core.logging import audit_log, get_logger
 from app.core.offload import run_db_txn, run_db_txn_with_bind
+from app.core.server_paths import redact_server_text
+from app.core.transaction_lock import lock_write_transaction
 from app.dependencies import get_current_user, get_db
 from app.domains.ai.schemas.ai_job import AiJobResponse
 from app.domains.ai.services.jobs import attempts as ai_job_attempts
@@ -49,10 +52,11 @@ from app.domains.auth.services.avatar_image import AvatarImageTooLargeError
 from app.domains.auth.services.avatar_media import encode_avatar_upload
 from app.domains.task.routers.task.deps import raise_task_lock_conflict
 from app.domains.task.services.avatar_service import sanitize_avatar_svg
+from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.task.services.task_records import deletion as task_deletion
 from app.domains.workflow.schemas.provision import ProvisionJobAcceptedResponse
 from app.domains.workflow.services import provision_job_service
-from app.domains.workspace.services import workspace_service
+from app.domains.workspace.services import workspace_creation, workspace_service
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 logger = get_logger(__name__)
@@ -84,14 +88,19 @@ async def create_workspace(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # 配置项：新建工作区时是否启用“项目管理/产品管理”选择功能。
-    # 关闭时进入独立模式：不关联管理项目/产品，直接填写名称，并可选手动选择仓库分支。
     from app.domains.system_config.services import system_config_service
 
-    mgmt_selection_enabled = system_config_service.get_config_bool(
-        db, system_config_service.CONFIG_PROJECT_PRODUCT_MANAGEMENT_ENABLED
-    )
-    try:
+    user_id = current_user.id
+
+    def accept(session: Session):
+        lock_write_transaction(session, workspace_creation.CREATION_LOCK)
+        actor = session.get(User, user_id)
+        if actor is None:
+            raise HTTPException(403, "当前账号未获工作区创建权限")
+        workspace_creation.require_workspace_creation_permission(session, actor)
+        mgmt_selection_enabled = system_config_service.get_config_bool(
+            session, system_config_service.CONFIG_PROJECT_PRODUCT_MANAGEMENT_ENABLED
+        )
         if not mgmt_selection_enabled:
             if data.project_id or (data.product_ids or []):
                 raise ValueError(
@@ -106,18 +115,16 @@ async def create_workspace(
             if missing_branch:
                 raise ValueError("branch_name is required for every selected repository")
 
-        # 工作区根目录配置：为空保持原有逻辑；非空时默认填充 根目录/workspace/工作区名称，
-        # 并在受理阶段拒绝位于 根目录/workspace 之外的路径（快速失败返回 400）。
-        data.project_path = workspace_service.apply_workspace_root_dir_policy(db, data.name, data.project_path)
-
+        plan = workspace_creation.plan_workspace_creation(session, actor, data.name)
         job = provision_job_service.create_job(
-            db,
+            session,
             job_type=provision_job_service.ProvisionJobType.CREATE_WORKSPACE,
-            creator_id=current_user.id,
+            creator_id=user_id,
             context_json={
-                "name": data.name,
+                "name": data.name.strip(),
                 "description": data.description,
-                "project_path": data.project_path,
+                "project_path": plan["resolved_project_path"],
+                "auto_project_path": True,
                 "git_repo_url": data.git_repo_url,
                 "project_id": data.project_id,
                 "product_ids": list(data.product_ids or []),
@@ -128,16 +135,20 @@ async def create_workspace(
             stage="QUEUED",
             message="Workspace provisioning queued",
         )
+        return provision_job_service.serialize_accepted(job)
+
+    try:
+        accepted = await run_db_txn_with_bind(db.get_bind(), accept)
         audit_log(
             action="create_workspace",
             outcome="accepted",
             resource_type="workspace",
             user_id=current_user.id,
             workspace_name=data.name,
-            job_id=job.id,
+            job_id=accepted["job_id"],
         )
-        provision_job_service.schedule_job(job.id)
-        return provision_job_service.serialize_accepted(job)
+        provision_job_service.schedule_job(accepted["job_id"])
+        return accepted
     except ValueError as exc:
         audit_log(
             action="create_workspace",
@@ -149,14 +160,12 @@ async def create_workspace(
             reason=str(exc),
         )
         logger.warning(
-            "Create workspace rejected: user_id={}, name={}, project_path={}, git_repo_url={}, reason={}",
+            "Create workspace rejected: user_id={}, name={}, reason={}",
             current_user.id,
             data.name,
-            data.project_path,
-            data.git_repo_url,
             str(exc),
         )
-        raise HTTPException(status_code=int(getattr(exc, "status_code", 400)), detail=str(exc)) from exc
+        return _workspace_create_error(exc, current_user)
     except HTTPException:
         raise
     except Exception as exc:
@@ -170,13 +179,22 @@ async def create_workspace(
             reason=str(exc),
         )
         logger.exception(
-            "Create workspace failed unexpectedly: user_id={}, name={}, project_path={}, git_repo_url={}",
+            "Create workspace failed unexpectedly: user_id={}, name={}",
             current_user.id,
             data.name,
-            data.project_path,
-            data.git_repo_url,
         )
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail="创建工作区失败，请联系管理员") from exc
+
+
+def _workspace_create_error(exc: ValueError, user: User) -> JSONResponse:
+    body = {"detail": _workspace_message(str(exc), user)}
+    if code := getattr(exc, "code", None):
+        body["code"] = code
+    return JSONResponse(status_code=getattr(exc, "status_code", 400), content=body)
+
+
+def _workspace_message(message: str, user: User) -> str:
+    return message if user.is_admin else redact_server_text(message)
 
 
 @router.post("/preflight")
@@ -185,8 +203,10 @@ def preflight_workspace(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """创建工作区前的冲突预检：重名 / 目标目录已被其他工作区引用（仅供参考，不阻断创建）。"""
-    return workspace_service.preflight_workspace_conflicts(db, name=data.name, project_path=data.project_path)
+    try:
+        return workspace_creation.plan_workspace_creation(db, current_user, data.name, preflight=True)
+    except GitWorktreeError as exc:
+        return _workspace_create_error(exc, current_user)
 
 
 @router.get("", response_model=list[WorkspaceResponse])
@@ -385,14 +405,14 @@ async def test_workspace_agent_backend(
         return WorkspaceAgentBackendTestResponse(
             backend=backend_name,
             success=True,
-            message=message,
+            message=_workspace_message(message, current_user),
             duration_ms=int((time.monotonic() - started) * 1000),
         )
     except Exception as exc:
         return WorkspaceAgentBackendTestResponse(
             backend=backend_name,
             success=False,
-            message=str(exc),
+            message=_workspace_message(str(exc), current_user),
             duration_ms=int((time.monotonic() - started) * 1000),
         )
     finally:
@@ -496,7 +516,9 @@ async def delete_workspace(
             current_user.id,
             str(exc),
         )
-        raise HTTPException(status_code=int(getattr(exc, "status_code", 409)), detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=int(getattr(exc, "status_code", 409)), detail=_workspace_message(str(exc), current_user)
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -513,7 +535,7 @@ async def delete_workspace(
             ws_id,
             current_user.id,
         )
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail=_workspace_message(str(exc), current_user)) from exc
     if not success:
         raise HTTPException(status_code=404, detail="Workspace not found")
     audit_log(

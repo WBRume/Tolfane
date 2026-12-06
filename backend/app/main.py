@@ -32,7 +32,7 @@ from app.domains.asset.routers import decision
 from app.domains.asset.ws.asset_discussion_manager import asset_discussion_ws_manager
 from app.domains.auth.errors import OAuthAPIError, oauth_api_error_handler
 from app.domains.auth.models.user import User, WorkspaceMember
-from app.domains.auth.routers import auth, oauth
+from app.domains.auth.routers import admin_users, auth, oauth
 from app.domains.auth.services import auth_service
 from app.domains.case_center.routers import case as case_center_router
 from app.domains.dashboard.routers import dashboard
@@ -68,7 +68,7 @@ from app.domains.websocket.ws.connection import (
     receive_text_until_evicted,
 )
 from app.domains.websocket.ws.manager import manager
-from app.domains.websocket.ws.task_handler import TaskWebSocketHandler, TaskWebSocketUser
+from app.domains.websocket.ws.task_handler import TaskWebSocketHandler, TaskWebSocketUser, restrict_task_server_paths
 from app.domains.workflow.routers import provision
 from app.domains.workspace.routers import invite_join, workspace
 from app.domains.workspace_asset.routers import requirement_documents, workspace_asset, workspace_asset_workload
@@ -209,6 +209,7 @@ async def task_status_error_handler(_request, error):
 # ── 路由挂载 ──
 app.include_router(search_router.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(admin_users.router, prefix="/api")
 app.include_router(oauth.router, prefix="/api")
 app.include_router(workspace.router, prefix="/api")
 app.include_router(invite_join.router, prefix="/api")
@@ -274,6 +275,8 @@ async def _authenticate_task_ws(websocket: WebSocket, task_id: str) -> dict | No
                     User.avatar_svg,
                     SddTask.workspace_id,
                     WorkspaceMember.is_expert,
+                    User.is_admin,
+                    SddTask.execution_location,
                 )
                 .filter(
                     User.id == user_id,
@@ -292,6 +295,7 @@ async def _authenticate_task_ws(websocket: WebSocket, task_id: str) -> dict | No
                 "avatar_svg": row[3],
                 "workspace_id": row[4],
                 "is_workspace_expert": bool(row[5]),
+                "include_server_paths": bool(row[6]) or row[7] == "LOCAL",
             }
         finally:
             db.close()
@@ -404,6 +408,8 @@ async def websocket_endpoint(websocket: WebSocket, task_id: str) -> None:
     if not ws_context:
         await websocket.close(code=1008, reason="Unauthorized task websocket")
         return
+    if not ws_context.get("include_server_paths"):
+        websocket = restrict_task_server_paths(websocket)
 
     user = TaskWebSocketUser(
         id=str(ws_context["user_id"]),

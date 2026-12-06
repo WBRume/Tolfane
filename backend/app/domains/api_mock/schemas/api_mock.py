@@ -23,7 +23,7 @@ class ApiMockProjectResponse(BaseModel):
     creator_id: str
     proxy_enabled: bool
     proxy_base_url: str | None = None
-    temp_workspace_path: str
+    temp_workspace_path: str | None = None
     active_source_version_id: str | None = None
     created_at: datetime
     updated_at: datetime | None = None

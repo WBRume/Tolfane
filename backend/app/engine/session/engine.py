@@ -384,7 +384,9 @@ class TaskAgentEngine:
             attempt=self.attempt,
         )
         await self._gate.load()
-        self._session_generation = await run_db(self.frontend.load_session_generation_sync)
+        self._session_generation, self.frontend.include_runtime_paths = await run_db(
+            self.frontend.load_session_context_sync
+        )
 
         project_path = await run_db(turn_setup.resolve_project_path_sync, self.task_id)
         if not recovery and not self.additional_workspace_directories:

@@ -527,6 +527,7 @@ class DiskOperations:
 
 HOST_OPERATIONS = {
     "workspace.create": "create_workspace",
+    "workspace.existing_dirs": "existing_workspace_dirs",
     "workspace.prepare": "prepare_repository",
     "workspace.prepare_batch": "prepare_workspace",
     "workspace.rollback_creation": "rollback_workspace_creation",

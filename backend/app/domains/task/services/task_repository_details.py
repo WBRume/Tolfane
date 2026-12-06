@@ -78,8 +78,11 @@ def _local_commit_details(db, binding, task) -> dict:
     return {item["repository_id"]: item.get("base_commit") for item in result.get("repositories", [])}
 
 
-def inspect_task_repositories(db, task) -> dict:
+def inspect_task_repositories(db, task, *, include_server_paths: bool = True) -> dict:
+    from app.core.server_paths import redact_repository_url, redact_server_text
+
     local = task.execution_location == "LOCAL"
+    show_paths = local or include_server_paths
     binding = db.get(TaskExecutionBinding, task.id) if local else None
     receipt = (binding.receipt_json or {}) if binding else {}
     root = receipt.get("task_root") if local else task.project_path
@@ -106,13 +109,13 @@ def inspect_task_repositories(db, task) -> dict:
                 id=repo.id,
                 repository_id=repo.repository_id,
                 repo_name=repo.repo_name,
-                repo_url=repo.repo_url,
+                repo_url=repo.repo_url if show_paths else redact_repository_url(repo.repo_url),
                 branch_name=repo.branch_name,
                 task_branch=actual.get("task_branch") if local else f"task/{task.id}",
                 rel_path=repo.rel_path,
-                worktree_path=worktree_path,
+                worktree_path=worktree_path if show_paths else None,
                 state=repo.state.value if hasattr(repo.state, "value") else str(repo.state),
-                error_message=repo.error_message,
+                error_message=repo.error_message if show_paths else redact_server_text(repo.error_message),
                 base_commit_sha=repo.base_commit_sha,
                 base_commit=commit,
             )
@@ -126,11 +129,11 @@ def inspect_task_repositories(db, task) -> dict:
             TaskRepositoryDetail(
                 id="legacy",
                 repo_name=task.name,
-                repo_url=task.git_repo_url,
+                repo_url=task.git_repo_url if show_paths else redact_repository_url(task.git_repo_url),
                 branch_name=legacy.get("branch_name"),
                 task_branch=legacy.get("task_branch"),
                 rel_path=".",
-                worktree_path=root,
+                worktree_path=root if show_paths else None,
                 state="READY"
                 if legacy.get("base_commit_sha")
                 else ("PENDING" if task.status == "PROVISIONING" else "UNKNOWN"),
@@ -138,4 +141,4 @@ def inspect_task_repositories(db, task) -> dict:
                 base_commit=commit,
             )
         )
-    return {"task": task, "project_path": root, "repositories": repos}
+    return {"task": task, "project_path": root if show_paths else None, "repositories": repos}

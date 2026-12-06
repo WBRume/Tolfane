@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import bind_task_context, get_logger
 from app.core.offload import run_db_txn
+from app.core.server_paths import redact_server_paths, redact_server_text
 from app.dependencies import get_current_user, get_db
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
 from app.domains.asset.schemas.asset import AssetResponse
@@ -99,7 +102,9 @@ async def upload_task_spec(
                         bootstrap.status.value if hasattr(bootstrap.status, "value") else str(bootstrap.status)
                     )
                     return {
-                        "path": file_path,
+                        "path": file_path
+                        if current_user.is_admin or task.execution_location == "LOCAL"
+                        else PureWindowsPath(file_path).name,
                         "asset_id": asset_id,
                         "version_id": version_id,
                         "spec_bootstrap_status": bootstrap_status,
@@ -123,10 +128,12 @@ async def upload_task_spec(
         except HTTPException:
             raise
         except ValueError as exc:
-            raise HTTPException(status_code=415, detail=str(exc)) from exc
+            detail = str(exc) if current_user.is_admin else redact_server_text(str(exc))
+            raise HTTPException(status_code=415, detail=detail) from exc
         except Exception as exc:
             logger.exception(f"Failed to upload spec for task {task_id}: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            detail = str(exc) if current_user.is_admin else redact_server_text(str(exc))
+            raise HTTPException(status_code=500, detail=detail) from exc
 
 
 @router.get("/{task_id}/spec-bootstrap", response_model=TaskCliBootstrapResponse)
@@ -137,7 +144,7 @@ def get_task_spec_bootstrap(
     db: Session = Depends(get_db),
 ):
     verify_workspace_access(ws_id, current_user.id, db)
-    get_task_or_404(db, task_id, ws_id)
+    task = get_task_or_404(db, task_id, ws_id)
 
     snapshot = task_cli_state_service.get_bootstrap_snapshot(
         db,
@@ -146,6 +153,8 @@ def get_task_spec_bootstrap(
     )
     if not snapshot:
         raise HTTPException(status_code=404, detail="Specification baseline not initialized")
+    if not current_user.is_admin and task.execution_location != "LOCAL":
+        snapshot = redact_server_paths(snapshot)
     return TaskCliBootstrapResponse(**snapshot)
 
 
@@ -168,7 +177,7 @@ async def run_task_spec_bootstrap(
                     "No permission to run task specification baseline",
                     task_id=task_id,
                 )
-                get_task_or_404(db, task_id, ws_id)
+                task = get_task_or_404(db, task_id, ws_id)
                 task_cli_state_service.request_bootstrap_run(
                     db,
                     workspace_id=ws_id,
@@ -181,13 +190,18 @@ async def run_task_spec_bootstrap(
                 )
                 if not snapshot:
                     raise HTTPException(status_code=404, detail="Specification baseline not initialized")
-                return snapshot
+                return (
+                    snapshot
+                    if current_user.is_admin or task.execution_location == "LOCAL"
+                    else redact_server_paths(snapshot)
+                )
 
             snapshot = await run_db_txn(prepare_baseline_request)
         except KeyError as caught_error:
             raise HTTPException(status_code=404, detail="Specification baseline not initialized") from caught_error
         except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            detail = str(exc) if current_user.is_admin else redact_server_text(str(exc))
+            raise HTTPException(status_code=409, detail=detail) from exc
         await task_cli_state_service.publish_bootstrap_snapshot(task_id)
         baseline_job = await ai_job_publishing.enqueue_task_baseline_job(
             workspace_id=ws_id,

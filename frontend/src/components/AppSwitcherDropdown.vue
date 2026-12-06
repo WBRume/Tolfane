@@ -4,12 +4,15 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Settings2, ServerCog, LibraryBig } from '@/components/icons'
 import { useSystemConfigStore } from '@/stores/systemConfig'
+import { useAuthStore } from '@/stores/auth'
 
 defineProps<{ compact?: boolean }>()
 
 const router = useRouter()
 const { t } = useI18n()
 const systemConfigStore = useSystemConfigStore()
+const authStore = useAuthStore()
+const isAdmin = computed(() => Boolean(authStore.user?.is_admin))
 // 系统配置关闭“项目/产品管理”时，隐藏对应入口（与配置中心侧边栏保持一致）
 const showProjectProductConfig = computed(() => systemConfigStore.projectProductManagementEnabled)
 
@@ -168,6 +171,9 @@ onUnmounted(() => {
               </button>
               <button type="button" class="sub-tag-btn" @click="navigateTo('/ops/rag-queue')">
                 {{ t('rag_queue.entry') || '案例同步队列' }}
+              </button>
+              <button v-if="isAdmin" type="button" class="sub-tag-btn" @click="navigateTo('/ops/users')">
+                {{ t('ops_users.title') }}
               </button>
             </div>
           </div>

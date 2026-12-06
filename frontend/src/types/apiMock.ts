@@ -6,7 +6,7 @@ export type ApiMockProject = {
   creator_id: string
   proxy_enabled: boolean
   proxy_base_url: string | null
-  temp_workspace_path: string
+  temp_workspace_path: string | null
   active_source_version_id: string | null
   created_at: string
   updated_at: string | null

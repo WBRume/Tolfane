@@ -213,6 +213,11 @@ const router = createRouter({
           component: () => import('../views/ops/RagQueueDetailView.vue'),
         },
         {
+          path: 'users',
+          name: 'opsUsers',
+          component: () => import('../views/ops/OpsUsersView.vue'),
+        },
+        {
           path: '',
           redirect: '/ops/queue',
         },

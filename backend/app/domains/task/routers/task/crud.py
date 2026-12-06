@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_task, lock_workspace_repo
 from app.core.logging import audit_log
+from app.core.server_paths import redact_repository_url, redact_server_paths, redact_server_text
 from app.dependencies import get_current_user, get_db
+from app.domains.asset.services.document.storage import MANAGED_PREFIX
 from app.domains.auth.models.user import User, WorkspacePermission
 from app.domains.task.models.task import TaskStatus
 from app.domains.task.routers.task.deps import (
@@ -45,6 +49,22 @@ from app.domains.workspace_canvas.events import notify_canvas_changed
 from app.engine.session import get_engine
 
 router = APIRouter(prefix=TASKS_ROUTE_PREFIX, tags=["Tasks"])
+
+
+def _task_response(task, user: User) -> dict:
+    payload = TaskResponse.model_validate(task).model_dump()
+    if user.is_admin or task.execution_location == "LOCAL":
+        return payload
+    payload["project_path"] = None
+    payload["git_repo_url"] = redact_repository_url(payload["git_repo_url"])
+    if spec_path := payload["spec_doc_path"]:
+        path = PureWindowsPath(spec_path)
+        if path.drive or path.root or spec_path.startswith(MANAGED_PREFIX):
+            payload["spec_doc_path"] = path.name
+    for key in ("error_message", "interrupt_reason"):
+        payload[key] = redact_server_text(payload[key])
+    payload["task_meta_json"] = redact_server_paths(payload["task_meta_json"])
+    return payload
 
 
 @router.post("", response_model=ProvisionJobAcceptedResponse, status_code=202)
@@ -112,7 +132,10 @@ def create_task(
             workspace_id=ws_id,
             reason=str(exc),
         )
-        raise HTTPException(status_code=int(getattr(exc, "status_code", 400)), detail=str(exc)) from exc
+        detail = (
+            str(exc) if current_user.is_admin or data.execution.location == "LOCAL" else redact_server_text(str(exc))
+        )
+        raise HTTPException(status_code=int(getattr(exc, "status_code", 400)), detail=detail) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -124,7 +147,8 @@ def create_task(
             workspace_id=ws_id,
             reason=str(exc),
         )
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        detail = str(exc) if current_user.is_admin else "创建任务失败，请联系管理员"
+        raise HTTPException(status_code=500, detail=detail) from exc
 
 
 @router.post("/{task_id}/provision-job/cancel", response_model=ProvisionJobResponse)
@@ -148,7 +172,7 @@ def cancel_task_provision_job(
     if not provision_job_service.request_cancel(db, job, message="Task creation cancelled by user"):
         raise HTTPException(status_code=409, detail="Provision job already finished")
 
-    return ProvisionJobResponse(**provision_job_service.serialize_job(job))
+    return ProvisionJobResponse(**provision_job_service.serialize_job(job, include_server_paths=current_user.is_admin))
 
 
 @router.get("", response_model=TaskListResponse)
@@ -195,7 +219,7 @@ def list_tasks(
     )
     serialized_items = []
     for task in items:
-        payload = TaskResponse.model_validate(task).model_dump()
+        payload = _task_response(task, current_user)
         payload["is_following"] = task.id in following_ids
         serialized_items.append(payload)
     return {
@@ -215,7 +239,7 @@ def get_task(
 ):
     verify_workspace_access(ws_id, current_user.id, db)
     task = get_task_or_404(db, task_id, ws_id)
-    payload = TaskResponse.model_validate(task).model_dump()
+    payload = _task_response(task, current_user)
     payload["is_following"] = task.id in task_task_records_queries.list_following_task_ids(
         db, ws_id, current_user.id, [task.id]
     )
@@ -233,7 +257,9 @@ def get_task_details(
 
     verify_workspace_access(ws_id, current_user.id, db)
     task = get_task_or_404(db, task_id, ws_id)
-    return inspect_task_repositories(db, task)
+    result = inspect_task_repositories(db, task, include_server_paths=current_user.is_admin)
+    result["task"] = _task_response(task, current_user)
+    return result
 
 
 @router.get("/{task_id}/follow", response_model=TaskFollowResponse)
@@ -318,12 +344,16 @@ async def delete_task(
         ),
     )
 
+    def prepare_deletion(session: Session) -> str:
+        task = get_task_or_404(session, task_id, ws_id)
+        ensure_task_not_baselined(task)
+        return task.execution_location
+
+    show_paths = current_user.is_admin
     try:
         async with lock_workspace_repo(ws_id), lock_task(task_id):
             db_bind = get_db_bind(db)
-            await run_route_db_txn(
-                db, db_bind, lambda session: ensure_task_not_baselined(get_task_or_404(session, task_id, ws_id))
-            )
+            show_paths = await run_route_db_txn(db, db_bind, prepare_deletion) == "LOCAL" or show_paths
             await task_deletion.stop_task_execution(db_bind, ws_id, task_id)
             success = await run_route_db_txn(
                 db, db_bind, lambda session: task_task_records_commands.delete_task(session, task_id, ws_id)
@@ -342,7 +372,8 @@ async def delete_task(
             workspace_id=ws_id,
             reason=str(exc),
         )
-        raise HTTPException(status_code=int(getattr(exc, "status_code", 409)), detail=str(exc)) from exc
+        detail = str(exc) if show_paths else redact_server_text(str(exc))
+        raise HTTPException(status_code=int(getattr(exc, "status_code", 409)), detail=detail) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -355,7 +386,8 @@ async def delete_task(
             workspace_id=ws_id,
             reason=str(exc),
         )
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        detail = str(exc) if show_paths else redact_server_text(str(exc))
+        raise HTTPException(status_code=500, detail=detail) from exc
     if not success:
         raise HTTPException(status_code=404, detail="Task not found")
     await notify_canvas_changed(ws_id)
@@ -385,7 +417,9 @@ def export_task(
         "No permission to export tasks",
     )
 
-    session_data = task_conversation_history.export_task_session(db, task_id, ws_id)
+    session_data = task_conversation_history.export_task_session(
+        db, task_id, ws_id, include_server_paths=current_user.is_admin
+    )
     if not session_data:
         raise HTTPException(status_code=404, detail="Task not found")
     return session_data
@@ -413,6 +447,7 @@ def get_task_history(
         log_limit=log_limit,
         log_session_turn_id=log_session_turn_id,
         log_page=log_page,
+        include_server_paths=current_user.is_admin,
     )
 
 
@@ -445,6 +480,8 @@ async def clear_task_history(
             try:
                 return task_conversation_history.clear_task_history(db, task_id, ws_id)
             except SubmissionError as exc:
-                raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
+                show_paths = current_user.is_admin or task.execution_location == "LOCAL"
+                message = str(exc) if show_paths else redact_server_text(str(exc))
+                raise HTTPException(exc.status_code, {"code": exc.code, "message": message}) from exc
     except LockAcquireTimeout as exc:
         raise_task_lock_conflict(exc)

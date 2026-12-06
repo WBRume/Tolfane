@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import api from '@/utils/api'
@@ -7,6 +7,8 @@ import TaskDetailPanel from '../TaskDetailPanel.vue'
 import type { TaskInspection } from '@/types/taskInspection'
 
 vi.mock('@/utils/api', () => ({ default: { get: vi.fn() } }))
+const auth = vi.hoisted(() => ({ user: { is_admin: true } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 const detail: TaskInspection = {
   task: { id: 'task-1', name: '检查初始版本', description: '任务描述', status: 'COMPLETED', task_type: 'DEVELOPMENT',
@@ -27,6 +29,8 @@ function mountPanel() {
 }
 
 describe('TaskDetailPanel', () => {
+  beforeEach(() => { auth.user.is_admin = true })
+
   it('displays the saved repository, branch, complete SHA and commit information', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: detail })
     const wrapper = mountPanel()
@@ -51,6 +55,16 @@ describe('TaskDetailPanel', () => {
     expect(wrapper.text()).toContain('无法确认创建时的 HEAD')
     expect(wrapper.text()).toContain('提交详情暂不可用')
     expect(wrapper.text()).not.toContain('Original Author')
+    wrapper.unmount()
+  })
+
+  it.each(['SERVER', 'LOCAL'] as const)('only shows local paths for non-admins (%s)', async (location) => {
+    auth.user.is_admin = false
+    vi.mocked(api.get).mockResolvedValue({ data: { ...detail, task: { ...detail.task, execution_location: location } } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text().includes('/tasks/task-1/backend')).toBe(location === 'LOCAL')
+    expect(wrapper.text()).toContain('backend')
     wrapper.unmount()
   })
 

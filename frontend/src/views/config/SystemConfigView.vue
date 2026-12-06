@@ -39,6 +39,21 @@ const goToDetail = (target: string) => {
   void router.push(`/config/system/${target}`)
 }
 
+const workspacePolicyCards = computed(() => [
+  {
+    target: 'create-policy',
+    title: 'system_config.workspace_create_policy',
+    description: 'system_config.workspace_create_policy_desc',
+    value: `system_config.${systemConfigStore.workspaceCreatePolicy}`,
+  },
+  {
+    target: 'duplicate-name',
+    title: 'system_config.workspace_allow_duplicate_name',
+    description: 'system_config.workspace_allow_duplicate_name_desc',
+    value: systemConfigStore.workspaceAllowDuplicateName ? 'system_config.state_on' : 'system_config.state_off',
+  },
+])
+
 onMounted(() => {
   void systemConfigStore.load(true)
 })
@@ -171,7 +186,7 @@ onMounted(() => {
             <h3 class="section-title">{{ $t('feature_config.workspace_settings') }}</h3>
             <p class="section-desc">集中管控工作区磁盘根目录存储边界与项目产品生成联动规则</p>
           </div>
-          <span class="badge-count">2 项基础参数</span>
+          <span class="badge-count">4 项基础参数</span>
         </div>
 
         <div class="cards-grid">
@@ -238,7 +253,7 @@ onMounted(() => {
                 </div>
                 <span class="card-status-pill READY">
                   <i />
-                  {{ systemConfigStore.workspaceRootDir ? '自定义覆盖' : '环境变量默认' }}
+                  {{ $t(systemConfigStore.workspaceRootConfigured ? 'system_config.workspace_root_enabled' : 'system_config.workspace_root_disabled') }}
                 </span>
               </div>
 
@@ -246,7 +261,7 @@ onMounted(() => {
                 <div class="setting-row">
                   <span class="setting-label">生效路径</span>
                   <span class="setting-value mono">
-                    {{ systemConfigStore.workspaceRootDir || 'env 默认路径' }}
+                    {{ systemConfigStore.managedWorkspaceBase || systemConfigStore.workspaceRootDir || '—' }}
                   </span>
                 </div>
                 <p class="prop-explanation">{{ $t('system_config.workspace_root_desc') }}</p>
@@ -261,6 +276,25 @@ onMounted(() => {
               </div>
             </div>
           </div>
+          <button
+            v-for="item in workspacePolicyCards" :key="item.target"
+            type="button" class="hub-feature-card workspace-card workspace-policy-card"
+            @click="goToDetail(item.target)"
+          >
+            <div class="card-head">
+              <div class="card-brand">
+                <div class="card-icon-box neutral"><AdjustmentsHorizontalIcon class="card-icon" /></div>
+                <h4 class="card-name">{{ $t(item.title) }}</h4>
+              </div>
+            </div>
+            <div class="card-body">
+              <p class="setting-value">{{ $t(item.value) }}</p>
+              <p class="prop-explanation">{{ $t(item.description) }}</p>
+            </div>
+            <div class="card-foot">
+              <div class="btn-goto">{{ $t('feature_config.configure') }}<ChevronRightIcon class="icon-xs" /></div>
+            </div>
+          </button>
         </div>
       </section>
     </AdminGuard>

@@ -133,6 +133,10 @@ def is_git_repository(repo_path: str) -> bool:
     return result.returncode == 0 and (result.stdout or "").strip().lower() == "true"
 
 
+def is_git_repository_root(repo_path: str) -> bool:
+    return os.path.lexists(os.path.join(repo_path, ".git")) and is_git_repository(repo_path)
+
+
 def get_origin_remote_url(repo_path: str) -> str:
     abs_repo_path = _to_abs_path(repo_path, label="repo_path")
     if not is_git_repository(abs_repo_path):
@@ -193,12 +197,12 @@ def init_git_repository(project_path: str) -> None:
     if not os.path.isdir(repo_path):
         os.makedirs(repo_path, exist_ok=True)
 
-    if is_git_repository(repo_path):
+    if is_git_repository_root(repo_path):
         return
 
     _run_git_checked(["init"], cwd=repo_path, status_code=500)
 
-    if not is_git_repository(repo_path):
+    if not is_git_repository_root(repo_path):
         raise GitWorktreeError(
             f"git init succeeded but verification failed for: {repo_path}",
             status_code=500,

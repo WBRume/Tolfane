@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import type { TaskRepositoryDetail } from '@/types/taskInspection'
 
-defineProps<{ repositories: TaskRepositoryDetail[] }>()
+defineProps<{ repositories: TaskRepositoryDetail[]; showPaths?: boolean }>()
 const { t } = useI18n()
 </script>
 
@@ -22,7 +22,8 @@ const { t } = useI18n()
         <dt>{{ t('task_inspection.initial_head') }}</dt>
         <dd class="mono">{{ repo.base_commit_sha || t(repo.state === 'PENDING' ? 'task_inspection.checkout_pending' : 'task_inspection.not_recorded') }}</dd>
         <dt>{{ t('task_inspection.task_branch') }}</dt><dd class="mono">{{ repo.task_branch || t('task_inspection.not_recorded') }}</dd>
-        <dt>{{ t('task_inspection.worktree_path') }}</dt><dd class="mono">{{ repo.worktree_path || repo.rel_path }}</dd>
+        <dt>{{ t(showPaths ? 'task_inspection.worktree_path' : 'task_inspection.relative_path') }}</dt>
+        <dd class="mono">{{ (showPaths && repo.worktree_path) || repo.rel_path }}</dd>
         <template v-if="repo.base_commit">
           <dt>{{ t('task_inspection.author') }}</dt><dd>{{ repo.base_commit.author_name }} &lt;{{ repo.base_commit.author_email }}&gt;</dd>
           <dt>{{ t('task_inspection.authored_at') }}</dt><dd>{{ repo.base_commit.authored_at }}</dd>

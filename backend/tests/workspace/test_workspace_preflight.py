@@ -1,152 +1,231 @@
-"""
-工作区创建冲突预检（POST /workspaces/preflight）测试：
-- 服务层：同名工作区检测；目标目录与已有工作区目录重叠（相同/互为父子）检测；
-- API 层：预检接口返回冲突明细，且不阻断创建（仅供参考）。
-"""
+"""Workspace creation policy through HTTP and during provisioning."""
 
-import os
-from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import PurePosixPath, PureWindowsPath
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-from app.dependencies import get_current_user, get_db
-from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-from app.domains.workspace.routers import workspace as workspace_router
-from app.domains.workspace.services import workspace_service
+from app.config import settings
+from app.database import Base
+from app.dependencies import get_db
+from app.domains.auth.models.user import User, Workspace
+from app.domains.auth.services.auth_service import create_access_token
+from app.domains.system_config.services import system_config_service as config
+from app.domains.task.services.git_worktree_service import GitWorktreeError, init_git_repository
+from app.domains.workflow.models.provision_job import SddProvisionJob
+from app.domains.workflow.services import provision_job_service as jobs
+from app.domains.workflow.services.workspace_files import WorkspaceFiles
+from app.domains.workspace.routers import workspace
+from app.domains.workspace.services import workspace_creation as creation
+from app.workspace_host import client as workspace_host
 
 
-def _seed_workspace(db, ws_id: str, name: str, project_path: str | None, owner: User) -> Workspace:
-    workspace = Workspace(
-        id=ws_id,
-        name=name,
-        owner_id=owner.id,
-        project_path=project_path,
+@pytest.fixture(autouse=True)
+def local_node(monkeypatch):
+    monkeypatch.setattr(settings, "WORKSPACE_HOST_MODE", "inproc")
+    monkeypatch.setattr(settings, "WORKSPACE_STORAGE_STRATEGY", "worktree")
+    monkeypatch.setattr(settings, "WORKSPACE_DATA_ROOT", "")
+    monkeypatch.setattr(settings, "WORKSPACE_ROOT_DIR", "")
+    monkeypatch.setattr(settings, "WORKSPACE_HIBERNATE_ENABLED", False)
+    monkeypatch.setattr(jobs, "schedule_job", lambda _: None)
+
+
+def seed_user(db, *, is_admin=False, can_create_workspace=False):
+    actor = User(
+        email=f"actor-{db.query(User).count()}@example.test",
+        hashed_password="fixture",
+        display_name="Workspace actor",
+        is_admin=is_admin,
+        can_create_workspace=can_create_workspace,
     )
-    member = WorkspaceMember(
-        workspace_id=ws_id,
-        user_id=owner.id,
-        role=WorkspaceRole.OWNER,
-        permissions_json="[]",
-        is_expert=True,
-    )
-    db.add_all([workspace, member])
+    db.add(actor)
     db.commit()
-    return workspace
+    return actor
 
 
-def test_preflight_detects_name_conflict(db):
-    owner = User(id="user-1", email="u@example.com", hashed_password="x", display_name="User")
-    db.add(owner)
-    _seed_workspace(db, "ws-1", "Script Workspace", None, owner)
-
-    result = workspace_service.preflight_workspace_conflicts(db, name="Script Workspace")
-
-    assert result["name_conflict"] is True
-    assert result["name_conflict_workspaces"][0]["name"] == "Script Workspace"
-    assert result["name_conflict_workspaces"][0]["owner_name"] == "User"
-    assert result["path_conflict"] is False
-
-
-def test_preflight_detects_path_overlap_both_directions(db, tmp_path):
-    owner = User(id="user-1", email="u@example.com", hashed_password="x", display_name="User")
-    db.add(owner)
-    existing = str(tmp_path / "workspace" / "ws-a")
-    _seed_workspace(db, "ws-1", "WS A", existing, owner)
-
-    # 相同路径
-    same = workspace_service.preflight_workspace_conflicts(db, name="New WS", project_path=existing)
-    assert same["path_conflict"] is True
-    assert same["path_conflict_workspaces"][0]["name"] == "WS A"
-
-    # 新路径位于已有工作区目录之下
-    nested = os.path.join(existing, "sub")
-    nested_result = workspace_service.preflight_workspace_conflicts(db, name="New WS", project_path=nested)
-    assert nested_result["path_conflict"] is True
-
-    # 新路径包含已有工作区目录
-    parent = str(tmp_path / "workspace")
-    parent_result = workspace_service.preflight_workspace_conflicts(db, name="New WS", project_path=parent)
-    assert parent_result["path_conflict"] is True
-
-    # 无重叠不报冲突
-    unrelated = str(tmp_path / "elsewhere")
-    unrelated_result = workspace_service.preflight_workspace_conflicts(db, name="New WS", project_path=unrelated)
-    assert unrelated_result["path_conflict"] is False
-
-
-def test_preflight_no_conflicts_when_empty(db):
-    result = workspace_service.preflight_workspace_conflicts(db, name="Brand New WS", project_path=None)
-    assert result["name_conflict"] is False
-    assert result["path_conflict"] is False
-    assert result["name_conflict_workspaces"] == []
-    assert result["path_conflict_workspaces"] == []
-
-
-def test_preflight_checks_all_users_workspaces_not_only_current(db, tmp_path):
-    """预检必须覆盖全部用户的已有工作区（全局校验），而非仅当前用户的。
-
-    用户 A 创建了同名工作区与同目录工作区；随后（以用户 B 的视角调用预检）
-    必须依然命中 A 的工作区冲突，避免用户 B 与用户 A 创建出同名/同目录工作区。
-    """
-    user_a = User(id="user-a", email="a@example.com", hashed_password="x", display_name="User A")
-    user_b = User(id="user-b", email="b@example.com", hashed_password="x", display_name="User B")
-    db.add_all([user_a, user_b])
-    db.commit()
-
-    ws_path = str(tmp_path / "workspace" / "shared-ws")
-    _seed_workspace(db, "ws-a1", "Shared Name", ws_path, user_a)
-
-    # 预检本身不感知任何“当前用户”：传入的 name/path 与 user_b 无任何关联，
-    # 命中的是 user_a 的工作区
-    result = workspace_service.preflight_workspace_conflicts(db, name="Shared Name", project_path=ws_path)
-    assert result["name_conflict"] is True
-    assert [row["name"] for row in result["name_conflict_workspaces"]] == ["Shared Name"]
-    assert result["name_conflict_workspaces"][0]["owner_name"] == "User A"
-    assert result["path_conflict"] is True
-    assert result["path_conflict_workspaces"][0]["owner_name"] == "User A"
-
-    # user_b 视角调用（换一个无权限的 db 会话对象不影响结果，此处仅传参语义）
-    result_b_view = workspace_service.preflight_workspace_conflicts(
-        db, name="Shared Name", project_path=str(tmp_path / "workspace")
-    )
-    assert result_b_view["name_conflict"] is True
-    assert result_b_view["path_conflict"] is True
-
-
-def test_preflight_name_conflict_is_case_insensitive(db):
-    """同名判断大小写不敏感：'script ws' 与 'Script WS' 视为同名冲突。"""
-    owner = User(id="user-1", email="u@example.com", hashed_password="x", display_name="User")
-    db.add(owner)
-    _seed_workspace(db, "ws-1", "Script WS", None, owner)
-
-    result = workspace_service.preflight_workspace_conflicts(db, name="script ws")
-    assert result["name_conflict"] is True
-    assert result["name_conflict_workspaces"][0]["name"] == "Script WS"
-
-
-def test_preflight_api_returns_conflicts(db, tmp_path):
-    owner = User(id="user-1", email="u@example.com", hashed_password="x", display_name="User")
-    db.add(owner)
-    _seed_workspace(db, "ws-1", "WS A", str(tmp_path / "workspace" / "ws-a"), owner)
-
+def make_client(factory, actor):
     app = FastAPI()
-    app.include_router(workspace_router.router, prefix="/api")
+    app.include_router(workspace.router, prefix="/api")
 
-    def _override_db():
-        yield db
+    def database():
+        with factory() as session:
+            yield session
 
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="user-1", display_name="tester")
-    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_db] = database
+    return TestClient(app, headers={"Authorization": f"Bearer {create_access_token(actor.id)}"})
 
-    client = TestClient(app)
-    resp = client.post(
-        "/api/workspaces/preflight",
-        json={"name": "WS A", "project_path": str(tmp_path / "workspace")},
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["name_conflict"] is True
-    assert data["name_conflict_workspaces"][0]["name"] == "WS A"
-    assert data["path_conflict"] is True
-    assert data["path_conflict_workspaces"][0]["project_path"].endswith("ws-a")
+
+def payload(name):
+    return {"name": name, "project_name": "Team", "product_name": "Product", "repositories": []}
+
+
+@pytest.mark.parametrize(
+    ("is_admin", "grant", "policy", "allowed"),
+    [
+        (True, False, "admin_only", True),
+        (False, True, "admin_only", False),
+        (False, False, "admin_only", False),
+        (True, False, "authorized_users", True),
+        (False, True, "authorized_users", True),
+        (False, False, "authorized_users", False),
+    ],
+)
+def test_workspace_creation_permission(db, tmp_path, is_admin, grant, policy, allowed):
+    actor = seed_user(db, is_admin=is_admin, can_create_workspace=grant)
+    config.set_config_value(db, config.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+    if policy != "admin_only":
+        config.set_config_value(db, config.CONFIG_WORKSPACE_CREATE_POLICY, policy)
+    with make_client(sessionmaker(bind=db.bind), actor) as client:
+        preview = client.post("/api/workspaces/preflight", json={"name": "Demo"})
+        submission = client.post("/api/workspaces", json=payload("Demo"))
+    assert preview.status_code == (200 if allowed else 403), preview.text
+    assert submission.status_code == (202 if allowed else 403), submission.text
+    if allowed:
+        expected = str(tmp_path / "workspace" / "Demo") if is_admin else None
+        assert preview.json()["resolved_project_path"] == expected
+        assert ("path_auto_suffixed" in preview.json()) == is_admin
+
+
+def test_workspace_creation_requires_root(db):
+    actor = seed_user(db, is_admin=True)
+    with make_client(sessionmaker(bind=db.bind), actor) as client:
+        for route in ("", "/preflight"):
+            response = client.post("/api/workspaces" + route, json=payload("Demo"))
+            assert response.status_code == 400
+            assert response.json() == {
+                "code": "WORKSPACE_ROOT_DIR_NOT_CONFIGURED",
+                "detail": "请管理员先配置工作区根目录",
+            }
+
+
+def test_active_reservations_block_duplicate_names_and_ignore_input_path(db, tmp_path):
+    actor = seed_user(db, is_admin=True)
+    config.set_config_value(db, config.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+    with make_client(sessionmaker(bind=db.bind), actor) as client:
+        first = client.post("/api/workspaces", json={**payload(" Demo "), "project_path": "G:/untrusted/root"})
+        assert first.status_code == 202, first.text
+        path = db.get(SddProvisionJob, first.json()["job_id"]).context_json["project_path"]
+        assert path == str(tmp_path / "workspace" / "Demo")
+        preview = client.post("/api/workspaces/preflight", json={"name": "demo"}).json()
+        assert preview["name_blocked"] and preview["name_conflict"]
+        duplicate = client.post("/api/workspaces", json=payload("DEMO"))
+        assert duplicate.status_code == 409
+        assert duplicate.json()["code"] == "WORKSPACE_NAME_DUPLICATE"
+
+
+def test_duplicate_names_allocate_daily_sequences_and_recheck_disk_in_worker(db, tmp_path, monkeypatch):
+    actor = seed_user(db, is_admin=True)
+    config.set_config_value(db, config.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+    config.set_config_value(db, config.CONFIG_WORKSPACE_ALLOW_DUPLICATE_NAME, "true")
+    factory = sessionmaker(bind=db.bind)
+    monkeypatch.setattr(jobs, "SessionLocal", factory)
+    day = date.today().strftime("%Y%m%d")
+    with make_client(factory, actor) as client:
+        records = []
+        for suffix in ("", f"-{day}-2", f"-{day}-3"):
+            response = client.post("/api/workspaces", json=payload("demo"))
+            assert response.status_code == 202, response.text
+            job = db.get(SddProvisionJob, response.json()["job_id"])
+            path = tmp_path / "workspace" / f"demo{suffix}"
+            assert job.context_json["project_path"] == str(path)
+            records.append((job.id, dict(job.context_json), path))
+        job_id, context, occupied = records[0]
+        occupied.mkdir(parents=True)
+        created = jobs._create_workspace_sync(job_id=job_id, creator_id=actor.id, context=context)
+        assert created["project_path"] == str(tmp_path / "workspace" / f"demo-{day}-4")
+        assert occupied.is_dir()
+
+
+def test_worker_rechecks_revoked_creation_permission(db, tmp_path, monkeypatch):
+    actor = seed_user(db, can_create_workspace=True)
+    config.set_config_value(db, config.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+    config.set_config_value(db, config.CONFIG_WORKSPACE_CREATE_POLICY, "authorized_users")
+    factory = sessionmaker(bind=db.bind)
+    monkeypatch.setattr(jobs, "SessionLocal", factory)
+    with make_client(factory, actor) as client:
+        response = client.post("/api/workspaces", json=payload("Demo"))
+    assert response.status_code == 202
+    job = db.get(SddProvisionJob, response.json()["job_id"])
+    actor.can_create_workspace = False
+    db.commit()
+    with pytest.raises(GitWorktreeError) as error:
+        jobs._create_workspace_sync(job_id=job.id, creator_id=actor.id, context=job.context_json)
+    assert (error.value.status_code, error.value.code) == (403, "WORKSPACE_CREATE_FORBIDDEN")
+    assert db.query(Workspace).count() == 0
+
+
+def test_repo_free_workspace_initializes_its_own_git_directory(tmp_path):
+    init_git_repository(str(tmp_path))
+    destination = tmp_path / "workspace" / "nested"
+    WorkspaceFiles(str(destination), "workspace-1", exclusive=True).prepare_unbound(None)
+    assert (destination / ".git").is_dir()
+
+
+def test_managed_path_name_fits_remaining_path_budget(db, monkeypatch):
+    actor = seed_user(db, is_admin=True)
+    base = "/" + "/".join(["data" * 30] * 3) + "/" + "sub" * 35
+    profile = {"node_id": "node", "strategy": "worktree", "path_style": "posix", "data_root": base}
+    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+    monkeypatch.setattr(workspace_host, "call", lambda _action, **args: args["names"][:1])
+    result = creation.plan_workspace_creation(db, actor, "workspace" * 20, preflight=True)
+    path = PurePosixPath(result["resolved_project_path"])
+    assert len(str(path)) <= 500
+    assert path.name.endswith("-2") and result["path_auto_suffixed"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "strategy", "path_style", "base"),
+    [
+        ("inproc", "worktree", "windows", "D:/workspace-host"),
+        ("inproc", "xfs_reflink", "posix", "/mnt/xfs/host"),
+        ("remote", "worktree", "posix", "/srv/node"),
+        ("remote", "xfs_reflink", "posix", "/mnt/xfs/node"),
+    ],
+)
+def test_hosted_path_allocation_batches_candidate_names(db, monkeypatch, mode, strategy, path_style, base):
+    actor = seed_user(db, is_admin=True)
+    monkeypatch.setattr(settings, "WORKSPACE_HOST_MODE", mode)
+    profile = {"node_id": "node", "strategy": strategy, "path_style": path_style, "data_root": base}
+    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+    observations = []
+
+    def existing_dirs(action, **args):
+        assert action == "workspace.existing_dirs"
+        assert args["profile"] == profile
+        observations.append(args["names"])
+        return ["财务-分析"]
+
+    def no_local_paths(*_args):
+        pytest.fail("The API must leave node directory access to workspace_host")
+
+    monkeypatch.setattr(workspace_host, "call", existing_dirs)
+    monkeypatch.setattr(creation, "Path", no_local_paths)
+    result = creation.plan_workspace_creation(db, actor, "财务/分析", preflight=True)
+    typ = PureWindowsPath if path_style == "windows" else PurePosixPath
+    day = date.today().strftime("%Y%m%d")
+    assert result["resolved_project_path"] == typ(base, "workspaces", f"财务-分析-{day}-2").as_posix()
+    assert result["path_auto_suffixed"] is True
+    assert len(observations) == 1
+
+
+def test_concurrent_same_name_submissions_have_one_reservation(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'concurrent.sqlite').as_posix()}")
+    try:
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        with factory() as db:
+            actor = seed_user(db, is_admin=True)
+            config.set_config_value(db, config.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
+            headers = make_client(factory, actor)
+        with headers as client, ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: client.post("/api/workspaces", json=payload("Concurrent")), range(2)))
+        assert sorted(r.status_code for r in results) == [202, 409]
+        with factory() as db:
+            assert db.query(SddProvisionJob).count() == 1
+    finally:
+        engine.dispose()

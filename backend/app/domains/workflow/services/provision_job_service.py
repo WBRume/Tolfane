@@ -23,6 +23,8 @@ from app.core.distributed_lock import (
     queue_workspace_task_creation,
 )
 from app.core.logging import audit_log, bind_log_context, get_logger
+from app.core.server_paths import redact_server_paths
+from app.core.transaction_lock import lock_write_transaction
 from app.database import SessionLocal
 from app.domains.ai.services.jobs import domain_jobs
 from app.domains.ai.services.jobs.constants import ACTIVE_STATUSES
@@ -40,7 +42,7 @@ from app.domains.workflow.models.provision_job import (
     SddProvisionJob,
 )
 from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
-from app.domains.workspace.services import workspace_service
+from app.domains.workspace.services import workspace_creation, workspace_service
 
 from . import workspace_failure
 from .workspace_files import WorkspaceFiles
@@ -61,13 +63,13 @@ def get_job(db: Session, job_id: str) -> SddProvisionJob | None:
     return db.query(SddProvisionJob).filter(SddProvisionJob.id == str(job_id or "").strip()).first()
 
 
-def serialize_job(job: SddProvisionJob) -> dict[str, Any]:
+def serialize_job(job: SddProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
     issue = (
         workspace_failure.from_job(job.result_json, job.error_message, stage=job.stage)
         if job.job_type == ProvisionJobType.CREATE_WORKSPACE and _enum_value(job.status) == "FAILED"
         else None
     )
-    return {
+    payload = {
         "version": int(job.execution.version or 1),
         "attempt_count": int(job.execution.attempt_count or 0),
         "completion": job.execution.completion_json,
@@ -90,6 +92,13 @@ def serialize_job(job: SddProvisionJob) -> dict[str, Any]:
         "started_at": job.started_at,
         "finished_at": job.finished_at,
     }
+    if include_server_paths:
+        return payload
+    context = payload["context_json"]
+    request = context.get("task_create_request") if isinstance(context, dict) else None
+    execution = request.get("execution") if isinstance(request, dict) else None
+    local = isinstance(execution, dict) and execution.get("location") == "LOCAL"
+    return redact_server_paths(payload, local_paths=local)
 
 
 def serialize_accepted(job: SddProvisionJob) -> dict[str, Any]:
@@ -451,11 +460,11 @@ def list_active_jobs_for_creator(db: Session, creator_id: str) -> list[SddProvis
     )
 
 
-def serialize_active_job(db: Session, job: SddProvisionJob) -> dict[str, Any]:
+def serialize_active_job(db: Session, job: SddProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
     """序列化浮窗所需的 job 摘要（附带任务名，供跨工作区展示）。"""
     from app.domains.task.models.task import SddTask
 
-    payload = serialize_job(job)
+    payload = serialize_job(job, include_server_paths=include_server_paths)
     task_name = ""
     task_id = str(payload.get("task_id") or "").strip()
     if task_id:
@@ -484,29 +493,38 @@ def _get_job_payload(job_id: str) -> dict[str, Any] | None:
 def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, Any]) -> dict[str, Any]:
     db = domain_jobs.business_session(SessionLocal)
     try:
+        lock_write_transaction(db, workspace_creation.CREATION_LOCK)
         user = db.query(User).filter(User.id == str(creator_id or "").strip()).first()
         if not user:
             raise ValueError("Workspace creator not found")
 
+        workspace_creation.require_workspace_creation_permission(db, user)
         job = get_job(db, job_id)
-        workspace = db.get(Workspace, job.workspace_id) if job and job.workspace_id else None
+        if job is None:
+            raise ValueError("Workspace provision job not found")
+        workspace = db.get(Workspace, job.workspace_id) if job.workspace_id else None
         if workspace and workspace.owner_id != creator_id:
             raise ValueError("Workspace creator does not match provision job")
-        workspace = workspace or workspace_service.create_workspace(
-            db,
-            user,
-            str(context.get("name") or "").strip(),
-            context.get("description"),
-            project_path=context.get("project_path"),
-            git_repo_url=context.get("git_repo_url"),
-            project_id=context.get("project_id"),
-            product_ids=context.get("product_ids") if isinstance(context.get("product_ids"), list) else None,
-            repositories=context.get("repositories") if isinstance(context.get("repositories"), list) else None,
-            project_name=context.get("project_name"),
-            product_name=context.get("product_name"),
-            provision_job_id=job_id,
-            workspace_creation_key=context.get("workspace_creation_key"),
-        )
+        if workspace is None:
+            name = str(context.get("name") or "").strip()
+            plan = workspace_creation.plan_workspace_creation(db, user, name, job=job)
+            context = {**context, "project_path": plan["resolved_project_path"], "auto_project_path": True}
+            job.context_json = context
+            workspace = workspace_service.create_workspace(
+                db,
+                user,
+                name,
+                context.get("description"),
+                project_path=context["project_path"],
+                git_repo_url=context.get("git_repo_url"),
+                project_id=context.get("project_id"),
+                product_ids=context.get("product_ids") if isinstance(context.get("product_ids"), list) else None,
+                repositories=context.get("repositories") if isinstance(context.get("repositories"), list) else None,
+                project_name=context.get("project_name"),
+                product_name=context.get("product_name"),
+                provision_job_id=job_id,
+                workspace_creation_key=context.get("workspace_creation_key"),
+            )
         repositories = []
         for row in workspace.repositories:
             item = workspace_service.serialize_workspace_repository(row)
@@ -571,6 +589,7 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
     job = get_job(db, job_id) if job_id else None
     job_context = (job.context_json or {}) if job else {}
     operation_key = job_context.get("workspace_operation_key") or job_id or workspace.id
+    directory_guard = {"exclusive": True} if job_context.get("auto_project_path") else {}
     if not rows and workspace_operation(job_context) == "workspace.create":
         workspace_host.call(
             "workspace.create",
@@ -579,6 +598,7 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
             workspace_path=workspace.project_path,
             workspace_id=workspace.id,
             url=workspace.git_repo_url,
+            **directory_guard,
         )
         if job_id:
             complete_workspace_in_txn(db, job_id, workspace)
@@ -600,6 +620,7 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
                 }
                 for row in rows
             ],
+            **directory_guard,
         )
     except (AgentAttemptFencedError, AgentCancelledError, git_progress.GitProgressCancelled):
         raise
@@ -664,7 +685,13 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
         if workspace.workspace_host:
             return _materialize_hosted_workspace(db, workspace, rows, job_id)
         activity = git_progress.current()
-        files = WorkspaceFiles(workspace.project_path, workspace.id) if workspace.project_path else None
+        job = get_job(db, job_id) if job_id else None
+        exclusive = bool(job and (job.context_json or {}).get("auto_project_path"))
+        files = (
+            WorkspaceFiles(workspace.project_path, workspace.id, exclusive=exclusive)
+            if workspace.project_path
+            else None
+        )
         results: dict[str, Any] = {"repositories": []}
         if not rows:
             if files:

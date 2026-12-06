@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.agents.supervision import process_supervisor
 from app.core.logging import audit_log
 from app.core.offload import run_db, run_db_txn
+from app.core.server_paths import redact_server_paths, redact_server_text
 from app.dependencies import get_current_user, get_db, require_admin
 from app.domains.ai.schemas.queue import (
     OrphanedJobCleanupConfirmationRequest,
@@ -307,7 +308,7 @@ def list_queue_jobs(
         page_size=page_size,
     )
     return QueueJobListResponse(
-        items=items,
+        items=[_queue_job_for_viewer(item, current_user) for item in items],
         total=total,
         page=page,
         page_size=page_size,
@@ -322,12 +323,13 @@ def get_queue_job(
     db: Session = Depends(get_db),
 ):
     try:
-        return queue_service.get_queue_job(
+        item = queue_service.get_queue_job(
             db,
             source=source,
             job_id=job_id,
             user_id=current_user.id,
         )
+        return _queue_job_for_viewer(item, current_user)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LookupError as exc:
@@ -336,13 +338,24 @@ def get_queue_job(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _queue_job_for_viewer(item: QueueJobItem, actor: User) -> QueueJobItem:
+    if actor.is_admin:
+        return item
+    safe = item.model_dump()
+    for name in ("message", "error_message"):
+        safe[name] = redact_server_text(safe[name])
+    for name in ("completion", "failure"):
+        safe[name] = redact_server_paths(safe[name])
+    return QueueJobItem.model_validate(safe)
+
+
 @router.get("/{source}/{job_id}/output", response_model=WorkspaceJobOutput)
 def get_workspace_output(
     source: QueueSourceValue,
     job_id: str,
     response: Response,
     after: str = Query(default="", max_length=64),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
@@ -388,7 +401,8 @@ async def act_queue_job(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        detail = str(exc) if current_user.is_admin else redact_server_text(str(exc))
+        raise HTTPException(status_code=409, detail=detail) from exc
     if action == "retry" and source == "provision" and payload.get("new_job_id"):
         # Database work runs in a worker thread; dispatch on the request's event loop.
         queue_service.start_provision_job(str(payload["new_job_id"]), str(payload["provision_job_type"]))

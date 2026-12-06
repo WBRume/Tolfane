@@ -22,6 +22,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import AdminGuard from '@/components/config/AdminGuard.vue'
 import FeatureConfigForm from '@/components/system-config/FeatureConfigForm.vue'
+import WorkspaceCreationSettings from '@/components/system-config/WorkspaceCreationSettings.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import SearchIndexManagement from '@/components/global-search/SearchIndexManagement.vue'
 import { useServiceCapabilities, serviceFeatures } from '@/composables/useServiceCapabilities'
@@ -29,7 +30,7 @@ import { useSystemConfigStore } from '@/stores/systemConfig'
 import { formatApiError } from '@/utils/error'
 import type { FeatureConfig, FeatureId } from '@/services/featureConfigApi'
 
-type DetailTarget = FeatureId | 'mgmt' | 'root'
+type DetailTarget = FeatureId | 'mgmt' | 'root' | 'create-policy' | 'duplicate-name'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,7 +41,7 @@ const { services, loading: serviceLoading, refresh, applySaved } = useServiceCap
 
 const currentTarget = computed<DetailTarget>(() => {
   const feat = (route.params.feature as string) || 'speech'
-  if (feat === 'mgmt' || feat === 'root') return feat
+  if (feat === 'mgmt' || feat === 'root' || feat === 'create-policy' || feat === 'duplicate-name') return feat
   if (serviceFeatures.includes(feat as FeatureId)) return feat as FeatureId
   return 'speech'
 })
@@ -51,7 +52,7 @@ const workspaceRootDir = ref('')
 const loadingStore = ref(false)
 const savingMgmt = ref(false)
 const savingRoot = ref(false)
-const rootPolicyEnabled = computed(() => Boolean(systemConfigStore.workspaceRootDir.trim()))
+const rootPolicyEnabled = computed(() => systemConfigStore.workspaceRootConfigured)
 
 const rootDirInvalid = computed(() => {
   const value = workspaceRootDir.value.trim()
@@ -113,17 +114,21 @@ const configActionsEl = ref<HTMLElement | null>(null)
 const targetTitle = computed(() => {
   if (currentTarget.value === 'mgmt') return t('system_config.tab_mgmt_selection')
   if (currentTarget.value === 'root') return t('system_config.tab_workspace_root')
+  if (currentTarget.value === 'create-policy') return t('system_config.workspace_create_policy')
+  if (currentTarget.value === 'duplicate-name') return t('system_config.workspace_allow_duplicate_name')
   return currentService.value?.title || t('feature_config.features.' + currentTarget.value)
 })
 
 const targetDescription = computed(() => {
   if (currentTarget.value === 'mgmt') return t('system_config.mgmt_selection_desc')
   if (currentTarget.value === 'root') return t('system_config.workspace_root_desc')
+  if (currentTarget.value === 'create-policy') return t('system_config.workspace_create_policy_desc')
+  if (currentTarget.value === 'duplicate-name') return t('system_config.workspace_allow_duplicate_name_desc')
   return ''
 })
 
 const targetCategory = computed(() => {
-  if (currentTarget.value === 'mgmt' || currentTarget.value === 'root') {
+  if (!serviceFeatures.includes(currentTarget.value as FeatureId)) {
     return t('feature_config.workspace_settings')
   }
   return t('feature_config.title')
@@ -155,7 +160,7 @@ onMounted(() => {
 })
 
 watch(() => route.params.feature, () => {
-  if (currentTarget.value === 'mgmt' || currentTarget.value === 'root') {
+  if (!serviceFeatures.includes(currentTarget.value as FeatureId)) {
     void loadStore()
   }
 })
@@ -229,6 +234,10 @@ watch(() => route.params.feature, () => {
           </div>
 
           <!-- 2. Project/Product Management Selection Setting (mgmt) -->
+          <WorkspaceCreationSettings
+            v-else-if="currentTarget === 'create-policy' || currentTarget === 'duplicate-name'"
+            :setting="currentTarget"
+          />
           <div v-else-if="currentTarget === 'mgmt'" class="setting-form-wrapper">
             <section class="setting-card">
               <div class="setting-card-header">

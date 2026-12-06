@@ -9,6 +9,7 @@ import WorkspaceGitOutput from '@/components/workspace/WorkspaceGitOutput.vue'
 import { formatApiError } from '@/utils/error'
 import { useProvisioningStore } from '@/stores/provisioning'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useAuthStore } from '@/stores/auth'
 import {
   fetchQueueJob,
   openQueueJobTarget,
@@ -35,6 +36,7 @@ const route = useRoute()
 const router = useRouter()
 const provisioningStore = useProvisioningStore()
 const workspaceStore = useWorkspaceStore()
+const auth = useAuthStore()
 const { locale, t } = useI18n()
 
 const job = ref<QueueJobItem | null>(null)
@@ -302,7 +304,7 @@ watch(
             </div>
           </section>
 
-          <WorkspaceGitOutput v-if="job.source === 'provision' && job.job_type === 'CREATE_WORKSPACE'"
+          <WorkspaceGitOutput v-if="auth.user?.is_admin && job.source === 'provision' && job.job_type === 'CREATE_WORKSPACE'"
             :key="job.job_id" :job-id="job.job_id" :status="job.status" />
 
           <!-- Business Context Card -->

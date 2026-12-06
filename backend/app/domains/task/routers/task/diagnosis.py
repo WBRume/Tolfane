@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
+
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import audit_log, bind_task_context, get_logger
+from app.core.server_paths import redact_server_paths, redact_server_text
 from app.dependencies import get_current_user, get_db
 from app.domains.ai.models.ai_job import SddAiJob
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
@@ -56,6 +59,7 @@ def _create_diagnosis_doc_sync(
     creator_id: str,
     file_name,
     file_content: bytes,
+    include_server_paths: bool,
 ) -> dict:
     task = get_task_or_404(db, task_id, ws_id)
     ensure_task_not_baselined(task)
@@ -75,7 +79,9 @@ def _create_diagnosis_doc_sync(
     db.commit()
     return {
         "status": "success",
-        "path": cli_path,
+        "path": cli_path
+        if include_server_paths or task.execution_location == "LOCAL"
+        else f".sdd/diagnosis/{PureWindowsPath(cli_path).name}",
         "filename": file_name,
         "asset_id": asset.id,
         "version_id": version.id,
@@ -104,6 +110,7 @@ async def upload_task_diagnosis_doc(
             task_id=task_id,
         ),
     )
+    include_server_paths = current_user.is_admin
     db.close()
 
     with bind_task_context(task_id=task_id, workspace_id=ws_id, user_id=current_user.id):
@@ -122,6 +129,7 @@ async def upload_task_diagnosis_doc(
                         creator_id=current_user.id,
                         file_name=file.filename,
                         file_content=content,
+                        include_server_paths=include_server_paths,
                     ),
                 )
                 await notify_canvas_changed(ws_id)
@@ -132,7 +140,8 @@ async def upload_task_diagnosis_doc(
             raise
         except Exception as exc:
             logger.exception(f"Failed to upload diagnosis doc for task {task_id}: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            detail = str(exc) if include_server_paths else redact_server_text(str(exc))
+            raise HTTPException(status_code=500, detail=detail) from exc
 
 
 @router.get("/{task_id}/diagnosis-result", response_model=DiagnosisResultResponse | None)
@@ -148,7 +157,8 @@ def get_diagnosis_result(
     if not result:
         # 尚无定位结果（AI 会话收敛后自动反填）：返回 200 + null，避免 404 噪音
         return None
-    return diagnosis_result_service.serialize_diagnosis_result(result)
+    payload = diagnosis_result_service.serialize_diagnosis_result(result)
+    return payload if current_user.is_admin or task.execution_location == "LOCAL" else redact_server_paths(payload)
 
 
 @router.put("/{task_id}/diagnosis-result", response_model=DiagnosisResultResponse)
@@ -184,7 +194,8 @@ def upsert_diagnosis_result(
         workspace_id=ws_id,
         task_id=task.id,
     )
-    return diagnosis_result_service.serialize_diagnosis_result(result)
+    payload = diagnosis_result_service.serialize_diagnosis_result(result)
+    return payload if current_user.is_admin or task.execution_location == "LOCAL" else redact_server_paths(payload)
 
 
 @router.post("/{task_id}/case-draft", response_model=CaseResponse, status_code=201)

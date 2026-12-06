@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.logging import audit_log
+from app.core.transaction_lock import lock_write_transaction
 from app.domains.auth.errors import (
     ERR_OAUTH_TICKET_INVALID,
     OAuthAPIError,
@@ -832,6 +833,7 @@ def complete_register(db: Session, ticket: str, email: str, password: str, displ
     normalized = auth_service.normalize_email(email)
     auth_service.assert_email_allowed(normalized)
 
+    lock_write_transaction(db, "platform-user-permissions")
     # E-1b：唯一性前置校验失败 → 409 且不消费 ticket（用户可换邮箱重试）
     if db.query(User.id).filter(User.email == normalized).first() is not None:
         raise OAuthEmailTakenError

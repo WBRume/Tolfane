@@ -13,6 +13,7 @@ from typing import Any
 from app.config import settings
 from app.core.logging import get_logger
 from app.core.offload import run_db
+from app.core.server_paths import redact_server_paths
 from app.core.timestamps import utc_isoformat
 from app.database import SessionLocal
 from app.domains.ai.models.ai_job import SddAiJob
@@ -163,6 +164,7 @@ class FrontendFeed:
 
     def __init__(self, owner):
         self._owner = owner
+        self.include_runtime_paths = False
 
     async def push(self, msg_type: str, payload: dict) -> None:
         msg = WSMessage(type=msg_type, payload=payload)
@@ -185,7 +187,7 @@ class FrontendFeed:
                         "task_id": self._owner.task_id,
                         "job_id": self._owner.current_job_id,
                         "kind": msg_type,
-                        "payload": preview,
+                        "payload": preview if self.include_runtime_paths else redact_server_paths(preview),
                     },
                     sequenced=False,
                 )
@@ -449,13 +451,21 @@ class FrontendFeed:
         finally:
             db.close()
 
-    def load_session_generation_sync(self) -> int | None:
-        """线程内执行：读取任务当前 session generation（run() 起点）。"""
+    def load_session_context_sync(self) -> tuple[int | None, bool]:
+        """Read the session generation and runtime preview visibility at turn start."""
         db = SessionLocal()
         try:
-            row = db.query(SddTask.session_generation).filter(SddTask.id == self._owner.task_id).scalar()
-            return int(row) if row is not None else None
+            row = (
+                db.query(SddTask.session_generation, SddTask.execution_location, User.is_admin)
+                .select_from(SddTask)
+                .outerjoin(User, User.id == self._owner.user_id)
+                .filter(SddTask.id == self._owner.task_id)
+                .first()
+            )
+            if row is None:
+                return None, False
+            return int(row.session_generation), row.execution_location == "LOCAL" or bool(row.is_admin)
         except Exception:
-            return None
+            return None, False
         finally:
             db.close()

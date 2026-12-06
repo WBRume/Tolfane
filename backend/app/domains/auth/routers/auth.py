@@ -21,6 +21,7 @@ from app.domains.auth.schemas.auth import (
     UserResponse,
 )
 from app.domains.auth.services import auth_service, avatar_image
+from app.domains.workspace.services.workspace_service import can_user_create_workspace
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 logger = get_logger(__name__)
@@ -38,7 +39,9 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
             password=user_data.password,
             display_name=user_data.display_name,
         )
-        return user
+        response = UserResponse.model_validate(user)
+        response.effective_can_create_workspace = can_user_create_workspace(db, user)
+        return response
     except ValueError as e:
         logger.warning("Register rejected for email {}: {}", user_data.email, str(e))
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -84,6 +87,7 @@ def get_me(
     response = UserResponse.model_validate(user)
     # OAuth 增量（接口 11）：已绑定 provider 名列表，如 ["github"]
     response.bound_providers = sorted({i.provider for i in user.oauth_identities})
+    response.effective_can_create_workspace = can_user_create_workspace(db, user)
     return response
 
 
