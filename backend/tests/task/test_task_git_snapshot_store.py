@@ -120,7 +120,7 @@ def test_non_git_initial_state_untracked_files_empty_dirs_and_multiple_turns(tmp
     assert not (root / "new").exists()
     assert (root / "empty").is_dir()
     assert not (root / ".git").exists()
-    assert first["version"] == 4
+    assert "version" not in first
 
 
 def test_empty_task_root_does_not_need_a_shadow_and_later_root_files_are_captured(tmp_path):

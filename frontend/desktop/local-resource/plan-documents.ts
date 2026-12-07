@@ -1,22 +1,18 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createHash } from 'node:crypto'
-import { atomic, child, fail, hash, inside, readJson } from './filesystem'
-import { entries } from './git-snapshots'
+import { atomic, child, fail, inside } from './filesystem'
+import { entries, readGitSnapshot } from './git-snapshots'
 
 const sectionFor = (relative: string) => relative.toLowerCase().split('/').slice(0, -1).includes('specs') ? 'specs' : 'plans'
 const relativePath = (root: string, file: string) => path.relative(root, file).replaceAll('\\', '/')
-function loadBaseline(root: string, checkpoint: string | undefined, owner: string): any {
+function loadBaseline(root: string, checkpoint: string | undefined, owner: string) {
   if (!checkpoint) return null
   const directory = inside(checkpoint, [owner])
   if (!fs.existsSync(path.join(directory, 'worktree.json'))) return null
-  const saved = readJson(path.join(directory, 'worktree.json'))
-  if (saved.version === 4) {
-    if (path.resolve(saved.task_root) !== path.resolve(root) || path.resolve(saved.object_store) !== path.resolve(owner)) fail('SNAPSHOT_IDENTITY_CHANGED')
-    saved.entries = entries(saved)
-  } else if (saved.version === 3) saved.entries = saved.manifest
-  else return null
-  return saved
+  const saved = readGitSnapshot(directory)
+  if (path.resolve(saved.task_root) !== path.resolve(root) || path.resolve(saved.object_store) !== path.resolve(owner)) fail('SNAPSHOT_IDENTITY_CHANGED')
+  return { ...saved, entries: entries(saved) }
 }
 
 export function documents(root: string, taskId: string, payload: any, owner: string): any {
@@ -35,9 +31,10 @@ export function documents(root: string, taskId: string, payload: any, owner: str
     if (!roots.length) return result
     const baseline = loadBaseline(root, payload.initial_checkpoint, owner)
     if (!baseline) return result
+    const { entries: previousEntries, policy } = baseline
     result.baseline_available = true
     const seen = new Set<string>()
-    const excluded = new Set<string>(['.git', ...(baseline.policy?.excluded_dirs || [])])
+    const excluded = new Set<string>(['.git', ...policy.excluded_dirs])
     function visit(directory: string) {
       if (!fs.existsSync(directory)) return
       for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -49,12 +46,13 @@ export function documents(root: string, taskId: string, payload: any, owner: str
         const seenKey = process.platform === 'win32' ? relative.toLowerCase() : relative
         if (seen.has(seenKey)) continue
         seen.add(seenKey)
-        const previous = baseline.entries[relative]
-        if (!previous && (relative.split('/').some(part => excluded.has(part)) || (baseline.policy?.excluded_suffixes || []).some((suffix: string) => relative.endsWith(suffix)))) continue
+        const previous = previousEntries[relative]
+        if (!previous && (relative.split('/').some(part => excluded.has(part)) || policy.excluded_suffixes.some(suffix => relative.endsWith(suffix)))) continue
         if (previous) {
           const data = fs.readFileSync(file)
-          const digest = baseline.version === 4 ? createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex') : hash(data)
-          if (digest === (previous.oid || previous.hash)) continue
+          const digest = createHash(previous.oid.length === 64 ? 'sha256' : 'sha1')
+            .update(`blob ${data.length}\0`).update(data).digest('hex')
+          if (digest === previous.oid) continue
         }
         result[sectionFor(relative)].push(entry(file))
       }

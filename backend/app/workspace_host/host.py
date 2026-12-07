@@ -201,6 +201,17 @@ class WorkspaceHost:
         key = hashlib.sha256(os.fsencode(os.path.normcase(str(workspace)))).hexdigest()
         return inside(root, root / f"{key}.json")
 
+    def workspace_baselines(self, workspace_path: str, workspace_id: str) -> list[dict]:
+        binding = read_json(self._workspace_record(self.workspace(workspace_path)), {})
+        if not binding:
+            return []
+        if binding["workspace_id"] != segment(workspace_id):
+            raise GitWorktreeError("工作区目录仍属于其他工作区。", status_code=409, code="WORKSPACE_PATH_CONFLICT")
+        return [
+            {**source, "sha": entry["sha"]}
+            for source, entry in zip(binding["sources"], binding["entries"], strict=True)
+        ]
+
     def prepare_workspace(
         self, workspace_path: str, workspace_id: str, repositories: list[RepositorySpec], exclusive: bool = False
     ) -> list[dict]:
@@ -350,23 +361,55 @@ class WorkspaceHost:
         sources = [spec.model_dump() for spec in repositories]
         state = read_json(path)
         if state is None:
-            with self._prepare_group(workspace, repositories, checkout=False) as entries:
-                state = {"workspace": str(workspace), "sources": sources, "entries": entries, "ready": False}
-                if self.pool:
-                    for entry in entries:
-                        repo_generations.note_binding(self.layout, Path(entry["base"]))
-                write_json(path, state)
+            with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
                 try:
-                    return self._register_worktrees(task_id, state)
-                except BaseException:
-                    self._rollback_task_setup(task_id, state)
-                    raise
+                    return self._register_new(task_id, path, workspace, repositories, sources)
+                except repo_generations.RouteChanged:
+                    return self._register_new(task_id, path, workspace, repositories, sources)
         if (state["workspace"], state["sources"]) != (str(workspace), sources):
             raise GitWorktreeError("任务已注册到不同的工作区仓库。")
         bases = [base for base, _, _ in self._entries(task_id, state)]
         guard = self._use_repositories(bases) if self.pool else self._lock_repositories(bases)
         with guard:
             return self._register_worktrees(task_id, state)
+
+    def _register_new(self, task_id, path, workspace, repositories, sources):
+        with self._prepare_group(workspace, repositories, checkout=False) as entries:
+            state = {"workspace": str(workspace), "sources": sources, "entries": entries, "ready": False}
+            if self.pool:
+                for entry in entries:
+                    repo_generations.note_binding(self.layout, Path(entry["base"]))
+            write_json(path, state)
+            try:
+                registered = self._register_worktrees(task_id, state)
+                self._refresh_workspace_binding(workspace, sources, entries)
+                return registered
+            except BaseException:
+                self._rollback_task_setup(task_id, state)
+                raise
+
+    def _refresh_workspace_binding(self, workspace, sources, entries) -> None:
+        record = self._workspace_record(workspace)
+        binding = read_json(record)
+        if not binding:
+            return
+        selected = {entry["relative"]: entry for entry in entries}
+        changed = set()
+        for source, previous in zip(binding["sources"], binding["entries"], strict=True):
+            if source in sources:
+                current = selected[previous["relative"]]
+                if (previous["base"], previous["sha"], previous["ref"]) != (
+                    current["base"],
+                    current["sha"],
+                    current["ref"],
+                ):
+                    changed.add(previous["relative"])
+                    previous.update(base=current["base"], sha=current["sha"], ref=current["ref"])
+        if changed:
+            if self.pool:
+                repo_generations.save_workspace(self.layout, record, binding, changed=changed)
+            else:
+                write_json(record, binding)
 
     def _register_worktrees(self, task_id: str, state: dict) -> list[dict]:
         result = []

@@ -27,20 +27,42 @@ from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
 from app.domains.task.services import snapshot_restore_capture, snapshot_restore_files
 from app.domains.task.services import task_snapshot_store as files
 
-VERSION = 4
-ATTRIBUTES = b"* -text -filter -ident -working-tree-encoding -eol\n"
+ATTRIBUTES = b"* -text -filter -ident -working-tree-encoding -eol -crlf\n"
+_MANIFEST_FIELDS = {
+    "task_root": str,
+    "object_store": str,
+    "policy": dict,
+    "tracked": list,
+    "partitions": list,
+    "directories": list,
+    "modes": dict,
+    "directory_links": list,
+    "link_placeholders": list,
+    "repositories": list,
+}
 
 
-class UnsupportedSnapshotVersion(ValueError):
+class InvalidSnapshotManifest(ValueError):
     pass
 
 
-def read_manifest(path: str | Path) -> dict:
-    with open(path, encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict) or payload.get("version") != VERSION:
-        raise UnsupportedSnapshotVersion("Unsupported checkpoint version")
+def _validate_manifest(payload: object) -> dict:
+    if (
+        not isinstance(payload, dict)
+        or payload.keys() - _MANIFEST_FIELDS.keys() - {"quarantined_controls"}
+        or any(not isinstance(payload.get(key), kind) for key, kind in _MANIFEST_FIELDS.items())
+        or not isinstance(payload.get("quarantined_controls", {}), dict)
+    ):
+        raise InvalidSnapshotManifest("Invalid worktree snapshot manifest")
     return payload
+
+
+def read_manifest(path: str | Path) -> dict:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return _validate_manifest(json.load(handle))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise InvalidSnapshotManifest("Invalid worktree snapshot manifest") from exc
 
 
 def read_blobs(directory: str, objects: list[tuple[str, int]], *, max_blob_size: int | None = 64 * 1024 * 1024):
@@ -599,7 +621,6 @@ def capture(
     metadata_dir = os.path.join(checkpoint, "git")
     os.makedirs(metadata_dir, exist_ok=True)
     payload = {
-        "version": VERSION,
         "task_root": root,
         "object_store": object_store,
         "policy": policy,
@@ -650,9 +671,9 @@ def entries(payload: dict, paths: Callable[[str], object] | None = None) -> dict
 
 def retain_checkpoint(payload: dict, task_root: str, object_store: str, checkpoint: str, policy: dict) -> dict:
     """Pin a complete H for undo without recapturing its already fixed bytes."""
+    _validate_manifest(payload)
     if (
-        payload.get("version") != VERSION
-        or payload.get("policy") != policy
+        payload["policy"] != policy
         or os.path.normcase(os.path.abspath(payload["task_root"])) != os.path.normcase(os.path.abspath(task_root))
         or os.path.normcase(os.path.abspath(payload["object_store"])) != os.path.normcase(os.path.abspath(object_store))
         or not payload.get("repositories")
@@ -917,9 +938,9 @@ def collect(object_store: str) -> None:
     ]
     for path in paths:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("version") == VERSION:
-            for part in payload["partitions"]:
-                live.setdefault(part["git_dir"], set()).add(part["ref"])
+        # Preserve declared Git roots as long as their checkpoint files exist.
+        for part in payload.get("partitions", ()):
+            live.setdefault(part["git_dir"], set()).add(part["ref"])
     for directory in Path(object_store, "shadow").glob("*"):
         refs = (
             shadow_git(str(directory), ["for-each-ref", "--format=%(refname)", "refs/workspace/"]).decode().splitlines()

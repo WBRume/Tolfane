@@ -13,9 +13,9 @@ from app.core.subprocess_runner import run_process
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
 from . import repo_generations
-from .layout import Layout, inside, write_json
+from .layout import Layout, inside, read_json, write_json
 from .repo_objects import commits
-from .repository import git, git_bytes
+from .repository import git, git_bytes, git_result
 
 FICLONE = 0x40049409
 
@@ -149,6 +149,54 @@ def _stamp_index(source: Path, target: Path, checkout: Path, algorithm: str, *, 
             lock.unlink(missing_ok=True)
 
 
+def _snapshot_rehash_paths(repo: Path, command: list[str], env: dict, donor: Path | None) -> list[str] | None:
+    """Find paths whose checkout bytes may differ from the staged blob."""
+    autocrlf = git_result(repo, *command, "config", "--get", "core.autocrlf", env=env)
+    if autocrlf.returncode not in (0, 1) or autocrlf.stdout.strip().lower() not in {b"", b"false", b"off", b"no", b"0"}:
+        return None
+    aliases = git_result(
+        repo, *command, "config", "--get-regexp", r"^filter\.(unset|unspecified)\.(smudge|process)$", env=env
+    )
+    if aliases.returncode != 1:
+        return None
+    inherited = read_json(donor / "meta.json", {}).get("snapshot_rehash_paths") if donor else []
+    if inherited is None:
+        return None
+
+    rows = git_bytes(repo, *command, "ls-files", "--stage", "-z", env=env).split(b"\0")
+    paths = {}
+    for row in filter(None, rows):
+        header, path = row.split(b"\t", 1)
+        paths[path] = header.split()[0]
+    values = git_bytes(
+        repo,
+        *command,
+        "check-attr",
+        "--cached",
+        "-z",
+        "--stdin",
+        "text",
+        "eol",
+        "crlf",
+        "filter",
+        "ident",
+        "working-tree-encoding",
+        data=b"".join(path + b"\0" for path in paths),
+        env=env,
+    ).split(b"\0")
+    changed = set()
+    for i in range(0, len(values) - 2, 3):
+        if values[i + 2] not in {b"unspecified", b"unset"}:
+            # A checkout filter is an external process and can change other files.
+            if values[i + 1] == b"filter":
+                return None
+            changed.add(values[i])
+    # A previous template's bytes can survive an attribute change without a
+    # new checkout. Nonstandard Git modes can also affect the raw index.
+    changed.update(os.fsencode(path) for path in inherited)
+    return sorted(os.fsdecode(path) for path, mode in paths.items() if path in changed or mode != b"100644")
+
+
 class TemplatePool:
     def __init__(self, layout: Layout, limit: int):
         self.layout = layout
@@ -224,7 +272,14 @@ class TemplatePool:
             env = {"GIT_INDEX_FILE": str(index), "GIT_INDEX_VERSION": "2"}
             git(repo, *cmd, "read-tree", "--reset", "-u", target.name, env=env)
             git(repo, *cmd, "update-index", "--index-version", "2", env=env)
-            write_json(temporary / "meta.json", {"commit": target.name, "donor": donor.name if donor else None})
+            write_json(
+                temporary / "meta.json",
+                {
+                    "commit": target.name,
+                    "donor": donor.name if donor else None,
+                    "snapshot_rehash_paths": _snapshot_rehash_paths(repo, cmd, env, donor),
+                },
+            )
             (temporary / ".ready").touch()
             temporary.rename(target)
 

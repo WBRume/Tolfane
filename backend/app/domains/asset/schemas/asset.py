@@ -347,6 +347,7 @@ class WorkspaceRepositoryResponse(BaseModel):
     base_commit_sha: str | None = None
     error_message: str | None = None
     created_at: datetime
+    updated_at: datetime | None = None
 
 
 class WorkspaceProjectSummary(BaseModel):

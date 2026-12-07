@@ -67,10 +67,10 @@ def test_changes_use_original_content_not_timestamps_and_survive_refresh(tmp_pat
     assert "archive/nested/changed.markdown" not in paths(task)
 
 
-def test_plan_documents_reject_unsupported_snapshot_version(tmp_path):
+def test_plan_documents_reject_an_old_snapshot_manifest(tmp_path):
     task = make_task(tmp_path, ["archive"])
     write(tmp_path, "turn-initial/worktree.json", '{"version": 2}')
-    with pytest.raises(snapshots.UnsupportedSnapshotVersion, match="Unsupported checkpoint version"):
+    with pytest.raises(snapshots.InvalidSnapshotManifest, match="Invalid worktree snapshot manifest"):
         documents.list_plan_docs(task)
 
 

@@ -386,8 +386,8 @@ def _restore_worktree_sync(
             preserve_backup=preserve_backup,
             clone_file=clone_file,
         )
-    except task_git_snapshot_store.UnsupportedSnapshotVersion as exc:
-        raise TaskSessionSnapshotError(str(exc), code="WORKTREE_CHECKPOINT_VERSION") from exc
+    except task_git_snapshot_store.InvalidSnapshotManifest as exc:
+        raise TaskSessionSnapshotError(str(exc), code="WORKTREE_CHECKPOINT_INVALID") from exc
 
 
 def _restore_git_metadata(repositories: list[dict]) -> None:

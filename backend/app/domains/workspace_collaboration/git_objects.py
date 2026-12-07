@@ -106,12 +106,9 @@ class GitObjects:
 
     def bind(self, initial_checkpoint: str, task_root: str) -> None:
         checkpoint = Path(initial_checkpoint).resolve(strict=True)
-        payload = json.loads((checkpoint / "worktree.json").read_text(encoding="utf-8"))
+        payload = git_store.read_manifest(checkpoint / "worktree.json")
         shared = checkpoint.parent
-        if (
-            payload.get("version") != git_store.VERSION
-            or Path(payload["task_root"]).resolve() != Path(task_root).resolve()
-        ):
+        if Path(payload["task_root"]).resolve() != Path(task_root).resolve():
             raise ValueError("Initial snapshot identity differs")
         if Path(payload["object_store"]).resolve() != shared:
             raise ValueError("Initial snapshot store differs")

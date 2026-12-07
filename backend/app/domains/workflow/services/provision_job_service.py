@@ -525,19 +525,7 @@ def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, A
                 provision_job_id=job_id,
                 workspace_creation_key=context.get("workspace_creation_key"),
             )
-        repositories = []
-        for row in workspace.repositories:
-            item = workspace_service.serialize_workspace_repository(row)
-            # result_json is stored in a JSON column: convert datetime values.
-            item["created_at"] = _json_safe_value(item.get("created_at"))
-            repositories.append(item)
-        return {
-            "workspace_id": workspace.id,
-            "workspace_name": workspace.name,
-            "project_path": workspace.project_path,
-            "project_id": workspace.project_id,
-            "repositories": repositories,
-        }
+        return _workspace_job_result(workspace)
     finally:
         db.close()
 
@@ -548,18 +536,22 @@ def _json_safe_value(value: Any) -> Any:
     return value
 
 
-def complete_workspace_in_txn(db, job_id, workspace, repository_result=None):
+def _workspace_job_result(workspace) -> dict[str, Any]:
     repositories = [
         {key: _json_safe_value(value) for key, value in workspace_service.serialize_workspace_repository(row).items()}
         for row in workspace.repositories
     ]
-    result = {
+    return {
         "workspace_id": workspace.id,
         "workspace_name": workspace.name,
         "project_path": workspace.project_path,
         "project_id": workspace.project_id,
         "repositories": repositories,
     }
+
+
+def complete_workspace_in_txn(db, job_id, workspace, repository_result=None):
+    result = _workspace_job_result(workspace)
     if repository_result is not None:
         result["repository_materialization"] = repository_result
     domain_jobs.report(
@@ -1222,7 +1214,7 @@ async def _run_create_task_job(job_id: str) -> None:
                                 job_id,
                                 stage="PREPARING_WORKTREE",
                                 progress=40,
-                                message="刷新基线并登记固定提交的任务目录",
+                                message="检查远端提交并登记任务目录",
                             )
                             await run_provision_io(
                                 _register_task_sync,
@@ -1231,7 +1223,7 @@ async def _run_create_task_job(job_id: str) -> None:
                                 job_id=job_id,
                             )
                     _ensure_not_cancelled(job_id)
-                    mark_progress(job_id, stage="PREPARING_WORKTREE", progress=55, message="检出任务文件")
+                    mark_progress(job_id, stage="PREPARING_WORKTREE", progress=55, message="准备独立任务目录")
                     result = await run_provision_io(
                         _prepare_task_sync, workspace_id=workspace_id, task_id=task_id, job_id=job_id
                     )

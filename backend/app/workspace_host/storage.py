@@ -63,10 +63,12 @@ class ReflinkStorage:
     def admin_parent(base: Path) -> Path:
         return base / "worktrees"
 
-    @staticmethod
-    def prepare(base: Path, sha: str, *, checkout: bool, created: bool) -> None:
-        # There is no checkout at a shared bare base.
-        pass
+    def prepare(self, base: Path, sha: str, *, checkout: bool, created: bool) -> None:
+        if checkout:
+            from app.domains.task.services.task_session_snapshot_service import _snapshot_policy
+
+            with self.pool.lease(base, sha) as template:
+                ReflinkSnapshots.prepare_template(self.layout, base, template, _snapshot_policy())
 
     def populate(self, base: Path, worktree: Path, sha: str, *, historical: bool = False) -> None:
         self.pool.populate(base, worktree, sha, historical=historical)

@@ -1,6 +1,5 @@
 """Read cloud results without joining collaboration or touching a local checkout."""
 
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -169,12 +168,12 @@ def _ignored_at_checkpoint(names, entries, untracked):
 
 
 def _checkpoint_inventory(path, task, repositories, store):
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if (
-        payload.get("version") != git_store.VERSION
-        or Path(payload["task_root"]).resolve() != Path(task.project_path).resolve()
-    ):
-        service._fail("REVIEW_BASELINE_UNAVAILABLE", "This task has no compatible Git baseline for comparison")
+    try:
+        payload = git_store.read_manifest(path)
+    except git_store.InvalidSnapshotManifest:
+        service._fail("REVIEW_BASELINE_UNAVAILABLE", "This task has no valid Git baseline for comparison")
+    if Path(payload["task_root"]).resolve() != Path(task.project_path).resolve():
+        service._fail("REVIEW_BASELINE_UNAVAILABLE", "This task has no valid Git baseline for comparison")
     entries = git_store.entries(payload, paths=snapshot_files.validate_relative_path)
     tracked = set(payload.get("tracked", []))
     exported, public = [], []

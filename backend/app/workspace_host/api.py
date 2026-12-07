@@ -249,7 +249,7 @@ def _execute(host, value: Operation):
     if value.node_id != host.node_id:
         raise HTTPException(409, "工作区节点不匹配。")
     identifier = str(value.operation_id)
-    if value.name == "workspace.existing_dirs":
+    if value.name in {"workspace.existing_dirs", "workspace.baselines"}:
         try:
             return {"result": dispatch(host, value.name, value.payload)}
         except (ValueError, OSError) as exc:

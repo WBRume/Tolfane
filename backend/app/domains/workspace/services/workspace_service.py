@@ -240,6 +240,7 @@ def serialize_workspace_repository(row, *, include_server_paths: bool = True) ->
         "base_commit_sha": row.base_commit_sha,
         "error_message": row.error_message if include_server_paths else redact_server_text(row.error_message),
         "created_at": row.created_at,
+        "updated_at": row.updated_at,
     }
 
 

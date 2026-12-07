@@ -19,6 +19,41 @@ from app.workspace_host import client as workspace_host
 REGISTRATION_KEY = "provision_worktrees"
 
 
+def _align_workspace_baselines(workspace, profile, workspace_repos, task_repos) -> None:
+    changed = {}
+    for repo in task_repos:
+        binding = workspace_repos.get(repo.rel_path)
+        if binding is None or repo.base_commit_sha == binding.base_commit_sha:
+            continue
+        if (repo.repo_url, repo.branch_name, repo.ref_type or "BRANCH") == (
+            binding.repo_url,
+            binding.branch_name,
+            binding.ref_type or "BRANCH",
+        ):
+            changed[repo.rel_path] = (binding, repo.base_commit_sha)
+    if not changed:
+        return
+    if not profile:
+        for binding, sha in changed.values():
+            binding.base_commit_sha = sha
+        return
+
+    # A replayed task registration can predate another task's refresh. Read
+    # the node's published workspace heads before writing the database record.
+    heads = workspace_host.call(
+        "workspace.baselines", profile=profile, workspace_path=workspace.project_path, workspace_id=workspace.id
+    )
+    for head in heads:
+        if head["relative"] in changed:
+            binding, _ = changed[head["relative"]]
+            if (head["url"], head["ref"], head["ref_type"]) == (
+                binding.repo_url,
+                binding.branch_name,
+                binding.ref_type or "BRANCH",
+            ):
+                binding.base_commit_sha = head["sha"]
+
+
 def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
     """Pin commits and persist ownership before releasing the workspace lock."""
     task = db.query(SddTask).filter_by(id=task_id, workspace_id=workspace_id).one()
@@ -32,9 +67,10 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
     if (task.task_meta_json or {}).get(REGISTRATION_KEY):
         return  # Resume the original pinned commits, never fetch again.
     task_repos = repositories.get_task_repositories(db, task.id)
+    existing = {row.repo_slug: row for row in workspace.repositories}
+    profile = workspace_host.task_profile(task)
     entries = []
-    if workspace_host.task_profile(task):
-        existing = {row.repo_slug: row for row in workspace.repositories}
+    if profile:
         specs = [
             {
                 "relative": repo.rel_path,
@@ -100,6 +136,7 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
         entries.append({"base": workspace.project_path, "path": task.project_path, "sha": details["base_commit_sha"]})
     if any(not entry["sha"] for entry in entries):
         raise ValueError("Registered worktree has no pinned commit")
+    _align_workspace_baselines(workspace, profile, existing, task_repos)
     task.task_meta_json = {**(task.task_meta_json or {}), REGISTRATION_KEY: {"version": 1, "entries": entries}}
     db.commit()
 

@@ -160,6 +160,108 @@ def test_task_baselines_project_and_restore_independent_worktrees(host):
     change_journal.close_all()
 
 
+def test_reflink_snapshot_template_owns_only_its_raw_tree(tmp_path):
+    from app.domains.task.services import task_git_snapshot_store as snapshots
+    from app.workspace_host.snapshot_templates import ReflinkSnapshots
+
+    host = WorkspaceHost(str(tmp_path / "node"), "worktree", "test-node", 2)
+    source = repository(host)
+    obsolete = source / "obsolete.txt"
+    obsolete.write_bytes(b"a blob that belongs only to an older commit\n")
+    commit(source, "add old file")
+    obsolete_blob = git(source, "rev-parse", "HEAD:obsolete.txt")
+    obsolete.unlink()
+    (source / ".gitattributes").write_bytes(b"README.md text eol=crlf\n")
+    (source / "tracked.tmp").write_bytes(b"include even when excluded by policy\n")
+    sha = commit(source, "configure the current checkout")
+    base = host.layout.root / "repos" / ("a" * 64 + ".git")
+    git(tmp_path, "clone", "--bare", "--no-local", str(source), str(base))
+    git(base, "config", "core.autocrlf", "false")
+    with reflink.TemplatePool(host.layout, 2).lease(base, sha) as template:
+        checkout = template / "tree"
+        assert read_json(template / "meta.json")["snapshot_rehash_paths"] == ["README.md"]
+    (checkout / "untracked.txt").write_bytes(b"file present in the template\x00\n")
+    (checkout / "ignored.tmp").write_bytes(b"exclude this from the snapshot")
+    assert (checkout / "README.md").read_bytes() == b"baseline\r\n"
+
+    artifact = tmp_path / "artifact"
+    ReflinkSnapshots._build(base, template, artifact, {"excluded_dirs": [], "excluded_suffixes": [".tmp"]})
+    seed = read_json(artifact / "seed.json")
+    shadow = artifact / "shadow" / seed["shadow"]
+    assert not (shadow / "objects" / "info" / "alternates").exists()
+    assert git_result(shadow, "cat-file", "-e", obsolete_blob).returncode != 0
+    base.rename(tmp_path / "retired.git")
+    entries = snapshots.tree_entries({"relative": ".", "git_dir": str(shadow), "tree": seed["tree"]}, str(checkout))
+    assert "ignored.tmp" not in entries
+    assert {"README.md", "tracked.tmp", "untracked.txt"} <= entries.keys()
+    blobs = dict(snapshots.read_blobs(str(shadow), [(item["oid"], item["size"]) for item in entries.values()]))
+    assert all(blobs[item["oid"]] == (checkout / name).read_bytes() for name, item in entries.items())
+
+
+def test_task_reuses_two_prepared_workspace_repositories(host, monkeypatch):
+    from app.workspace_host.snapshot_templates import ReflinkSnapshots
+
+    first, second = repository(host), repository(host, "other")
+    configuration = spec(host, first)
+    configuration["repositories"].append({"relative": "other", "url": str(second), "ref": "main"})
+    workspace = dispatch(host, "workspace.prepare_batch", {**configuration, "workspace_id": "workspace"})
+    if host.pool:
+        assert len(list((host.layout.root / "templates").glob("*/*/snapshot-*/seed.json"))) == 2
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("The task bypassed the existing workspace preparation")
+
+    with monkeypatch.context() as patch:
+        if host.pool:
+            patch.setattr(host.pool, "_build", unexpected)
+            patch.setattr(ReflinkSnapshots, "_build", unexpected)
+        bound = dispatch(host, "task.register", {**configuration, "task_id": "default"})
+        dispatch(host, "task.materialize", {"task_id": "default"})
+        snapshot = dispatch(
+            host,
+            "task.snapshot_create",
+            {
+                "task_id": "default",
+                "workspace_id": "workspace",
+                "workspace_name": "Workspace",
+                "task_name": "Default task",
+                "provider": "none",
+                "seed_initial": True,
+            },
+        )
+        assert "version" not in snapshot["worktree"]
+    assert [revision(Path(entry["path"]), "HEAD") for entry in bound] == [entry["sha"] for entry in workspace]
+    assert (Path(bound[0]["path"]) / "README.md").read_text(encoding="utf-8") == "baseline\n"
+
+    manifest = Path(snapshot["root"]) / "worktree.json"
+    write_json(manifest, {**snapshot["worktree"], "version": 4})
+    with pytest.raises(GitWorktreeError) as error:
+        dispatch(host, "task.snapshot", {"task_id": "default", "action": "restore", "checkpoint": snapshot["root"]})
+    assert error.value.status_code == 409
+    assert error.value.code == "WORKTREE_CHECKPOINT_INVALID"
+
+    (first / "README.md").write_bytes(b"new remote commit\n")
+    advanced = commit(first, "advance first repository")
+    registered = dispatch(host, "task.register", {**configuration, "task_id": "updated"})
+    assert [entry["sha"] for entry in registered] == [advanced, workspace[1]["sha"]]
+    workspace_request = {"workspace_path": configuration["workspace_path"], "workspace_id": "workspace"}
+    assert [entry["sha"] for entry in dispatch(host, "workspace.baselines", workspace_request)] == [
+        advanced,
+        workspace[1]["sha"],
+    ]
+    replay = dispatch(host, "task.register", {**configuration, "task_id": "default"})
+    assert [entry["sha"] for entry in replay] == [entry["sha"] for entry in workspace]
+    assert (Path(bound[0]["path"]) / "README.md").read_text(encoding="utf-8") == "baseline\n"
+
+    git(first, "checkout", "-b", "feature")
+    (first / "README.md").write_bytes(b"explicit branch commit\n")
+    feature = commit(first, "advance the override branch")
+    configuration["repositories"][0]["ref"] = "feature"
+    override = dispatch(host, "task.register", {**configuration, "task_id": "override"})
+    assert [entry["sha"] for entry in override] == [feature, workspace[1]["sha"]]
+    assert dispatch(host, "workspace.baselines", workspace_request)[0]["sha"] == advanced
+
+
 def test_undo_checkpoint_survives_a_reallocated_git_admin_directory(host):
     repo = repository(host)
     old = task(host, repo, "old")

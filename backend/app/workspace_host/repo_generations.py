@@ -92,9 +92,11 @@ def workspaces_epoch(layout: Layout) -> str | None:
     return read_json(_epoch_path(layout))
 
 
-def save_workspace(layout: Layout, path: Path, value: dict | None) -> None:
+def save_workspace(layout: Layout, path: Path, value: dict | None, *, changed: set[str] | None = None) -> None:
     with layout.lock("workspace-bindings"):
         for entry in value["entries"] if value else ():
+            if changed is not None and entry["relative"] not in changed:
+                continue
             name = Path(entry["base"]).name
             if (key := key_for(name)) is None or route(layout, key)["current"] != name:
                 raise RouteChanged("工作区仓库已更新，请重试。")

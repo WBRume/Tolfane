@@ -15,6 +15,7 @@ from app.domains.ai.models.job_history import JobEvent
 from app.domains.ai.services import queue_service
 from app.domains.auth.models.user import User, Workspace
 from app.domains.management.models.management import SddManagementRepository
+from app.domains.system_config.services import system_config_service as configs
 from app.domains.task.services import git_worktree_service as git
 from app.domains.workflow.models.provision_job import ProvisionJobStatus, ProvisionJobType
 from app.domains.workflow.services import provision_job_service as provision
@@ -30,7 +31,7 @@ def _git(path: Path, *args: str) -> str:
 
 @pytest.fixture()
 def workspace_job(db, tmp_path, monkeypatch):
-    user = User(id="creator", email="creator@example.com", hashed_password="x", display_name="Creator")
+    user = User(id="creator", email="creator@example.com", hashed_password="x", display_name="Creator", is_admin=True)
     db.add(user)
     for index in range(2):
         source = tmp_path / f"source-{index}"
@@ -56,6 +57,7 @@ def workspace_job(db, tmp_path, monkeypatch):
             )
         )
     db.commit()
+    configs.set_config_value(db, configs.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
     monkeypatch.setattr(provision, "SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False))
     job = provision.create_job(
         db,
@@ -63,7 +65,8 @@ def workspace_job(db, tmp_path, monkeypatch):
         creator_id=user.id,
         context_json={
             "name": "Two repos",
-            "project_path": str(tmp_path / "workspace"),
+            "project_path": str(tmp_path / configs.WORKSPACE_BASE_SEGMENT / "Two repos"),
+            "auto_project_path": True,
             "project_name": "Project",
             "product_name": "Product",
             "repositories": [
@@ -138,6 +141,8 @@ def test_hosted_workspace_progress_waits_for_repository_batch(db, workspace_job,
     monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
 
     def prepare_batch(action, **kwargs):
+        if action == "workspace.existing_dirs":
+            return []
         assert action == "workspace.prepare_batch"
         assert len(kwargs["repositories"]) == 2
         with provision.SessionLocal() as read_db:
@@ -204,7 +209,7 @@ def test_legacy_workspace_without_job_remains_visible(db, workspace_job):
 def test_stop_cancels_local_workspace_and_keeps_preexisting_files(db, workspace_job, monkeypatch):
     user, job = workspace_job
     root = Path(job.context_json["project_path"])
-    root.mkdir()
+    root.mkdir(parents=True)
     sentinel = root / "keep.txt"
     sentinel.write_text("private", encoding="utf-8")
     entered = Event()
@@ -270,6 +275,8 @@ def test_uncertain_hosted_workspace_retry_uses_same_operation_and_workspace(db, 
     keys = []
 
     def prepare(action, **kwargs):
+        if action == "workspace.existing_dirs":
+            return []
         keys.append((kwargs["workspace_id"], kwargs["operation_key"]))
         operation_id = str(uuid5(NAMESPACE_URL, f"workspace:{action}:{kwargs['operation_key']}"))
         if len(keys) == 1:

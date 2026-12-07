@@ -20,6 +20,7 @@ test('non-Git workspace preserves initial files and empty directories, deletes n
   fs.writeFileSync(path.join(task, 'initial.txt'), 'first round\r\n')
   fs.mkdirSync(path.join(task, 'empty'))
   const first = captureGitSnapshot(receipt, checkpoint, store)
+  expect(first).not.toHaveProperty('version')
   const warm = captureGitSnapshot(receipt, path.join(store, 'turn-b'), store)
   expect(warm.partitions[0].tree).toBe(first.partitions[0].tree)
   fs.writeFileSync(path.join(task, 'initial.txt'), 'later')
@@ -29,6 +30,19 @@ test('non-Git workspace preserves initial files and empty directories, deletes n
   expect(fs.existsSync(path.join(task, 'new.txt'))).toBe(false)
   expect(fs.statSync(path.join(task, 'empty')).isDirectory()).toBe(true)
   expect(fs.existsSync(path.join(task, '.git'))).toBe(false)
+}, 60_000)
+
+test('a versioned snapshot is rejected before restoring files', () => {
+  const { store, task, receipt, checkpoint, backup } = setup()
+  const file = path.join(task, 'initial.txt')
+  fs.writeFileSync(file, 'before')
+  const saved = captureGitSnapshot(receipt, checkpoint, store)
+  fs.writeFileSync(path.join(checkpoint, 'worktree.json'), JSON.stringify({ ...saved, version: 4 }))
+  fs.writeFileSync(file, 'live')
+
+  expect(() => restoreGitSnapshot(receipt, checkpoint, backup, store)).toThrow('SNAPSHOT_MANIFEST_INVALID')
+  expect(fs.readFileSync(file, 'utf8')).toBe('live')
+  expect(fs.existsSync(backup)).toBe(false)
 }, 60_000)
 
 test('empty boundary removes a later git init and compensation restores its identity', () => {

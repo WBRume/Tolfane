@@ -42,8 +42,36 @@ function exists(p: string) { try { fs.lstatSync(p); return true } catch (e: any)
 
 type Repo = { repo_rel_path: string; repo_path: string; head: string | null; branch: string | null; git_dir: string; index_path: string; index_copy: string | null; index_sha256: string | null }
 export type Part = { relative: string; git_dir: string; tree: string; ref: string }
-export type GitSnapshot = { version: 4; task_root: string; object_store: string; policy: Policy; directory_links: string[]; directories: string[]; modes: Record<string, number>; tracked: string[]; partitions: Part[]; repositories: Repo[]; quarantined_controls?: Record<string, string> }
+export type GitSnapshot = {
+  task_root: string
+  object_store: string
+  policy: Policy
+  directory_links: string[]
+  directories: string[]
+  modes: Record<string, number>
+  tracked: string[]
+  partitions: Part[]
+  repositories: Repo[]
+  quarantined_controls?: Record<string, string>
+}
 type Entry = { oid: string; mode: string; git_dir: string }
+
+const snapshotFields = new Set<string>([
+  'task_root', 'object_store', 'policy', 'directory_links', 'directories', 'modes', 'tracked',
+  'partitions', 'repositories', 'quarantined_controls',
+])
+
+export function readGitSnapshot(checkpoint: string): GitSnapshot {
+  const saved = readJson<GitSnapshot>(path.join(checkpoint, 'worktree.json'))
+  if (!saved || Object.keys(saved).some(key => !snapshotFields.has(key)) ||
+    typeof saved.task_root !== 'string' || typeof saved.object_store !== 'string' ||
+    !Array.isArray(saved.policy?.excluded_dirs) || !Array.isArray(saved.policy?.excluded_suffixes) ||
+    !saved.modes || typeof saved.modes !== 'object' || Array.isArray(saved.modes) ||
+    ![saved.directory_links, saved.directories, saved.tracked, saved.partitions, saved.repositories].every(Array.isArray)) {
+    fail('SNAPSHOT_MANIFEST_INVALID')
+  }
+  return saved
+}
 
 function scan(root: string, policy: Policy) {
   const repos: string[] = [], directories: string[] = [], leaves: string[] = []
@@ -381,7 +409,7 @@ export function captureGitSnapshot(receipt: Receipt, destination: string, store:
     const full = path.join(root, rel)
     return fs.lstatSync(full).isSymbolicLink() && fs.existsSync(full) && fs.statSync(full).isDirectory()
   })
-  const payload: GitSnapshot = { version: 4, task_root: root, object_store: store, policy, directory_links, directories, modes, tracked: [...tracked], partitions, repositories: repos.map(repo => repoState(root, repo, destination)) }
+  const payload: GitSnapshot = { task_root: root, object_store: store, policy, directory_links, directories, modes, tracked: [...tracked], partitions, repositories: repos.map(repo => repoState(root, repo, destination)) }
   writeJson(path.join(destination, 'worktree.json'), payload)
   console.info(`Snapshot captured: files=${protectedPaths.size} repositories=${repos.length} total_ms=${(performance.now() - started).toFixed(1)}`)
   return payload
@@ -406,8 +434,8 @@ export function entries(saved: GitSnapshot): Record<string, Entry> {
 }
 
 export function restoreGitSnapshot(receipt: Receipt, checkpoint: string, backup: string, store: string) {
-  const saved = readJson<GitSnapshot>(path.join(checkpoint, 'worktree.json')), root = path.resolve(receipt.task_root)
-  if (saved.version !== 4 || saved.task_root !== root || saved.object_store !== store) fail('SNAPSHOT_IDENTITY_CHANGED')
+  const saved = readGitSnapshot(checkpoint), root = path.resolve(receipt.task_root)
+  if (saved.task_root !== root || saved.object_store !== store) fail('SNAPSHOT_IDENTITY_CHANGED')
   const desired = entries(saved)
   for (const part of saved.partitions) shadowGit(part.git_dir, ['fsck', '--full', '--no-dangling', part.tree])
   for (const [rel, parked] of Object.entries(saved.quarantined_controls || {})) {
@@ -457,7 +485,13 @@ export function collectGitSnapshots(store: string) {
       const p = path.join(directory, e.name)
       if (e.isSymbolicLink()) continue
       if (e.isDirectory() && e.name !== 'git-created') walk(p)
-      else if (e.name === 'worktree.json') { const saved = readJson(p); if (saved.version === 4) for (const part of saved.partitions as Part[]) { if (!live.has(part.git_dir)) live.set(part.git_dir, new Set()); live.get(part.git_dir)!.add(part.ref) } }
+      else if (e.name === 'worktree.json') {
+        const saved = readJson<Partial<GitSnapshot>>(p)
+        for (const part of saved.partitions ?? []) {
+          if (!live.has(part.git_dir)) live.set(part.git_dir, new Set())
+          live.get(part.git_dir)!.add(part.ref)
+        }
+      }
     }
   }
   for (const e of fs.readdirSync(store, { withFileTypes: true })) if (e.isDirectory() && e.name.startsWith('turn-')) walk(path.join(store, e.name))

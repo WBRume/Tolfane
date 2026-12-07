@@ -152,7 +152,7 @@ def test_configurable_hierarchy_and_name_sanitization(tmp_path, monkeypatch):
     assert root.name.startswith("turn-")
     assert (root / "worktree.json").is_file()
     assert (root.parent / "shadow").is_dir()
-    assert result["worktree"]["version"] == 4
+    assert "version" not in result["worktree"]
     snapshots._cleanup_checkpoint_sync(str(root))
     assert not root.exists()
 
@@ -278,14 +278,16 @@ def test_task_below_repository_does_not_capture_ancestor_git_state(tmp_path):
     assert set(git_store.entries(metadata)) == {"main.txt"}
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_restore_rejects_old_manifest_before_mutating_worktree(tmp_path, version):
     task, saved = tmp_path / "task", tmp_path / "turn-1"
-    live = write(task, "main.txt", b"live")
-    write(saved, "worktree.json", json.dumps({"version": version}).encode())
+    live = write(task, "main.txt", b"before")
+    worktree = checkpoint(task, saved)
+    write(saved, "worktree.json", json.dumps({**worktree, "version": version}).encode())
+    live.write_bytes(b"live")
     with pytest.raises(snapshots.TaskSessionSnapshotError) as error:
         snapshots._restore_worktree_sync(str(saved), str(task), str(saved / "current-worktree"))
-    assert error.value.code == "WORKTREE_CHECKPOINT_VERSION"
+    assert error.value.code == "WORKTREE_CHECKPOINT_INVALID"
     assert live.read_bytes() == b"live"
     assert not (saved / "current-worktree").exists()
 
@@ -299,5 +301,5 @@ def test_restore_rejects_unsupported_compensation_before_mutating_worktree(tmp_p
     write(backup, "worktree.json", b'{"version": 3}')
     with pytest.raises(snapshots.TaskSessionSnapshotError) as error:
         snapshots._restore_worktree_sync(str(saved), str(task), str(backup), preserve_backup=True)
-    assert error.value.code == "WORKTREE_CHECKPOINT_VERSION"
+    assert error.value.code == "WORKTREE_CHECKPOINT_INVALID"
     assert live.read_bytes() == b"live"

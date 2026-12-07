@@ -347,7 +347,7 @@ def call(name: str, /, *, profile: dict | None = None, operation_key: str | None
         envelope = {"operation_id": operation_id, "node_id": current["node_id"], "name": name, "payload": payload}
         if name in provision.OPERATIONS and (activity := git_progress.current()) is not None:
             return _run_preparation(envelope, activity)
-        if name == "workspace.existing_dirs":
+        if name in {"workspace.existing_dirs", "workspace.baselines"}:
             reply = _request(
                 "POST",
                 "v1/operations",

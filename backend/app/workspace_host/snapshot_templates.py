@@ -34,6 +34,11 @@ def _names(directory: Path, command: list[str]) -> set[str]:
     return {os.fsdecode(name) for name in git_store.git(str(directory), command).split(b"\0") if name}
 
 
+def _snapshot_artifact(template: Path, policy: dict) -> Path:
+    digest = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:24]
+    return template / ("snapshot-" + digest)
+
+
 class WorktreeSnapshots:
     clone_file = None
 
@@ -46,17 +51,17 @@ class ReflinkSnapshots:
         self.layout, self.pool, self.entries, self.leases = layout, pool, entries, leases
         self._restore_artifacts = {}
 
-    def _artifact(self, base: Path, template: Path, policy: dict) -> Path:
-        digest = hashlib.sha256(json.dumps([git_store.VERSION, policy], sort_keys=True).encode()).hexdigest()[:24]
-        artifact = template / ("snapshot-" + digest)
+    @staticmethod
+    def prepare_template(layout, base: Path, template: Path, policy: dict) -> Path:
+        artifact = _snapshot_artifact(template, policy)
         if (artifact / "seed.json").is_file():
             return artifact
         key = repo_generations.key_for(base.name)
-        with self.layout.lock("template-snapshot", key, template.name, digest):
+        with layout.lock("template-snapshot", key, template.name, artifact.name):
             if not (artifact / "seed.json").is_file():
                 with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=template) as temporary:
                     building = Path(temporary) / "artifact"
-                    self._build(base, template, building, policy)
+                    ReflinkSnapshots._build(base, template, building, policy)
                     building.rename(artifact)
         return artifact
 
@@ -68,16 +73,21 @@ class ReflinkSnapshots:
         if repos:
             raise ValueError("Snapshot template contains Git control paths")
         tracked = _names(base, ["ls-tree", "-r", "--name-only", "-z", template.name])
+        safe = files.ReadPhasePaths(root)
         for name in tracked - leaves.keys():
-            leaves[name] = os.lstat(files.safe_path(root, name))
+            leaves[name] = os.lstat(safe(name))
         fmt = git_store.git(str(base), ["rev-parse", "--show-object-format"]).decode().strip()
         shadow = git_store.Shadow(root, str(artifact), ".", None, object_format=fmt)
-        part = shadow.capture(sorted(leaves), "refs/workspace/template")
-        entries = git_store.tree_entries(part, root, paths=files.validate_relative_path)
+        tree = ReflinkSnapshots._capture_template(base, template, shadow, tracked, sorted(leaves.keys() - tracked))
+        entries = git_store.tree_entries(
+            {"relative": shadow.relative, "git_dir": shadow.directory, "tree": tree},
+            root,
+            paths=files.validate_relative_path,
+        )
         write_json(
             artifact / "seed.json",
             {
-                "tree": part["tree"],
+                "tree": tree,
                 "shadow": Path(shadow.directory).name,
                 "tracked": sorted(tracked),
                 "directories": directories,
@@ -92,6 +102,43 @@ class ReflinkSnapshots:
             (perf_counter() - started) * 1000,
         )
 
+    @staticmethod
+    def _capture_template(
+        base: Path, template: Path, shadow: git_store.Shadow, tracked: set[str], extra: list[str]
+    ) -> str:
+        """Reuse packed blobs where the checkout bytes match and detach before publishing."""
+        shadow.initialize()
+        objects = Path(shadow.directory, "objects")
+        alternates = objects / "info" / "alternates"
+        source_objects = Path(os.path.relpath(base / "objects", objects)).as_posix()
+        alternates.write_bytes(os.fsencode(source_objects) + b"\n")
+        try:
+            rehash = read_json(template / "meta.json", {}).get("snapshot_rehash_paths")
+            if rehash is None:
+                shadow.run(["read-tree", template.name])
+                rehash = sorted(tracked)
+            else:
+                shutil.copyfile(template / "index", Path(shadow.directory) / "index")
+            if rehash:
+                # The private info/attributes disables conversion. Git hashes the
+                # paths that may differ and keeps the other checkout index entries.
+                shadow.run(
+                    ["--literal-pathspecs", "add", "--renormalize", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                    git_store.nul(rehash),
+                )
+            if extra:
+                shadow.import_blobs(extra)
+            shadow.run(["update-index", "--refresh"])
+            tree = shadow.run(["write-tree"]).decode().strip()
+            if not (tracked or extra):
+                tree = shadow.run(["hash-object", "-t", "tree", "-w", "--stdin"], b"").decode().strip()
+            shadow.run(["update-ref", "refs/workspace/template", tree])
+            shadow.run(["repack", "-a", "-d", "--window=0"])
+        finally:
+            alternates.unlink()
+        shadow.run(["fsck", "--connectivity-only", "--no-dangling", tree])
+        return tree
+
     def seed(self, root: str, checkpoint: str, store: str, policy: dict) -> dict | None:
         if not self.entries or (Path(store) / "shadow").exists():
             return None
@@ -102,7 +149,7 @@ class ReflinkSnapshots:
                 template = templates.enter_context(self.pool.existing(base, entry["sha"]))
                 if template is None or not self._matching_index(worktree, entry["sha"]):
                     return None
-                artifact = self._artifact(base, template, policy)
+                artifact = self.prepare_template(self.layout, base, template, policy)
                 sources.append((worktree, entry["relative"], artifact))
             return self._seed(root, checkpoint, store, policy, sources, started)
 
@@ -119,7 +166,6 @@ class ReflinkSnapshots:
         metadata = Path(checkpoint) / "git"
         metadata.mkdir(exist_ok=True)
         payload = {
-            "version": git_store.VERSION,
             "task_root": root,
             "object_store": store,
             "policy": policy,
@@ -232,10 +278,7 @@ class ReflinkSnapshots:
         from app.domains.task.services.task_session_snapshot_service import _snapshot_policy
 
         if template is not None:
-            digest = hashlib.sha256(
-                json.dumps([git_store.VERSION, _snapshot_policy()], sort_keys=True).encode()
-            ).hexdigest()[:24]
-            seed = read_json(template / ("snapshot-" + digest) / "seed.json")
+            seed = read_json(_snapshot_artifact(template, _snapshot_policy()) / "seed.json")
             if seed is not None:
                 return template / "tree", seed["files"]
         return None

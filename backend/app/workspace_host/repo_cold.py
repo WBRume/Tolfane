@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 from app.domains.task.services.git_worktree_service import GitWorktreeError, task_branch_name
-from app.domains.task.services.task_git_snapshot_store import VERSION
 from app.domains.task.services.task_session_snapshot_service import _sha256_file
 
 from . import cold
@@ -124,10 +123,8 @@ def _snapshot_roots(host, task_id, source, worktree, entry, run):
     for checkpoint in _checkpoints(host, task_id):
         manifest = host.layout.scoped("snapshots", checkpoint / "worktree.json")
         saved = read_json(manifest, {})
-        if saved.get("version") != VERSION:
-            continue
         for repo in saved.get("repositories", ()):
-            if Path(repo["repo_path"]) != worktree:
+            if not repo.get("repo_path") or Path(repo["repo_path"]) != worktree:
                 continue
             if str(Path(repo["git_dir"]).parent) not in parents:
                 raise Deferred("snapshot Git directory is outside this task's generation history")

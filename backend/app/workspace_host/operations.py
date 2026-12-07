@@ -148,15 +148,18 @@ class DiskOperations:
             }
             with ExitStack() as leases:
                 backend = self.host.storage.snapshots(entries, leases)
-                return snapshots._restore_worktree_sync(
-                    str(root),
-                    str(self.layout.task(task_id)),
-                    str(current),
-                    managed_git_dirs=admins,
-                    previous_git_dirs=previous or None,
-                    preserve_backup=preserve_backup,
-                    clone_file=backend.clone_file,
-                )
+                try:
+                    return snapshots._restore_worktree_sync(
+                        str(root),
+                        str(self.layout.task(task_id)),
+                        str(current),
+                        managed_git_dirs=admins,
+                        previous_git_dirs=previous or None,
+                        preserve_backup=preserve_backup,
+                        clone_file=backend.clone_file,
+                    )
+                except snapshots.TaskSessionSnapshotError as exc:
+                    raise GitWorktreeError(str(exc), status_code=409, code=exc.code) from exc
         if session_id:
             segment(session_id)
         if action == "restore_backup":
@@ -527,6 +530,7 @@ class DiskOperations:
 
 HOST_OPERATIONS = {
     "workspace.create": "create_workspace",
+    "workspace.baselines": "workspace_baselines",
     "workspace.existing_dirs": "existing_workspace_dirs",
     "workspace.prepare": "prepare_repository",
     "workspace.prepare_batch": "prepare_workspace",
