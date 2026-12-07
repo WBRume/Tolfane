@@ -1539,6 +1539,7 @@
     "path_not_set": "Path not configured",
     "keep_it": "Keep It",
     "delete_permanently": "Delete Permanently",
+    "delete_success": "Workspace \"{name}\" deleted.",
     "no_desc": "No description provided.",
     "card_project": "Project",
     "card_products": "Products",
@@ -1869,6 +1870,7 @@
     },
     "errors": {
       "create_failed": "Failed to create workspace. Please verify path and repository settings.",
+      "delete_failed": "Could not delete the workspace. Please try again.",
       "project_path_required_for_git": "Generation path is required when a GitHub repository URL is provided.",
       "git_repo_url_required": "Git workspace requires a repository URL. Please provide a GitHub repository URL.",
       "project_path_exists": "The generation path already exists. Please choose a non-existing directory: {path}",

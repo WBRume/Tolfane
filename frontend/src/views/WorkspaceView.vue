@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAuthStore } from '@/stores/auth'
 import { Plus, Briefcase, Package, FolderKanban, GitFork, Search, UserIcon, X } from '@/components/icons'
@@ -14,6 +15,7 @@ import WorkspaceActiveFilters from '@/components/workspace/WorkspaceActiveFilter
 import WorkspaceAvatar from '@/components/workspace/WorkspaceAvatar.vue'
 import { useWorkspaceFilters } from '@/composables/useWorkspaceFilters'
 import api from '@/utils/api'
+import { formatApiError } from '@/utils/error'
 import UserMenu from '@/components/user/UserMenu.vue'
 import UserAvatar from '@/components/user/UserAvatar.vue'
 import GlobalSearchTrigger from '@/components/global-search/GlobalSearchTrigger.vue'
@@ -42,9 +44,8 @@ const productLabel = (product: any) =>
 
 const loading = ref(true)
 const showCreateModal = ref(false)
-const showDeleteConfirm = ref(false)
-const deletingWorkspace = ref(false)
-const wsToDelete = ref<any>(null)
+const wsToDelete = shallowRef<{ id: string; name: string; project_path?: string | null } | null>(null)
+const deletingWorkspaceId = shallowRef<string | null>(null)
 const searchQuery = ref('')
 
 const {
@@ -82,29 +83,23 @@ const handleWorkspaceCreated = async (jobId: string) => {
 }
 
 const handleDeleteWorkspace = (ws: any) => {
-  if (!ws?.can_delete_workspace) return
+  if (!ws?.can_delete_workspace || deletingWorkspaceId.value) return
   wsToDelete.value = ws
-  showDeleteConfirm.value = true
-}
-
-const closeDeleteWorkspaceModal = () => {
-  if (deletingWorkspace.value) return
-  showDeleteConfirm.value = false
-  wsToDelete.value = null
 }
 
 const confirmDeleteWorkspace = async () => {
-  if (!wsToDelete.value) return
-  deletingWorkspace.value = true
+  const workspace = wsToDelete.value
+  if (!workspace || deletingWorkspaceId.value) return
+  wsToDelete.value = null
+  deletingWorkspaceId.value = workspace.id
   try {
-    await api.delete(`/workspaces/${wsToDelete.value.id}`)
-    await wsStore.fetchWorkspaces()
-  } catch (e) {
-    console.error('Failed to delete workspace', e)
+    await api.delete(`/workspaces/${workspace.id}`)
+    ElMessage.success(t('workspaces.delete_success', { name: workspace.name }))
+    await wsStore.fetchWorkspaces().catch(error => console.error('Failed to refresh workspaces after deletion', error))
+  } catch (error) {
+    ElMessage.error(formatApiError(error, t('workspaces.errors.delete_failed'), t))
   } finally {
-    deletingWorkspace.value = false
-    showDeleteConfirm.value = false
-    wsToDelete.value = null
+    deletingWorkspaceId.value = null
   }
 }
 </script>
@@ -219,6 +214,8 @@ const confirmDeleteWorkspace = async () => {
               <DeleteActionButton
                 v-if="ws.can_delete_workspace"
                 :title="$t('workspaces.delete_ws')"
+                :loading="deletingWorkspaceId === ws.id"
+                :disabled="deletingWorkspaceId !== null"
                 @click.stop="handleDeleteWorkspace(ws)"
               />
             </div>
@@ -285,17 +282,16 @@ const confirmDeleteWorkspace = async () => {
     />
 
     <ConfirmActionModal
-      :show="showDeleteConfirm"
+      :show="wsToDelete !== null"
       :title="$t('workspaces.delete_ws')"
       :message="$t('workspaces.delete_confirm', { name: wsToDelete?.name || '' })"
       :emphasis-label="authStore.user?.is_admin ? $t('workspaces.delete_path_label') : undefined"
-      :emphasis-value="authStore.user?.is_admin ? wsToDelete?.project_path : undefined"
+      :emphasis-value="authStore.user?.is_admin ? (wsToDelete?.project_path ?? undefined) : undefined"
       :description="$t('workspaces.delete_warning')"
       :cancel-text="$t('workspaces.keep_it')"
       :confirm-text="$t('workspaces.delete_permanently')"
       tone="danger"
-      :loading="deletingWorkspace"
-      @cancel="closeDeleteWorkspaceModal"
+      @cancel="wsToDelete = null"
       @confirm="confirmDeleteWorkspace"
     />
   </div>

@@ -1539,6 +1539,7 @@
     "path_not_set": "未配置路径",
     "keep_it": "保留它",
     "delete_permanently": "永久删除",
+    "delete_success": "工作区「{name}」已删除",
     "no_desc": "暂未提供描述。",
     "card_project": "项目",
     "card_products": "产品",
@@ -1869,6 +1870,7 @@
     },
     "errors": {
       "create_failed": "创建工作区失败，请检查路径和仓库配置后重试。",
+      "delete_failed": "删除工作区失败，请稍后重试。",
       "project_path_required_for_git": "配置 GitHub 仓库地址时必须填写生成路径。",
       "git_repo_url_required": "Git 工作区缺少仓库地址，请填写 GitHub 仓库地址。",
       "project_path_exists": "生成路径已存在，请使用一个不存在的目录：{path}",
