@@ -21,6 +21,7 @@ export type TerminalLogEntry = {
 }
 
 const toTimestamp = (createdAt: string) => new Date(createdAt).toLocaleTimeString()
+const logIdentity = (entry: TerminalLogEntry) => entry.activity?.event_id || entry.id
 
 export interface TerminalHistoryRow {
   id: string
@@ -138,13 +139,18 @@ export function useTerminalLogs() {
     })
   }
 
-  const restoreFromHistory = (hLogs: TerminalHistoryRow[]) => {
-    logs.value = parseHistory(hLogs)
+  const captureSnapshot = () => new Set(logs.value)
+
+  const restoreFromHistory = (hLogs: TerminalHistoryRow[], atRequest = captureSnapshot()) => {
+    const restored = parseHistory(hLogs)
+    const restoredIds = new Set(restored.map(logIdentity).filter(Boolean))
+    const live = logs.value.filter(row => !atRequest.has(row) && !restoredIds.has(logIdentity(row)))
+    logs.value = [...restored, ...live]
   }
 
   const prependFromHistory = (hLogs: TerminalHistoryRow[]) => {
-    const existingIds = new Set(logs.value.map(row => row.id).filter(Boolean))
-    const older = parseHistory(hLogs).filter(row => !existingIds.has(row.id))
+    const existingIds = new Set(logs.value.map(logIdentity).filter(Boolean))
+    const older = parseHistory(hLogs).filter(row => !existingIds.has(logIdentity(row)))
     logs.value = [...older, ...logs.value]
   }
 
@@ -154,6 +160,7 @@ export function useTerminalLogs() {
     appendToolResult,
     appendLog,
     clear,
+    captureSnapshot,
     restoreFromHistory,
     prependFromHistory,
   }

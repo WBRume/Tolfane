@@ -31,6 +31,20 @@ describe('useTerminalLogs', () => {
     expect(store.logs.value).toHaveLength(0)
   })
 
+  it('keeps new live logs while a terminal history page is loading', () => {
+    const store = useTerminalLogs()
+    store.appendLog({ id: 'before', content: 'older live line' })
+    const atRequest = store.captureSnapshot()
+    store.appendLog({ id: 'included', content: 'already in history' })
+    store.appendLog({ id: 'after', content: 'new live line' })
+
+    store.restoreFromHistory([
+      { id: 'included', type: 'STATUS', content: 'already in history', created_at: '2026-01-01T00:00:00Z' },
+    ], atRequest)
+
+    expect(store.logs.value.map(row => row.id)).toEqual(['included', 'after'])
+  })
+
   it('uses the same agent event time and correlation in live and restored tools', () => {
     const store = useTerminalLogs()
     const activity = {

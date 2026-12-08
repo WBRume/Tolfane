@@ -1,30 +1,34 @@
-import { effectScope, reactive } from 'vue'
+import { effectScope, reactive, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { useChatHistory } from '../message/useChatHistory'
+import { useTerminalLogs } from '../message/useTerminalLogs'
 import { useChatMessageContext } from '@/composables/useChatMessageContext'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/utils/api', () => ({ default: api }))
 
-const setup = () => {
+const setup = (terminalVisible = false) => {
   const scope = effectScope()
+  const taskId = ref('task')
   const container = document.createElement('div')
   Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 1000 })
   const restore = vi.fn().mockResolvedValue(true)
   const applyHistoryPage = vi.fn()
-  const prependFromHistory = vi.fn()
+  const terminalLogs = useTerminalLogs()
+  const prependFromHistory = vi.spyOn(terminalLogs, 'prependFromHistory')
   const history = scope.run(() => useChatHistory({
-    getWorkspaceId: () => 'w', getCurrentTask: () => ({ id: 'task' }),
+    getWorkspaceId: () => 'w', getCurrentTask: () => ({ id: taskId.value }),
     route: reactive({ params: { taskId: 'task' }, query: {} }), router: { replace: vi.fn() },
     historyContext: useChatMessageContext(),
+    isTerminalVisible: () => terminalVisible,
     messages: { reset: vi.fn(), replaceAll: vi.fn(), captureIdentitySnapshot: () => new Map(), applyHistoryPage, appendPage: vi.fn() },
-    terminalLogs: { clear: vi.fn(), restoreFromHistory: vi.fn(), prependFromHistory },
+    terminalLogs,
     cards: { syncConfirmationCards: vi.fn() },
     highlight: { highlightedMessageId: { value: '' }, scheduleClear: vi.fn(), clear: vi.fn() },
     getChatContainer: () => container, restoreWorkbenchScroll: restore, scrollToChatBottom: vi.fn(),
   }))!
-  api.get.mockResolvedValue({ data: { messages: [], logs: [], has_more: true } })
-  return { scope, container, restore, history, applyHistoryPage, prependFromHistory }
+  api.get.mockReset().mockResolvedValue({ data: { messages: [], logs: [], has_more: true } })
+  return { scope, taskId, container, restore, history, applyHistoryPage, prependFromHistory, terminalLogs }
 }
 
 describe('chat history scroll continuity', () => {
@@ -57,8 +61,8 @@ describe('chat history scroll continuity', () => {
   })
 
   it('loads older terminal events after the message history has reached its first page', async () => {
-    const runtime = setup()
-    const older = [{ id: 'older-log', type: 'STATUS', content: 'ready' }]
+    const runtime = setup(true)
+    const older = [{ id: 'older-log', type: 'STATUS', content: 'ready', created_at: '2026-01-01T00:00:00Z' }]
     try {
       api.get.mockResolvedValueOnce({ data: { messages: [], logs: [], has_more: false, logs_has_more: true } })
       api.get.mockResolvedValueOnce({ data: { logs: older, logs_has_more: false } })
@@ -67,9 +71,52 @@ describe('chat history scroll continuity', () => {
       await runtime.history.loadOlderTerminalLogs()
       expect(api.get).toHaveBeenLastCalledWith('/workspaces/w/tasks/task/history', {
         params: { page_size: 1, log_page: 2 },
+        signal: expect.any(AbortSignal),
       })
       expect(runtime.prependFromHistory).toHaveBeenCalledWith(older)
       expect(runtime.history.hasMoreTerminalLogs.value).toBe(false)
+    } finally { runtime.scope.stop() }
+  })
+
+  it('limits log downloads for the platform view and loads full terminal history once on demand', async () => {
+    const runtime = setup()
+    const entry = { id: 'log', type: 'STATUS', content: 'ready', created_at: '2026-01-01T00:00:00Z' }
+    api.get.mockResolvedValue({ data: { messages: [], logs: [entry], has_more: false, logs_has_more: true } })
+    try {
+      await runtime.history.loadHistory('task')
+      expect(api.get).toHaveBeenCalledOnce()
+      expect(api.get).toHaveBeenLastCalledWith('/workspaces/w/tasks/task/history', {
+        params: { page: 1, page_size: 50, log_limit: 1 }, signal: expect.any(AbortSignal),
+      })
+      expect(runtime.terminalLogs.logs.value).toHaveLength(0)
+
+      await runtime.history.loadTerminalHistory()
+      await runtime.history.loadTerminalHistory()
+      expect(api.get).toHaveBeenCalledTimes(2)
+      expect(api.get).toHaveBeenLastCalledWith('/workspaces/w/tasks/task/history', {
+        params: { page_size: 1, log_page: 1 }, signal: expect.any(AbortSignal),
+      })
+      expect(runtime.terminalLogs.logs.value).toMatchObject([{ id: 'log' }])
+      expect(runtime.history.hasMoreTerminalLogs.value).toBe(true)
+    } finally { runtime.scope.stop() }
+  })
+
+  it('cancels the previous task history and ignores a late response after switching tasks', async () => {
+    const runtime = setup()
+    const response = { data: { messages: [], logs: [], has_more: false } }
+    let finishPrevious!: (value: typeof response) => void
+    api.get.mockImplementationOnce(() => new Promise(resolve => { finishPrevious = resolve }))
+    try {
+      const previous = runtime.history.loadHistory('task')
+      const previousSignal = api.get.mock.lastCall?.[1].signal
+      runtime.history.bumpGeneration()
+      runtime.taskId.value = 'next'
+
+      await expect(runtime.history.loadHistory('next')).resolves.toBe(true)
+      finishPrevious(response)
+      await expect(previous).resolves.toBe(false)
+      expect(previousSignal.aborted).toBe(true)
+      expect(runtime.applyHistoryPage).toHaveBeenCalledOnce()
     } finally { runtime.scope.stop() }
   })
 })

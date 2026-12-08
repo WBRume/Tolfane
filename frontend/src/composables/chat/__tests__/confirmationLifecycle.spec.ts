@@ -38,6 +38,7 @@ const createLifecycle = () => {
   const syncEngine = () => { engineRunning.value = jobs.hasExecutingJob() }
   const { ingest: ingestJob, onAccepted } = createChatJobIngest({ jobs, cards, syncEngineFromJobs: syncEngine, onJobUpdate: () => {} })
   const generationBump = vi.fn()
+  const loadSessionHistory = vi.fn(async (_taskId: string, _reset?: boolean) => true)
   const interruptTask = vi.fn(async () => ({ task_id: 'task', status: 'INTERRUPTED', status_seq: String(Number(task.value.status_seq) + 1),
     session_generation: task.value.session_generation,
     job: { ...jobs.jobList().find(job => job.status === 'RUNNING'), status: 'INTERRUPTED' } }))
@@ -53,7 +54,7 @@ const createLifecycle = () => {
       pendingConfirmationKeys: () => [],
       applyConfirmationReplies: () => {},
     },
-    loadHistory: async () => true,
+    loadHistory: loadSessionHistory,
     loadActivePreInput: async () => true, onSessionGenerationBump: generationBump,
     applyTaskStatusSnapshot: snapshot => { applyTaskStatusSnapshot(task.value, snapshot) },
     reloadSpecBootstrap: () => {}, hasTaskSpecification: () => false,
@@ -90,8 +91,40 @@ const createLifecycle = () => {
   ingestJob({ id: 'old-job', task_id: 'task', status: 'RUNNING', progress: 0, session_generation: 1 })
   cards.syncConfirmationCards()
   return { task, messages, jobs, cards, state, start, status, ingestJob, engineRunning, preparingSubmission,
-    putSubmission, interruptTask, generationBump, receipts, sendSubmission }
+    putSubmission, interruptTask, generationBump, receipts, sendSubmission, loadSessionHistory }
 }
+
+describe('initial session history', () => {
+  const snapshot = { data: { task_id: 'task', session_generation: 1, session_revision: 1, jobs: [] } }
+
+  it('starts reading before WebSocket readiness and shares that read after normal resume', async () => {
+    const runtime = createLifecycle()
+    api.get.mockResolvedValueOnce(snapshot)
+    try {
+      runtime.state.beginTaskSwitch()
+      runtime.state.startInitialHistory('task')
+      expect(runtime.loadSessionHistory).toHaveBeenCalledOnce()
+      await expect(runtime.state.loadSessionStateOnce('task')).resolves.toBe(true)
+      expect(runtime.loadSessionHistory).toHaveBeenCalledOnce()
+    } finally { runtime.state.dispose() }
+  })
+
+  it('reads a fresh snapshot once a WebSocket recovery barrier is received', async () => {
+    const runtime = createLifecycle()
+    let finishEarly!: (result: boolean) => void
+    runtime.loadSessionHistory.mockImplementationOnce(() => new Promise(resolve => { finishEarly = resolve }))
+    api.get.mockResolvedValueOnce(snapshot)
+    try {
+      runtime.state.beginTaskSwitch()
+      runtime.state.startInitialHistory('task')
+      await expect(runtime.state.restoreSessionState('task')).resolves.toBe(true)
+      expect(runtime.loadSessionHistory).toHaveBeenCalledTimes(2)
+    } finally {
+      finishEarly(false)
+      runtime.state.dispose()
+    }
+  })
+})
 
 describe('confirmation lifecycle', () => {
   it('keeps the current turn question when its job succeeds, including on snapshot restore', () => {

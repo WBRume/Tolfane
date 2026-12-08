@@ -3,7 +3,7 @@ import api from '@/utils/api'
 import { ElMessage } from 'element-plus'
 import type { useChatMessageContext } from '@/composables/useChatMessageContext'
 import { mapHistoryMessages } from '../shared/messageIdentity'
-import type { TerminalHistoryRow } from './useTerminalLogs'
+import type { TerminalHistoryRow, useTerminalLogs } from './useTerminalLogs'
 
 type HistoryContext = ReturnType<typeof useChatMessageContext>
 
@@ -18,6 +18,7 @@ export function useChatHistory(options: {
   route: any
   router: any
   historyContext: HistoryContext
+  isTerminalVisible: () => boolean
   messages: {
     reset: () => void
     replaceAll: (items: any[]) => void
@@ -25,11 +26,7 @@ export function useChatHistory(options: {
     applyHistoryPage: (mapped: any[], reset: boolean, snapshot?: Map<string, any>) => void
     appendPage: (mapped: any[], direction: 'before' | 'after') => void
   }
-  terminalLogs: {
-    clear: () => void
-    restoreFromHistory: (logs: any[]) => void
-    prependFromHistory: (logs: TerminalHistoryRow[]) => void
-  }
+  terminalLogs: Pick<ReturnType<typeof useTerminalLogs>, 'clear' | 'captureSnapshot' | 'restoreFromHistory' | 'prependFromHistory'>
   cards: {
     syncConfirmationCards: () => void
   }
@@ -48,39 +45,68 @@ export function useChatHistory(options: {
   const hasMore = ref(false)
   const loadingMore = ref(false)
   const hasMoreTerminalLogs = ref(false)
-  let terminalLogPage = 1
-  let loadingOlderTerminalLogs = false
+  let terminalLogPage = 0
+  let terminalRequest: AbortController | undefined
   let historyGeneration = 0
+  let historyRequest: AbortController | undefined
   let restoredTaskId = ''
+
+  const abortTerminalRequest = () => {
+    terminalRequest?.abort()
+    terminalRequest = undefined
+  }
+
+  const resetTerminalPaging = () => {
+    abortTerminalRequest()
+    terminalLogPage = 0
+    hasMoreTerminalLogs.value = false
+  }
+
+  const clearTerminalHistory = () => {
+    resetTerminalPaging()
+    options.terminalLogs.clear()
+  }
 
   const bumpGeneration = () => {
     historyGeneration += 1
+    historyRequest?.abort()
+    abortTerminalRequest()
   }
 
   const isCurrentTaskId = (taskId: string) => (
     String(options.getCurrentTask()?.id || '') === String(taskId)
   )
 
-  const loadOlderTerminalLogs = async () => {
+  const loadTerminalPage = async (page: number) => {
     const taskId = String(options.getCurrentTask()?.id || '')
-    if (!taskId || !hasMoreTerminalLogs.value || loadingOlderTerminalLogs) return
-    const requestGeneration = historyGeneration
-    const nextPage = terminalLogPage + 1
-    loadingOlderTerminalLogs = true
+    if (!taskId || terminalRequest) return
+    const workspaceId = options.getWorkspaceId()
+    const request = new AbortController()
+    terminalRequest = request
+    const liveLogs = page === 1 ? options.terminalLogs.captureSnapshot() : undefined
     try {
       const { data } = await api.get<{ logs: TerminalHistoryRow[]; logs_has_more: boolean }>(
-        `/workspaces/${options.getWorkspaceId()}/tasks/${taskId}/history`,
-        { params: { page_size: 1, log_page: nextPage } },
+        `/workspaces/${workspaceId}/tasks/${taskId}/history`,
+        { params: { page_size: 1, log_page: page }, signal: request.signal },
       )
-      if (requestGeneration !== historyGeneration || !isCurrentTaskId(taskId)) return
-      options.terminalLogs.prependFromHistory(data.logs)
-      terminalLogPage = nextPage
+      if (request.signal.aborted || !isCurrentTaskId(taskId) || workspaceId !== options.getWorkspaceId()) return
+      if (liveLogs) options.terminalLogs.restoreFromHistory(data.logs, liveLogs)
+      else options.terminalLogs.prependFromHistory(data.logs)
+      terminalLogPage = page
       hasMoreTerminalLogs.value = data.logs_has_more
     } catch (error) {
-      console.error('Failed to load terminal history', error)
+      if (!request.signal.aborted) console.error('Failed to load terminal history', error)
     } finally {
-      loadingOlderTerminalLogs = false
+      if (terminalRequest === request) terminalRequest = undefined
     }
+  }
+
+  const loadTerminalHistory = async () => {
+    if (terminalLogPage === 0) await loadTerminalPage(1)
+  }
+
+  const loadOlderTerminalLogs = async () => {
+    if (hasMoreTerminalLogs.value) await loadTerminalPage(terminalLogPage + 1)
   }
 
   const highlightMessageFromRouteQuery = async (): Promise<boolean> => {
@@ -101,7 +127,12 @@ export function useChatHistory(options: {
       return loadAnchorContext(String(options.route.query.messageId))
     }
     if (reset) historyContext.reset()
+    const workspaceId = options.getWorkspaceId()
     const requestGeneration = ++historyGeneration
+    historyRequest?.abort()
+    const request = new AbortController()
+    historyRequest = request
+    const stillCurrent = () => requestGeneration === historyGeneration && isCurrentTaskId(taskId) && workspaceId === options.getWorkspaceId()
     try {
       if (reset) {
         currentPage.value = 1
@@ -109,11 +140,13 @@ export function useChatHistory(options: {
 
       // 请求前先记录身份快照：期间新增的本地消息（如正在发送的气泡）不会被快照覆盖
       const identitySnapshot = reset ? options.messages.captureIdentitySnapshot() : undefined
+      const liveLogs = reset && options.isTerminalVisible() ? options.terminalLogs.captureSnapshot() : undefined
 
-      const res = await api.get(`/workspaces/${options.getWorkspaceId()}/tasks/${taskId}/history`, {
-        params: { page: currentPage.value, page_size: 50 }
+      const res = await api.get(`/workspaces/${workspaceId}/tasks/${taskId}/history`, {
+        params: { page: currentPage.value, page_size: 50, log_limit: liveLogs ? undefined : 1 },
+        signal: request.signal,
       })
-      if (requestGeneration !== historyGeneration || !isCurrentTaskId(taskId)) return false
+      if (!stillCurrent()) return false
       const { messages: hMessages, logs: hLogs, has_more, logs_has_more } = res.data
       hasMore.value = has_more
 
@@ -122,34 +155,40 @@ export function useChatHistory(options: {
       if (reset) {
         options.messages.applyHistoryPage(mapped, true, identitySnapshot)
         options.cards.syncConfirmationCards()
-        // 还原终端日志（仅首次加载）
-        options.terminalLogs.restoreFromHistory(hLogs)
-        terminalLogPage = 1
-        hasMoreTerminalLogs.value = Boolean(logs_has_more)
+        // 对话区只取接口允许的最小日志页。终端首屏在打开时取完整的日志页。
+        if (liveLogs) {
+          resetTerminalPaging()
+          options.terminalLogs.restoreFromHistory(hLogs, liveLogs)
+          terminalLogPage = 1
+          hasMoreTerminalLogs.value = Boolean(logs_has_more)
+        }
 
         await nextTick()
+        if (!stillCurrent()) return false
         if (options.route.query.messageId) {
           await highlightMessageFromRouteQuery()
         } else if (restoredTaskId !== taskId) {
           await options.restoreWorkbenchScroll(taskId)
-          if (requestGeneration === historyGeneration && isCurrentTaskId(taskId)) restoredTaskId = taskId
+          if (stillCurrent()) restoredTaskId = taskId
         }
       } else {
         // 向上加载更早消息：prepend 到列表前面
         options.messages.applyHistoryPage(mapped, false)
       }
-      return requestGeneration === historyGeneration && isCurrentTaskId(taskId)
+      return stillCurrent()
     } catch (e) {
-      console.error('Failed to load history', e)
+      if (!request.signal.aborted) console.error('Failed to load history', e)
       return false
+    } finally {
+      if (historyRequest === request) historyRequest = undefined
     }
   }
 
   const loadAnchorContext = async (messageId: string) => {
     const taskId = String(options.getCurrentTask()?.id || '')
     if (!taskId) return false
-    bumpGeneration()
-    const requestGeneration = historyGeneration
+    historyRequest?.abort()
+    const requestGeneration = ++historyGeneration
     options.messages.reset()
     try {
       const result = await historyContext.load(options.getWorkspaceId(), taskId, messageId)
@@ -231,8 +270,6 @@ export function useChatHistory(options: {
     restoredTaskId = ''
     currentPage.value = 1
     hasMore.value = false
-    terminalLogPage = 1
-    hasMoreTerminalLogs.value = false
   }
 
   // 路由 messageId 联动：定位/回到最新
@@ -251,6 +288,8 @@ export function useChatHistory(options: {
     loadingMore,
     bumpGeneration,
     loadHistory,
+    loadTerminalHistory,
+    clearTerminalHistory,
     loadOlderTerminalLogs,
     hasMoreTerminalLogs,
     loadAnchorContext,

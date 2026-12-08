@@ -167,8 +167,10 @@ export function useChatViewModel() {
   })
   const { chatContainer, terminalContainer, scrollToBottom, setTerminalContainer } = workbenchScroll
   const setChatWorkbenchMode = async (mode: ChatWorkbenchMode) => {
+    const openingTerminal = mode === 'cli' && chatWorkbenchMode.value !== 'cli'
     localStorage.setItem(CHAT_WORKBENCH_MODE_KEY, mode)
     await workbenchScroll.switchMode(mode)
+    if (openingTerminal && chatWorkbenchMode.value === 'cli') await history.loadTerminalHistory()
   }
   const restoreChatWorkbenchMode = () => {
     const cached = String(localStorage.getItem(CHAT_WORKBENCH_MODE_KEY) || '').toLowerCase()
@@ -343,12 +345,9 @@ export function useChatViewModel() {
     route,
     router,
     historyContext,
+    isTerminalVisible: () => chatWorkbenchMode.value === 'cli',
     messages,
-    terminalLogs: {
-      clear: terminalLogs.clear,
-      restoreFromHistory: terminalLogs.restoreFromHistory,
-      prependFromHistory: terminalLogs.prependFromHistory,
-    },
+    terminalLogs,
     cards: {
       syncConfirmationCards: cards.syncConfirmationCards,
     },
@@ -625,7 +624,7 @@ export function useChatViewModel() {
       appendToolUse: terminalLogs.appendToolUse,
       appendToolResult: terminalLogs.appendToolResult,
       appendLog: terminalLogs.appendLog,
-      clear: terminalLogs.clear,
+      clear: history.clearTerminalHistory,
     },
     cards: {
       syncConfirmationCards: cards.syncConfirmationCards,
@@ -759,7 +758,7 @@ export function useChatViewModel() {
       removeByIds: messages.removeByIds,
       findById: (messageId) => messages.findById(messageId),
     },
-    terminalLogsClear: terminalLogs.clear,
+    terminalLogsClear: history.clearTerminalHistory,
     cardsClear: cards.clear,
     engineRunning: engine.engineRunning,
     engineResetThinking: engine.resetThinking,
@@ -784,7 +783,7 @@ export function useChatViewModel() {
   // ─── 跨模块视图复位 ───
   const clearConversationView = () => {
     messages.reset()
-    terminalLogs.clear()
+    history.clearTerminalHistory()
     cards.clear()
     engine.resetThinking()
     resultsSummary.reset()
@@ -930,20 +929,25 @@ export function useChatViewModel() {
   }
 
   async function selectTask(task: any) {
-    if (!task) return
-    if (task.id !== taskState.getTaskId() && !await collaborationLeave.request()) return
+    const taskId = String(task?.id || '')
+    if (!taskId) return
+    const workspaceId = getWorkspaceId()
+    const chatPath = `/workspaces/${workspaceId}/chat/${taskId}`
+    if (taskId !== taskState.getTaskId()) {
+      if (!await collaborationLeave.request() || getWorkspaceId() !== workspaceId) return
+    }
+    if (taskId === taskState.getTaskId()) {
+      if (route.path !== chatPath) void router.push(chatPath)
+      return
+    }
     // 切换会话即开启新的初始化代次：取消旧请求，旧快照不再写回新会话
     sessionState.beginTaskSwitch()
     engine.persistForTask(taskState.getTaskId())
     workbenchScroll.rememberScrollPosition()
-    history.bumpGeneration()
     history.resetPaging()
     specDrawer.resetForTask(task)
     contextPanel.resetForTask()
     taskState.setCurrent(task)
-    messages.reset()
-    terminalLogs.clear()
-    cards.clear()
     preinput.reset()
     resetConversationView()
     skills.resetForTask()
@@ -954,12 +958,13 @@ export function useChatViewModel() {
     cards.setStatusCards(restoredStatusCards)
     resultsSummary.resetFromTask(task)
 
-    const chatPath = `/workspaces/${getWorkspaceId()}/chat/${task.id}`
-    if (route.path !== chatPath || String(route.params.taskId || '') !== String(task.id)) {
+    const openingMessageLink = String(route.params.taskId || '') === taskId && Boolean(route.query.messageId)
+    if (route.path !== chatPath || String(route.params.taskId || '') !== taskId) {
       router.push(chatPath)
     }
-    // history / ai-jobs / pre-input 由统一入口在「首次订阅就绪」或「连接不可用兜底」
-    // 时加载（单飞），避免 selectTask 与 WS onopen / resync 恢复各自重复拉取。
+    if (chatWorkbenchMode.value === 'platform' && !openingMessageLink) {
+      sessionState.startInitialHistory(taskId)
+    }
     if (taskState.isDiagnosisTask.value) {
       void diagnosis.loadDiagnosisResult()
     } else {
@@ -977,8 +982,8 @@ export function useChatViewModel() {
     resumeDismissedAtSeq.value = null
     readingUnreadSnapshot.value = null
     readingBannerClosed.value = false
-    ws.connect(task.id)
-    if (!route.query.messageId) void readingProgress.ensureSession(String(task.id))
+    ws.connect(taskId)
+    if (!openingMessageLink) void readingProgress.ensureSession(taskId)
   }
 
   async function openTaskSession(taskId: string) {
@@ -989,7 +994,8 @@ export function useChatViewModel() {
       const latestTaskRes = await api.get(`/workspaces/${wsId}/tasks/${taskId}`)
       const latestTask = latestTaskRes.data
       taskList.upsertTask(latestTask)
-      await selectTask(latestTask)
+      if (taskState.getTaskId() === taskId) taskState.patchCurrent(latestTask)
+      else await selectTask(latestTask)
     } catch (e) {
       console.warn('Failed to refresh task after provisioning', e)
     }

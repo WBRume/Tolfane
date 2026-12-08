@@ -47,6 +47,7 @@ export function useSessionState(options: {
   let sessionStateSettledKey = ''
   let sessionStateFallbackTimer: number | null = null
   let sessionStateAbort: AbortController | null = null
+  let initialHistory: { key: string; flight: Promise<boolean> } | undefined
 
   // 任务级恢复协调器：仅异常路径（首屏、WS 恢复、发送 UNKNOWN、断线后仍有
   // 待处理回执、回到页面发现连接失效）触发；单请求串行、指数退避，事件驱动
@@ -66,6 +67,7 @@ export function useSessionState(options: {
   /** 会话切换：递增代次使在途快照全部失效，旧任务请求中止。 */
   const beginTaskSwitch = () => {
     sessionStateGeneration += 1
+    initialHistory = undefined
     sessionStateAbort?.abort()
     sessionStateAbort = new AbortController()
     clearSessionStateFallbackTimer()
@@ -201,10 +203,24 @@ export function useSessionState(options: {
     }
   }
 
-  const loadSessionSnapshot = async (taskId: string): Promise<boolean> => {
+  /** 先显示聊天历史。WS 正常续订时复用这次读取，恢复屏障则在收到后重新读取。 */
+  const startInitialHistory = (taskId: string) => {
+    if (!taskId || taskId !== currentTaskId()) return
+    initialHistory = { key: sessionStateKeyFor(taskId), flight: options.loadHistory(taskId, true) }
+  }
+
+  const loadSessionSnapshot = async (taskId: string, reuseInitialHistory: boolean): Promise<boolean> => {
     const key = sessionStateKeyFor(taskId)
-    const historyLoaded = await options.loadHistory(taskId, true)
-    if (currentTaskId() !== taskId || sessionStateKeyFor(taskId) !== key) return false
+    const stillCurrent = () => currentTaskId() === taskId && sessionStateKeyFor(taskId) === key
+    const early = reuseInitialHistory && initialHistory?.key === key ? initialHistory.flight : undefined
+    initialHistory = undefined
+    let historyLoaded = await (early ?? options.loadHistory(taskId, true))
+    if (!stillCurrent()) return false
+    // 回放中的撤销或会话代次变化可能使提前读取的历史失效。
+    if (early && !historyLoaded) {
+      historyLoaded = await options.loadHistory(taskId, true)
+      if (!stillCurrent()) return false
+    }
     const [stateLoaded, preInputLoaded] = await Promise.all([
       recoverSession('initial-snapshot', { silent: true }),
       options.loadActivePreInput(taskId),
@@ -221,7 +237,7 @@ export function useSessionState(options: {
     const key = sessionStateKeyFor(taskId)
     if (sessionStateFlight && sessionStateFlightKey === key) return sessionStateFlight
     if (!loadOptions?.force && sessionStateSettledKey === key) return Promise.resolve(true)
-    const flight = loadSessionSnapshot(taskId)
+    const flight = loadSessionSnapshot(taskId, !loadOptions?.force)
       .then((succeeded) => {
         if (succeeded && sessionStateKeyFor(taskId) === key) sessionStateSettledKey = key
         return succeeded
@@ -324,6 +340,7 @@ export function useSessionState(options: {
 
   const dispose = () => {
     sessionStateGeneration += 1
+    initialHistory = undefined
     clearSessionStateFallbackTimer()
     clearRecoverSessionRetryTimer()
     sessionStateAbort?.abort()
@@ -333,6 +350,7 @@ export function useSessionState(options: {
   return {
     getAbortSignal,
     beginTaskSwitch,
+    startInitialHistory,
     loadSessionStateOnce,
     restoreSessionState,
     armSessionStateFallback,
