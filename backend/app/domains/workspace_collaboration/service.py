@@ -48,10 +48,13 @@ def _check_task(task: SddTask) -> None:
         _fail("SERVER_TASK_REQUIRED", "Local collaboration is available only for server tasks")
 
 
-def _state(db: Session, task_id: str, *, lock: bool = True, nowait: bool = False) -> CollaborationState | None:
+def _state(
+    db: Session, task_id: str, *, lock: bool = True, nowait: bool = False, lock_task_row: bool = True
+) -> CollaborationState | None:
     try:
         if lock:
             db.flush()
+        if lock and lock_task_row:
             db.query(SddTask).filter_by(id=task_id).populate_existing().with_for_update(nowait=nowait).first()
         query = db.query(CollaborationState).filter_by(task_id=task_id)
         return (query.populate_existing().with_for_update(nowait=nowait) if lock else query).first()
@@ -572,7 +575,9 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
 
 
 def renew_lease(db: Session, task: SddTask, user_id: str, request: LeaseRequest) -> dict:
-    state = _state(db, task.id, nowait=True)
+    # The lease is fenced by the collaboration row. Renew it while task-only
+    # work owns the task row, without waiting behind that work or taking its lock.
+    state = _state(db, task.id, nowait=True, lock_task_row=False)
     if state is None:
         _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
     # Expiration requires an explicit claim and a new epoch, even for the same

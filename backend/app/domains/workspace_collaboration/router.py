@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -191,15 +193,38 @@ class LatestSnapshotRequest(BaseModel):
     base_snapshot_id: str | None = Field(default=None, max_length=128)
 
 
+def _download_response(manifest: dict, accept_encoding: str) -> Response:
+    headers = {"Vary": "Accept-Encoding"}
+    response = JSONResponse(manifest, headers=headers)
+    if len(response.body) < 4096:
+        return response
+    for item in accept_encoding.split(","):
+        coding, _, quality = item.strip().lower().partition(";")
+        if coding.strip() != "gzip":
+            continue
+        if quality:
+            key, _, value = quality.partition("=")
+            try:
+                if key.strip() != "q" or not 0 < float(value) <= 1:
+                    return response
+            except ValueError:
+                return response
+        compressed = gzip.compress(response.body, compresslevel=3)
+        return Response(compressed, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return response
+
+
 @router.post("/latest-snapshot")
 async def latest_snapshot(
     ws_id: str,
     task_id: str,
     data: LatestSnapshotRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return await _locked(db, ws_id, task_id, user, session.download, data.base_snapshot_id, write=False)
+    manifest = await _locked(db, ws_id, task_id, user, session.download, data.base_snapshot_id, write=False)
+    return await run_in_threadpool(_download_response, manifest, request.headers.get("accept-encoding", ""))
 
 
 @router.get("/snapshots/{snapshot_id}")

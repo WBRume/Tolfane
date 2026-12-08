@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { gitAsync, hash } from './filesystem'
-import { isPrivateWorkspacePart, syncPath, type LocalRepository, type SyncFile } from './collaboration-store'
+import { isPrivateWorkspacePart, repositoryFileModes, syncPath, type LocalRepository, type SyncFile } from './collaboration-store'
 import { readCheckoutMetadata } from './checkout-metadata'
 
 /** Match the wire digest's Unicode code point ordering. */
@@ -25,14 +25,14 @@ export async function cleanCommitInventory(repo: LocalRepository): Promise<Clean
   // Git returns system, global, repository and worktree settings in order.
   const config = new Map(rawConfig.trimEnd().split(/\r?\n/).map(row => row.toLowerCase().split(/\s+/, 2) as [string, string]))
   const enabled = (name: string) => config.has(name) && ['', 'true', 'yes', 'on', '1'].includes(config.get(name) ?? '')
-  if (['core.autocrlf', 'core.ignorestat', 'core.sparsecheckout'].some(enabled) || config.get('core.autocrlf') === 'input'
-    || ['false', 'no', 'off', '0'].includes(config.get('core.trustctime') ?? '') || config.get('core.eol') === 'crlf') return
+  if (['core.ignorestat', 'core.sparsecheckout'].some(enabled)
+    || ['false', 'no', 'off', '0'].includes(config.get('core.trustctime') ?? '')) return
   const modes = new Map<string, string>(), names: string[] = []
   const oids = new Map<string, string>(), tracked: string[] = []
   const rows = indexData.toString().split('\0').filter(Boolean)
-  const parents = new Set<string>(), folded = new Set<string>()
+  const parents = new Set<string>(), folded = new Set<string>(), links: string[] = []
   for (const row of rows) {
-    const item = /^H (100644|100755) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t([\s\S]+)$/.exec(row)
+    const item = /^H (100644|100755|120000) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t([\s\S]+)$/.exec(row)
     if (!item) return
     const [, mode, oid, name] = item
     tracked.push(name)
@@ -46,16 +46,56 @@ export async function cleanCommitInventory(repo: LocalRepository): Promise<Clean
       if (!fs.lstatSync(parent).isDirectory()) return
       parents.add(parent)
     }
+    if (mode === '120000') links.push(name)
     modes.set(name, mode); oids.set(name, oid); names.push(name)
   }
-  const attributes = gitAsync(root, ['check-attr', '-z', '--stdin', 'filter', 'ident', 'working-tree-encoding', 'text', 'eol'], {},
+  // Reuse the existing Windows placeholder policy. Metadata checks below
+  // still reject actual reparse points and the byte proof keeps links inert.
+  if (links.length) {
+    const { placeholders } = repositoryFileModes(root)
+    if (links.some(name => !placeholders.has(name))) return
+  }
+  const attributes = gitAsync(root, ['check-attr', '-z', '--stdin', 'filter', 'ident', 'working-tree-encoding', 'text', 'eol', 'crlf'], {},
     Buffer.from(names.join('\0') + (names.length ? '\0' : '')))
   const enumerated = performance.now()
   const [stats, rawAttributes] = await Promise.all([readCheckoutMetadata(root, names), attributes])
+  const verifyAll = enabled('core.autocrlf') || config.get('core.autocrlf') === 'input' || config.get('core.eol') === 'crlf'
+  const verify = new Set(names.filter(name => modes.get(name) !== '120000' && (verifyAll || stats.get(name)?.verifyContent)))
   const attrs = rawAttributes.toString().split('\0')
-  for (let offset = 2; offset < attrs.length; offset += 3) if (!['unspecified', 'unset'].includes(attrs[offset])) return
+  for (let offset = 0; offset + 2 < attrs.length; offset += 3) {
+    const [name, attribute, value] = attrs.slice(offset, offset + 3)
+    if (value === 'unspecified' || value === 'unset' || modes.get(name) === '120000') continue
+    if (attribute === 'filter' || attribute === 'ident' || attribute === 'working-tree-encoding') return
+    verify.add(name)
+  }
+  const [ordinaryFilesMatch, linksMatch] = await Promise.all([
+    verifyCheckoutContent(root, [...verify], oids, stats),
+    verifyCheckoutContent(root, links, oids, stats, true),
+  ])
+  if (!ordinaryFilesMatch || !linksMatch) return
   return { names, modes, stats, oids, tracked,
     timings: { git_ms: commandsMs, paths_ms: enumerated - started - commandsMs, proof_ms: performance.now() - enumerated } }
+}
+
+/** Verify Git's clean form without writing the index, object store, or working files. */
+async function verifyCheckoutContent(root: string, names: string[], oids: ReadonlyMap<string, string>, stats: Map<string, { size: number }>, raw = false) {
+  if (!names.length) return true
+  const expected = names.map(name => oids.get(name)!)
+  const unique = [...new Set(expected)]
+  const input = Buffer.from(names.map(name => './' + name).join('\n') + '\n')
+  const [checked, sizes] = await Promise.all([
+    gitAsync(root, ['hash-object', ...(raw ? ['--no-filters'] : []), '--stdin-paths'], {}, input),
+    gitAsync(root, ['cat-file', '--batch-check=%(objectsize)'], {}, Buffer.from(unique.join('\n') + '\n')),
+  ])
+  const actual = checked.toString().trimEnd().split('\n')
+  if (actual.length !== names.length || expected.some((oid, index) => oid !== actual[index])) return false
+  // The wire proof describes committed blobs, even when checkout converts LF to CRLF.
+  const sizeRows = sizes.toString().trimEnd().split('\n')
+  if (sizeRows.length !== unique.length || sizeRows.some(size => !/^\d+$/.test(size) || !Number.isSafeInteger(Number(size)))) return false
+  const counts = sizeRows.map(Number)
+  const byOid = new Map(unique.map((oid, index) => [oid, counts[index]]))
+  names.forEach((name, index) => stats.set(name, { size: byOid.get(expected[index])! }))
+  return true
 }
 
 export interface CleanCommitInventory {

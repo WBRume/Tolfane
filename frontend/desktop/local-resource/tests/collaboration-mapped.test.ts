@@ -47,6 +47,60 @@ test('captures only on enable and reuses the immutable commit cut across tasks',
   expect(second.baseline.repositories.map((repo: any) => repo.files[0].sha256)).toEqual([hash('api:base\n'), hash('web:base\n')])
 }, 60_000)
 
+test('uses committed blob proofs for Git-clean CRLF checkouts without rewriting working files', async () => {
+  for (const repo of repositories) {
+    fs.writeFileSync(path.join(repo.local_path, '.gitattributes'), 'shared.txt text eol=crlf\n')
+    git(repo.local_path, 'add', '.gitattributes')
+    git(repo.local_path, 'commit', '-m', 'Explicit Windows checkout line endings')
+    repo.base_commit_sha = head(repo)
+    git(repo.local_path, 'config', 'core.autocrlf', 'true')
+    fs.unlinkSync(path.join(repo.local_path, 'shared.txt'))
+    git(repo.local_path, 'checkout', '--', 'shared.txt')
+    expect(git(repo.local_path, 'status', '--porcelain').trim()).toBe('')
+  }
+  const indexes = repositories.map(index)
+  const prepared = await runtime.executeAsync('prepare', input)
+  expect(prepared.state).toBe('PREPARED')
+  const shared = prepared.baseline.repositories.map((repo: any) => repo.files.find((file: { path: string }) => file.path === 'shared.txt'))
+  expect(shared.map((file: { sha256: string; size: number }) => [file.sha256, file.size])).toEqual([
+    [hash('api:base\n'), 9], [hash('web:base\n'), 9],
+  ])
+  for (const [i, repo] of repositories.entries()) {
+    expect(index(repo)).toEqual(indexes[i])
+    expect(fs.readFileSync(path.join(repo.local_path, 'shared.txt'), 'utf8')).toBe(repo.repo_slug + ':base\r\n')
+  }
+}, 60_000)
+
+test.skipIf(process.platform !== 'win32')('binds a packed repository with an inert link in a long Windows profile', async () => {
+  const repo = repositories[0], placeholder = path.join(repo.local_path, 'reference')
+  git(repo.local_path, 'config', 'core.symlinks', 'false')
+  fs.writeFileSync(placeholder, 'shared.txt')
+  const oid = git(repo.local_path, 'hash-object', '-w', '--no-filters', 'reference')
+  git(repo.local_path, 'update-index', '--add', '--cacheinfo', `120000,${oid},reference`)
+  git(repo.local_path, 'update-index', '--chmod=+x', 'shared.txt')
+  git(repo.local_path, 'commit', '-m', 'Store indexed link and executable modes')
+  git(repo.local_path, 'repack', '-a', '-d')
+  repo.base_commit_sha = head(repo)
+  expect(git(repo.local_path, 'status', '--porcelain')).toBe('')
+  const originalIndex = index(repo)
+  await runtime.close()
+  const profile = path.join(root, 'long-profile-' + 'a'.repeat(Math.max(48, 153 - root.length)))
+  runtime = new CollaborationRuntime(profile, () => [path.join(root, 'user-repositories')])
+  const prepared = await runtime.executeAsync('prepare', input)
+  const entry = prepared.baseline.repositories[0].files.find((file: { path: string }) => file.path === 'reference')
+  expect(entry).toMatchObject({ mode: '120000', sha256: hash('shared.txt') })
+  expect(runtime.objects.get(entry.sha256).toString()).toBe('shared.txt')
+  expect(index(repo)).toEqual(originalIndex)
+  expect(fs.lstatSync(placeholder).isFile()).toBe(true)
+  await runtime.close()
+  runtime = new CollaborationRuntime(profile, () => [path.join(root, 'user-repositories')])
+  const restored = await runtime.executeAsync('status', { task_id: 'task' })
+  expect(restored.errors).toEqual([])
+  expect(restored.local_changes).toEqual([])
+  expect(restored.manifest.repositories[0].files).toContainEqual(expect.objectContaining({ path: 'shared.txt', mode: '100755' }))
+  expect(index(repo)).toEqual(originalIndex)
+}, 60_000)
+
 test('refuses assume-unchanged edits without a raw first-connect path', async () => {
   const repo = repositories[0], file = path.join(repo.local_path, 'shared.txt')
   git(repo.local_path, 'update-index', '--assume-unchanged', 'shared.txt')

@@ -9,6 +9,7 @@ import { chooseGitRemote, getLocalGitRemotes } from '@/composables/local-agent/l
 import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } from '@/services/collaborationApi'
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { expandManifest, expandStatus, manifestDelta } from '../../../shared/collaboration-delta'
+import { downloadTaskExport } from './useTaskFileExport'
 
 const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
@@ -95,6 +96,13 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
   }
   const heartbeat = setInterval(() => {
+    const current = state.value
+    if (available && !participating.value && !busy.value && current?.enabled && current.driver_connected
+      && current.driver_user_id === auth.user?.id && current.lease_expires_at
+      && Date.parse(current.lease_expires_at) <= Date.now()) {
+      void refresh()
+      return
+    }
     void renew().catch(reason => {
       error.value = formatApiError(reason, t('collaboration.failed'))
       void refresh()
@@ -569,7 +577,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   async function exportBackup(backup: CollaborationBackup) {
     if (!desktop || !backup.sha256) return
     const object = await native<{ content: string }>('read_object', { sha256: backup.sha256 })
-    await desktop.download.save({ suggestedName: `${backup.task_repository_id}-${backup.path.replace(/[\\/]/g, '_')}`, data: base64Bytes(object.content), mimeType: 'application/octet-stream' })
+    const blob = new Blob([base64Bytes(object.content)], { type: 'application/octet-stream' })
+    downloadTaskExport(blob, `${backup.task_repository_id}-${backup.path.replace(/[\\/]/g, '_')}`)
   }
   async function claimDriver() {
     if (!state.value?.enabled || busy.value || !available) return

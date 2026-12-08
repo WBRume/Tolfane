@@ -1,15 +1,29 @@
+import gzip
+import json
 from datetime import datetime
 
 import pytest
 
 from app.domains.workspace_collaboration import service, session
 from app.domains.workspace_collaboration.models import CollaborationState
-from app.domains.workspace_collaboration.router import ReleaseRequest
+from app.domains.workspace_collaboration.router import ReleaseRequest, _download_response
 from app.domains.workspace_collaboration.schemas import DriverOperation, LeaseRequest
 from tests.workspace_collaboration.test_service import acknowledge, enabled, fence
 from tests.workspace_collaboration.test_service import environment as repository_environment
 
 environment = repository_environment
+
+
+def test_download_compresses_large_inventories_for_gzip_clients():
+    manifest = {"repositories": [{"files": [{"path": f"repo/file-{i}.txt", "sha256": "a" * 64} for i in range(200)]}]}
+    compressed = _download_response(manifest, "deflate, gzip;q=0.5")
+    ordinary = _download_response(manifest, "gzip;q=0, br")
+    assert compressed.headers["content-encoding"] == "gzip"
+    assert compressed.headers["vary"] == ordinary.headers["vary"] == "Accept-Encoding"
+    assert "content-encoding" not in ordinary.headers
+    assert json.loads(gzip.decompress(compressed.body)) == json.loads(ordinary.body) == manifest
+    assert len(compressed.body) < len(ordinary.body)
+    assert "content-encoding" not in _download_response({"repositories": []}, "gzip").headers
 
 
 @pytest.mark.parametrize("phase", ["READY", "RUNNING", "CONFLICT_PENDING", "PREPARING"])

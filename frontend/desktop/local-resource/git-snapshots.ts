@@ -1,6 +1,7 @@
 /** Raw-byte persistent Git indexes. No command failure falls back to copying. */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { atomic, fail, gitEnvironment, hash, readJson, writeJson, type Receipt } from './filesystem'
 import { contentHash } from './content-identity'
@@ -11,6 +12,26 @@ const defaultPolicy: Policy = { excluded_dirs: [...excluded], excluded_suffixes:
 const ignored = (p: string, policy: Policy) => p.split('/').some(x => policy.excluded_dirs.includes(x)) || policy.excluded_suffixes.some(suffix => p.endsWith(suffix))
 const nul = (xs: Iterable<string>) => Buffer.from([...xs].map(x => x + '\0').join(''))
 function git(cwd: string, args: string[], input?: Buffer, inputFile?: number): Buffer {
+  // Git for Windows can miss packs when its cwd uses the Win32 extended path
+  // prefix. Let Git resolve ordinary paths with core.longpaths enabled.
+  if (process.platform === 'win32') {
+    if (cwd.startsWith('\\\\?\\UNC\\')) cwd = '\\\\' + cwd.slice(8)
+    else if (cwd.startsWith('\\\\?\\')) cwd = cwd.slice(4)
+    // Git's own startup still limits the absolute cwd, even with longpaths.
+    if (Buffer.byteLength(cwd) >= 248) {
+      const temporary = fs.mkdtempSync(path.join(tmpdir(), 'tf-git-'))
+      const alias = path.join(temporary, 'repo')
+      try {
+        fs.symlinkSync(cwd, alias, 'junction')
+        try { return runGit(alias, args, input, inputFile) }
+        finally { fs.unlinkSync(alias) }
+      } finally { fs.rmdirSync(temporary) }
+    }
+  }
+  return runGit(cwd, args, input, inputFile)
+}
+
+function runGit(cwd: string, args: string[], input?: Buffer, inputFile?: number): Buffer {
   const result = spawnSync('git', args, { cwd, input, stdio: [inputFile ?? 'pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 180_000, maxBuffer: 256 * 1024 * 1024, env: gitEnvironment() })
   if (result.error) throw result.error
   if (result.status === 1 && args.includes('update-index') && args.includes('--refresh')
@@ -20,7 +41,10 @@ function git(cwd: string, args: string[], input?: Buffer, inputFile?: number): B
 }
 export function shadowGit(directory: string, args: string[], input?: Buffer, inputFile?: number): Buffer {
   // Git checks GIT_DIR's UTF-8 length before core.longpaths can help.
-  return git(directory, ['--git-dir=.', '-c', 'core.longpaths=true', ...args], input, inputFile)
+  // Windows Git must retain executable bits from the private index, since
+  // Win32 file stats cannot represent the POSIX executable bit.
+  const modeConfig = process.platform === 'win32' ? ['-c', 'core.filemode=false'] : []
+  return git(directory, ['--git-dir=.', '-c', 'core.longpaths=true', ...modeConfig, ...args], input, inputFile)
 }
 const text = (cwd: string, ...args: string[]) => git(cwd, args).toString().trim()
 function safe(root: string, relative: string, checked?: Set<string>) {

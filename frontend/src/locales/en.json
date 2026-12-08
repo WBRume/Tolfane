@@ -1315,6 +1315,9 @@
         "host_id": "User ID {id}",
         "disconnect_title": "Disconnect local collaboration and submit?",
         "disconnect_message": "Your collaboration host will disconnect and the task result will be saved. Local files and task history will be kept.",
+        "unsent_title": "Local changes are pending",
+        "unsent_message": "Local changes in {count} file(s) are pending. To include them in the task result, cancel and sync them to the cloud first.",
+        "unsent_confirm": "Submit task result",
         "disconnect_confirm": "Disconnect and submit"
       },
       "complete_saved": "Task completion closeout was recorded. Evidence and Final Summary are available in Task Detail.",

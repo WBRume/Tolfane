@@ -55,6 +55,7 @@ export type CollaborationState = {
   recovery_operation_id?: string | null
   session_generation: number; session_revision: number; repository_set_digest: string
   repositories: CollaborationRepository[]; conflicts: CollaborationConflict[]
+  pending_local_changes?: LocalCollaborationStatus['local_changes']
   preparation?: { submission_id: string; operation_id: string } | null
   progress_seq?: number; progress_epoch?: string; final_progress_seq?: number
 }

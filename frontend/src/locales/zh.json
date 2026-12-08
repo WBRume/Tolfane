@@ -1315,6 +1315,9 @@
         "host_id": "用户 ID {id}",
         "disconnect_title": "断开本地协同并提交？",
         "disconnect_message": "系统会断开你的协同主机连接，并保存任务结果。本机文件和任务历史会保留。",
+        "unsent_title": "仍有本地修改尚未交接",
+        "unsent_message": "有 {count} 个文件的本地修改尚未交接。要将这些修改纳入任务结果，请先取消并同步到云端。",
+        "unsent_confirm": "继续提交",
         "disconnect_confirm": "断开并提交"
       },
       "complete_saved": "任务完成收束已记录，可在 Task Detail 查看 Evidence 与 Final Summary。",

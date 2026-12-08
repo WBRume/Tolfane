@@ -507,6 +507,7 @@ watch(
 </template>
 
 <style scoped>
+.collaboration-drawer.side-drawer-overlay { inset-block-start: var(--desktop-titlebar-height, 0px); }
 @media (max-width: 720px) {
   .collaboration-drawer :deep(.side-drawer-panel.is-resizable) { width: 100vw; max-width: 100vw; }
   .collaboration-drawer :deep(.drawer-side-handles) { display: none; }

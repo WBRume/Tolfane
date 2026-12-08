@@ -21,18 +21,19 @@ function setup() {
   const taskId = shallowRef('task')
   const state = shallowRef<CollaborationState | null>(null)
   const receivedOnce = shallowRef(false)
+  const agentActive = shallowRef(false)
   let query!: CollaborationReview
   wrapper = mount(defineComponent({
     setup() {
       query = useCollaborationReview({
         workspaceId: () => 'ws', taskId: () => taskId.value, userId: () => 'user',
-        sessionVersion: () => [1, 1], state: () => state.value,
+        sessionVersion: () => [1, 1], state: () => state.value, agentActive: () => agentActive.value,
         participating: () => Boolean(state.value?.enabled), receivedOnce: () => receivedOnce.value,
       })
       return () => null
     },
   }), { global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })] } })
-  return { query, taskId, state, receivedOnce }
+  return { query, taskId, state, receivedOnce, agentActive }
 }
 
 beforeEach(() => {
@@ -131,6 +132,28 @@ describe('collaboration review queries', () => {
     expect(query.results.cumulative.diff?.running).toBe(false)
     expect(query.results.cumulative.diff?.cloud_snapshot_id).toBe('result')
     expect(query.results.round.error).toBe('round unavailable')
+  })
+
+  it('uses progress events during an active round and refreshes both scopes on completion', async () => {
+    const { query, agentActive, state } = setup()
+    agentActive.value = true
+    state.value = { sync_phase: 'RUNNING', state_version: 1, snapshot_id: 'first' } as CollaborationState
+    remote.reviewDiff.mockImplementation(async scope => diff(scope, 'first', true))
+    query.open()
+    await query.loadRound()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(remote.reviewDiff).toHaveBeenCalledTimes(2)
+    query.onEvent({ task_id: 'task', sync_phase: 'RUNNING', state_version: 2, progress_snapshot_id: 'progress' })
+    await flushPromises()
+    expect(remote.reviewDiff).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(remote.reviewDiff).toHaveBeenCalledTimes(4)
+    agentActive.value = false
+    remote.reviewDiff.mockImplementation(async scope => diff(scope, 'final'))
+    query.onEvent({ task_id: 'task', sync_phase: 'DELIVERY_PENDING', state_version: 3, snapshot_id: 'final' })
+    await flushPromises()
+    expect(remote.reviewDiff).toHaveBeenCalledTimes(6)
+    expect(query.results.round.diff?.cloud_snapshot_id).toBe('final')
   })
 
   it('reads preview text directly from the published object', async () => {

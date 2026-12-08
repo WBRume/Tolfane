@@ -7,11 +7,13 @@ import zh from '@/locales/zh.json'
 import type { CollaborationManifest, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 
 const mocks = vi.hoisted(() => ({ desktop: true, changed: vi.fn(), unsubscribe: vi.fn(), api: { reviewDiff: vi.fn(), state: vi.fn(), enable: vi.fn(), initialDelivery: vi.fn(), post: vi.fn(), snapshot: vi.fn(), object: vi.fn(), upload: vi.fn() }, native: vi.fn(), mapping: vi.fn(), setMapping: vi.fn(), directory: vi.fn(), validate: vi.fn(), remotes: vi.fn(), open: vi.fn(), auth: { user: null as { id: string } | null } }))
+const download = vi.hoisted(() => vi.fn())
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 vi.mock('@/utils/runtime', () => ({ getSddDesktop: () => mocks.desktop ? ({ collaboration: { execute: mocks.native, onChanged: mocks.changed }, config: { getRepoMapping: mocks.mapping, setRepoMapping: mocks.setMapping }, git: { selectDirectory: mocks.directory, validateGitRepo: mocks.validate, getFetchRemotes: mocks.remotes }, system: { openPath: mocks.open } }) : null }))
 vi.mock('@/services/collaborationApi', async importOriginal => ({ ...await importOriginal<typeof import('@/services/collaborationApi')>(), collaborationApi: () => mocks.api, bytesBase64: () => 'AQ==' }))
 vi.mock('@/components/collaboration/CodeComparison.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/utils/api', () => ({ default: { get:vi.fn().mockResolvedValue({ data:{ repositories:[], plan:null } }) } }))
+vi.mock('../useTaskFileExport', async original => ({ ...await original<typeof import('../useTaskFileExport')>(), downloadTaskExport: download }))
 import { useLocalCollaboration, type LocalCollaboration } from '../useLocalCollaboration'
 import type { CollaborationReview } from '../useCollaborationReview'
 import { readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
@@ -212,6 +214,16 @@ describe('local collaboration coordinator', () => {
     expect(await controller.listBackups()).toEqual({ backup_directory:'', backups:[] })
     expect(mocks.native).not.toHaveBeenCalled()
   })
+
+  it('downloads the retained backup bytes with the repository identity in the filename', async () => {
+    setup(); await flushPromises()
+    mocks.native.mockResolvedValueOnce({ content: 'YWJj' })
+    await controller.exportBackup({ task_repository_id: 'repo1', path: 'src/shared.txt', sha256: 'retained',
+      operation_id: 'restore', state: 'SUCCEEDED', backup_path: null })
+    expect(mocks.native).toHaveBeenCalledWith(expect.objectContaining({ kind: 'read_object', payload: expect.objectContaining({ sha256: 'retained' }) }))
+    expect(download).toHaveBeenCalledWith(expect.objectContaining({ type: 'application/octet-stream', size: 3 }), 'repo1-src_shared.txt')
+    expect(mocks.api.object).not.toHaveBeenCalled()
+  })
   it('performs no periodic state, file, or backup reads while connected, retaining only lease renewal', async () => {
     setup(); await flushPromises(); await controller.enable()
     mocks.api.state.mockClear(); mocks.native.mockClear(); mocks.api.post.mockClear()
@@ -220,6 +232,23 @@ describe('local collaboration coordinator', () => {
     expect(mocks.native).not.toHaveBeenCalled()
     expect(mocks.api.post.mock.calls.length).toBeGreaterThan(0)
     expect(mocks.api.post.mock.calls.every(([action]) => action === 'lease')).toBe(true)
+  })
+
+  it('refreshes the connection option after this user’s previous device lease expires', async () => {
+    state = { ...state, enabled: true, sync_phase: 'DELIVERY_PENDING', driver_connected: true,
+      driver_user_id: mocks.auth.user!.id, client_id: 'previous-client', instance_id: 'previous-instance',
+      lease_expires_at: new Date(Date.now() + 30_000).toISOString() }
+    mocks.native.mockResolvedValue(null)
+    setup(); await flushPromises()
+    expect(controller.canReconnect.value).toBe(false)
+    mocks.api.state.mockClear(); mocks.api.post.mockClear()
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(mocks.api.state).not.toHaveBeenCalled()
+    state = { ...state, driver_connected: false }
+    await vi.advanceTimersByTimeAsync(21_000)
+    expect(controller.canReconnect.value).toBe(true)
+    expect(mocks.api.state).toHaveBeenCalledOnce()
+    expect(mocks.api.post).not.toHaveBeenCalled()
   })
   it('catches up once on the current task socket becoming ready, without a polling fallback', async () => {
     setup(); await flushPromises(); await controller.enable()

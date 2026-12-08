@@ -17,6 +17,8 @@ const disabled = computed(() => c.value.busy || c.value.leaving || c.value.loadi
 const mappingMissing = computed(() => c.value.state?.repositories.some(repo => !c.value.mappings[repo.task_repository_id]?.local_path?.trim()))
 const deviceUnavailable = computed(() => c.value.enabled && !c.value.canReconnect)
 const switchDisabled = computed(() => disabled.value || !c.value.participating && (mappingMissing.value || deviceUnavailable.value))
+const canHandoff = computed(() => c.value.participating && c.value.driver && c.value.phase === 'READY'
+  && Boolean(c.value.local?.local_changes?.length))
 const switchHint = computed(() => {
   if (c.value.participating || c.value.loading) return ''
   if (mappingMissing.value) return t('collaboration.mappingRequired')
@@ -57,6 +59,7 @@ async function recover() {
       </div>
     </ElTooltip>
     <button v-if="c.participating && ui && ui.action !== 'none' && available" class="session-button primary" type="button" :disabled="disabled" @click="recover">{{ ui.actionLabel }}</button>
+    <button v-if="available && canHandoff" class="session-button" type="button" :disabled="disabled || c.blocked" @click="c.handoffLocalChanges()">{{ t('collaboration.ui.syncOnly') }}</button>
     <div v-if="c.participating && c.driver && available" class="auto-receive" :title="t('collaboration.ui.autoReceiveHint')">
       <span>{{ t('collaboration.ui.autoReceive') }}</span>
       <ToggleSwitch :model-value="c.progressive" :disabled="c.busy || c.leaving" :aria-label="t('collaboration.ui.autoReceive')" @update:model-value="c.setProgressive" />

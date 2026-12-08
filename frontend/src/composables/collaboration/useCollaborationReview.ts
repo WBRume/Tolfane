@@ -15,6 +15,7 @@ export function useCollaborationReview(options: {
   taskId: () => string
   userId: () => string
   sessionVersion: () => readonly [number | undefined, number | undefined]
+  agentActive: () => boolean
   state: () => CollaborationState | null
   participating: () => boolean
   receivedOnce: () => boolean
@@ -32,11 +33,16 @@ export function useCollaborationReview(options: {
   let roundRequested = false
 
   const identity = computed(() => JSON.stringify([options.workspaceId(), options.taskId(), options.userId()]))
-  const version = computed(() => {
+  const snapshotState = computed(() => {
     const state = options.state()
-    const latest = eventVersion.value && eventVersion.value.state_version > (state?.state_version ?? 0) ? eventVersion.value : state
+    return eventVersion.value && eventVersion.value.state_version > (state?.state_version ?? 0) ? eventVersion.value : state
+  })
+  const executionActive = computed(() => options.agentActive() || ['PREPARING', 'RUNNING', 'WAITING_HITL', 'STOPPING', 'SETTLING']
+    .some(phase => phase === snapshotState.value?.sync_phase))
+  const version = computed(() => {
+    const latest = snapshotState.value
     return JSON.stringify([identity.value, ...options.sessionVersion(), options.participating(), options.receivedOnce(),
-      state?.binding_id, latest?.session_generation, latest?.session_revision, latest?.sync_phase,
+      options.state()?.binding_id, executionActive.value, latest?.session_generation, latest?.session_revision, latest?.sync_phase,
       latest?.snapshot_id, latest?.input_snapshot_id, latest?.progress_snapshot_id])
   })
   const remote = () => collaborationApi(options.workspaceId(), options.taskId())
@@ -65,8 +71,9 @@ export function useCollaborationReview(options: {
         const diff = await remote().reviewDiff(scope, abort.signal)
         if (!isCurrent()) return
         results[scope] = { diff, error: '' }
-        // The completion event may arrive before the Agent releases its writer lock.
-        if (diff.running) retries[scope] = setTimeout(() => { void load(scope) }, 1000)
+        // Use progress events while the Agent is active. After completion,
+        // the writer can still be releasing its lock when the event arrives.
+        if (diff.running && !executionActive.value) retries[scope] = setTimeout(() => { void load(scope) }, 1000)
       } catch (reason) {
         if (isCurrent()) results[scope] = { ...results[scope], error: formatApiError(reason, t('task_deliverables.review_failed')) }
       } finally {

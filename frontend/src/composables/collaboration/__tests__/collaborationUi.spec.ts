@@ -47,7 +47,7 @@ function fixture() {
     conflicts: computed(() => local.value.conflicts || []), error: ref(''), busy: ref(false), blocked: ref(false), loading: ref(false), preparationRequired: ref(false), mappingChecks: ref([]), mappings: ref({}),
     activity: ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }), progressive: ref(false), operationStage: ref(''), operationSeconds: ref(0),
     view: ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '' }),
-    restore: vi.fn(), recover: vi.fn(), cancelPreparation: vi.fn(), claimDriver: vi.fn(), listBackups: vi.fn().mockResolvedValue({ backups: [] }), checkMappings: vi.fn(), selectMapping: vi.fn(), readText: vi.fn().mockResolvedValue('text'), setProgressive: vi.fn(), refresh: vi.fn(),
+    restore: vi.fn(), recover: vi.fn(), cancelPreparation: vi.fn(), claimDriver: vi.fn(), listBackups: vi.fn().mockResolvedValue({ backups: [] }), checkMappings: vi.fn(), selectMapping: vi.fn(), readText: vi.fn().mockResolvedValue('text'), setProgressive: vi.fn(), refresh: vi.fn(), handoffLocalChanges: vi.fn(),
   }
   const controller = model as unknown as LocalCollaboration
   const reviewQuery = {
@@ -62,6 +62,23 @@ function fixture() {
 const global = () => ({ plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })], stubs: { CodeComparison: { props: ['leftLabel', 'rightLabel'], template: '<section class="diff-stub">{{leftLabel}} / {{rightLabel}}</section>' } } })
 
 describe('local collaboration presentation and review', () => {
+  it('lets the active driver hand off edits from both repositories without sending an Agent message', async () => {
+    const { controller, model, local, cloud } = fixture()
+    const actions = mount(CollaborationActions, { props: { controller }, global: global() })
+    const handoff = () => actions.findAll('button').find(button => button.text() === '仅同步到云端')
+    expect(handoff()).toBeUndefined()
+    local.value.local_changes = cloud.repositories.map(repo => ({
+      task_repository_id: repo.task_repository_id, path: 'shared.txt', base: null, local: repo.files[0]!,
+    }))
+    await nextTick()
+    await handoff()!.trigger('click')
+    expect(model.handoffLocalChanges).toHaveBeenCalledOnce()
+    model.driver.value = false
+    await nextTick()
+    expect(handoff()).toBeUndefined()
+    actions.unmount()
+  })
+
   it('offers server task results without exposing desktop collaboration on a repository-free task', () => {
     const { controller, reviewQuery, model, state } = fixture()
     model.participating.value = false

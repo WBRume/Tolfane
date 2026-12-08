@@ -4,10 +4,11 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fail } from './filesystem'
 
-type MetadataReader = (root: string, names: string[]) => Promise<Map<string, {size: number}>>
+type CheckoutMetadata = { size: number; verifyContent?: boolean }
+type MetadataReader = (root: string, names: string[]) => Promise<Map<string, CheckoutMetadata>>
 
 const readPosixMetadata: MetadataReader = async (root, names) => {
-  const sizes = new Map<string, {size: number}>()
+  const sizes = new Map<string, CheckoutMetadata>()
   for (let start = 0; start < names.length; start += 512) {
     const group = names.slice(start, start + 512)
     const rows = await Promise.all(group.map(name => fs.promises.lstat(path.join(root, name))))
@@ -45,16 +46,16 @@ const readWindowsMetadata: MetadataReader = async (root, names) => {
     helper.stdin?.on('error', error => { if ((error as NodeJS.ErrnoException).code !== 'EPIPE') reject(error) })
     helper.stdin?.end(input, 'utf8')
   })
-  const sizes = new Map<string, {size: number}>()
+  const sizes = new Map<string, CheckoutMetadata>()
   const expected = new Set(names)
   for (const group of output.replaceAll('\r\n', '\n').split('\n\n').filter(Boolean)) {
     const [directory, ...rows] = group.split('\n')
     for (const row of rows) {
-      const [leaf, value] = row.split('\t')
+      const [leaf, value, verify] = row.split('\t')
       const name = directory === '.' ? leaf : directory + '/' + leaf
       const size = Number(value)
-      if (!expected.delete(name) || !Number.isSafeInteger(size) || size < 0) fail('INVALID_CHECKOUT_METADATA')
-      sizes.set(name, {size})
+      if (!expected.delete(name) || !Number.isSafeInteger(size) || size < 0 || (verify !== '0' && verify !== '1')) fail('INVALID_CHECKOUT_METADATA')
+      sizes.set(name, {size, verifyContent: verify === '1'})
     }
   }
   if (expected.size) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')

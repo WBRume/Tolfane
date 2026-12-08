@@ -15,7 +15,7 @@ type ExportOptions = {
   cloud: (file: CollaborationReviewFile) => CollaborationFile | null | undefined
 }
 
-function download(blob: Blob, name: string) {
+export function downloadTaskExport(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -58,7 +58,7 @@ export function useTaskFileExport(options: ExportOptions) {
   async function withDownload(load: () => Promise<Blob>, name: string) {
     if (pending.value) return
     pending.value = true
-    try { download(await load(), name) }
+    try { downloadTaskExport(await load(), name) }
     catch (error) { ElMessage.error(formatApiError(error, t('task_deliverables.download_failed'))) }
     finally { pending.value = false }
   }

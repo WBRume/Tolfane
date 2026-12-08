@@ -88,6 +88,7 @@ export function useChatViewModel() {
     },
     userId: () => String(authStore.user?.id || ''),
     sessionVersion: () => [taskState.currentTask.value?.session_generation, taskState.currentTask.value?.session_revision],
+    agentActive: () => ['RUNNING', 'AWAITING_INPUT'].includes(String(taskState.currentTask.value?.status)),
     state: () => collaboration.state.value,
     participating: () => collaboration.participating.value,
     receivedOnce: () => collaboration.receivedOnce.value,

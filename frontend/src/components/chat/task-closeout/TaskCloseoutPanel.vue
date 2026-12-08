@@ -33,8 +33,10 @@ const { t } = useI18n()
 const closeout = useTaskCloseout()
 const selectedRequirement = shallowRef<RequirementOption | null>(null)
 const requirementPickerOpen = shallowRef(false)
-const pendingCloseout = shallowRef<{ leaseEpoch: number; submit: (leaseEpoch?: number) => Promise<void> } | null>(null)
+const pendingCloseout = shallowRef<{ leaseEpoch?: number; submit: (leaseEpoch?: number) => Promise<void> } | null>(null)
 const collaborationState = computed(() => props.collaboration?.state.value)
+const unsentFiles = computed(() => props.collaboration?.local?.value?.local_changes?.length
+  ?? collaborationState.value?.pending_local_changes?.length ?? 0)
 const driverId = computed(() => collaborationState.value?.driver_connected ? collaborationState.value.driver_user_id : undefined)
 const ownHost = computed(() => Boolean(driverId.value && driverId.value === props.userId))
 const connecting = computed(() => props.collaboration?.phase.value === 'ENABLING' || Boolean(props.collaboration?.establishing.value))
@@ -64,8 +66,9 @@ const description = computed(() => props.mode === 'complete'
 
 async function submitWhenAvailable(submit: (leaseEpoch?: number) => Promise<void>) {
   if (saving.value || submissionBlocked.value) return
-  if (ownHost.value && collaborationState.value?.lease_epoch) {
-    pendingCloseout.value = { leaseEpoch: collaborationState.value.lease_epoch, submit }
+  const leaseEpoch = ownHost.value ? collaborationState.value?.lease_epoch : undefined
+  if (leaseEpoch || unsentFiles.value) {
+    pendingCloseout.value = { leaseEpoch, submit }
     return
   }
   await submit()
@@ -73,8 +76,8 @@ async function submitWhenAvailable(submit: (leaseEpoch?: number) => Promise<void
 
 async function confirmDisconnect() {
   const pending = pendingCloseout.value
-  if (!pending || saving.value || submissionBlocked.value || !ownHost.value
-    || pending.leaseEpoch !== collaborationState.value?.lease_epoch) return
+  if (!pending || saving.value || submissionBlocked.value) return
+  if (pending.leaseEpoch !== undefined && (!ownHost.value || pending.leaseEpoch !== collaborationState.value?.lease_epoch)) return
   await pending.submit(pending.leaseEpoch)
   pendingCloseout.value = null
 }
@@ -181,10 +184,11 @@ function submitFailure(payload: Omit<FailCloseoutPayload, 'evidence_attachments'
       <ConfirmActionModal
         v-if="pendingCloseout"
         :show="true" :teleport="false" tone="warning" :loading="saving"
-        :title="t('chat.closeout.availability.disconnect_title')"
-        :message="t('chat.closeout.availability.disconnect_message')"
+        :title="t(pendingCloseout.leaseEpoch ? 'chat.closeout.availability.disconnect_title' : 'chat.closeout.availability.unsent_title')"
+        :message="pendingCloseout.leaseEpoch ? t('chat.closeout.availability.disconnect_message') : t('chat.closeout.availability.unsent_message', { count: unsentFiles })"
+        :description="pendingCloseout.leaseEpoch && unsentFiles ? t('chat.closeout.availability.unsent_message', { count: unsentFiles }) : undefined"
         :cancel-text="t('common.cancel')"
-        :confirm-text="t('chat.closeout.availability.disconnect_confirm')"
+        :confirm-text="t(pendingCloseout.leaseEpoch ? 'chat.closeout.availability.disconnect_confirm' : 'chat.closeout.availability.unsent_confirm')"
         @cancel="pendingCloseout = null"
         @confirm="confirmDisconnect"
       />

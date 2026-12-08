@@ -14,7 +14,8 @@ export function collaborationApi(workspaceId: string, taskId: string) {
     state: async (): Promise<CollaborationState> => (await api.get(path)).data,
     humanChanges: async (page = 1): Promise<CollaborationHumanChangePage> => (await api.get(`${path}/human-changes`, { params: { page } })).data,
     humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`)).data,
-    post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> => (await api.post(`${path}/${action}`, payload)).data,
+    post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> =>
+      (await api.post(`${path}/${action}`, payload, action === 'latest-snapshot' ? contentRequest : undefined)).data,
     snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, { ...contentRequest, params: base ? { base_snapshot_id: base } : {} })).data,
     enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery: CollaborationInitialDelivery }> =>
       (await api.post(`${path}/enable`, payload, contentRequest)).data,
@@ -27,7 +28,7 @@ export function collaborationApi(workspaceId: string, taskId: string) {
   }
 }
 
-export function base64Bytes(content: string): Uint8Array {
+export function base64Bytes(content: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(content), (char) => char.charCodeAt(0))
 }
 

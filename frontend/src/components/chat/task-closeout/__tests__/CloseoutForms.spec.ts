@@ -22,7 +22,8 @@ function collaborationHost(driverId?: string) {
     driver_connected: true, driver_user_id: driverId, lease_epoch: 7,
     driver_profile: { display_name: 'Avery', avatar_url: '/avatars/avery.png', avatar_svg: null },
   } : null)
-  return { state, phase: shallowRef('READY'), establishing: shallowRef(false), refresh: vi.fn() }
+  const local = shallowRef<{ local_changes: { task_repository_id: string; path: string }[] } | null>(null)
+  return { state, local, phase: shallowRef('READY'), establishing: shallowRef(false), refresh: vi.fn() }
 }
 describe('closeout requirement and optional evidence', () => {
   it('selects a requirement in diagnosis completion without adding it to development closeout', async () => {
@@ -176,6 +177,7 @@ describe('closeout requirement and optional evidence', () => {
 
   it('requests consent for the current own host lease and preserves the form on cancel', async () => {
     const collaboration = collaborationHost('me')
+    collaboration.local.value = { local_changes: [{ task_repository_id: 'api', path: 'a.md' }, { task_repository_id: 'web', path: 'b.md' }] }
     calls.failTask.mockResolvedValueOnce({ status: 'FAILED' })
     const wrapper = mount(TaskCloseoutPanel, {
       props: {
@@ -191,6 +193,7 @@ describe('closeout requirement and optional evidence', () => {
     submit()
     await flushPromises()
     expect(document.body.textContent).toContain('chat.closeout.availability.disconnect_title')
+    expect(document.body.textContent).toContain('chat.closeout.availability.unsent_message')
     expect(calls.failTask).not.toHaveBeenCalled()
     document.body.querySelector<HTMLButtonElement>('[aria-labelledby] .btn-secondary')!.click()
     await flushPromises()
@@ -205,6 +208,23 @@ describe('closeout requirement and optional evidence', () => {
       failure_summary: 'Delivery failed', failure_stage: 'CODING', failure_reason: 'OTHER',
       disconnect_collaboration_lease_epoch: 7,
     }, []]])
+    wrapper.unmount()
+  })
+
+  it('warns about retained local edits even after disconnecting from collaboration', async () => {
+    const collaboration = collaborationHost()
+    collaboration.local.value = { local_changes: [{ task_repository_id: 'api', path: 'a.md' }] }
+    const wrapper = mount(TaskCloseoutPanel, {
+      props: { show: true, mode: 'complete', workspaceId: 'ws', taskId: 'task', userId: 'me', collaboration: collaboration as unknown as LocalCollaboration },
+      global,
+    })
+    const textarea = document.body.querySelector<HTMLTextAreaElement>('.closeout-form textarea')!
+    textarea.value = 'Completed the task'
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    textarea.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.textContent).toContain('chat.closeout.availability.unsent_title')
+    expect(calls.completeTask).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

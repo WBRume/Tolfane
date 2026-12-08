@@ -65,10 +65,10 @@ internal static class CheckoutMetadata
                         long changed = Marshal.ReadInt64(buffer, offset + 32);
                         if ((flags & (DirectoryAttribute | ReparsePoint)) != 0)
                             throw new InvalidOperationException("COLLABORATION_SYMLINK_UNSUPPORTED");
-                        // FILETIME ticks are 100 ns.
-                        if (changed > Math.Max(created, written) + 10000)
-                            throw new InvalidOperationException("COLLABORATION_COMMIT_CHECKOUT_REQUIRED");
-                        Console.WriteLine(name + "\t" + Marshal.ReadInt64(buffer, offset + 40).ToString(CultureInfo.InvariantCulture));
+                        // FILETIME ticks are 100 ns. Attribute changes and edits can both advance ChangeTime.
+                        bool verifyContent = changed > Math.Max(created, written) + 10000;
+                        Console.WriteLine(name + "\t" + Marshal.ReadInt64(buffer, offset + 40).ToString(CultureInfo.InvariantCulture)
+                            + (verifyContent ? "\t1" : "\t0"));
                     }
                     if (next != 0 && (next < NameOffset || next > BufferSize - offset - NameOffset))
                         throw new InvalidOperationException("INVALID_CHECKOUT_METADATA");

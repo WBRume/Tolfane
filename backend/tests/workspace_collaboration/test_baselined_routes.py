@@ -80,7 +80,12 @@ def test_frozen_existing_driver_can_renew_and_release_but_identity_is_still_fenc
 def test_frozen_task_rejects_new_driver_and_code_recovery(frozen_client):
     client, state, _, _ = frozen_client
     for action in ("enable", "claim-driver", "recover-input", "recover-output"):
-        response = client.post(f"{PATH}/{action}", json={**fence(state), "operation_id": "forbidden"})
+        payload = {**fence(state), "operation_id": "forbidden"}
+        if action == "enable":
+            payload["checkout"] = [
+                {key: repo[key] for key in ("task_repository_id", "base_commit_sha")} for repo in state["repositories"]
+            ]
+        response = client.post(f"{PATH}/{action}", json=payload)
         assert response.status_code == 403, (action, response.text)
         assert response.json()["detail"] == "Baselined task is read-only", action
 
