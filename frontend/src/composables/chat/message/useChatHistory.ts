@@ -44,6 +44,9 @@ export function useChatHistory(options: {
   const currentPage = ref(1)
   const hasMore = ref(false)
   const loadingMore = ref(false)
+  // 首屏/锚点重置加载中：区分“会话正在加载”与“会话确实没有消息”，
+  // 避免空态在加载期间误显示“选择一个任务查看会话”。
+  const historyLoading = ref(false)
   const hasMoreTerminalLogs = ref(false)
   let terminalLogPage = 0
   let terminalRequest: AbortController | undefined
@@ -71,6 +74,7 @@ export function useChatHistory(options: {
     historyGeneration += 1
     historyRequest?.abort()
     abortTerminalRequest()
+    historyLoading.value = false
   }
 
   const isCurrentTaskId = (taskId: string) => (
@@ -132,6 +136,7 @@ export function useChatHistory(options: {
     historyRequest?.abort()
     const request = new AbortController()
     historyRequest = request
+    if (reset) historyLoading.value = true
     const stillCurrent = () => requestGeneration === historyGeneration && isCurrentTaskId(taskId) && workspaceId === options.getWorkspaceId()
     try {
       if (reset) {
@@ -181,6 +186,7 @@ export function useChatHistory(options: {
       return false
     } finally {
       if (historyRequest === request) historyRequest = undefined
+      if (reset && requestGeneration === historyGeneration) historyLoading.value = false
     }
   }
 
@@ -190,6 +196,7 @@ export function useChatHistory(options: {
     historyRequest?.abort()
     const requestGeneration = ++historyGeneration
     options.messages.reset()
+    historyLoading.value = true
     try {
       const result = await historyContext.load(options.getWorkspaceId(), taskId, messageId)
       if (!result || requestGeneration !== historyGeneration || !isCurrentTaskId(taskId)) return false
@@ -201,6 +208,8 @@ export function useChatHistory(options: {
       const missing = error.response?.status === 404
       if (error.code !== 'ERR_CANCELED') ElMessage.warning(missing ? '该消息已被撤销或删除' : '历史上下文暂不可用，请回到最新会话')
       return missing && isCurrentTaskId(taskId)
+    } finally {
+      if (requestGeneration === historyGeneration) historyLoading.value = false
     }
   }
 
@@ -286,6 +295,7 @@ export function useChatHistory(options: {
     currentPage,
     hasMore,
     loadingMore,
+    historyLoading,
     bumpGeneration,
     loadHistory,
     loadTerminalHistory,

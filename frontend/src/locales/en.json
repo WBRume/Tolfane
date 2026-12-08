@@ -1107,6 +1107,7 @@
     "task_follow_failed": "Failed to update follow state",
     "session_scroll_load_more": "Scroll to the bottom to load more sessions",
     "empty_hint": "Select a task to view conversation",
+    "session_empty": "No conversation messages for this task yet",
     "initializing_session": "Updating repositories, clearing task output and starting a new session…",
     "initialize_code_reset_description": "All task repositories will incrementally reset to the latest commit of their bound branches. With local collaboration enabled, connected local repositories are also reset. Generated files, code changes and resolved merges are discarded without backups. The Agent session restarts after both sides are clean.",
     "initialize_recovery_description": "Initialization is unfinished. Continue resetting all repositories to the already pinned remote commits.",

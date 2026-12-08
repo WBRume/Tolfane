@@ -101,6 +101,20 @@ describe('chat history scroll continuity', () => {
     } finally { runtime.scope.stop() }
   })
 
+  it('reports reset history loading until the request settles', async () => {
+    const runtime = setup()
+    const response = { data: { messages: [], logs: [], has_more: false } }
+    let finish!: (value: typeof response) => void
+    api.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    try {
+      const flight = runtime.history.loadHistory('task')
+      expect(runtime.history.historyLoading.value).toBe(true)
+      finish(response)
+      await flight
+      expect(runtime.history.historyLoading.value).toBe(false)
+    } finally { runtime.scope.stop() }
+  })
+
   it('cancels the previous task history and ignores a late response after switching tasks', async () => {
     const runtime = setup()
     const response = { data: { messages: [], logs: [], has_more: false } }

@@ -1165,6 +1165,7 @@ export function useChatViewModel() {
     confirmationMessages: messages.confirmationMessages,
     hasMore: history.hasMore,
     loadingMore: history.loadingMore,
+    historyLoading: history.historyLoading,
     loadOlderMessages: history.loadOlderMessages,
     handleChatScroll: history.handleChatScroll,
     historyAnchored: historyContext.anchored,

@@ -92,7 +92,11 @@ onBeforeUnmount(() => {
       </template>
 
       <div v-if="props.vm.messages.length === 0" class="chat-empty-hint">
-        <p>{{ t('chat.empty_hint') }}</p>
+        <template v-if="props.vm.historyLoading">
+          <Loader2 class="w-5 h-5 spin" />
+          <p>{{ t('common.loading') }}</p>
+        </template>
+        <p v-else>{{ t('chat.session_empty') }}</p>
       </div>
     </div>
   </div>
@@ -138,6 +142,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   color: var(--color-text-muted);
   font-size: 0.9rem;
 }
