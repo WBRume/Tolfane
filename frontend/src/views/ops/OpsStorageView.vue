@@ -51,7 +51,36 @@ async function confirmAction() {
 </template>
 
 <style scoped>
-.storage-page { display: grid; gap: 1rem; min-width: 0; padding-bottom: 1rem; }
-.page-loading, .page-error { margin: 0; border-radius: 9px; padding: 0.75rem 1rem; background: #f1f5fa; color: #52657a; font-size: 0.85rem; }
-.page-error { color: #a63530; background: #fff0ee; }
+.storage-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+  padding-bottom: 1.5rem;
+}
+
+.page-loading,
+.page-error {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  border-radius: var(--radius-lg, 12px);
+  padding: 0.85rem 1.1rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.page-loading {
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid #e2e8f0;
+  color: var(--color-text-muted, #64748b);
+  box-shadow: var(--shadow-sm);
+}
+
+.page-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
 </style>

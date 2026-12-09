@@ -1,13 +1,105 @@
-.storage-panel { background: #fff; border: 1px solid #e2eaf3; border-radius: 14px; overflow: hidden; }
-.panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; padding: 1rem; }
-.panel-heading h3 { margin: 0; color: #0f172a; font-weight: 650; font-size: 1rem; }
-.panel-heading p { margin: 0.35rem 0 0; color: #52657a; font-size: 0.78rem; }
-.scan-note { margin: 0 1rem 0.7rem; padding: 0.45rem 0.65rem; color: #715021; background: #fff7e9; font-size: 0.78rem; border-radius: 7px; }
-.table-scroll { overflow-x: auto; }
-.storage-table { width: 100%; border-collapse: collapse; color: #223b57; font-size: 0.82rem; }
-.storage-table th, .storage-table td { padding: 0.56rem 0.75rem; text-align: left; vertical-align: middle; }
-.storage-table tr > :first-child { padding-left: 1rem; }
-.storage-table thead th { background: #f2f6fb; color: #4b617b; font-weight: 650; white-space: nowrap; }
-.storage-table tbody th { font-weight: 560; }
-.storage-table tbody tr + tr { border-top: 1px solid #edf2f7; }
-.empty-table { margin: 0; padding: 0.45rem 1rem 0.7rem; color: #63758a; font-size: 0.82rem; }
+.storage-panel {
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid #e2e8f0;
+  border-radius: var(--radius-xl, 16px);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.panel-heading h3 {
+  margin: 0;
+  color: var(--color-primary-900, #0c4a6e);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+
+.panel-heading p {
+  margin: 0.25rem 0 0;
+  color: var(--color-text-muted, #64748b);
+  font-size: 0.8rem;
+}
+
+.scan-note {
+  margin: 0.85rem 1.25rem 0;
+  padding: 0.55rem 0.85rem;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  font-size: 0.78rem;
+  border-radius: 10px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-text-body, #334155);
+  font-size: 0.84rem;
+}
+
+.storage-table th,
+.storage-table td {
+  padding: 0.75rem 0.9rem;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.storage-table tr > :first-child {
+  padding-left: 1.25rem;
+}
+
+.storage-table tr > :last-child {
+  padding-right: 1.25rem;
+}
+
+.storage-table thead th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.storage-table tbody th {
+  font-weight: 600;
+  color: var(--color-text-title, #0f172a);
+}
+
+.storage-table tbody tr {
+  transition: background-color var(--transition-fast, 150ms ease);
+}
+
+.storage-table tbody tr + tr {
+  border-top: 1px solid #f1f5f9;
+}
+
+.storage-table tbody tr:hover {
+  background: rgba(14, 165, 233, 0.035);
+}
+
+.empty-table {
+  margin: 0.5rem 1.25rem 1.1rem;
+  padding: 1.25rem 1rem;
+  border-radius: var(--radius-lg, 12px);
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: var(--color-text-muted, #64748b);
+  font-size: 0.82rem;
+  text-align: center;
+}

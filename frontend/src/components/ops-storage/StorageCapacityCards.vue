@@ -26,27 +26,44 @@ const nodeMetrics = computed(() => {
 <template>
   <div class="capacity-grid">
     <section v-for="panel in panels" :key="panel.key" class="capacity-card">
-      <h3><component :is="panel.icon" class="w-5 h-5" />{{ $t(`ops_storage.capacity.${panel.key}`) }}</h3>
+      <div class="card-header">
+        <span class="card-icon-badge" :data-panel="panel.key">
+          <component :is="panel.icon" class="w-4 h-4" />
+        </span>
+        <h3 class="card-title">{{ $t(`ops_storage.capacity.${panel.key}`) }}</h3>
+      </div>
+
       <article v-for="volume in panel.volumes" :key="volume.id" class="volume" :data-level="volume.capacity.status">
         <div class="volume-location">
-          <code :title="volume.path">{{ volume.path }}</code>
+          <code class="volume-path" :title="volume.path">{{ volume.path }}</code>
           <span class="level">{{ $t(`ops_storage.capacity.${volume.capacity.status}`) }}</span>
         </div>
         <div class="watermark">
-          <strong>{{ bytes(volume.capacity.used_bytes) }}</strong>
-          <span> / {{ bytes(volume.capacity.total_bytes) }}</span>
-          <b>{{ volume.capacity.used_percent }}%</b>
+          <strong class="watermark-used">{{ bytes(volume.capacity.used_bytes) }}</strong>
+          <span class="watermark-total">/ {{ bytes(volume.capacity.total_bytes) }}</span>
+          <b class="watermark-percent">{{ volume.capacity.used_percent }}%</b>
         </div>
-        <div class="volume-track" role="progressbar" :aria-label="$t('ops_storage.capacity.used')"
-          :aria-valuenow="volume.capacity.used_percent" :aria-valuemin="0" :aria-valuemax="100">
-          <span :style="{ width: `${volume.capacity.used_percent}%` }" />
-          <i v-if="volume.capacity.total_bytes && volume.capacity.gc_min_free_bytes"
+        <div
+          class="volume-track"
+          role="progressbar"
+          :aria-label="$t('ops_storage.capacity.used')"
+          :aria-valuenow="volume.capacity.used_percent"
+          :aria-valuemin="0"
+          :aria-valuemax="100"
+        >
+          <span class="volume-fill" :style="{ width: `${volume.capacity.used_percent}%` }" />
+          <i
+            v-if="volume.capacity.total_bytes && volume.capacity.gc_min_free_bytes"
+            class="volume-reserve-mark"
             :style="{ right: `${Math.min(100, 100 * volume.capacity.gc_min_free_bytes / volume.capacity.total_bytes)}%` }"
-            :title="$t('ops_storage.capacity.gc_reserve', { size: bytes(volume.capacity.gc_min_free_bytes) })" />
+            :title="$t('ops_storage.capacity.gc_reserve', { size: bytes(volume.capacity.gc_min_free_bytes) })"
+          />
         </div>
         <div class="volume-details">
           <span>{{ $t('ops_storage.capacity.free', { size: bytes(volume.capacity.free_bytes) }) }}</span>
-          <span v-if="volume.capacity.gc_min_free_bytes">{{ $t('ops_storage.capacity.gc_reserve', { size: bytes(volume.capacity.gc_min_free_bytes) }) }}</span>
+          <span v-if="volume.capacity.gc_min_free_bytes">
+            {{ $t('ops_storage.capacity.gc_reserve', { size: bytes(volume.capacity.gc_min_free_bytes) }) }}
+          </span>
           <span v-if="volume.capacity.inodes_total && volume.capacity.inodes_used != null">
             {{ $t('ops_storage.capacity.inodes', { used: volume.capacity.inodes_used.toLocaleString(), total: volume.capacity.inodes_total.toLocaleString(), percent: Math.round(100 * volume.capacity.inodes_used / volume.capacity.inodes_total) }) }}
           </span>
@@ -56,70 +73,428 @@ const nodeMetrics = computed(() => {
       <template v-if="panel.key === 'node'">
         <template v-if="node">
           <dl class="node-metrics">
-            <div v-for="metric in nodeMetrics" :key="metric.key">
-              <dt>{{ $t(`ops_storage.metrics.${metric.key}`) }}</dt><dd>{{ metric.value }}</dd>
+            <div
+              v-for="metric in nodeMetrics"
+              :key="metric.key"
+              class="metric-tile"
+              :data-metric="metric.key"
+              :data-alert="metric.key === 'retry_failed_count' && metric.value > 0 ? 'true' : undefined"
+            >
+              <dt class="metric-label">{{ $t(`ops_storage.metrics.${metric.key}`) }}</dt>
+              <dd class="metric-value">{{ metric.value }}</dd>
             </div>
           </dl>
-          <p>{{ $t('ops_storage.metrics.task_phases', { preparing: node.tasks.provisioning, transitioning: node.tasks.cooling_or_waking }) }}</p>
-          <p v-if="node.strategy === 'xfs_reflink'" class="note">{{ $t('ops_storage.reflink_note') }}</p>
+          <p class="phase-summary">
+            {{ $t('ops_storage.metrics.task_phases', { preparing: node.tasks.provisioning, transitioning: node.tasks.cooling_or_waking }) }}
+          </p>
+          <p v-if="node.strategy === 'xfs_reflink'" class="reflink-note">
+            {{ $t('ops_storage.reflink_note') }}
+          </p>
         </template>
         <div v-else class="node-unavailable" role="status">
-          <p>{{ $t(`ops_storage.node_detail.${overview.node.status}`) }}</p>
-          <code v-if="overview.node.status === 'unreachable'">{{ overview.node.error_code }}</code>
-          <p>{{ $t('ops_storage.metrics.database', overview.database) }}</p>
+          <p class="unavailable-title">{{ $t(`ops_storage.node_detail.${overview.node.status}`) }}</p>
+          <code v-if="overview.node.status === 'unreachable'" class="unavailable-code">{{ overview.node.error_code }}</code>
+          <p class="unavailable-meta">{{ $t('ops_storage.metrics.database', overview.database) }}</p>
         </div>
       </template>
       <template v-else>
-        <p v-if="!panel.volumes.length">{{ $t('ops_storage.capacity.unavailable') }}</p>
+        <p v-if="!panel.volumes.length" class="card-muted">{{ $t('ops_storage.capacity.unavailable') }}</p>
         <ul class="local-directories">
-          <li v-for="directory in overview.local.directories" :key="directory.key">
-            <div>
-              <span>{{ $t(`ops_storage.directories.${directory.key}`) }}</span>
-              <code :title="directory.path">{{ directory.path }}</code>
+          <li v-for="directory in overview.local.directories" :key="directory.key" class="local-dir-item">
+            <div class="local-dir-copy">
+              <span class="local-dir-name">{{ $t(`ops_storage.directories.${directory.key}`) }}</span>
+              <code class="local-dir-path" :title="directory.path">{{ directory.path }}</code>
             </div>
-            <strong>{{ bytes(directory.usage?.bytes) }}<sup v-if="directory.usage?.complete === false">*</sup></strong>
+            <strong class="local-dir-size">
+              {{ bytes(directory.usage?.bytes) }}<sup v-if="directory.usage?.complete === false">*</sup>
+            </strong>
           </li>
         </ul>
-        <p v-if="overview.local.usage.status !== 'ready'">{{ $t(`ops_storage.scan_state.${overview.local.usage.status}`) }}</p>
+        <p v-if="overview.local.usage.status !== 'ready'" class="local-scan-note">
+          {{ $t(`ops_storage.scan_state.${overview.local.usage.status}`) }}
+        </p>
       </template>
     </section>
   </div>
 </template>
 
 <style scoped>
-.capacity-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-.capacity-card { background: #fff; border: 1px solid #e2eaf3; border-radius: 14px; padding: 1.05rem; min-width: 0; }
-.capacity-card h3 { display: flex; align-items: center; gap: 0.48rem; margin: 0 0 0.85rem; font-size: 1rem; color: #0f172a; font-weight: 650; }
-.capacity-card h3 svg { color: #3270ac; }
-.volume + .volume { margin-top: 0.85rem; padding-top: 0.85rem; border-top: 1px solid #eef2f6; }
-.volume-location, .watermark { display: flex; align-items: baseline; gap: 0.42rem; }
-.volume-location { justify-content: space-between; }
-code { font-size: 0.75rem; color: #52657a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.level { color: #176949; background: #e9f6ef; border-radius: 6px; padding: 0.18rem 0.4rem; font-size: 0.72rem; white-space: nowrap; }
-.watermark { margin: 0.55rem 0 0.4rem; font-variant-numeric: tabular-nums; }
-.watermark strong { font-size: 1.55rem; font-weight: 720; color: #142741; }
-.watermark span, .watermark b { color: #546579; font-size: 0.83rem; }
-.watermark b { margin-left: auto; }
-.volume-track { position: relative; height: 0.45rem; background: #e9eff7; border-radius: 6px; }
-.volume-track span { display: block; height: 100%; background: #3a80d6; border-radius: inherit; }
-.volume-track i { position: absolute; top: -0.17rem; height: 0.8rem; width: 2px; background: #64748b; }
-[data-level='warning'] .level { background: #fff4e3; color: #975116; }
-[data-level='warning'] .volume-track span { background: #da922b; }
-[data-level='critical'] .level { background: #fff0ee; color: #b52621; }
-[data-level='critical'] .volume-track span { background: #d6554e; }
-.volume-details { display: flex; flex-wrap: wrap; gap: 0.25rem 0.8rem; color: #52657a; font-size: 0.75rem; margin-top: 0.5rem; }
-.node-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.55rem; margin: 1rem 0 0.55rem; }
-.node-metrics div { padding: 0.55rem; background: #f1f6fb; border-radius: 8px; }
-.node-metrics dt, .capacity-card p { font-size: 0.78rem; color: #52657a; }
-.node-metrics dd { margin: 0.16rem 0 0; color: #102845; font-size: 1.25rem; font-weight: 700; }
-.capacity-card p { margin: 0.4rem 0 0; }
-.note { padding: 0.55rem 0.65rem; border-radius: 8px; background: #f3f7fc; }
-.local-directories { display: grid; list-style: none; padding: 0; margin: 0.65rem 0 0; }
-.local-directories li { display: flex; align-items: center; justify-content: space-between; gap: 0.55rem; padding: 0.37rem 0; border-top: 1px solid #edf1f6; font-size: 0.78rem; }
-.local-directories li div { display: grid; gap: 0.15rem; min-width: 0; color: #31445b; }
-.local-directories strong { color: #1b3655; white-space: nowrap; }
-.node-unavailable { padding: 0.75rem; border-radius: 8px; background: #f3f7fc; }
-.node-unavailable p:first-child { margin-top: 0; }
-@media (max-width: 900px) { .capacity-grid { grid-template-columns: 1fr; } }
-@media (max-width: 460px) { .node-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.capacity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.capacity-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border-radius: var(--radius-xl, 16px);
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid #e2e8f0;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast, 150ms ease), box-shadow var(--transition-fast, 150ms ease);
+}
+
+.capacity-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.14), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.card-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--color-primary-50, #f0f9ff);
+  border: 1px solid var(--color-primary-100, #e0f2fe);
+  color: var(--color-primary-600, #0284c7);
+  flex-shrink: 0;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--color-primary-900, #0c4a6e);
+  letter-spacing: -0.01em;
+}
+
+.volume {
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-lg, 12px);
+  background: rgba(248, 250, 252, 0.85);
+  border: 1px solid #f1f5f9;
+}
+
+.volume + .volume {
+  margin-top: -0.2rem;
+}
+
+.volume-location,
+.watermark {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.volume-location {
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.volume-path {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid #e2e8f0;
+  font-size: 0.72rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.level {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.62rem;
+  border-radius: var(--radius-full, 9999px);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.watermark {
+  margin: 0.7rem 0 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.watermark-used {
+  font-size: 1.55rem;
+  line-height: 1.85rem;
+  font-weight: 700;
+  color: var(--color-primary-900, #0c4a6e);
+  letter-spacing: -0.02em;
+}
+
+.watermark-total {
+  font-size: 0.84rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.watermark-percent {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--color-primary-700, #0369a1);
+}
+
+.volume-track {
+  position: relative;
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: var(--radius-full, 9999px);
+}
+
+.volume-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0ea5e9 0%, #3b82f6 100%);
+  transition: width var(--transition-base, 250ms ease);
+}
+
+.volume-reserve-mark {
+  position: absolute;
+  top: -3px;
+  height: 14px;
+  width: 2px;
+  border-radius: 2px;
+  background: #475569;
+}
+
+[data-level='warning'] .level {
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+[data-level='warning'] .watermark-used,
+[data-level='warning'] .watermark-percent {
+  color: #b45309;
+}
+
+[data-level='warning'] .volume-fill {
+  background: linear-gradient(90deg, #fbbf24 0%, #f59e0b 100%);
+}
+
+[data-level='critical'] .level {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+[data-level='critical'] .watermark-used,
+[data-level='critical'] .watermark-percent {
+  color: #be123c;
+}
+
+[data-level='critical'] .volume-fill {
+  background: linear-gradient(90deg, #fb7185 0%, #e11d48 100%);
+}
+
+.volume-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  margin-top: 0.6rem;
+  color: var(--color-text-muted, #64748b);
+  font-size: 0.76rem;
+}
+
+.node-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.metric-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid #e2e8f0;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease);
+}
+
+.metric-tile:hover {
+  transform: translateY(-1px);
+  border-color: #bae6fd;
+}
+
+.metric-tile[data-alert='true'] {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.metric-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-muted, #64748b);
+}
+
+.metric-value {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-title, #0f172a);
+}
+
+.metric-tile[data-metric='hot'] .metric-value {
+  color: var(--color-primary-600, #0284c7);
+}
+
+.metric-tile[data-metric='cold'] .metric-value {
+  color: var(--color-text-body, #334155);
+}
+
+.metric-tile[data-metric='retry_failed_count'][data-alert='true'] .metric-value {
+  color: #b45309;
+}
+
+.metric-tile[data-metric='active_previews'] .metric-value {
+  color: #059669;
+}
+
+.phase-summary,
+.card-muted {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.reflink-note {
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  background: var(--color-primary-50, #f0f9ff);
+  border: 1px solid var(--color-primary-100, #e0f2fe);
+  color: var(--color-primary-900, #0c4a6e);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.node-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-lg, 12px);
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+}
+
+.unavailable-title,
+.unavailable-meta {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-text-body, #334155);
+}
+
+.unavailable-meta {
+  font-size: 0.78rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.unavailable-code {
+  padding: 0.16rem 0.5rem;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.74rem;
+}
+
+.local-directories {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--radius-lg, 12px);
+  border: 1px solid #f1f5f9;
+  background: rgba(248, 250, 252, 0.55);
+  overflow: hidden;
+}
+
+.local-dir-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.62rem 0.9rem;
+  font-size: 0.8rem;
+  transition: background-color var(--transition-fast, 150ms ease);
+}
+
+.local-dir-item + .local-dir-item {
+  border-top: 1px solid #f1f5f9;
+}
+
+.local-dir-item:hover {
+  background: rgba(14, 165, 233, 0.04);
+}
+
+.local-dir-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.local-dir-name {
+  font-weight: 600;
+  color: var(--color-text-title, #0f172a);
+}
+
+.local-dir-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.local-dir-size {
+  color: var(--color-primary-900, #0c4a6e);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.local-scan-note {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 960px) {
+  .capacity-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .node-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 </style>
