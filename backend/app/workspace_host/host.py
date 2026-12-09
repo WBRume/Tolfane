@@ -750,18 +750,32 @@ class WorkspaceHost:
         preview.release(self, preview_id)
 
     def scan_repository(
-        self, workspace_path: str, repository: RepositorySpec, since: int, pinned: str | None = None
+        self,
+        workspace_path: str,
+        repository: RepositorySpec,
+        since: int,
+        pinned: str | None = None,
+        known_commit: str | None = None,
+        known_shallow: str = "",
     ) -> dict:
-        from app.domains.dashboard.services.diorama_repository import scan_committed_tree
+        from app.domains.dashboard.services.diorama_repository import read_git_revision, scan_committed_tree
+
+        def scan(entry: dict) -> dict:
+            ref = read_git_revision(Path(entry["base"]), entry["sha"])
+            if ref is None:
+                raise GitWorktreeError("无法校验白模仓库的提交。", status_code=503)
+            if ref.head == known_commit and ref.shallow == known_shallow:
+                return {"commit": ref.head, "shallow": ref.shallow, "unchanged": True}
+            return {**scan_committed_tree(entry["base"], ref.head, since, ref.shallow), "shallow": ref.shallow}
 
         workspace = self.workspace(workspace_path)
         pins = {repository.relative: pinned} if pinned else None
         scope = self.layout.lock("workspace-scan", os.path.normcase(str(workspace)), shared=True)
         if self.pool:
             with scope, self._prepare_group(workspace, [repository], checkout=False, pins=pins) as entries:
-                return scan_committed_tree(entries[0]["base"], entries[0]["sha"], since)
+                return scan(entries[0])
         _, _, base = self._repo_location(workspace, repository)
         with scope, self.layout.repository_use(base):
             with self._prepare_group(workspace, [repository], checkout=False, pins=pins) as entries:
                 entry = entries[0]
-            return scan_committed_tree(entry["base"], entry["sha"], since)
+            return scan(entry)

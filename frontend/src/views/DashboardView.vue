@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onScopeDispose, shallowRef, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
@@ -10,7 +11,8 @@ import {
   TerminalSquare,
   TrendingUp,
 } from '@/components/icons'
-import api from '@/utils/api'
+import api, { getApiServerUrl } from '@/utils/api'
+import { dioramaScope } from '@/utils/dioramaCache'
 import DioramaWorkbench from '@/components/dashboard/DioramaWorkbench.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -19,6 +21,18 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const wsId = computed(() => String(route.params.wsId || ''))
+const server = shallowRef(getApiServerUrl())
+const scope = computed(() => dioramaScope(server.value, auth.user?.id, wsId.value))
+const dashboardAccess = shallowRef<{ scope: string; token: string; allowed: boolean } | null>(null)
+const dioramaAccess = computed(() => {
+  const proof = dashboardAccess.value
+  return proof?.scope === scope.value && proof.token === auth.token
+    ? { scope: proof.scope, allowed: proof.allowed }
+    : null
+})
+const onServerChanged = () => { server.value = getApiServerUrl() }
+window.addEventListener('sdd-server-changed', onServerChanged)
+onScopeDispose(() => window.removeEventListener('sdd-server-changed', onServerChanged))
 
 const emptyOverview = {
   total_tasks: 0,
@@ -38,15 +52,22 @@ let workspaceRequest: AbortController | undefined
 
 const loadDashboardOverview = async () => {
   const id = wsId.value
+  const partition = scope.value
+  const token = auth.token
   const signal = workspaceRequest?.signal
-  if (!id) return
+  if (!id || !token) return
+  const current = () => !signal?.aborted && scope.value === partition && auth.token === token
   try {
     const resOverview = await api.get<typeof emptyOverview>(`/workspaces/${id}/dashboard/overview`, { signal })
-    if (signal?.aborted) return
+    if (!current()) return
+    if (partition) dashboardAccess.value = { scope: partition, token, allowed: true }
     overview.value = resOverview.data
     loadError.value = false
   } catch (e) {
-    if (signal?.aborted) return
+    if (!current()) return
+    if (partition && isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)) {
+      dashboardAccess.value = { scope: partition, token, allowed: false }
+    }
     console.error('Failed to load dashboard overview', e)
     loadError.value = true
   }
@@ -80,16 +101,17 @@ const onTaskCreated = (payload: { jobId: string; taskId: string; workspaceId: st
   router.push(`/ops/queue/provision/${jobId}${expectSpec}`)
 }
 
-watch(wsId, (id, _, onCleanup) => {
+watch([wsId, scope, () => auth.token], ([id, partition, token], _, onCleanup) => {
   const controller = new AbortController()
   workspaceRequest = controller
   onCleanup(() => controller.abort())
   overview.value = emptyOverview
   workspace.value = null
   workspacePermissions.value = null
+  dashboardAccess.value = null
   loadError.value = false
   showTaskModal.value = false
-  if (!id) return
+  if (!id || !partition || !token) return
   void loadDashboardOverview()
   void loadWorkspace(id, controller.signal)
 }, { immediate: true })
@@ -176,7 +198,7 @@ watch(wsId, (id, _, onCleanup) => {
     </div>
 
     <!-- 2.5D Multi-Repository Architectural Diorama -->
-    <DioramaWorkbench :workspace-id="wsId" />
+    <DioramaWorkbench :workspace-id="wsId" :access="dioramaAccess" />
 
     <NewTaskModal
       v-if="showTaskModal"

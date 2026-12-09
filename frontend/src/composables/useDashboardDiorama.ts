@@ -1,10 +1,7 @@
-import { computed, onScopeDispose, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
-import { isAxiosError } from 'axios'
-import { useAuthStore } from '@/stores/auth'
-import api, { getApiServerUrl } from '@/utils/api'
+import { onScopeDispose, computed, shallowRef } from 'vue'
+import { useDashboardDioramaData, type DioramaAccess } from './useDashboardDioramaData'
 import type {
   DashboardDioramaPayload,
-  DashboardDioramaResponse,
   DioramaDays,
   DioramaDrillState,
   DioramaHit,
@@ -18,47 +15,8 @@ import type {
   DioramaWindowMode,
 } from '@/types/dashboardDiorama'
 
-const FRESH_FOR_MS = 60_000
-const MAX_CACHED_WORKSPACES = 8
-type CachedPeriod = { data: DashboardDioramaPayload; loadedAt: number }
-const workspaceCache = new Map<string, Map<number, CachedPeriod>>()
-let cacheServer: string | undefined
-let cacheToken: string | null = null
-
-function setCacheScope(server: string, token: string | null) {
-  if (cacheServer === server && cacheToken === token) return
-  workspaceCache.clear()
-  cacheServer = server
-  cacheToken = token
-}
-
-function cacheResponse(response: DashboardDioramaResponse) {
-  const { windows, ...selected } = response
-  const { workspace_id, workspace_name, members, generated_at } = selected
-  const workspace = workspaceCache.get(workspace_id) ?? new Map<number, CachedPeriod>()
-  const loadedAt = Date.now()
-  workspace.set(selected.days, { data: selected, loadedAt })
-  for (const period of Object.values(windows ?? {})) {
-    if (period) {
-      workspace.set(period.days, { data: { workspace_id, workspace_name, members, generated_at, ...period }, loadedAt })
-    }
-  }
-  workspaceCache.delete(workspace_id)
-  workspaceCache.set(workspace_id, workspace)
-  if (workspaceCache.size > MAX_CACHED_WORKSPACES) {
-    const oldest = workspaceCache.keys().next().value
-    if (oldest !== undefined) workspaceCache.delete(oldest)
-  }
-  return workspace
-}
-
-export function useDashboardDiorama(workspaceIdSource: MaybeRefOrGetter<string>) {
-  const auth = useAuthStore()
-  const server = shallowRef(getApiServerUrl())
-  const workspaceId = computed(() => toValue(workspaceIdSource))
+export function useDashboardDiorama(workspaceId: () => string, access: () => DioramaAccess) {
   const payload = shallowRef<DashboardDioramaPayload | null>(null)
-  const loading = shallowRef(false)
-  const error = shallowRef(false)
   const days = shallowRef<DioramaDays>(30)
 
   const metric = shallowRef<DioramaMetric>('heat')
@@ -82,7 +40,6 @@ export function useDashboardDiorama(workspaceIdSource: MaybeRefOrGetter<string>)
   const speedIdx = shallowRef(0)
   const speeds = [1, 2, 4] as const
   let playTimer: number | undefined
-  let activeRequest: AbortController | undefined
 
   const speedLabel = computed(() => `${speeds[speedIdx.value]}×`)
 
@@ -189,8 +146,10 @@ export function useDashboardDiorama(workspaceIdSource: MaybeRefOrGetter<string>)
   }
 
   function showPeriod(next: DashboardDioramaPayload) {
-    if (next === payload.value) return
     const previous = payload.value
+    if (next === previous || (next.version && next.version === previous?.version
+      && next.workspace_id === previous.workspace_id && next.days === previous.days)) return
+    stopPlayback()
     const hidden = new Set(previous?.repos.filter(repo => !enabledRepoIds.value.has(repo.id)).map(repo => repo.id))
     const enabled = next.repos.filter(repo => !hidden.has(repo.id))
     payload.value = next
@@ -200,61 +159,10 @@ export function useDashboardDiorama(workspaceIdSource: MaybeRefOrGetter<string>)
   }
 
   function clearData() {
+    stopPlayback()
     payload.value = null
     enabledRepoIds.value = new Set()
     clearSceneSelection()
-  }
-
-  async function load({ refresh = false, revalidate = false } = {}) {
-    const wsId = workspaceId.value
-    const token = auth.token
-    const serverUrl = server.value
-    if (!wsId || !token) return
-    setCacheScope(serverUrl, token)
-    stopPlayback()
-    error.value = false
-    const requestedDays = days.value
-    if (!refresh) {
-      const cached = workspaceCache.get(wsId)?.get(requestedDays)
-      if (cached) {
-        showPeriod(cached.data)
-        if (!revalidate && Date.now() - cached.loadedAt < FRESH_FOR_MS) return
-      }
-      // The in-flight response can supply any of the three periods.
-      if (activeRequest) return
-    }
-
-    activeRequest?.abort()
-    const controller = new AbortController()
-    activeRequest = controller
-    loading.value = true
-    let loadAnotherPeriod = false
-    try {
-      const res = await api.get<DashboardDioramaResponse>(`/workspaces/${wsId}/dashboard/repo-diorama`, {
-        params: { days: requestedDays, refresh, include_windows: true },
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || wsId !== workspaceId.value || token !== auth.token || serverUrl !== server.value) return
-      if (res.data.workspace_id !== wsId || res.data.days !== requestedDays) throw new Error('Unexpected dashboard period')
-      const periods = cacheResponse(res.data)
-      const selected = periods.get(days.value)
-      if (selected) showPeriod(selected.data)
-      else loadAnotherPeriod = true
-    } catch (err) {
-      if (controller.signal.aborted) return
-      if (isAxiosError(err) && [401, 403, 404].includes(err.response?.status ?? 0)) {
-        workspaceCache.delete(wsId)
-        clearData()
-      }
-      console.error('Failed to load repository diorama', err)
-      error.value = true
-    } finally {
-      if (activeRequest === controller) {
-        activeRequest = undefined
-        loading.value = false
-        if (loadAnotherPeriod) void load()
-      }
-    }
   }
 
   function clearSceneSelection() {
@@ -335,27 +243,19 @@ export function useDashboardDiorama(workspaceIdSource: MaybeRefOrGetter<string>)
     scheduleNextTick()
   }
 
-  watch([workspaceId, server, () => auth.token], ([, currentServer, token]) => {
-    activeRequest?.abort()
-    activeRequest = undefined
-    loading.value = false
-    error.value = false
-    stageMode.value = '3d'
-    theaterAutoplay.value = true
-    clearData()
-    setCacheScope(currentServer, token)
-    void load({ revalidate: true })
-  }, { immediate: true })
-  watch(days, () => { void load() })
-
-  const onServerChanged = () => { server.value = getApiServerUrl() }
-  window.addEventListener('sdd-server-changed', onServerChanged)
-
-  onScopeDispose(() => {
-    window.removeEventListener('sdd-server-changed', onServerChanged)
-    activeRequest?.abort()
-    stopPlayback()
+  const { loading, error, load } = useDashboardDioramaData({
+    workspaceId,
+    access,
+    days: () => days.value,
+    show: showPeriod,
+    clear: clearData,
+    reset: restoredDays => {
+      days.value = restoredDays
+      stageMode.value = '3d'
+      theaterAutoplay.value = true
+    },
   })
+  onScopeDispose(stopPlayback)
 
   return {
     payload,

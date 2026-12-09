@@ -5,14 +5,17 @@ import { createI18n } from 'vue-i18n'
 import zh from '@/locales/zh.json'
 import en from '@/locales/en.json'
 import type { DashboardDioramaResponse } from '@/types/dashboardDiorama'
+import { dioramaScope, discardDiorama } from '@/utils/dioramaCache'
+import type { DioramaAccess } from '@/composables/useDashboardDioramaData'
 import DioramaTimelineBar from '../DioramaTimelineBar.vue'
 import DioramaWorkbench from '../DioramaWorkbench.vue'
 
-const { apiGetMock, pushMock, engineConstructMock, engineDestroyMock, engineEnableReposMock, engineSearchMock } = vi.hoisted(() => ({
+const { apiGetMock, pushMock, engineConstructMock, engineDestroyMock, engineDataMock, engineEnableReposMock, engineSearchMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   pushMock: vi.fn(),
   engineConstructMock: vi.fn(),
   engineDestroyMock: vi.fn(),
+  engineDataMock: vi.fn(),
   engineEnableReposMock: vi.fn(),
   engineSearchMock: vi.fn(),
 }))
@@ -22,7 +25,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ token: 'test-token' }),
+  useAuthStore: () => ({ token: 'test-token', user: { id: 'test-user' } }),
 }))
 
 vi.mock('@/utils/api', () => ({
@@ -36,7 +39,7 @@ vi.mock('@/utils/dioramaEngine', () => ({
       engineConstructMock(...args)
     }
 
-    setData = vi.fn()
+    setData = engineDataMock
     setEnabledRepos = engineEnableReposMock
     setMetric = vi.fn()
     setIsoMode = vi.fn()
@@ -204,9 +207,9 @@ function makeResponse(hasRepos: boolean): DashboardDioramaResponse {
   }
 }
 
-function mountWorkbench(workspaceId: string, attachTo?: HTMLElement) {
+function mountWorkbench(workspaceId: string, attachTo?: HTMLElement, access: DioramaAccess = null) {
   return mount(DioramaWorkbench, {
-    props: { workspaceId },
+    props: { workspaceId, access },
     attachTo,
     global: {
       plugins: [createTestI18n()],
@@ -232,6 +235,7 @@ describe('DioramaWorkbench 3D spatial glass theater', () => {
     pushMock.mockReset()
     engineConstructMock.mockReset()
     engineDestroyMock.mockReset()
+    engineDataMock.mockReset()
   })
 
   afterEach(() => {
@@ -239,7 +243,9 @@ describe('DioramaWorkbench 3D spatial glass theater', () => {
   })
 
   it('无仓工作区按接口顺序轮播活跃任务并支持侧栏预览', async () => {
-    apiGetMock.mockResolvedValue({ data: makeResponse(false) })
+    const response = makeResponse(false)
+    apiGetMock.mockResolvedValueOnce({ data: response })
+    apiGetMock.mockResolvedValueOnce({ data: { ...response, ...response.windows?.[14] } })
     const wrapper = mountWorkbench('ws-repoless')
     await flushPromises()
     await nextTick()
@@ -272,12 +278,85 @@ describe('DioramaWorkbench 3D spatial glass theater', () => {
 
     const shortWindow = wrapper.findAll('.toolbar-row-top .seg-btn').find(btn => btn.text() === '14天')
     await shortWindow!.trigger('click')
-    expect(shortWindow!.attributes('aria-pressed')).toBe('true')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.get('.toolbar-row-top .seg-btn.is-active').text()).toBe('14天')
     expect(wrapper.findAll('.spatial-card')).toHaveLength(2)
     expect(wrapper.findAll('.task-card')).toHaveLength(2)
-    expect(apiGetMock).toHaveBeenCalledTimes(1)
+    expect(apiGetMock).toHaveBeenCalledTimes(2)
+    expect(apiGetMock.mock.calls.map(([, config]) => config.params)).toEqual([
+      { days: 30, refresh: false },
+      { days: 14, refresh: false },
+    ])
 
     wrapper.unmount()
+  })
+
+  it('授权后立即展示缓存，304 和同版本手动刷新保留时间轴与场景', async () => {
+    const workspaceId = 'ws-conditional'
+    const scope = dioramaScope('http://localhost:8000', 'test-user', workspaceId)
+    const response = { ...makeResponse(true), workspace_id: workspaceId, version: 'a'.repeat(64) }
+    response.timeline.unshift({ ...response.timeline[0], date: '2026-11-25' })
+    apiGetMock.mockResolvedValueOnce({ status: 200, data: response })
+    const initial = mountWorkbench(workspaceId)
+    await flushPromises()
+    initial.unmount()
+
+    let finish!: (value: { status: number }) => void
+    apiGetMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountWorkbench(workspaceId)
+    await flushPromises()
+    expect(wrapper.find('canvas.diorama-canvas').exists()).toBe(false)
+    expect(apiGetMock).toHaveBeenLastCalledWith(
+      `/workspaces/${workspaceId}/dashboard/repo-diorama`,
+      expect.objectContaining({ headers: { 'If-None-Match': `W/"${response.version}"` } }),
+    )
+    await wrapper.setProps({ access: { scope, allowed: true } })
+    expect(wrapper.find('canvas.diorama-canvas').exists()).toBe(true)
+    await wrapper.get('.diorama-timeline .play-btn').trigger('click')
+    const rendered = engineDataMock.mock.calls.length
+
+    finish({ status: 304 })
+    await flushPromises()
+    expect(engineDataMock).toHaveBeenCalledTimes(rendered)
+    expect(wrapper.getComponent(DioramaTimelineBar).props()).toMatchObject({ dayIndex: 0, playing: true })
+
+    apiGetMock.mockResolvedValueOnce({ status: 200, data: { ...response, generated_at: '2026-11-26T13:00:00Z' } })
+    await wrapper.get('.refresh-btn').trigger('click')
+    await flushPromises()
+    expect(apiGetMock.mock.lastCall?.[1]).toMatchObject({ params: { days: 30, refresh: true }, headers: undefined })
+    expect(engineDataMock).toHaveBeenCalledTimes(rendered)
+    expect(wrapper.getComponent(DioramaTimelineBar).props()).toMatchObject({ dayIndex: 0, playing: true })
+    wrapper.unmount()
+    discardDiorama(scope)
+  })
+
+  it('撤销权限时清空缓存并忽略旧请求结果', async () => {
+    const workspaceId = 'ws-revoked'
+    const scope = dioramaScope('http://localhost:8000', 'test-user', workspaceId)
+    const response = { ...makeResponse(true), workspace_id: workspaceId, version: 'b'.repeat(64) }
+    apiGetMock.mockResolvedValueOnce({ status: 200, data: response })
+    const initial = mountWorkbench(workspaceId)
+    await flushPromises()
+    initial.unmount()
+
+    let finish!: (value: { status: number }) => void
+    apiGetMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountWorkbench(workspaceId, undefined, { scope, allowed: true })
+    await flushPromises()
+    expect(wrapper.find('canvas.diorama-canvas').exists()).toBe(true)
+    await wrapper.setProps({ access: { scope, allowed: false } })
+    finish({ status: 304 })
+    await flushPromises()
+    expect(wrapper.find('canvas.diorama-canvas').exists()).toBe(false)
+    wrapper.unmount()
+
+    apiGetMock.mockResolvedValueOnce({ status: 200, data: response })
+    const reopened = mountWorkbench(workspaceId)
+    await flushPromises()
+    expect(apiGetMock.mock.lastCall?.[1].headers).toBeUndefined()
+    reopened.unmount()
+    discardDiorama(scope)
   })
 
   it('有仓工作区可在 2.5D、俯视 与 剧场 视图之间切换', async () => {

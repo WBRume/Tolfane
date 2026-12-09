@@ -61,6 +61,30 @@ def host(request, tmp_path):
     return WorkspaceHost(str(tmp_path / "data"), request.param, "test-node", 2)
 
 
+def test_dashboard_scan_confirms_known_tip_and_reads_an_advanced_ref(host):
+    source = repository(host)
+    (source / "code.py").write_text("value = 1\n", encoding="utf-8")
+    first = commit(source, "code")
+    info = spec(host, source)
+    repository_spec = RepositorySpec(**info["repositories"][0])
+    address = info["workspace_path"]
+
+    initial = host.scan_repository(address, repository_spec, since=0)
+    assert initial["commit"] == first
+    assert [item["path"] for item in initial["files"]] == ["code.py"]
+    assert host.scan_repository(address, repository_spec, since=0, known_commit=first) == {
+        "commit": first,
+        "shallow": "",
+        "unchanged": True,
+    }
+
+    (source / "code.py").write_text("value = 1\nsecond = 2\n", encoding="utf-8")
+    second = commit(source, "advance")
+    latest = host.scan_repository(address, repository_spec, since=0, known_commit=first)
+    assert latest["commit"] == second
+    assert latest["files"][0]["loc"] == 2
+
+
 def test_history_hydrates_from_current_pool_and_retains_git_states(host):
     repo = repository(host)
     initial = revision(repo, "HEAD")
@@ -474,7 +498,7 @@ def test_dashboard_releases_mutation_lock_while_scanning(host, monkeypatch):
     base = Path(entries[0]["base"])
     started, finish = Event(), Event()
 
-    def scan(path, sha, since):
+    def scan(path, sha, since, shallow):
         started.set()
         assert finish.wait(10)
         return {"head": sha}

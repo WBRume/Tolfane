@@ -112,6 +112,7 @@ export interface DashboardDioramaPayload extends DioramaPeriod {
   workspace_name: string
   members: DioramaMemberItem[]
   generated_at: string
+  version?: string
 }
 
 export interface DashboardDioramaResponse extends DashboardDioramaPayload {

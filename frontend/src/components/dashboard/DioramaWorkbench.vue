@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessageSquare, RefreshCw, TrendingUp, X } from '@/components/icons'
 import { useDashboardDiorama } from '@/composables/useDashboardDiorama'
+import type { DioramaAccess } from '@/composables/useDashboardDioramaData'
 import { ArchitecturalDioramaEngine } from '@/utils/dioramaEngine'
 import type { DioramaHit, DioramaModuleItem, DioramaRepoItem } from '@/types/dashboardDiorama'
 import DioramaToolbar from './DioramaToolbar.vue'
@@ -13,6 +14,7 @@ import DioramaSpatialTheater from './DioramaSpatialTheater.vue'
 
 const props = defineProps<{
   workspaceId: string
+  access: DioramaAccess
 }>()
 
 const { t, locale } = useI18n()
@@ -55,7 +57,7 @@ const {
   cycleSpeed,
   togglePlayback,
   stopPlayback,
-} = useDashboardDiorama(() => props.workspaceId)
+} = useDashboardDiorama(() => props.workspaceId, () => props.access)
 
 const canvasRef = shallowRef<HTMLCanvasElement | null>(null)
 const viewportRef = shallowRef<HTMLDivElement | null>(null)

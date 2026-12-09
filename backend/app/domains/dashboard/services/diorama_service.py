@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from sqlalchemy import func, or_, select, union_all
@@ -26,12 +28,12 @@ from app.domains.dashboard.schemas.diorama import (
     DioramaTimelineDay,
 )
 from app.domains.dashboard.services.diorama_repository import (
-    GitRevision,
     ParsedCommit,
     RepositorySnapshot,
     ScannedFile,
     infer_module_name,
     normalize_rel_path,
+    read_hosted_repository,
     read_repositories,
 )
 from app.domains.dashboard.services.diorama_repository import (
@@ -205,7 +207,7 @@ def _discover_workspace_repos(db: Session, workspace: Workspace) -> tuple[list[_
     rows = (
         db.query(SddWorkspaceRepository)
         .filter(SddWorkspaceRepository.workspace_id == workspace.id)
-        .order_by(SddWorkspaceRepository.created_at.asc())
+        .order_by(SddWorkspaceRepository.created_at, SddWorkspaceRepository.id)
         .all()
     )
     if rows:
@@ -259,7 +261,7 @@ def _load_workspace_members(db: Session, workspace_id: str) -> list[DioramaMembe
         db.query(WorkspaceMember)
         .options(joinedload(WorkspaceMember.user))
         .filter(WorkspaceMember.workspace_id == workspace_id)
-        .order_by(WorkspaceMember.joined_at.asc())
+        .order_by(WorkspaceMember.joined_at, WorkspaceMember.user_id)
         .all()
     )
     members: list[DioramaMemberItem] = []
@@ -626,8 +628,8 @@ def _hosted_repository_scans(workspace, descriptors, since, refresh):
             updated.append(descriptor)
             continue
         try:
-            result = workspace_host.call(
-                "workspace.scan_repository",
+            scans[descriptor.id] = read_hosted_repository(
+                workspace.id,
                 profile=workspace.workspace_host,
                 workspace_path=workspace.project_path,
                 repository={
@@ -637,23 +639,23 @@ def _hosted_repository_scans(workspace, descriptors, since, refresh):
                     "ref_type": descriptor.ref_type,
                 },
                 since=since,
-                pinned=descriptor.pinned if not refresh else None,
+                pinned=descriptor.pinned,
+                refresh=refresh,
             )
         except ValueError:
             updated.append(replace(descriptor, state="FAILED"))
             continue
-        history = result.get("commits")
-        scans[descriptor.id] = RepositorySnapshot(
-            GitRevision(result["commit"]),
-            [ScannedFile(**item) for item in result["files"]],
-            True,
-            [ParsedCommit(**item) for item in history] if history is not None else None,
-            since,
-            time.monotonic(),
-            time.monotonic(),
-        )
         updated.append(replace(descriptor, state="READY"))
     return updated, scans
+
+
+def _versioned(response: DashboardDioramaResponse, sources: list) -> DashboardDioramaResponse:
+    # The version covers the actual projection, including changes that do not touch a task timestamp.
+    # Use the UTC day as well, without making the rolling cutoff or generation timestamp invalidate each request.
+    content = response.model_dump(mode="json", exclude={"generated_at", "version"})
+    signature = ("diorama-1", response.generated_at.date().isoformat(), sources, content)
+    response.version = sha256(json.dumps(signature, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return response
 
 
 def get_repo_diorama(
@@ -668,9 +670,13 @@ def get_repo_diorama(
     now = datetime.now(timezone.utc)
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if not workspace:
-        return DashboardDioramaResponse(workspace_id=workspace_id, workspace_name="", days=days, generated_at=now)
+        return _versioned(
+            DashboardDioramaResponse(workspace_id=workspace_id, workspace_name="", days=days, generated_at=now),
+            [],
+        )
 
     descriptors, has_bound_repos = _discover_workspace_repos(db, workspace)
+    bindings = [asdict(descriptor) for descriptor in descriptors]
     since = int((now - timedelta(days=max(days, _DASHBOARD_WINDOWS[-1]))).timestamp())
     if workspace.workspace_host:
         descriptors, snapshots = _hosted_repository_scans(workspace, descriptors, since, refresh)
@@ -712,11 +718,20 @@ def get_repo_diorama(
         for period, cutoff in cutoffs.items()
     }
     selected = windows.pop(days)
-    return DashboardDioramaResponse(
+    response = DashboardDioramaResponse(
         **dict(selected),
         workspace_id=workspace.id,
         workspace_name=workspace.name,
         members=members,
-        generated_at=datetime.now(timezone.utc),
+        generated_at=now,
         windows=windows,
+    )
+    return _versioned(
+        response,
+        [
+            workspace.workspace_host,
+            workspace.project_path,
+            bindings,
+            {key: asdict(snapshot.revision) if snapshot.revision else None for key, snapshot in snapshots.items()},
+        ],
     )

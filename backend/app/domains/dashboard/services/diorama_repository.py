@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
@@ -138,6 +139,7 @@ class _CachedRepositoryData:
     files: list[ScannedFile]
     commits: list[ParsedCommit]
     since: int
+    revision: GitRevision | None = None
 
 
 _snapshot_codec = TypeAdapter(_CachedRepositoryData)
@@ -172,10 +174,10 @@ def _fresh_snapshot(
     return None
 
 
-def _read_git_revision(repo_dir: Path) -> GitRevision | None:
+def read_git_revision(repo_dir: Path, ref: str = "HEAD") -> GitRevision | None:
     try:
         result = run_git(
-            ["rev-parse", "--path-format=absolute", "--git-path", "shallow", "--verify", "HEAD^{commit}"],
+            ["rev-parse", "--path-format=absolute", "--git-path", "shallow", "--verify", f"{ref}^{{commit}}"],
             cwd=str(repo_dir),
             timeout_seconds=2,
             unset_env=GIT_REPOSITORY_ENV_VARS,
@@ -193,11 +195,15 @@ def _read_git_revision(repo_dir: Path) -> GitRevision | None:
         return None
 
 
-def _redis_key(workspace_id: str, repo_dir: Path, revision: GitRevision) -> str:
+def _redis_prefix() -> str:
     prefix = str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "sdd-native").strip() or "sdd-native"
+    return f"{prefix}:dashboard:diorama:v1"
+
+
+def _redis_key(workspace_id: str, repo_dir: Path, revision: GitRevision) -> str:
     scope = os.path.normcase(os.path.abspath(repo_dir))
     repo_key = sha256(f"{scope}\0{revision.shallow}".encode("utf-8", errors="surrogatepass")).hexdigest()
-    return f"{prefix}:dashboard:diorama:v1:{workspace_id}:{repo_key}:{revision.head}"
+    return f"{_redis_prefix()}:{workspace_id}:{repo_key}:{revision.head}"
 
 
 def _load_redis_snapshot(key: str) -> _CachedRepositoryData | None:
@@ -239,21 +245,27 @@ def read_repositories(
     refresh_started_at: float | None,
 ) -> dict[Path, RepositorySnapshot]:
     snapshots: dict[Path, RepositorySnapshot] = {}
-    revisions = {repo_dir: _read_git_revision(repo_dir) for repo_dir in dict.fromkeys(repo_dirs)}
-    missing: dict[Path, GitRevision | None] = {}
-    with _cache_lock:
-        now = time.monotonic()
-        for repo_dir, revision in revisions.items():
+    revisions = {repo_dir: read_git_revision(repo_dir) for repo_dir in dict.fromkeys(repo_dirs)}
+    missing: dict[Path, tuple[GitRevision | None, _CachedRepositoryData | None]] = {}
+    for repo_dir, revision in revisions.items():
+        durable = None
+        if revision is not None and refresh_started_at is None:
+            durable = _load_redis_snapshot(_redis_key(workspace_id, repo_dir, revision))
+            if durable and durable.since <= since:
+                # A manual refresh may have updated this HEAD's snapshot in another API worker.
+                snapshots[repo_dir] = _snapshot_from_redis(durable, revision)
+                continue
+        with _cache_lock:
             cached = _fresh_snapshot(
                 (workspace_id, repo_dir),
                 revision=revision,
-                now=now,
+                now=time.monotonic(),
                 refresh_started_at=refresh_started_at,
             )
-            if cached and cached.since <= since and cached.commits is not None:
-                snapshots[repo_dir] = cached
-            else:
-                missing[repo_dir] = revision
+        if not durable and cached and cached.since <= since and cached.commits is not None:
+            snapshots[repo_dir] = cached
+        else:
+            missing[repo_dir] = (revision, durable)
 
     # Cache hits never wait behind a cold workspace. Worktree and Git I/O
     # for all cold workspaces share the same bounded worker pool.
@@ -263,10 +275,11 @@ def read_repositories(
             workspace_id,
             repo_dir,
             revision=revision,
+            durable=durable,
             since=since,
             refresh_started_at=refresh_started_at,
         )
-        for repo_dir, revision in missing.items()
+        for repo_dir, (revision, durable) in missing.items()
     }
     snapshots.update((repo_dir, job.result()) for repo_dir, job in jobs.items())
     return snapshots
@@ -277,6 +290,7 @@ def _read_repository(
     repo_dir: Path,
     *,
     revision: GitRevision | None,
+    durable: _CachedRepositoryData | None,
     since: int,
     refresh_started_at: float | None,
 ) -> RepositorySnapshot:
@@ -289,48 +303,36 @@ def _read_repository(
             cached = _fresh_snapshot(key, revision=revision, now=started_at, refresh_started_at=refresh_started_at)
             previous = _cache.get(key) if refresh_started_at is None else None
 
-        if cached and cached.since <= since and cached.commits is not None:
+        if not durable and cached and cached.since <= since and cached.commits is not None:
             return cached
 
         redis_key = _redis_key(workspace_id, repo_dir, revision) if revision is not None else None
-        history = None
-        persisted = False
-        if (
-            revision is not None
-            and previous
-            and previous.revision == revision
-            and previous.is_git
-            and previous.since <= since
-            and previous.commits is not None
-        ):
-            history = _CachedRepositoryData(previous.files, previous.commits, previous.since)
-            persisted = previous.persisted
-        elif redis_key is not None and refresh_started_at is None:
-            history = _load_redis_snapshot(redis_key)
-            persisted = history is not None
-
-        if cached:
+        expires_at = started_at + _CACHE_TTL_SECONDS
+        if durable:
+            files, is_git, scanned_at = durable.files, True, 0.0
+        elif cached:
             files, is_git = cached.files, cached.is_git
             scanned_at, expires_at = cached.scanned_at, cached.expires_at
         else:
-            seed: Sequence[ScannedFile] = history.files if history else ()
-            if previous is not None:
-                seed = previous.files
-            files, is_git = _scan_repo_files(repo_dir, seed)
+            files, is_git = _scan_repo_files(repo_dir, previous.files if previous else ())
             scanned_at = started_at
 
-        if is_git and history is not None and history.since <= since:
-            commits, since = history.commits, history.since
+        if (
+            is_git
+            and revision
+            and previous
+            and previous.revision == revision
+            and previous.since <= since
+            and previous.commits is not None
+        ):
+            commits, since = previous.commits, previous.since
         elif is_git:
             commits = _scan_repo_commits(repo_dir, since, revision)
-            persisted = False
         else:
             commits = []
-            persisted = False
-        if redis_key and is_git and commits is not None and not persisted and _read_git_revision(repo_dir) == revision:
+        persisted = False
+        if redis_key and is_git and commits is not None and read_git_revision(repo_dir) == revision:
             persisted = _save_redis_snapshot(redis_key, _CachedRepositoryData(files, commits, since))
-        if not cached:
-            expires_at = time.monotonic() + _CACHE_TTL_SECONDS
         snapshot = RepositorySnapshot(revision, files, is_git, commits, since, scanned_at, expires_at, persisted)
         # A timed-out history can be retried on the next request without reading the worktree again.
         with _cache_lock:
@@ -340,6 +342,65 @@ def _read_repository(
                 if len(_cache) > _CACHE_MAX_REPOS:
                     _cache.popitem(last=False)
         return snapshot
+
+
+def read_hosted_repository(
+    workspace_id: str,
+    *,
+    profile: dict,
+    workspace_path: str,
+    repository: dict,
+    pinned: str | None,
+    since: int,
+    refresh: bool,
+) -> RepositorySnapshot:
+    from app.workspace_host import client
+
+    node = settings.WORKSPACE_AGENT_URL if settings.WORKSPACE_HOST_MODE == "remote" else settings.WORKSPACE_DATA_ROOT
+    deployment = (settings.WORKSPACE_HOST_MODE, settings.WORKSPACE_NODE_ID, settings.WORKSPACE_STORAGE_STRATEGY, node)
+    scope = json.dumps((deployment, profile, workspace_path, repository), sort_keys=True, separators=(",", ":"))
+    key = f"{_redis_prefix()}:hosted:{workspace_id}:{sha256(scope.encode()).hexdigest()}"
+    read_key = f"{key}:{pinned or 'tracking'}"
+    with _scan_locks[hash(read_key) % len(_scan_locks)]:
+        durable = None if refresh else _load_redis_snapshot(read_key)
+        if durable and (not durable.revision or durable.since > since or (pinned and durable.revision.head != pinned)):
+            durable = None
+        if pinned and durable and not durable.revision.shallow:
+            return _snapshot_from_redis(durable, durable.revision)
+
+        known = {"known_commit": durable.revision.head, "known_shallow": durable.revision.shallow} if durable else {}
+        result = client.call(
+            "workspace.scan_repository",
+            profile=profile,
+            workspace_path=workspace_path,
+            repository=repository,
+            since=since,
+            pinned=pinned if not refresh else None,
+            **known,
+        )
+        revision = GitRevision(result["commit"], result.get("shallow", ""))
+        if result.get("unchanged"):
+            if durable and durable.revision == revision:
+                return _snapshot_from_redis(durable, revision)
+            raise ValueError("Execution node confirmed a dashboard snapshot that was not supplied")
+        if not _OBJECT_ID.fullmatch(revision.head) or (pinned and not refresh and pinned != revision.head):
+            raise ValueError("Execution node returned an unexpected dashboard commit")
+
+        files = [ScannedFile(**item) for item in result["files"]]
+        history = result.get("commits")
+        if history is None:
+            now = time.monotonic()
+            return RepositorySnapshot(revision, files, True, None, since, now, now)
+        data = _CachedRepositoryData(files, [ParsedCommit(**item) for item in history], since, revision)
+        # A manual fetch can read a new tip while the workspace is still pinned to its old baseline.
+        write_key = f"{key}:{revision.head}" if pinned else read_key
+        now = time.monotonic()
+        persisted = _save_redis_snapshot(write_key, data)
+        return RepositorySnapshot(revision, files, True, data.commits, since, now, now, persisted)
+
+
+def _snapshot_from_redis(data: _CachedRepositoryData, revision: GitRevision) -> RepositorySnapshot:
+    return RepositorySnapshot(revision, data.files, True, data.commits, data.since, 0.0, 0.0, persisted=True)
 
 
 def normalize_rel_path(raw: str) -> str:
@@ -547,7 +608,7 @@ def _scan_repo_commits(repo_dir: Path, since: int, revision: GitRevision | None)
 
 
 @lru_cache(maxsize=64)
-def scan_committed_tree(repo_dir: str, commit: str, since: int) -> dict:
+def scan_committed_tree(repo_dir: str, commit: str, since: int, shallow: str = "") -> dict:
     """Scan a selected Git tree directly on the execution node."""
     from app.domains.task.services.task_git_snapshot_store import read_blobs
     from app.workspace_host.repository import git, git_bytes
@@ -579,7 +640,7 @@ def scan_committed_tree(repo_dir: str, commit: str, since: int) -> dict:
         for path, lang, oid, size in candidates
         if counts.get(oid)
     ]
-    history = _scan_repo_commits(root, since, GitRevision(commit))
+    history = _scan_repo_commits(root, since, GitRevision(commit, shallow))
     return {
         "commit": commit,
         "files": files,

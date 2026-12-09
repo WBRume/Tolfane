@@ -123,4 +123,5 @@ class DashboardDioramaResponse(DioramaPeriod):
     workspace_name: str
     members: list[DioramaMemberItem] = Field(default_factory=list)
     generated_at: datetime
+    version: str = ""
     windows: dict[int, DioramaPeriod] = Field(default_factory=dict)

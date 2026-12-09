@@ -5,12 +5,16 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.orm import Session
 
@@ -19,8 +23,11 @@ if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
 from app.core.subprocess_runner import run_git  # noqa: E402
+from app.dependencies import get_db  # noqa: E402
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob  # noqa: E402
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole  # noqa: E402
+from app.domains.auth.services.auth_service import create_access_token  # noqa: E402
+from app.domains.dashboard.routers.dashboard import router  # noqa: E402
 from app.domains.dashboard.services import diorama_repository, diorama_service  # noqa: E402
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType  # noqa: E402
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus  # noqa: E402
@@ -59,9 +66,10 @@ class _MemoryRedis:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_dashboard_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_dashboard_redis(monkeypatch: pytest.MonkeyPatch) -> _MemoryRedis:
     redis = _MemoryRedis()
     monkeypatch.setattr(diorama_repository, "get_sync_redis_cache_client", lambda: redis)
+    return redis
 
 
 def _init_git_repo(repo_dir: Path, files: dict[str, str], message: str) -> None:
@@ -361,7 +369,8 @@ def test_repository_history_and_source_are_shared_across_ranges(db: Session, tmp
         assert scan_commits.call_count == 3
 
 
-def test_expired_snapshot_reads_only_modified_source_files(tmp_path: Path):
+def test_expired_snapshot_reads_only_modified_source_files(tmp_path: Path, _isolate_dashboard_redis: _MemoryRedis):
+    _isolate_dashboard_redis.unavailable = True
     repo_dir = tmp_path / "incremental"
     _init_git_repo(repo_dir, {"unchanged.py": "value = 1\n", "changed.py": "value = 2\n"}, "source")
     since = int((datetime.now(timezone.utc) - timedelta(days=60)).timestamp())
@@ -407,7 +416,7 @@ def test_overlapping_repository_reads_share_the_same_scan(tmp_path: Path):
             for _ in range(2)
         ]
         first, second = (job.result()[repo_dir] for job in jobs)
-        assert first is second
+        assert first.files == second.files and first.commits == second.commits
         assert scan_files.call_count == 1
 
 
@@ -418,36 +427,39 @@ def test_redis_reuses_git_history_and_line_counts_across_local_cache_resets(tmp_
     since = int((datetime.now(timezone.utc) - timedelta(days=60)).timestamp())
     redis = _MemoryRedis()
 
-    def read() -> diorama_repository.RepositorySnapshot:
+    def read(*, refresh: bool = False) -> diorama_repository.RepositorySnapshot:
         return diorama_repository.read_repositories(
             workspace_id,
             [repo_dir],
             since=since,
-            refresh_started_at=None,
+            refresh_started_at=time.monotonic() if refresh else None,
         )[repo_dir]
 
     with (
         patch.object(diorama_repository, "get_sync_redis_cache_client", return_value=redis),
-        patch.object(diorama_repository, "_count_source_lines", wraps=diorama_repository._count_source_lines) as count,
+        patch.object(
+            diorama_repository, "_list_repo_source_paths", wraps=diorama_repository._list_repo_source_paths
+        ) as scan,
         patch.object(diorama_repository, "_scan_repo_commits", wraps=diorama_repository._scan_repo_commits) as history,
     ):
         first = read()
         assert first.persisted and first.revision is not None
         assert len(redis.values) == 1
-        assert count.call_count == history.call_count == 1
+        assert scan.call_count == history.call_count == 1
 
-        diorama_repository.invalidate_diorama_cache(workspace_id)
-        hit = read()
-        assert (hit.files, hit.commits) == (first.files, first.commits)
-        assert count.call_count == history.call_count == 1
+        with patch.object(diorama_repository, "_cache", OrderedDict()):
+            hit = read()
+            assert (hit.files, hit.commits) == (first.files, first.commits)
+            (repo_dir / "code.py").write_text("value = 1\nsecond = 2\n", encoding="utf-8")
+            assert read().files[0].loc == 1
+            assert scan.call_count == history.call_count == 1
 
-        file = repo_dir / "code.py"
-        file.write_text("value = 1\nsecond = 2\n", encoding="utf-8")
-        diorama_repository.invalidate_diorama_cache(workspace_id)
-        dirty = read()
-        assert dirty.files[0].loc == 2
-        assert dirty.revision == first.revision
-        assert count.call_count == 2 and history.call_count == 1
+            dirty = read(refresh=True)
+            assert dirty.files[0].loc == 2
+            assert dirty.revision == first.revision
+            assert scan.call_count == history.call_count == 2
+
+        assert read().files[0].loc == 2
 
         assert run_git(["add", "code.py"], cwd=str(repo_dir)).returncode == 0
         assert run_git(["commit", "-m", "add a line"], cwd=str(repo_dir)).returncode == 0
@@ -455,7 +467,138 @@ def test_redis_reuses_git_history_and_line_counts_across_local_cache_resets(tmp_
         assert changed.revision != first.revision
         assert changed.persisted and len(redis.values) == 2
         assert len(changed.commits or []) == 2
-        assert count.call_count == history.call_count == 2
+        assert scan.call_count == history.call_count == 3
+
+
+def test_hosted_redis_uses_pin_or_validates_tracking_tip():
+    from app.workspace_host import client
+
+    first, next_tip = "a" * 40, "b" * 40
+    tip = first
+    shallow = ""
+    scans = 0
+
+    def scan(name, *, pinned, since, known_commit=None, known_shallow=None, **_):
+        nonlocal scans
+        assert name == "workspace.scan_repository"
+        commit = pinned or tip
+        result = {"commit": commit, "shallow": shallow}
+        if commit == known_commit and shallow == known_shallow:
+            return {**result, "unchanged": True}
+        scans += 1
+        return {**result, "files": [], "commits": []}
+
+    def read(*, pinned=None, refresh=False, since=123):
+        return diorama_repository.read_hosted_repository(
+            "hosted-workspace",
+            profile={"node_id": "node"},
+            workspace_path="/workspaces/example",
+            repository={"url": "https://git.local/example.git", "relative": ".", "ref": "main"},
+            pinned=pinned,
+            since=since,
+            refresh=refresh,
+        )
+
+    with patch.object(client, "call", side_effect=scan) as rpc:
+        assert read(pinned=first).revision.head == first
+        assert read(pinned=first).persisted
+        assert rpc.call_count == scans == 1
+
+        tip = next_tip
+        assert read(pinned=first, refresh=True).revision.head == next_tip
+        assert read(pinned=first).revision.head == first
+        assert read(pinned=next_tip).revision.head == next_tip
+        assert rpc.call_count == scans == 2
+
+        assert read().revision.head == next_tip
+        assert read().revision.head == next_tip
+        assert rpc.call_args.kwargs["known_commit"] == next_tip
+        assert rpc.call_count == 4 and scans == 3
+
+        shallow = "different-history"
+        assert read().revision.shallow == shallow
+        assert scans == 4
+        assert read(since=0).since == 0
+        assert scans == 5
+
+
+def test_conditional_diorama_checks_permissions_and_projection_versions(db: Session, tmp_path: Path):
+    _init_git_repo(tmp_path, {"code.py": "value = 1\n"}, "source")
+    user = User(id="conditional-user", email="conditional@example.com", hashed_password="x", display_name="Before")
+    ws = Workspace(id="conditional-ws", name="Conditional", owner_id=user.id)
+    repo = SddWorkspaceRepository(
+        workspace_id=ws.id,
+        repo_url="https://git.local/example.git",
+        repo_name="example",
+        repo_slug="example",
+        branch_name="main",
+        base_dir=str(tmp_path),
+        state=WorkspaceRepositoryState.READY,
+    )
+    member = WorkspaceMember(workspace_id=ws.id, user_id=user.id, role=WorkspaceRole.OWNER)
+    db.add_all([user, ws, member, repo])
+    db.commit()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    auth = {"Authorization": f"Bearer {create_access_token(user.id)}"}
+    path = f"/workspaces/{ws.id}/dashboard/repo-diorama"
+    with TestClient(app, headers=auth) as client:
+        initial = client.get(path)
+        assert initial.status_code == 200
+        assert initial.json()["windows"] == {}
+        tag = initial.headers["etag"]
+        assert tag == f'W/"{initial.json()["version"]}"'
+        unchanged = client.get(path, headers={"If-None-Match": f'"other", {tag.removeprefix("W/")}'})
+        assert unchanged.status_code == 304 and not unchanged.content
+        assert unchanged.headers["cache-control"] == "private, no-store"
+        assert client.get(path, params={"refresh": True}, headers={"If-None-Match": tag}).status_code == 200
+        assert client.get(path, params={"days": 14}, headers={"If-None-Match": tag}).status_code == 200
+
+        def changed(old_tag):
+            response = client.get(path, headers={"If-None-Match": old_tag})
+            assert response.status_code == 200
+            assert response.headers["etag"] != old_tag
+            return response
+
+        assert run_git(["commit", "--allow-empty", "-m", "new HEAD"], cwd=str(tmp_path)).returncode == 0
+        head_changed = changed(tag)
+        repo.repo_url = "https://git.local/new-origin.git"
+        db.commit()
+        binding_changed = changed(head_changed.headers["etag"])
+
+        user.display_name = "After"
+        db.commit()
+        member_changed = changed(binding_changed.headers["etag"])
+        assert member_changed.json()["members"][0]["display_name"] == "After"
+
+        task = SddTask(
+            id="conditional-task", workspace_id=ws.id, creator_id=user.id, name="Latest", status=TaskStatus.RUNNING
+        )
+        db.add_all([task, _task_message(task)])
+        db.commit()
+        task_changed = changed(member_changed.headers["etag"])
+        assert task_changed.json()["tasks"][0]["id"] == task.id
+
+        db.delete(member)
+        db.commit()
+        denied = client.get(path, headers={"If-None-Match": task_changed.headers["etag"]})
+        assert denied.status_code == 403
+        assert "etag" not in denied.headers
+
+
+def test_diorama_version_changes_at_utc_day_boundary():
+    from app.domains.dashboard.schemas.diorama import DashboardDioramaResponse
+
+    midnight = datetime(2026, 12, 9, tzinfo=timezone.utc)
+
+    def version(at):
+        response = DashboardDioramaResponse(workspace_id="test", workspace_name="Test", days=30, generated_at=at)
+        return diorama_service._versioned(response, []).version
+
+    assert version(midnight) == version(midnight + timedelta(hours=1))
+    assert version(midnight) != version(midnight - timedelta(seconds=1))
 
 
 def test_redis_failure_falls_back_to_local_scan_and_can_publish_later(tmp_path: Path):

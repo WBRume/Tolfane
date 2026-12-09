@@ -2,7 +2,7 @@
 Dashboard API routes.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_current_user, get_db
@@ -63,14 +63,26 @@ def get_dashboard_retry_heatmap(
     return dashboard_service.get_retry_heatmap(db, ws_id)
 
 
-@router.get("/repo-diorama", response_model=DashboardDioramaResponse)
+@router.get(
+    "/repo-diorama", response_model=DashboardDioramaResponse, responses={304: {"description": "Diorama unchanged"}}
+)
 def get_dashboard_repo_diorama(
     ws_id: str,
+    response: Response,
     days: int = Query(30, ge=7, le=90),
     refresh: bool = Query(False),
     include_windows: bool = Query(False),
+    if_none_match: str | None = Header(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     _verify_dashboard_access(ws_id, current_user, db)
-    return diorama_service.get_repo_diorama(db, ws_id, days=days, refresh=refresh, include_windows=include_windows)
+    result = diorama_service.get_repo_diorama(db, ws_id, days=days, refresh=refresh, include_windows=include_windows)
+    tag = f'"{result.version}"'
+    headers = {"ETag": f"W/{tag}", "Cache-Control": "private, no-store"}
+    if not refresh and if_none_match:
+        known = {value.strip().removeprefix("W/") for value in if_none_match.split(",")}
+        if tag in known or "*" in known:
+            return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return result
