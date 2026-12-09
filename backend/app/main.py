@@ -56,8 +56,8 @@ from app.domains.notification.ws.notification_manager import notification_ws_man
 from app.domains.rag.routers import outbox as rag_outbox_router
 from app.domains.search import router as search_router
 from app.domains.skill.routers import skill
+from app.domains.system_config.routers import admin_storage, system_config
 from app.domains.system_config.routers import features as feature_configs
-from app.domains.system_config.routers import system_config
 from app.domains.task.models.task import SddTask
 from app.domains.task.routers import public_session_shares, task, task_closeout
 from app.domains.task.services import pre_input_worker as pre_input_deadline_worker
@@ -210,6 +210,7 @@ async def task_status_error_handler(_request, error):
 app.include_router(search_router.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(admin_users.router, prefix="/api")
+app.include_router(admin_storage.router, prefix="/api")
 app.include_router(oauth.router, prefix="/api")
 app.include_router(workspace.router, prefix="/api")
 app.include_router(invite_join.router, prefix="/api")

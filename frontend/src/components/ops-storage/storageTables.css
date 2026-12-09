@@ -1,0 +1,13 @@
+.storage-panel { background: #fff; border: 1px solid #e2eaf3; border-radius: 14px; overflow: hidden; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; padding: 1rem; }
+.panel-heading h3 { margin: 0; color: #0f172a; font-weight: 650; font-size: 1rem; }
+.panel-heading p { margin: 0.35rem 0 0; color: #52657a; font-size: 0.78rem; }
+.scan-note { margin: 0 1rem 0.7rem; padding: 0.45rem 0.65rem; color: #715021; background: #fff7e9; font-size: 0.78rem; border-radius: 7px; }
+.table-scroll { overflow-x: auto; }
+.storage-table { width: 100%; border-collapse: collapse; color: #223b57; font-size: 0.82rem; }
+.storage-table th, .storage-table td { padding: 0.56rem 0.75rem; text-align: left; vertical-align: middle; }
+.storage-table tr > :first-child { padding-left: 1rem; }
+.storage-table thead th { background: #f2f6fb; color: #4b617b; font-weight: 650; white-space: nowrap; }
+.storage-table tbody th { font-weight: 560; }
+.storage-table tbody tr + tr { border-top: 1px solid #edf2f7; }
+.empty-table { margin: 0; padding: 0.45rem 1rem 0.7rem; color: #63758a; font-size: 0.82rem; }

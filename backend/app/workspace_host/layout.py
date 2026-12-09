@@ -122,6 +122,10 @@ class Layout:
         # UUID prefixes bound the number of lock files independently of receipt retention.
         return self.lock("operation", operation_id[:4], timeout=timeout)
 
+    def trash_lock(self, path: Path, *, timeout: float = 300):
+        shard = hashlib.sha256(os.fsencode(os.path.normcase(path.name))).hexdigest()[:3]
+        return self.lock("trash", shard, timeout=timeout)
+
     def repository_under_pressure(self) -> bool:
         return time.monotonic() - self._repo_contention_at < 2
 

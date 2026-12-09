@@ -4768,6 +4768,119 @@
     "create": "创建工作区",
     "creating": "提交中..."
   },
+  "ops_storage": {
+    "title": "存储监控",
+    "refresh": "刷新状态",
+    "scan": "重新扫描体积",
+    "scan_in": "{seconds} 秒后可重扫",
+    "collect": "立即同步回收",
+    "purge": "清理已过期项",
+    "hibernate": "立即休眠",
+    "last_scan": "上次体积扫描 {time}",
+    "load_failed": "暂时无法加载存储监控，请刷新状态重试。",
+    "action_failed": "维护操作未确认，请刷新状态后重试。",
+    "node_status": { "online": "节点在线", "disabled": "托管未启用", "unreachable": "节点不可达" },
+    "node_detail": {
+      "disabled": "当前使用非托管工作区。可查看 API 本地存储和数据库任务统计。",
+      "unreachable": "本次请求未取得执行节点数据。API 本地存储和数据库统计仍可查看。"
+    },
+    "capacity": {
+      "node": "工作区执行节点",
+      "local": "API 服务本地存储",
+      "healthy": "充足", "warning": "偏高", "critical": "紧张",
+      "used": "卷使用率",
+      "free": "可用 {size}",
+      "gc_reserve": "GC 保底 {size}",
+      "inodes": "Inode {used} / {total}（{percent}%）",
+      "unavailable": "暂时无法读取 API 卷容量。"
+    },
+    "metrics": {
+      "hot": "热任务", "cold": "休眠任务", "retry_failed_count": "休眠重试", "active_previews": "活跃预览",
+      "task_phases": "准备中 {preparing} · 休眠或唤醒中 {transitioning}",
+      "database": "数据库记录 {total} 个任务 · 服务端 {server} · 本地 {local} · 运行中 {running}"
+    },
+    "reflink_note": "工作树与模板可通过 XFS Reflink 共享数据块，实际使用量以卷容量为准。",
+    "usage_title": "节点目录体积",
+    "usage_basis": {
+      "allocated": "按各目录文件已分配的块统计。共享块可能出现在多项中，条形长度相对最大目录。",
+      "apparent": "按文件逻辑字节统计。条形长度相对最大目录。"
+    },
+    "scan_state": {
+      "scanning": "正在后台扫描目录体积",
+      "ready": "体积统计已更新",
+      "partial": "扫描触及预算或遇到不可读目录，带星号的数值和任务排行仅供参考。",
+      "stale": "当前显示上一次统计。目录体积有待更新。",
+      "unavailable": "暂时没有目录体积统计。",
+      "previous": "最近一次扫描未完整结束，当前显示上一份完整统计。"
+    },
+    "shared_blocks": "Reflink 共享块",
+    "expired_count": "到期 {count} 项",
+    "protected_count": "其中 {count} 项受运行保护",
+    "preview_counts": "活跃 {active} · 到期 {expired}",
+    "directories": {
+      "skills": "Skill 源包", "evidence": "结项证据附件", "local_assets": "本地模式资产",
+      "repos": "共享裸库", "assets": "任务资产", "snapshots_undo": "Undo 快照",
+      "snapshots_updates": "仓库更新候选", "snapshots_collaboration": "协同快照",
+      "trash": "回收站", "previews": "预览视图", "transfers": "跨机中转", "tasks": "任务目录", "templates": "模板目录"
+    },
+    "fields": {
+      "directory": "目录", "size": "体积", "files": "文件数", "items": "条目数", "retention": "回收状态",
+      "task": "任务", "workspace": "工作区", "status": "状态", "last_active": "节点状态更新时间",
+      "next_retry": "失败与重试", "action": "操作", "repository": "仓库",
+      "templates": "模板数 / 上限", "refs": "活跃引用 / 休眠引用", "last_heavy": "上次重整理", "next_gc": "下次检查与延迟"
+    },
+    "diagnostics_title": "存储排查",
+    "tabs": { "hibernation": "休眠诊断", "top": "任务占用 Top 20", "repositories": "共享裸库与 GC" },
+    "task_groups": { "retries": "休眠重试", "hot": "最久未更新的热任务" },
+    "empty": { "retries": "暂无休眠重试记录。", "hot": "暂无热任务。", "top": "暂无可排行的任务目录。", "repositories": "暂无共享裸库。" },
+    "auto_hibernation_on": "自动休眠已启用。手动休眠按任务当前状态校验。",
+    "auto_hibernation_off": "自动休眠已关闭。管理员可手动休眠当前空闲的托管任务。",
+    "retry_count": "已退避 {count} 次",
+    "phase": { "HOT": "热态", "COLD": "休眠", "COOLING": "休眠中", "WAKING": "唤醒中", "PROVISIONING": "准备中" },
+    "task_status": {
+      "PROVISIONING": "准备中", "INITIALIZED": "待开始", "RUNNING": "运行中", "ROUND_COMPLETED": "轮次完成",
+      "AWAITING_INPUT": "等待输入", "INTERRUPTED": "已中断", "COMPLETED": "已完成", "FAILED": "失败"
+    },
+    "gc": {
+      "references": "上次引用同步 {time}", "cleanup": "上次回收 {time}", "retry": "重整理重试 {time}",
+      "current": "当前代", "retired": "旧代待退役", "disabled": "仓库重整理已关闭",
+      "node_busy": "仓库维护等待节点负载降低", "waiting_references": "等待工作区引用同步"
+    },
+    "confirm": {
+      "collect": { "title": "立即同步回收", "message": "同步当前工作区、资产和提交引用，并请求节点按维护规则执行一次回收。" },
+      "purge": { "title": "清理已过期项", "message": "清理回收站中超过保留期限的目录和可释放的到期预览。正在使用的预览会保留。" },
+      "hibernate": { "title": "立即休眠任务", "message": "保存任务工作树状态并释放检出目录。任务有活动操作时会暂停此次休眠。" }
+    },
+    "result": {
+      "collect_scheduled": "引用已同步，节点后台将按维护计划回收。",
+      "collect_completed": "引用同步与回收已完成。",
+      "purge": "已清理 {trash} 个回收站目录、{previews} 个预览，保留 {retained} 个待处理项。",
+      "hibernate": "任务已休眠。"
+    },
+    "errors": {
+      "STORAGE_NODE_DISABLED": "当前部署未启用托管工作区。",
+      "STORAGE_NODE_BUSY": "节点维护操作仍在执行，请稍后再试。",
+      "STORAGE_ACTION_COOLDOWN": "操作触发过于频繁，请等待 60 秒。",
+      "STORAGE_LOCK_UNAVAILABLE": "维护锁暂不可用，请稍后再试。",
+      "STORAGE_TASK_NOT_FOUND": "任务不存在。",
+      "STORAGE_TASK_NOT_MANAGED": "任务不由当前工作区节点托管。",
+      "STORAGE_TASK_RUNNING": "任务仍在执行或准备，无法休眠。",
+      "STORAGE_TASK_AWAITING_INPUT": "任务正在等待人工输入，无法休眠。",
+      "STORAGE_TASK_INITIALIZING": "任务正在初始化，无法休眠。",
+      "STORAGE_TASK_UPDATING": "任务正在更新仓库，无法休眠。",
+      "STORAGE_TASK_COLLABORATING": "本地协同仍在进行，请先断开协同或等待同步完成。",
+      "STORAGE_TASK_AI_JOB": "仍有 AI 作业未结束，无法休眠。",
+      "STORAGE_TASK_PENDING_CHAT": "有聊天提交尚未处理，无法休眠。",
+      "STORAGE_TASK_UNDO": "任务撤销尚未完成或有撤销操作待恢复。",
+      "STORAGE_TASK_BUSY": "任务仍有操作进行中，请稍后再试。",
+      "STORAGE_HIBERNATE_DEFERRED": "任务刚唤醒、尚未准备好或处于休眠重试期，请稍后再试。",
+      "WORKSPACE_AGENT_MISMATCH": "任务或执行节点和 API 配置不匹配。",
+      "WORKSPACE_AGENT_READ_TIMEOUT": "执行节点响应超时，请刷新状态后重试。",
+      "WORKSPACE_AGENT_REPLY_TIMEOUT": "执行节点尚未确认操作结果，请刷新状态。",
+      "WORKSPACE_AGENT_UNREACHABLE": "暂时无法连接执行节点。",
+      "WORKSPACE_RESOURCE_BUSY": "执行节点资源正在使用，请稍后再试。"
+    }
+  },
   "ops_users": {
     "title": "用户管理",
     "user": "用户",

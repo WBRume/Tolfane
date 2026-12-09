@@ -545,6 +545,8 @@ HOST_OPERATIONS = {
     "task.hibernate": "hibernate",
     "task.release": "release",
     "node.collect": "collect",
+    "node.stats": "stats",
+    "node.purge_expired": "purge_expired",
 }
 DISK_OPERATIONS = {
     "workspace.refs": "refs",

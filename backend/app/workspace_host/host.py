@@ -303,6 +303,7 @@ class WorkspaceHost:
         with (
             self.layout.lock("workspace-path", workspace_key),
             self.layout.lock("workspace-scan", workspace_key, timeout=0),
+            self.layout.trash_lock(trash),
         ):
             previous = read_json(record)
             if (previous and previous["workspace_id"] != workspace_id) or (not previous and not legacy_owner):
@@ -531,8 +532,9 @@ class WorkspaceHost:
             if archive.exists() or archive.is_symlink():
                 archive = archive.with_name(f"{task_id}-{uuid4().hex}")
             trash = self.layout.scoped("trash", archive)
-            root.rename(trash)
-            os.utime(trash, None)
+            with self.layout.trash_lock(trash):
+                root.rename(trash)
+                os.utime(trash, None)
         cold.extra_path(self.layout, task_id).unlink(missing_ok=True)
         asset_files.archive(self, task_id)
         path.unlink(missing_ok=True)
@@ -689,16 +691,37 @@ class WorkspaceHost:
             return
         self._collect_cleanup(asset_refs)
 
-    def _collect_cleanup(self, asset_refs: list[str] | None) -> None:
-        from . import asset_files, preview
+    def stats(self, refresh_usage: bool = False) -> dict:
+        from .stats import collect_stats
 
-        preview.collect(self)
-        if asset_refs is not None:
-            asset_files.collect(self, asset_refs)
+        return collect_stats(self, refresh_usage=refresh_usage)
+
+    def purge_expired(self) -> dict:
+        from . import preview, stats
+
+        removed = retained = 0
+        previews = preview.collect(self)
         cutoff = time.time() - settings.WORKSPACE_TRASH_TTL_HOURS * 3600
         for path in (self.layout.root / "trash").iterdir():
-            if not path.is_symlink() and path.is_dir() and path.stat().st_mtime < cutoff:
-                remove_owned_directory(self.layout.scoped("trash", path))
+            try:
+                if not stats.expired_trash(path, cutoff):
+                    continue
+                with self.layout.trash_lock(path, timeout=0):
+                    if stats.expired_trash(path, cutoff):
+                        remove_owned_directory(self.layout.scoped("trash", path))
+                        removed += 1
+            except (GitWorktreeError, OSError):
+                retained += 1
+        if removed or previews["removed"]:
+            stats.invalidate_usage(self.layout)
+        return {"trash": {"removed": removed, "retained": retained}, "previews": previews}
+
+    def _collect_cleanup(self, asset_refs: list[str] | None) -> None:
+        from . import asset_files
+
+        self.purge_expired()
+        if asset_refs is not None:
+            asset_files.collect(self, asset_refs)
         receipt_cutoff = time.time() - settings.WORKSPACE_AGENT_RECEIPT_TTL_HOURS * 3600
         for path in (self.layout.root / "receipts").glob("*.json"):
             if path.is_symlink() or path.stat().st_mtime >= receipt_cutoff:

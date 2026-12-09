@@ -47,11 +47,11 @@ def prepare(host, workspace_path: str | None, preview_id: str, specs, pins, *, r
                 "entries": entries,
                 "relay": relay,
                 "ready": False,
+                "boot_id": repo_generations.boot_id(),
             }
             if host.pool:
                 for entry in entries:
                     repo_generations.note_binding(host.layout, Path(entry["base"]))
-                payload["boot_id"] = repo_generations.boot_id()
             write_json(record, payload)
             try:
                 directory.mkdir(exist_ok=True)
@@ -80,16 +80,17 @@ def _discard(host, record: Path, directory: Path, state: dict, *, repo_locked: b
     record.unlink(missing_ok=True)
 
 
-def release(host, preview_id: str, *, expired_only: bool = False) -> None:
+def native_preview_protected(state: dict, boot: str | None) -> bool:
+    # An issued native view may be used until explicit release or a node reboot.
+    return bool(state.get("ready") and not state.get("relay") and (not boot or state.get("boot_id") in (None, boot)))
+
+
+def release(host, preview_id: str, *, expired_only: bool = False) -> bool:
     record, directory = _record(host, preview_id)
-    with host.layout.lock("preview", preview_id):
+    with host.layout.lock("preview", preview_id, timeout=0 if expired_only else 300):
         state = read_json(record)
-        if expired_only and state and host.pool and state.get("ready") and not state.get("relay"):
-            # An issued path belongs to a native Agent run until explicit
-            # release. A previous node boot cannot have live processes here.
-            boot = repo_generations.boot_id()
-            if not boot or state.get("boot_id") in (None, boot):
-                return
+        if expired_only and state and native_preview_protected(state, repo_generations.boot_id()):
+            return False
         if not expired_only:
             # A release can arrive before the server starts a timed-out prepare request.
             grace = max(900, 2 * settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)
@@ -97,28 +98,37 @@ def release(host, preview_id: str, *, expired_only: bool = False) -> None:
         if state and (not expired_only or state["expires"] <= time.time()):
             write_json(record, {**state, "ready": False, "expires": 0})
             _discard(host, record, directory, state)
+            return True
+        return False
 
 
-def collect(host) -> None:
+def collect(host) -> dict[str, int]:
     root = host.layout.root / "state" / "previews"
+    removed = retained = 0
     for record in root.glob("*.json"):
-        state = read_json(record)
-        if state and state["expires"] <= time.time():
-            try:
+        try:
+            state = None if record.is_symlink() else read_json(record)
+            if state and state["expires"] <= time.time():
                 # A relay owns its working directory for the lifetime of its connection.
                 lock = host.layout.lock(RELAY_LOCK, record.stem, timeout=0) if state.get("relay") else nullcontext()
                 with lock:
-                    release(host, record.stem, expired_only=True)
-            except GitWorktreeError as exc:
-                if exc.code != "WORKSPACE_RESOURCE_BUSY":
-                    logger.exception("Preview checkout release deferred for %s", record.stem)
-            except (OSError, ValueError):
+                    if release(host, record.stem, expired_only=True):
+                        removed += 1
+                    else:
+                        retained += 1
+        except GitWorktreeError as exc:
+            retained += 1
+            if exc.code != "WORKSPACE_RESOURCE_BUSY":
                 logger.exception("Preview checkout release deferred for %s", record.stem)
+        except (OSError, ValueError, KeyError, TypeError):
+            retained += 1
+            logger.exception("Preview checkout release deferred for %s", record.stem)
     now = time.time()
     for marker in root.glob("*.released"):
         try:
             with host.layout.lock("preview", marker.stem, timeout=0):
                 if (released := read_json(marker)) and released["expires"] <= now:
                     marker.unlink(missing_ok=True)
-        except GitWorktreeError:
+        except (GitWorktreeError, OSError, ValueError, KeyError, TypeError):
             continue
+    return {"removed": removed, "retained": retained}

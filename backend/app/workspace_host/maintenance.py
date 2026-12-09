@@ -23,6 +23,7 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurnStatus,
 )
 from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.task.services.repository_updates.storage import BLOCKED
 from app.domains.workspace_collaboration.models import CollaborationState
 from app.domains.workspace_collaboration.session import driver_connected
@@ -55,39 +56,62 @@ def _batch(db, cursor: str) -> list[str]:
     ]
 
 
-def _eligible(db, task_id: str):
+class HibernateBlocked(GitWorktreeError):
+    def __init__(self, detail: str, code: str, status_code: int = 409):
+        super().__init__(detail, status_code=status_code, code=code)
+
+
+def hibernation_candidate(db, task_id: str, *, manual: bool = False):
     task = db.get(SddTask, task_id)
-    if not task or not (profile := client.task_profile(task)):
-        return None
+    if not task:
+        raise HibernateBlocked("任务不存在。", "STORAGE_TASK_NOT_FOUND", 404)
+    profile = client.task_profile(task)
+    if not profile or (
+        manual
+        and (
+            profile.get("node_id") != settings.WORKSPACE_NODE_ID
+            or profile.get("strategy") != settings.WORKSPACE_STORAGE_STRATEGY
+        )
+    ):
+        raise HibernateBlocked("任务不由当前工作区节点托管。", "STORAGE_TASK_NOT_MANAGED")
     if task.status in {TaskStatus.RUNNING, TaskStatus.PROVISIONING}:
-        return None
+        raise HibernateBlocked("任务仍在执行或准备，无法休眠。", "STORAGE_TASK_RUNNING")
+    if manual and task.status == TaskStatus.AWAITING_INPUT:
+        raise HibernateBlocked("任务正在等待人工输入，无法休眠。", "STORAGE_TASK_AWAITING_INPUT")
     finished = task.status in _FINISHED
-    if not finished and (not settings.WORKSPACE_HIBERNATE_ENABLED or task.updated_at > _cutoff()):
-        return None
+    if not manual and not finished and (not settings.WORKSPACE_HIBERNATE_ENABLED or task.updated_at > _cutoff()):
+        raise HibernateBlocked("任务尚未达到自动休眠条件。", "STORAGE_TASK_RECENTLY_ACTIVE")
     metadata = task.task_meta_json or {}
     if (initializing := metadata.get("initialization")) and initializing.get("state") != "COMPLETED":
-        return None
+        raise HibernateBlocked("任务正在初始化，无法休眠。", "STORAGE_TASK_INITIALIZING")
     if (metadata.get("repository_update") or {}).get("state") in BLOCKED:
-        return None
+        raise HibernateBlocked("任务正在更新仓库，无法休眠。", "STORAGE_TASK_UPDATING")
     collaboration = db.get(CollaborationState, task_id)
     if driver_connected(collaboration) or (
         collaboration and collaboration.sync_phase not in {"READY", "DELIVERY_PENDING"}
     ):
-        return None
+        raise HibernateBlocked("本地协同仍在进行，请先断开协同或等待同步完成。", "STORAGE_TASK_COLLABORATING")
     if db.query(SddAiJob.id).filter(SddAiJob.task_id == task_id, blocking_attempt_predicate()).first():
-        return None
+        raise HibernateBlocked("仍有 AI 作业未结束，无法休眠。", "STORAGE_TASK_AI_JOB")
     if db.query(TaskChatSubmission.id).filter_by(active_task_id=task_id).first():
-        return None
+        raise HibernateBlocked("有聊天提交尚未处理，无法休眠。", "STORAGE_TASK_PENDING_CHAT")
     operations = db.query(TaskSessionOperation).filter_by(task_id=task_id)
     if operations.filter(
         TaskSessionOperation.status.in_([TaskSessionOperationStatus.REVERTING, TaskSessionOperationStatus.FAILED])
     ).first():
-        return None
+        raise HibernateBlocked("任务正在撤销或有撤销操作待恢复，无法休眠。", "STORAGE_TASK_UNDO")
     keep = [metadata.get(key) for key in ("initial_workspace_checkpoint", "workspace_snapshot_checkpoint")]
     keep.extend(item["checkpoint"] for item in metadata.get("repository_update_history", []) if item.get("checkpoint"))
     keep.extend(_undo_checkpoints(db, task, metadata, operations))
     update_id = (metadata.get("repository_update") or {}).get("id")
     return profile, task.workspace_id, finished, [path for path in keep if path], update_id
+
+
+def _eligible(db, task_id: str):
+    try:
+        return hibernation_candidate(db, task_id)
+    except HibernateBlocked:
+        return None
 
 
 def _undo_checkpoints(db, task, metadata, operations) -> list[str]:
@@ -126,19 +150,36 @@ async def _maintain(task_id: str) -> None:
                     idle_seconds=0 if finished else settings.WORKSPACE_HIBERNATE_IDLE_HOURS * 3600,
                 )
             if cold or finished:
-                await run_file_job(
-                    client.call,
-                    "task.prune",
-                    profile=profile,
-                    task_id=task_id,
-                    workspace_id=workspace_id,
-                    keep=keep,
-                    update_id=update_id,
-                )
+                await prune_task(task_id, profile, workspace_id, keep, update_id)
     except LockAcquireTimeout:
         return
     except Exception as exc:
         logger.warning("Workspace maintenance deferred for task {}: {}", task_id, exc)
+
+
+async def prune_task(task_id: str, profile: dict, workspace_id: str, keep: list[str], update_id: str | None) -> None:
+    await run_file_job(
+        client.call,
+        "task.prune",
+        profile=profile,
+        task_id=task_id,
+        workspace_id=workspace_id,
+        keep=keep,
+        update_id=update_id,
+    )
+
+
+async def collect_node_references() -> None:
+    references_at = time.time_ns()
+    urls, assets, pins = await run_db_txn(_node_references)
+    await run_file_job(
+        client.call,
+        "node.collect",
+        bound_urls=urls,
+        asset_refs=assets,
+        repo_pins=pins,
+        references_at=references_at,
+    )
 
 
 async def run_worker() -> None:
@@ -151,16 +192,7 @@ async def run_worker() -> None:
                 await _maintain(task_id)
             cursor = task_ids[-1] if len(task_ids) == 20 else ""
             if next_references <= datetime.utcnow():
-                references_at = time.time_ns()
-                urls, assets, pins = await run_db_txn(_node_references)
-                await run_file_job(
-                    client.call,
-                    "node.collect",
-                    bound_urls=urls,
-                    asset_refs=assets,
-                    repo_pins=pins,
-                    references_at=references_at,
-                )
+                await collect_node_references()
                 next_references = datetime.utcnow() + timedelta(hours=1)
             else:
                 await run_file_job(client.call, "node.collect")

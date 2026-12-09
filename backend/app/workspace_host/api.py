@@ -20,7 +20,7 @@ from app.core.git_failures import redact, storage_failure_code
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
-from . import asset_files, binary, collaboration, provision, repo_gc, tool_relay
+from . import READ_ONLY_OPERATIONS, asset_files, binary, collaboration, provision, repo_gc, tool_relay
 from .client import local_host
 from .layout import read_json, write_json
 from .operations import dispatch
@@ -249,7 +249,7 @@ def _execute(host, value: Operation):
     if value.node_id != host.node_id:
         raise HTTPException(409, "工作区节点不匹配。")
     identifier = str(value.operation_id)
-    if value.name in {"workspace.existing_dirs", "workspace.baselines"}:
+    if value.name in READ_ONLY_OPERATIONS:
         try:
             return {"result": dispatch(host, value.name, value.payload)}
         except (ValueError, OSError) as exc:

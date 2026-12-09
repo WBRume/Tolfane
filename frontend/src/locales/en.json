@@ -4763,6 +4763,115 @@
     "create": "Create Workspace",
     "creating": "Submitting..."
   },
+  "ops_storage": {
+    "title": "Storage monitoring",
+    "refresh": "Refresh status",
+    "scan": "Rescan directory sizes",
+    "scan_in": "Rescan in {seconds}s",
+    "collect": "Sync references and collect",
+    "purge": "Purge expired items",
+    "hibernate": "Hibernate now",
+    "last_scan": "Last size scan {time}",
+    "load_failed": "Could not load storage monitoring. Refresh to try again.",
+    "action_failed": "The maintenance action could not be confirmed. Refresh before retrying.",
+    "node_status": { "online": "Node online", "disabled": "Managed storage off", "unreachable": "Node unreachable" },
+    "node_detail": {
+      "disabled": "This deployment uses unmanaged workspaces. API storage and database task counts are available.",
+      "unreachable": "The execution node did not return its metrics. API storage and database task counts are available."
+    },
+    "capacity": {
+      "node": "Workspace execution node", "local": "API server storage",
+      "healthy": "Healthy", "warning": "High usage", "critical": "Critical",
+      "used": "Volume usage", "free": "{size} available", "gc_reserve": "{size} GC reserve",
+      "inodes": "Inodes {used} / {total} ({percent}%)", "unavailable": "API volume capacity is temporarily unavailable."
+    },
+    "metrics": {
+      "hot": "Hot tasks", "cold": "Hibernated", "retry_failed_count": "Hibernate retries", "active_previews": "Active previews",
+      "task_phases": "Preparing {preparing} · Hibernating or waking {transitioning}",
+      "database": "{total} database tasks · {server} server · {local} local · {running} running"
+    },
+    "reflink_note": "Checkouts and templates can share XFS Reflink blocks. The volume meter shows actual usage.",
+    "usage_title": "Node directory sizes",
+    "usage_basis": {
+      "allocated": "Counts allocated blocks by directory. Shared blocks can appear in several rows. Bars use the largest directory as the scale.",
+      "apparent": "Counts logical file bytes. Bars use the largest directory as the scale."
+    },
+    "scan_state": {
+      "scanning": "Scanning directory sizes in the background",
+      "ready": "Directory sizes are current",
+      "partial": "The scan reached its budget or found unreadable directories. Starred values and task rankings are partial.",
+      "stale": "Showing the previous size sample. A refresh is due.",
+      "unavailable": "Directory sizes are temporarily unavailable.",
+      "previous": "The last scan was incomplete. Showing the previous complete sample."
+    },
+    "shared_blocks": "Shared Reflink blocks",
+    "expired_count": "{count} expired",
+    "protected_count": "{count} protected by active execution",
+    "preview_counts": "{active} active · {expired} expired",
+    "directories": {
+      "skills": "Skill packages", "evidence": "Closeout evidence", "local_assets": "Local-mode assets",
+      "repos": "Shared bare repositories", "assets": "Task assets", "snapshots_undo": "Undo snapshots",
+      "snapshots_updates": "Repository update candidates", "snapshots_collaboration": "Collaboration snapshots",
+      "trash": "Trash", "previews": "Previews", "transfers": "Transfer staging", "tasks": "Task directories", "templates": "Templates"
+    },
+    "fields": {
+      "directory": "Directory", "size": "Size", "files": "Files", "items": "Items", "retention": "Retention",
+      "task": "Task", "workspace": "Workspace", "status": "Status", "last_active": "Node state updated",
+      "next_retry": "Failures and retry", "action": "Action", "repository": "Repository",
+      "templates": "Templates / limit", "refs": "Active / cold references", "last_heavy": "Last heavy maintenance", "next_gc": "Next check and deferral"
+    },
+    "diagnostics_title": "Storage diagnostics",
+    "tabs": { "hibernation": "Hibernation", "top": "Top 20 tasks by size", "repositories": "Shared repositories and GC" },
+    "task_groups": { "retries": "Hibernate retries", "hot": "Oldest hot task states" },
+    "empty": { "retries": "No retry records.", "hot": "No hot tasks.", "top": "No task directories to rank yet.", "repositories": "No shared bare repositories." },
+    "auto_hibernation_on": "Automatic hibernation is on. Manual hibernation checks the current task state.",
+    "auto_hibernation_off": "Automatic hibernation is off. Administrators can hibernate idle managed tasks manually.",
+    "retry_count": "{count} failed attempts",
+    "phase": { "HOT": "Hot", "COLD": "Hibernated", "COOLING": "Hibernating", "WAKING": "Waking", "PROVISIONING": "Preparing" },
+    "task_status": {
+      "PROVISIONING": "Preparing", "INITIALIZED": "Ready", "RUNNING": "Running", "ROUND_COMPLETED": "Round completed",
+      "AWAITING_INPUT": "Awaiting input", "INTERRUPTED": "Interrupted", "COMPLETED": "Completed", "FAILED": "Failed"
+    },
+    "gc": {
+      "references": "Last references sync {time}", "cleanup": "Last cleanup {time}", "retry": "Heavy maintenance retry {time}",
+      "current": "Current", "retired": "Retirement pending", "disabled": "Heavy maintenance disabled",
+      "node_busy": "Repository maintenance is waiting for lower node load", "waiting_references": "Waiting for fresh workspace references"
+    },
+    "confirm": {
+      "collect": { "title": "Sync references and collect", "message": "Sync workspace, asset and commit references and request a cleanup pass under the node maintenance rules." },
+      "purge": { "title": "Purge expired items", "message": "Remove trash older than its retention period and expired previews eligible for release. Previews in use remain protected." },
+      "hibernate": { "title": "Hibernate task now", "message": "Save the task worktree state and release its checkout. Active operations block hibernation." }
+    },
+    "result": {
+      "collect_scheduled": "References synchronized. Cleanup will run on the node schedule.",
+      "collect_completed": "Reference sync and cleanup completed.",
+      "purge": "Removed {trash} trash directories and {previews} previews. Retained {retained} items for review.",
+      "hibernate": "Task hibernated."
+    },
+    "errors": {
+      "STORAGE_NODE_DISABLED": "Managed workspace storage is off for this deployment.",
+      "STORAGE_NODE_BUSY": "Node maintenance is already running. Try again shortly.",
+      "STORAGE_ACTION_COOLDOWN": "Maintenance was triggered recently. Try again in 60 seconds.",
+      "STORAGE_LOCK_UNAVAILABLE": "The maintenance lock is temporarily unavailable.",
+      "STORAGE_TASK_NOT_FOUND": "Task not found.",
+      "STORAGE_TASK_NOT_MANAGED": "The current node does not manage this task.",
+      "STORAGE_TASK_RUNNING": "The task is still running or provisioning.",
+      "STORAGE_TASK_AWAITING_INPUT": "The task is waiting for human input.",
+      "STORAGE_TASK_INITIALIZING": "The task session is initializing.",
+      "STORAGE_TASK_UPDATING": "The task is updating its repositories.",
+      "STORAGE_TASK_COLLABORATING": "Local collaboration is active. Disconnect or wait for synchronization to finish.",
+      "STORAGE_TASK_AI_JOB": "An AI job is still active.",
+      "STORAGE_TASK_PENDING_CHAT": "A chat submission is still pending.",
+      "STORAGE_TASK_UNDO": "An undo operation is active or awaiting recovery.",
+      "STORAGE_TASK_BUSY": "Another task operation is active. Try again shortly.",
+      "STORAGE_HIBERNATE_DEFERRED": "The task recently woke up, is still preparing, or is waiting to retry hibernation.",
+      "WORKSPACE_AGENT_MISMATCH": "The task or execution node differs from the API configuration.",
+      "WORKSPACE_AGENT_READ_TIMEOUT": "The execution node timed out. Refresh status and try again.",
+      "WORKSPACE_AGENT_REPLY_TIMEOUT": "The node could not confirm the result. Refresh status.",
+      "WORKSPACE_AGENT_UNREACHABLE": "The execution node is temporarily unreachable.",
+      "WORKSPACE_RESOURCE_BUSY": "The execution node resource is busy. Try again shortly."
+    }
+  },
   "ops_users": {
     "title": "User management",
     "user": "User",

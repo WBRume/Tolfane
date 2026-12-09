@@ -94,7 +94,7 @@ def archive(host, task_id: str) -> None:
     source = inside(root, root / segment(task_id))
     trash = host.layout.root / "trash"
     target = inside(trash, trash / f"assets-{task_id}")
-    with host.layout.lock("task-assets", task_id):
+    with host.layout.lock("task-assets", task_id), host.layout.trash_lock(target):
         if source.is_dir() and not target.exists():
             source.rename(target)
             os.utime(target, None)

@@ -13,7 +13,7 @@ from app.config import settings
 from app.core import git_progress, workspace_output
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
-from . import provision
+from . import READ_ONLY_OPERATIONS, provision
 from .host import WorkspaceHost
 
 
@@ -341,13 +341,18 @@ def stop_preparation(*, profile: dict, operation: str, operation_key: str, outpu
 
 
 def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
-    current = require_profile(profile)
+    remote = settings.WORKSPACE_HOST_MODE == "remote"
+    # The stats reply carries the node identity. Give the read a single short request budget.
+    if remote and name == "node.stats" and profile is None:
+        node_id = settings.WORKSPACE_NODE_ID
+    else:
+        node_id = require_profile(profile)["node_id"]
     operation_id = operation_identifier(name, operation_key) if operation_key else str(uuid4())
-    if settings.WORKSPACE_HOST_MODE == "remote":
-        envelope = {"operation_id": operation_id, "node_id": current["node_id"], "name": name, "payload": payload}
+    if remote:
+        envelope = {"operation_id": operation_id, "node_id": node_id, "name": name, "payload": payload}
         if name in provision.OPERATIONS and (activity := git_progress.current()) is not None:
             return _run_preparation(envelope, activity)
-        if name in {"workspace.existing_dirs", "workspace.baselines"}:
+        if name in READ_ONLY_OPERATIONS:
             reply = _request(
                 "POST",
                 "v1/operations",
@@ -355,7 +360,16 @@ def call(name: str, /, *, profile: dict | None = None, operation_key: str | None
                 timeout=min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS),
                 recover_result=False,
             )
-            return reply["result"]
+            result = reply["result"]
+            if name == "node.stats" and (
+                not isinstance(result, dict)
+                or result.get("node_id") != node_id
+                or result.get("strategy") != settings.WORKSPACE_STORAGE_STRATEGY
+            ):
+                raise GitWorktreeError(
+                    "执行节点身份或存储策略与 API 配置不符。", status_code=503, code="WORKSPACE_AGENT_MISMATCH"
+                )
+            return result
         return _request("POST", "v1/operations", envelope)["result"]
     from .operations import dispatch
 

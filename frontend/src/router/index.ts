@@ -218,6 +218,11 @@ const router = createRouter({
           component: () => import('../views/ops/OpsUsersView.vue'),
         },
         {
+          path: 'storage',
+          name: 'opsStorage',
+          component: () => import('../views/ops/OpsStorageView.vue'),
+        },
+        {
           path: '',
           redirect: '/ops/queue',
         },

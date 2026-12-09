@@ -240,6 +240,7 @@ def _rotate(host, key, base, request_path, path, schedule, required_bytes, job):
     for _ in range(4):
         if _publish(host, key, base, staged, request_path, snapshot):
             schedule["last_heavy"] = time.time()
+            schedule["last_heavy_completed_at"] = schedule["last_heavy"]
             logger.info("Published repository generation %s", staged.name)
             return
         if job.stop.wait(0.025):
@@ -259,6 +260,7 @@ def _clean_staging(host, key, schedule):
         value = generations.route(host.layout, key)
         if staged == value["current"]:
             schedule["last_heavy"] = value.get("published", time.time())
+            schedule["last_heavy_completed_at"] = schedule["last_heavy"]
             schedule.pop("redundant", None)
         elif staged != value["retired"]:
             remove_owned_directory(generations.generation(host.layout, key, staged))
@@ -351,8 +353,9 @@ def _retire(host, key, base, request_path=None, references=None, *, unused=False
         for target in (*(layout.scoped("templates", layout.root / "templates" / name) for name in pools), base):
             if target.is_dir():
                 trash = layout.root / "trash" / f"repo-{target.name}-{uuid4().hex}"
-                target.rename(trash)
-                os.utime(trash, None)
+                with layout.trash_lock(trash):
+                    target.rename(trash)
+                    os.utime(trash, None)
         if not unused:
             generations.forget_retired(layout, key, base)
     if not unused:
@@ -406,7 +409,11 @@ def _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
             # build pressure could immediately rotate the same retained tasks again.
             or sum(not pack.name.startswith("cold-") for pack, _ in packs) >= settings.WORKSPACE_REPO_GC_HEAVY_PACKS
         )
-        if heavy and references["pins"] is not None and now >= schedule.get("retry_heavy_at", 0):
+        if heavy and references["pins"] is None:
+            schedule["deferred"] = "waiting for commit references"
+        elif heavy and now < schedule.get("retry_heavy_at", 0):
+            schedule["deferred"] = previous_reason or "waiting for retry"
+        elif heavy:
             try:
                 job = GitJob(host.layout.transfers, stop, lock_fd, load, heavy=True)
                 _rotate(
@@ -420,6 +427,7 @@ def _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
                     job,
                 )
                 schedule.pop("redundant", None)
+                schedule.pop("retry_heavy_at", None)
                 return
             except (Deferred, GitWorktreeError, OSError) as error:
                 schedule["deferred"] = str(error)
@@ -491,14 +499,26 @@ def run_once(host, stop: Event, load: Load) -> None:
                     {
                         "next": time.time() + settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS,
                         "version": references.get("version"),
+                        "last_cleanup_at": time.time(),
                     },
                 )
+            status_path = state / "status.json"
+            cause = None
+            if not settings.WORKSPACE_REPO_GC_INTERVAL_HOURS:
+                cause = "disabled"
+            elif not references_fresh:
+                cause = "waiting_references"
+            elif load.busy():
+                cause = "node_busy"
+            status = {"deferred_reason": cause}
+            if read_json(status_path) != status:
+                write_json(status_path, status)
             if stop.is_set() or not references_fresh:
                 return
             bound = {repo_key(url) for url in references["bound_urls"]}
             if time.time() >= cleanup.get("next", 0) and references.get("pins") is not None:
                 _collect_repositories(host, bound, references, request_path, stop, lock_fd, load)
-            if settings.WORKSPACE_REPO_GC_INTERVAL_HOURS and not load.busy():
+            if cause is None and not load.busy():
                 _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
     except GitWorktreeError as error:
         if error.status_code != 503:
