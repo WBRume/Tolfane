@@ -23,9 +23,9 @@ const status = computed(() => {
 </template>
 
 <style scoped>
-.baseline-entry { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; min-height:32px; border:1px solid #dbe5ef; border-radius:6px; background:#fff; color:#475569; font-size:12px; cursor:pointer; }
+.baseline-entry { display:inline-flex; align-items:center; gap:6px; padding:5px 12px; min-height:32px; border:1px solid #dbe5ef; border-radius:9999px; background:#fff; color:#475569; font-size:12px; cursor:pointer; transition:all 0.15s ease; }
 .baseline-entry:hover { color:#0284c7; background:#f0f9ff; border-color:#bae6fd; }
 .baseline-entry:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
 .baseline-entry.attention { color:#b45309; border-color:#fde68a; background:#fffbeb; }
-.baseline-entry small { font-size:10px; border-radius:4px; background:#fef3c7; padding:1px 5px; }
+.baseline-entry small { font-size:10px; border-radius:9999px; background:#fef3c7; padding:1px 6px; }
 </style>

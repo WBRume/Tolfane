@@ -66,7 +66,7 @@ function resolve(choice: string) { emit('resolve', choice, choice === 'edit' ? d
 .file-state.warning { color:#b45309; }
 .resolution-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px; border-top:1px solid #e2e8f0; }
 .version-choices { display:flex; flex-wrap:wrap; gap:6px; margin-right:auto; }
-button { display:inline-flex; align-items:center; gap:5px; min-height:30px; padding:5px 9px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#334155; font-size:11px; cursor:pointer; }
+button { display:inline-flex; align-items:center; gap:5px; min-height:30px; padding:5px 12px; border:1px solid #cbd5e1; border-radius:9999px; background:#fff; color:#334155; font-size:11px; cursor:pointer; }
 button:hover:not(:disabled) { background:#f1f5f9; }
 button:disabled { opacity:.45; cursor:default; }
 button:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }

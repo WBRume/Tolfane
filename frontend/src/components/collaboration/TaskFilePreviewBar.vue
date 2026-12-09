@@ -25,6 +25,6 @@ const { t } = useI18n()
 .task-preview-bar { display: flex; flex: none; align-items: center; gap: 7px; min-height: 38px; padding: 5px 12px; background: #fff; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-size: 12px; }
 .task-preview-bar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-preview-bar small { flex: none; color: #64748b; }
-.task-preview-bar button { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.task-preview-bar button { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; border-radius: 9999px; padding: 5px 14px; }
 @media (max-width: 440px) { .task-preview-bar small { display: none; } }
 </style>

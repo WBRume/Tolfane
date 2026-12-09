@@ -78,30 +78,30 @@ function navigate(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.ide-open-button { display: inline-flex; height: var(--comparison-control-height, 30px); box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; flex: none; }
+.ide-open-button { display: inline-flex; height: var(--comparison-control-height, 30px); box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 9999px; background: #fff; flex: none; }
 button { font: inherit; cursor: pointer; }
 .open-file, .choose-ide { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; background: transparent; color: #334155; font-size: 12px; }
-.open-file { padding: 0 9px; border-radius: 5px 0 0 5px; }
-.choose-ide { width: 27px; border-left: 1px solid #e2e8f0; border-radius: 0 5px 5px 0; }
+.open-file { padding: 0 11px 0 8px; border-radius: 9999px 0 0 9999px; }
+.choose-ide { width: 28px; border-left: 1px solid #e2e8f0; border-radius: 0 9999px 9999px 0; }
 .open-file:hover, .choose-ide:hover, .choose-ide[aria-expanded=true] { background: #f1f5f9; }
 button:focus-visible, input:focus-visible { outline: 2px solid #0284c7; outline-offset: 1px; }
 button:disabled { opacity: .5; cursor: default; }
-.ide-mark { width: 20px; height: 20px; display: inline-grid; place-items: center; flex: none; font: 700 9px/1 var(--font-body); border-radius: 4px; letter-spacing: -.5px; }
+.ide-mark { width: 20px; height: 20px; display: inline-grid; place-items: center; flex: none; font: 700 9px/1 var(--font-body); border-radius: 9999px; letter-spacing: -.5px; }
 .vscode { color: #0078b9; background: #e0f2fe; }
 .idea { color: #7e22ce; background: #f3e8ff; }
 .pycharm { color: #15803d; background: #dcfce7; }
 .ide-menu { font-size: 12px; color: #334155; }
 .menu-caption { font-size: 11px; color: #64748b; padding: 2px 8px 8px; }
-[role=menu] button { display: flex; align-items: center; width: 100%; gap: 10px; padding: 8px; border: 0; background: transparent; color: inherit; border-radius: 5px; text-align: left; }
+[role=menu] button { display: flex; align-items: center; width: 100%; gap: 10px; padding: 8px; border: 0; background: transparent; color: inherit; border-radius: 10px; text-align: left; }
 [role=menu] button:hover, [role=menu] button:focus-visible { background: #f1f5f9; }
 .ide-name { flex: 1; }.selected-check { color: #0284c7; }
 .launcher-settings { border-top: 1px solid #e2e8f0; margin-top: 6px; padding: 8px 4px 0; }
 .configure-ide { border: 0; background: none; color: #64748b; display: flex; gap: 7px; align-items: center; padding: 4px; font-size: 11px; }
 form label { display: block; margin-bottom: 6px; font-size: 11px; }
-input { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 5px; padding: 7px; font-size: 11px; }
+input { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 10px; font-size: 11px; }
 .path-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.path-actions button { border: 1px solid #e2e8f0; border-radius: 4px; background: #fff; padding: 3px 9px; color: #475569; font-size: 11px; }
+.path-actions button { border: 1px solid #e2e8f0; border-radius: 9999px; background: #fff; padding: 3px 11px; color: #475569; font-size: 11px; }
 .path-actions button[type=submit] { background: #0284c7; border-color: #0284c7; color: #fff; }
 .local-hint { color: #94a3b8; font-size: 11px; margin: 8px 8px 0; }
-:global(.ide-picker-popover) { max-width: calc(100vw - 24px); padding: 8px !important; border-radius: 9px !important; }
+:global(.ide-picker-popover) { max-width: calc(100vw - 24px); padding: 8px !important; border-radius: 14px !important; }
 </style>

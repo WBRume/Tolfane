@@ -29,8 +29,8 @@ const categories = ['all', 'reports', 'code'] as const
 
 <style scoped>
 .task-file-filters { display: grid; gap: 7px; flex: none; }
-.task-file-filters nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; background: #edf2f7; border-radius: 7px; }
-.task-file-filters button { padding: 5px 2px; min-width: 0; border: 0; border-radius: 5px; background: transparent; color: #475569; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.task-file-filters nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; background: #edf2f7; border-radius: 9999px; }
+.task-file-filters button { padding: 5px 4px; min-width: 0; border: 0; border-radius: 9999px; background: transparent; color: #475569; font-size: 11px; white-space: nowrap; cursor: pointer; transition: all 0.15s ease; }
 .task-file-filters button[aria-pressed="true"] { background: #fff; color: #0369a1; font-weight: 600; box-shadow: 0 1px 3px #0f172a14; }
 .task-file-filters small { color: #64748b; font-size: 10px; }
 .select-files { display: flex; align-items: center; gap: 6px; padding: 1px 3px; color: #475569; font-size: 11px; }

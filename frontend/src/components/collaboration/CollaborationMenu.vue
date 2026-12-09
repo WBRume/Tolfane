@@ -37,7 +37,7 @@ function page(name: string) { close(); c.value.view.page = name }
   width: 30px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9999px;
   color: var(--color-text-muted, #64748b);
   background: transparent;
   cursor: pointer;
@@ -58,7 +58,7 @@ function page(name: string) { close(); c.value.view.page = name }
   width: 190px;
   padding: 6px;
   border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border-radius: 14px;
   background: #ffffff;
   box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
 }
@@ -67,7 +67,7 @@ function page(name: string) { close(); c.value.view.page = name }
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: none;
   color: var(--color-text-body, #334155);
   text-align: left;

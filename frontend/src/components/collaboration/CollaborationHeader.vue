@@ -64,7 +64,7 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
 .collaboration-header.working { --status-color: #0ea5e9; }
 .collaboration-header.success { --status-color: #10b981; }
 .collaboration-header.warning { --status-color: #d97706; }
-.collab-badge-icon { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, rgba(14, 165, 233, .15), rgba(2, 132, 199, .25)); color: #0284c7; display: grid; place-items: center; flex-shrink: 0; position: relative; }
+.collab-badge-icon { width: 32px; height: 32px; border-radius: 12px; background: linear-gradient(135deg, rgba(14, 165, 233, .15), rgba(2, 132, 199, .25)); color: #0284c7; display: grid; place-items: center; flex-shrink: 0; position: relative; }
 .collab-badge-icon::after { content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--status-color); right: -2px; top: -2px; border: 2px solid #fff; }
 .collab-header-titles { display: flex; flex-direction: column; min-width: 0; }
 .collaboration-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -76,7 +76,7 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 9999px;
   background: transparent;
   color: #64748b;
   cursor: help;
@@ -85,13 +85,13 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
 .collaboration-title-help:focus-visible { outline: 2px solid #0284c7; outline-offset: 1px; }
 :global(.collaboration-gitignore-tooltip) { max-width: min(340px, calc(100vw - 32px)); line-height: 1.6; }
 .gitignore-tip-emphasis {
-  padding: 1px 3px;
-  border-radius: 3px;
+  padding: 1px 5px;
+  border-radius: 6px;
   background: #fde68a;
   color: #422006;
   white-space: nowrap;
 }
-.repo-count-pill { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 12px; background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+.repo-count-pill { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 9999px; background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
 .collaboration-status { font-size: 11px; color: #64748b; display: flex; align-items: center; gap: 6px; margin-top: 1px; }
 .error-trigger { display: flex; gap: 6px; align-items: center; min-width: 0; padding: 0; border: 0; background: none; color: #b45309; font: inherit; cursor: pointer; text-align: left; }
 .error-trigger > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

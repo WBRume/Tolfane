@@ -381,10 +381,10 @@ async function confirmRestore() {
 
 <style scoped>
 .diff-scope-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid #e2e8f0; }
-.diff-purpose-tabs { display:flex; gap:2px; padding:3px; border-radius:7px; background:#f1f5f9; }
-.diff-purpose-tabs button { border:0; border-radius:5px; padding:5px 12px; color:#64748b; font-size:12px; background:transparent; cursor:pointer; }
+.diff-purpose-tabs { display:flex; gap:2px; padding:3px; border-radius:9999px; background:#f1f5f9; }
+.diff-purpose-tabs button { border:0; border-radius:9999px; padding:5px 14px; color:#64748b; font-size:12px; background:transparent; cursor:pointer; transition:all 0.15s ease; }
 .diff-purpose-tabs button.active { color:#0284c7; background:#fff; box-shadow:0 1px 3px #0f172a12; }
-.review-refresh { display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:6px; color:#64748b; background:transparent; cursor:pointer; }
+.review-refresh { display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:9999px; color:#64748b; background:transparent; cursor:pointer; }
 .review-refresh:hover { color:#0284c7; background:#f1f5f9; }
 .review-error { margin:0; padding:8px 16px; color:var(--color-danger, #b91c1c); font-size:12px; }
 .diff-purpose-tabs button:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
@@ -418,8 +418,8 @@ async function confirmRestore() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
-  border-radius: 6px;
+  padding: 5px 14px;
+  border-radius: 9999px;
   font-size: 12px;
   font-weight: 500;
   color: #64748b;
@@ -456,16 +456,16 @@ async function confirmRestore() {
   gap: 3px;
   background: #f1f5f9;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: 9999px;
   border: 1px solid #e2e8f0;
 }
 .file-filters button {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9999px;
   background: transparent;
   color: #64748b;
   font-size: 11.5px;
@@ -485,8 +485,8 @@ async function confirmRestore() {
 .file-filters small {
   font-size: 10px;
   font-weight: 600;
-  padding: 0 5px;
-  border-radius: 10px;
+  padding: 0 6px;
+  border-radius: 9999px;
   background: rgba(148, 163, 184, 0.2);
   color: #64748b;
 }
@@ -510,8 +510,8 @@ async function confirmRestore() {
   gap: 6px;
   background: #f8fafc;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 3px 8px;
+  border-radius: 9999px;
+  padding: 4px 12px;
   transition: all 0.15s ease;
 }
 .file-search-box:focus-within {
@@ -576,8 +576,8 @@ async function confirmRestore() {
 }
 .btn-xs {
   font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 5px;
+  padding: 4px 12px;
+  border-radius: 9999px;
   cursor: pointer;
   font-weight: 500;
   transition: all 0.15s ease;
@@ -614,7 +614,7 @@ async function confirmRestore() {
   text-align: center;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  border-radius: 16px;
   padding: 32px 40px;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
   max-width: 420px;
@@ -622,7 +622,7 @@ async function confirmRestore() {
 .empty-state-icon {
   width: 48px;
   height: 48px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: #f1f5f9;
   color: #64748b;
   display: grid;
@@ -661,8 +661,8 @@ async function confirmRestore() {
 }
 .btn-sm {
   font-size: 11.5px;
-  padding: 5px 12px;
-  border-radius: 6px;
+  padding: 5px 14px;
+  border-radius: 9999px;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
@@ -713,8 +713,8 @@ async function confirmRestore() {
   color: #059669;
   background: #ecfdf5;
   border: 1px solid #d1fae5;
-  padding: 1px 7px;
-  border-radius: 4px;
+  padding: 2px 9px;
+  border-radius: 9999px;
 }
 .conflict-buttons {
   display: flex;
@@ -727,8 +727,8 @@ async function confirmRestore() {
   box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
   font-weight: 600;
   font-size: 12px;
-  padding: 6px 16px;
-  border-radius: 6px;
+  padding: 6px 18px;
+  border-radius: 9999px;
   color: #ffffff;
   border: 0;
   cursor: pointer;

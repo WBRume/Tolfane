@@ -98,7 +98,7 @@ const statusLabel = (file: FileItem) => {
   flex-shrink: 0;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 9px;
+  border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
@@ -125,8 +125,8 @@ const statusLabel = (file: FileItem) => {
   font-size: 10px;
   color: #475569;
   background: #ffffff;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 1px 7px;
+  border-radius: 9999px;
   border: 1px solid #cbd5e1;
   font-family: var(--font-mono);
   overflow: hidden;
@@ -173,7 +173,7 @@ const statusLabel = (file: FileItem) => {
   cursor: pointer;
   margin-left: 2px;
 }
-.file-download { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border: 1px solid transparent; border-radius: 5px; color: #0284c7; background: transparent; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.file-download { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border: 1px solid transparent; border-radius: 9999px; color: #0284c7; background: transparent; cursor: pointer; opacity: 0; transition: opacity .15s; }
 .file-row:hover .file-download, .file-row:focus-within .file-download { opacity: 1; }
 .file-download:hover:not(:disabled) { border-color: #bae6fd; background: #f0f9ff; }
 .file-download:disabled { cursor: default; }
@@ -194,9 +194,9 @@ const statusLabel = (file: FileItem) => {
 }
 
 .file-icon-box {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 8px;
   background: #f1f5f9;
   color: #64748b;
   display: grid;
@@ -241,8 +241,8 @@ const statusLabel = (file: FileItem) => {
   font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
-  padding: 2px 7px;
-  border-radius: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
   background: #f1f5f9;
   color: #64748b;
   flex-shrink: 0;

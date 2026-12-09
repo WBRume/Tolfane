@@ -20,8 +20,8 @@ const { t } = useI18n()
 </template>
 
 <style scoped>
-.batch-export { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid #dbeafe; border-radius: 8px; background: #ffffffeb; box-shadow: 0 4px 14px #0c4a6e13; color: #334155; font-size: 11px; backdrop-filter: blur(8px); }
-.batch-export button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.batch-export { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #dbeafe; border-radius: 14px; background: #ffffffeb; box-shadow: 0 4px 14px #0c4a6e13; color: #334155; font-size: 11px; backdrop-filter: blur(8px); }
+.batch-export button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; border-radius: 9999px; padding: 5px 12px; }
 .batch-enter-active, .batch-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .batch-enter-from, .batch-leave-to { opacity: 0; transform: translateY(7px); }
 @media (prefers-reduced-motion: reduce) { .batch-enter-active, .batch-leave-active { transition: none; } }

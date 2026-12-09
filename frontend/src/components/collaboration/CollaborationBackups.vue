@@ -69,7 +69,7 @@ async function exportFile(backup: CollaborationBackup) {
 .intro { color: var(--color-text-muted, #64748b); margin: 4px 0 16px; font-size: 12px; line-height: 1.6; }
 
 .backup-list { display: flex; flex-direction: column; gap: 10px; }
-.backup-round { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+.backup-round { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; flex-shrink: 0; }
 .round-header { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; background: #f1f5f9; }
 .round-header h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; color: var(--color-text-title, #0f172a); }
 .round-header time, .file-time { font-size: 11px; color: var(--color-text-muted, #64748b); }
@@ -85,7 +85,7 @@ async function exportFile(backup: CollaborationBackup) {
   padding: 10px 12px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border-radius: 12px;
   margin-top: 6px;
 }
 .backup-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -93,7 +93,7 @@ async function exportFile(backup: CollaborationBackup) {
 .absent-pill { color: #dc2626; font-size: 11px; margin-top: 3px; }
 
 .backup-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.btn-sm { padding: 4px 10px; font-size: 11px; }
+.btn-sm { padding: 4px 12px; font-size: 11px; border-radius: 9999px; }
 
 .state-msg { color: var(--color-text-muted, #64748b); padding: 24px 0; text-align: center; font-size: 12.5px; }
 .state-msg.error { color: #dc2626; }

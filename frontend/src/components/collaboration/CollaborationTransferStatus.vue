@@ -31,13 +31,13 @@ const size = (bytes: number) => bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} 
   width: 100%;
   max-width: 280px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: 9999px;
   background: rgba(14, 165, 233, 0.15);
   overflow: hidden;
 }
 .transfer-bar {
   height: 100%;
-  border-radius: 2px;
+  border-radius: 9999px;
   background: linear-gradient(90deg, #0ea5e9, #38bdf8);
   transition: width 0.2s ease;
 }

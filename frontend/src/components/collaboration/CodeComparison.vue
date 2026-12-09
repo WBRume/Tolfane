@@ -152,7 +152,7 @@ const pathParts = computed(() => {
   width: 140px;
   min-width: 140px;
 }
-.comparison-toolbar :deep(.select-trigger) { height: var(--comparison-control-height); border-radius: 6px; padding: 0 10px; }
+.comparison-toolbar :deep(.select-trigger) { height: var(--comparison-control-height); border-radius: 9999px; padding: 0 12px; }
 .comparison-toolbar :deep(.selected-text) { font-size: 12px; }
 .comparison-toolbar :deep(.select-arrow) { width: 14px; height: 14px; }
 
@@ -165,21 +165,21 @@ const pathParts = computed(() => {
   box-sizing: border-box;
   align-items: center;
   background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9999px;
   padding: 2px;
   gap: 2px;
 }
 .mode-btn {
   height: 100%;
-  padding: 0 8px;
+  padding: 0 11px;
   line-height: 20px;
   font-size: 11px;
   font-weight: 500;
   border: 0;
   background: transparent;
   color: #64748b;
-  border-radius: 4px;
+  border-radius: 9999px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -232,8 +232,8 @@ const pathParts = computed(() => {
   font-size: 10.5px;
   color: #64748b;
   background: #ffffff;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 1px 8px;
+  border-radius: 9999px;
   border: 1px solid #cbd5e1;
 }
 

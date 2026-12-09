@@ -75,7 +75,7 @@ async function recover() {
 .collaboration-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .collaboration-switch { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #475569; white-space: nowrap; }
 .collaboration-switch[tabindex] { cursor: help; }
-.session-button { flex: none; padding: 6px 10px; border: 1px solid #dbe5ef; border-radius: 6px; color: #0284c7; background: #fff; font-size: 12px; line-height: 18px; cursor: pointer; white-space: nowrap; }
+.session-button { flex: none; padding: 5px 14px; border: 1px solid #dbe5ef; border-radius: 9999px; color: #0284c7; background: #fff; font-size: 12px; line-height: 18px; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
 .session-button:hover:not(:disabled) { background: #f0f9ff; border-color: #7dd3fc; }
 .session-button.primary { color: #fff; background: #0284c7; border-color: #0284c7; }
 .session-button.primary:hover:not(:disabled) { background: #0369a1; }
@@ -83,7 +83,7 @@ async function recover() {
 .session-button:focus-visible { outline: 2px solid #0284c7; outline-offset: 2px; }
 .auto-receive { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary, #64748b); }
 .auto-receive > span { max-width: 160px; }
-.icon-btn { width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; color: #64748b; background: transparent; border: 0; cursor: pointer; transition: background .15s, color .15s; }
+.icon-btn { width: 30px; height: 30px; border-radius: 9999px; display: grid; place-items: center; color: #64748b; background: transparent; border: 0; cursor: pointer; transition: background .15s, color .15s; }
 .icon-btn:hover:not(:disabled) { background: #f1f5f9; color: #0f172a; }
 .icon-btn:disabled { opacity: .5; cursor: default; }
 .icon-btn:focus-visible { outline: 2px solid #0ea5e9; outline-offset: 2px; }

@@ -177,7 +177,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
 .repository-row {
   padding: 16px;
   border: 1px solid var(--repo-border);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--repo-bg);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -200,7 +200,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   border: 1px solid #e0f2fe;
   color: #0284c7;
   background: #f0f9ff;
-  border-radius: 9px;
+  border-radius: 12px;
   flex-shrink: 0;
 }
 .repo-title-wrap {
@@ -222,8 +222,8 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   gap: 4px;
   background: #f1f5f9;
   border: 1px solid #e2e8f0;
-  padding: 2px 7px;
-  border-radius: 5px;
+  padding: 2px 9px;
+  border-radius: 9999px;
   color: #475569;
   font-size: 11px;
 }
@@ -291,8 +291,8 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
 }
@@ -340,7 +340,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   padding: 6px 10px;
   background: #f8fafc;
   border: 1px solid var(--repo-border);
-  border-radius: 7px;
+  border-radius: 12px;
   transition: border-color 0.15s, background-color 0.15s;
 }
 .path-control:focus-within, .path-control:hover {
@@ -373,12 +373,12 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   border: 1px solid #dbeafe;
   background: #eff6ff;
   color: #0284c7;
-  border-radius: 5px;
+  border-radius: 9999px;
   font-family: inherit;
   font-weight: 500;
   font-size: 11px;
   cursor: pointer;
-  padding: 3px 8px;
+  padding: 3px 10px;
   white-space: nowrap;
   transition: background-color 0.15s, border-color 0.15s;
 }

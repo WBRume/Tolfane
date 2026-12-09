@@ -47,9 +47,9 @@ function open() { openCollaborationView(props.controller, ui.value?.action === '
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--color-warning-200, #fde68a);
-  border-radius: 8px;
+  border-radius: 9999px;
   background: var(--color-warning-50, #fffbeb);
   box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
   font-size: 12px;
@@ -60,9 +60,9 @@ function open() { openCollaborationView(props.controller, ui.value?.action === '
 .collaboration-input-status button {
   flex-shrink: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9999px;
   background: none;
-  padding: 4px;
+  padding: 4px 8px;
   min-height: 24px;
   color: var(--color-primary-600);
   font: inherit;
