@@ -507,29 +507,13 @@ watch(
 </template>
 
 <style scoped>
-.collaboration-drawer.side-drawer-overlay { inset-block-start: var(--desktop-titlebar-height, 0px); }
 .collaboration-drawer :deep(.side-drawer-panel) {
   container-type: inline-size;
-  border-radius: 20px 0 0 20px;
 }
 .collaboration-drawer :deep(.side-drawer-header) {
   padding: 12px 18px;
   background: #ffffff;
   border-bottom: 1px solid #e2e8f0;
-  border-top-left-radius: 20px;
-}
-.collaboration-drawer :deep(.side-drawer-body) {
-  border-bottom-left-radius: 20px;
-  overflow: hidden;
-}
-.collaboration-drawer :deep(.side-drawer-close) {
-  border-radius: 9999px;
-}
-.collaboration-drawer :deep(.drawer-side-handles) {
-  border-radius: 16px 0 0 16px;
-}
-.collaboration-drawer :deep(.handle-btn) {
-  border-radius: 9999px;
 }
 @media (max-width: 720px) {
   .collaboration-drawer :deep(.side-drawer-panel.is-resizable) { width: 100vw; max-width: 100vw; border-radius: 0; }
