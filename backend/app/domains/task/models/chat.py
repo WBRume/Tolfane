@@ -91,3 +91,10 @@ class TaskChatImage(Base):
     filename = Column(String(255), nullable=False)
     media_type = Column(String(32), nullable=False)
     data = Column(LargeBinary, nullable=False)
+
+
+class ChatTurnBookmark(Base):
+    __tablename__ = "chat_turn_bookmarks"
+
+    message_id = Column(String(36), ForeignKey("chat_messages.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)

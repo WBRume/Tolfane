@@ -303,6 +303,10 @@ watch(
         <ChatHistoryPanel
           :vm="vm"
           :container-ref="rawVm.chatContainer"
+          :suspend-turn-wheel="showApplyPatchDrawer || showTaskDetails || showRequirementLinkDrawer || showShareDialog
+            || Boolean(pendingUndoMessage) || vm.isUndoing || vm.initializingTask
+            || vm.showTaskSkillsDrawer || vm.contextWindowDrawerOpen || Boolean(vm.closeoutMode)
+            || vm.showTaskModal"
           @undo-request="handleUndoRequest"
         />
 

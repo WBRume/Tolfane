@@ -12,12 +12,31 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_, tuple_
 from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
 
 ORDER_COLUMNS = (ChatMessage.created_at, ChatMessage.sort_seq, ChatMessage.id)
+
+
+def history_order_columns(model=ChatMessage):
+    return (
+        model.created_at,
+        func.coalesce(model.sort_seq, model.metadata_json["order_index"].as_integer(), 0),
+        model.id,
+    )
+
+
+def history_keyset(key, direction, *, model=ChatMessage):
+    columns = history_order_columns(model)
+    values = tuple_(*key)
+    ordered = tuple_(*columns)
+    # The timestamp condition lets the existing task/timestamp index seek even
+    # when the next sort column uses the legacy order_index fallback.
+    if direction == "before":
+        return and_(columns[0] <= key[0], ordered < values)
+    return and_(columns[0] >= key[0], ordered > values)
 
 
 def order_key_of(message: ChatMessage) -> tuple[datetime, int | None, str]:

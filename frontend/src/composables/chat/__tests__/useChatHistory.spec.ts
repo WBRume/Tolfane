@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { useChatHistory } from '../message/useChatHistory'
 import { useTerminalLogs } from '../message/useTerminalLogs'
 import { useChatMessageContext } from '@/composables/useChatMessageContext'
+import { liveTurnPreview } from '../message/useChatTurnNavigation'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/utils/api', () => ({ default: api }))
@@ -58,6 +59,28 @@ describe('chat history scroll continuity', () => {
       await runtime.history.loadOlderMessages()
       expect(runtime.container.scrollTop).toBe(632)
     } finally { runtime.scope.stop() }
+  })
+
+  it('keeps older-page loading from interrupting a jump within the current page', async () => {
+    const runtime = setup()
+    vi.stubGlobal('CSS', { escape: (value: string) => value })
+    const input = document.createElement('div')
+    input.dataset.messageId = 'turn-1'
+    input.scrollIntoView = vi.fn()
+    runtime.container.appendChild(input)
+    try {
+      await runtime.history.loadHistory('task')
+      await expect(runtime.history.jumpToTurn('turn-1')).resolves.toBe(true)
+      expect(input.scrollIntoView).toHaveBeenCalledOnce()
+      runtime.history.handleChatScroll()
+      expect(api.get).toHaveBeenCalledOnce()
+      runtime.history.resumeManualScroll()
+      runtime.history.handleChatScroll()
+      expect(api.get).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+      runtime.scope.stop()
+    }
   })
 
   it('loads older terminal events after the message history has reached its first page', async () => {
@@ -133,4 +156,19 @@ describe('chat history scroll continuity', () => {
       expect(runtime.applyHistoryPage).toHaveBeenCalledOnce()
     } finally { runtime.scope.stop() }
   })
+})
+
+it('limits a streaming preview to the current effective input interval', () => {
+  const messages = [
+    { id: 'first', role: 'user', content: 'First request' },
+    { id: 'pending', role: 'user', content: 'Pending', metadata: { steering: { status: 'pending' } } },
+    { id: 'submission-new', role: 'user', content: 'Provisional receipt', delivery_status: 'preparing' },
+    { id: 'partial', role: 'assistant', content: 'First reply', streaming: true },
+    { id: 'receipt', role: 'assistant', content: 'Hidden', metadata: { confirmation_resolution: {} } },
+    { id: 'image', role: 'user', delivery_status: 'executing', metadata: { chat_images: [{ id: 'image-1' }] } },
+    { id: 'new-reply', role: 'assistant', content: 'Image reply', streaming: true },
+  ]
+  expect(liveTurnPreview(messages, 'first').reply).toBe('First reply')
+  expect(liveTurnPreview(messages, 'pending').reply).toBe('')
+  expect(liveTurnPreview(messages, 'image').reply).toBe('Image reply')
 })

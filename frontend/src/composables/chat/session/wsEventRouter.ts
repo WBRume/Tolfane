@@ -68,6 +68,7 @@ export function createTaskWsEventRouter(deps: {
   skillsScheduleUsageRefresh: () => void
   onSessionGenerationBump: () => void
   onMessagesRetracted?: () => void
+  onConversationChanged?: () => void
   contextWindowScheduleRefresh: () => void
   onModelObserved?: (model?: string) => void
   scrollTo: (target: 'chat' | 'terminal') => void
@@ -138,6 +139,7 @@ export function createTaskWsEventRouter(deps: {
         // 自然语言对话气泡 (user / assistant text) 与定位结果卡片
         syncSessionGeneration(payload)
         deps.messages.upsert(toChatMessage(payload, 'sent'))
+        deps.onConversationChanged?.()
         deps.cards.syncConfirmationCards()
         if (!deps.isHistoryAnchored()) deps.scrollTo('chat')
         deps.contextWindowScheduleRefresh()
@@ -201,6 +203,7 @@ export function createTaskWsEventRouter(deps: {
       }
 
       case 'confirmation_reply_changed': {
+        deps.onConversationChanged?.()
         void deps.refreshConfirmationReplies?.()
         break
       }
@@ -278,6 +281,7 @@ export function createTaskWsEventRouter(deps: {
             id: payload.message.id || `local-${receipt.client_message_id}`,
             client_message_id: payload.message.client_message_id || receipt.client_message_id,
           })
+          deps.onConversationChanged?.()
           deps.cards.syncConfirmationCards()
           if (!deps.isHistoryAnchored()) deps.scrollTo('chat')
         }

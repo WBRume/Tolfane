@@ -18,6 +18,7 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurnStatus,
 )
 from app.domains.task.models.task import SddTask
+from app.domains.task.services.history_window_service import history_order_columns
 
 TERMINAL_LOG_HISTORY_LIMIT = 500
 
@@ -129,20 +130,11 @@ def get_task_history(
     # 排序键与 sort_chat_messages 保持一致：created_at -> 写入序号 -> id 兜底。
     # order_index 存于 metadata_json（JSON 列），用可移植的 JSON 下标提取，
     # 缺失时 coalesce 0，与 _message_order_index 的兜底一致。
-    order_index_expr = sqlfunc.coalesce(
-        ChatMessage.sort_seq,
-        ChatMessage.metadata_json["order_index"].as_integer(),
-        0,
-    )
     total = db.query(sqlfunc.count(ChatMessage.id)).filter(ChatMessage.task_id == task_id).scalar() or 0
     rows_desc = (
         db.query(ChatMessage)
         .filter(ChatMessage.task_id == task_id)
-        .order_by(
-            ChatMessage.created_at.desc(),
-            order_index_expr.desc(),
-            ChatMessage.id.desc(),
-        )
+        .order_by(*[column.desc() for column in history_order_columns()])
         .offset(offset_from_end)
         .limit(page_size)
         .all()

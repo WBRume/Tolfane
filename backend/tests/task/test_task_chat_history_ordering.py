@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -16,7 +17,8 @@ import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.agents.adapters.claude_code.event_mapper import map_claude_event
 from app.agents.events import AgentEvent
 from app.database import Base
-from app.domains.auth.models.user import User, Workspace
+from app.domains.auth.models.user import User, Workspace, WorkspaceMember
+from app.domains.search.context import window
 from app.domains.task.models.chat import ChatMessage, MessageType
 from app.domains.task.models.log import LogType, SddExecutionLog
 from app.domains.task.models.task import SddTask
@@ -24,6 +26,8 @@ from app.domains.task.schemas.diagnosis import DiagnosisResultPayload
 from app.domains.task.services import diagnosis_result_service
 from app.domains.task.services.conversation import history as task_conversation_history
 from app.domains.task.services.conversation import messages as task_conversation_messages
+from app.domains.task.services.conversation import turn_index
+from app.domains.workspace_asset.models.workspace_asset import SddDecision
 from app.engine.session import TaskAgentEngine
 from app.engine.session import persistence as session_persistence
 
@@ -120,6 +124,118 @@ def test_task_history_pagination_returns_latest_page_first(db_session):
     assert len(page3["messages"]) == 20
     assert page3["has_more"] is False
     assert [m["content"] for m in page3["messages"]] == [f"msg-{i}" for i in range(20)]
+
+
+def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session):
+    db = db_session
+    task = _seed_task(db)
+    other = User(id="user-2", email="other@example.com", hashed_password="x", display_name="Colleague")
+    db.add(other)
+    db.add(WorkspaceMember(workspace_id=task.workspace_id, user_id=task.creator_id, role="OWNER"))
+    db.flush()
+    now = datetime(2026, 12, 1, 12)
+
+    def message(id_, number, role, content, *, meta=None, kind="text", generation=None):
+        db.add(
+            ChatMessage(
+                id=id_,
+                task_id=task.id,
+                workspace_id=task.workspace_id,
+                creator_id=other.id if id_ == "shared" else task.creator_id,
+                role=role,
+                content=content,
+                message_type=kind,
+                metadata_json={"order_index": number, **(meta or {})},
+                created_at=now,
+                session_generation=generation,
+                sort_seq=number if number % 2 == 0 else None,
+            )
+        )
+
+    message("first", 1, "user", "First input")
+    message(
+        "shared",
+        2,
+        "user",
+        "Merged input",
+        meta={"pre_input_id": "pre", "participants": [{"user_id": other.id, "display_name": other.display_name}]},
+    )
+    message("failed", 3, "user", "Not delivered", meta={"steering": {"status": "failed"}})
+    message("pending", 4, "user", "Not yet delivered", meta={"steering": {"status": "pending"}})
+    message("before-steering", 5, "assistant", "Response to merged input")
+    message("steered", 6, "user", "Focus on one detail", meta={"steering": {"status": "delivered"}})
+    message("answer", 7, "assistant", "Response to steering")
+    message("thought", 8, "assistant", "Do not show this", kind="thinking")
+    message(
+        "answer-user",
+        9,
+        "user",
+        "Yes",
+        meta={"interaction_id": "ask-1", "reply_to_message_id": "thought"},
+    )
+    message("receipt", 10, "assistant", "Hidden receipt", meta={"confirmation_resolution": {"status": "answered"}})
+    message("separator", 11, "system", "New session", kind="init_reason")
+    message("greeting", 12, "assistant", "Only the new session should see this")
+    message("image-only", 13, "user", "", meta={"chat_images": [{"id": "img"}]}, generation=2)
+    message("image-answer", 14, "assistant", "Image response", generation=2)
+    db.flush()
+    db.add(
+        SddDecision(workspace_id=task.workspace_id, task_id=task.id, source_chat_message_id="answer", title="Decision")
+    )
+    db.commit()
+
+    def page(*, cursor=None, direction="before", anchor=None, user=None):
+        return turn_index.page(
+            db,
+            workspace_id=task.workspace_id,
+            task_id=task.id,
+            user_id=user or task.creator_id,
+            show_paths=False,
+            limit=2,
+            direction=direction,
+            cursor=cursor,
+            anchor_message_id=anchor,
+        )
+
+    recent = page()
+    confirmation, image = recent["items"]
+    assert confirmation["message_id"] == "answer-user" and confirmation["is_confirmation"]
+    assert confirmation["reply_excerpt"] == ""
+    assert image["has_image"] and image["reply_excerpt"] == "Image response"
+    middle = page(cursor=recent["before_cursor"])
+    shared, steered = middle["items"]
+    assert shared["reply_excerpt"] == "Response to merged input"
+    assert shared["is_pre_input"] and shared["participants"] == [{"id": other.id, "name": other.display_name}]
+    assert shared["author"]["id"] == other.id and not shared["has_decision"]
+    assert steered["is_steering"] and steered["has_decision"]
+    assert steered["reply_excerpt"] == "Response to steering"
+    first = page(cursor=middle["before_cursor"])
+    assert first["items"][0]["message_id"] == "first"
+    assert first["items"][0]["reply_excerpt"] == ""
+    assert first["before_cursor"] is None
+    assert page(cursor=first["after_cursor"], direction="after")["items"] == middle["items"]
+    with pytest.raises(HTTPException) as exc:
+        page(cursor=recent["before_cursor"], user=other.id)
+    assert exc.value.status_code == 410
+
+    anchor = window(db, task.creator_id, task.workspace_id, task.id, message_id="steered", before=1, after=1)
+    assert [m["id"] for m in anchor["messages"]] == ["before-steering", "steered", "answer"]
+    assert turn_index.set_bookmark(db, task.id, "steered", task.creator_id, True)["bookmarked"]
+    turn_index.set_bookmark(db, task.id, "steered", task.creator_id, True)
+    assert next(item for item in page(anchor="steered")["items"] if item["is_steering"])["bookmarked"]
+    assert not next(item for item in page(anchor="steered", user=other.id)["items"] if item["is_steering"])[
+        "bookmarked"
+    ]
+    turn_index.set_bookmark(db, task.id, "steered", task.creator_id, False)
+    assert not next(item for item in page(anchor="steered")["items"] if item["is_steering"])["bookmarked"]
+
+    db.query(ChatMessage).filter_by(id="steered").delete()
+    db.commit()
+    after_undo = page(cursor=recent["before_cursor"])
+    assert [item["message_id"] for item in after_undo["items"]] == ["first", "shared"]
+    with pytest.raises(HTTPException) as exc:
+        page(anchor="steered")
+    assert exc.value.status_code == 404
 
 
 def test_task_history_limits_terminal_logs_and_excludes_provider_noise(db_session):

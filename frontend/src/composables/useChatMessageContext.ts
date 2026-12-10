@@ -18,7 +18,7 @@ export function useChatMessageContext() {
     context.value = null
   }
   const load = async (ws: string, task: string, message: string) => {
-    reset()
+    controller?.abort()
     anchored.value = true
     loading.value = true
     const token = ++generation
@@ -28,6 +28,12 @@ export function useChatMessageContext() {
       if (token !== generation) return null
       context.value = result
       return result
+    } catch (error) {
+      if (token === generation && !context.value) {
+        anchored.value = false
+        hasNew.value = false
+      }
+      throw error
     } finally { if (token === generation) loading.value = false }
   }
   const more = async (ws: string, task: string, direction: 'before' | 'after') => {

@@ -353,6 +353,7 @@ export function useChatViewModel() {
     getSignal: () => sessionState.getAbortSignal(),
   })
 
+  const chatTurnChanges = ref(0)
   const history = useChatHistory({
     getWorkspaceId,
     getCurrentTask: () => taskState.currentTask.value,
@@ -547,6 +548,7 @@ export function useChatViewModel() {
           const wasReady = ws.isSubscriptionReady(taskId)
           if (wasReady) void agentModels.reload()
           ws.markSubscriptionReady(taskId)
+          chatTurnChanges.value++
           sessionState.onInitialSubscriptionReady(taskId, wasReady)
           // 就绪后补取一次个人阅读快照（覆盖断线期间的私有变更）
           void readingProgress.onConnectionReady(taskId)
@@ -674,7 +676,11 @@ export function useChatViewModel() {
     preinputHandleEvent: preinput.handleEvent,
     skillsMergeTraceEvent: skills.mergeRuntimeTraceEvent,
     skillsScheduleUsageRefresh: skills.scheduleRuntimeUsageRefresh,
-    onMessagesRetracted: () => { void readingProgress.refresh(taskState.getTaskId()) },
+    onMessagesRetracted: () => {
+      chatTurnChanges.value++
+      void readingProgress.refresh(taskState.getTaskId())
+    },
+    onConversationChanged: () => { chatTurnChanges.value++ },
     onSessionGenerationBump: () => {
       history.bumpGeneration()
       messages.clearStreams()
@@ -683,7 +689,7 @@ export function useChatViewModel() {
     onModelObserved: agentModels.observe,
     scrollTo: workbenchScroll.followToBottom,
     isHistoryAnchored: () => historyContext.anchored.value,
-    getRouteMessageId: () => String(route.query.messageId || ''),
+    getRouteMessageId: () => historyContext.context.value?.anchor_message_id || String(route.query.messageId || ''),
   })
   const handleWsMessage = wsRouter.handleWsMessage
 
@@ -1191,8 +1197,11 @@ export function useChatViewModel() {
     hasMore: history.hasMore,
     loadingMore: history.loadingMore,
     historyLoading: history.historyLoading,
+    chatTurnChanges,
+    jumpToTurn: history.jumpToTurn,
     loadOlderMessages: history.loadOlderMessages,
     handleChatScroll: history.handleChatScroll,
+    resumeManualHistoryScroll: history.resumeManualScroll,
     historyAnchored: historyContext.anchored,
     historyHasNew: historyContext.hasNew,
     historyContextLoading: historyContext.loading,

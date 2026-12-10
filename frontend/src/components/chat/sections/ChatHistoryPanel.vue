@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, useTemplateRef } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from '@/components/icons'
 import ChatMessageBubble from '@/components/chat/ChatMessageBubble.vue'
 import ReadingResumeBanner from '@/components/chat/reading/ReadingResumeBanner.vue'
+import ChatTurnWheel from './ChatTurnWheel.vue'
+import { liveTurnPreview, useChatTurnNavigation, type ChatTurn } from '@/composables/chat/message/useChatTurnNavigation'
+import { useAuthStore } from '@/stores/auth'
 import type { Ref } from 'vue'
 import type { ChatViewVm } from '@/composables/chat/useChatViewModel'
 
@@ -15,6 +19,7 @@ import type { ChatViewVm } from '@/composables/chat/useChatViewModel'
 const props = defineProps<{
   vm: ChatViewVm
   containerRef: Ref<HTMLElement | null>
+  suspendTurnWheel?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -22,8 +27,31 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const auth = useAuthStore()
 const panelRoot = useTemplateRef<HTMLElement>('panelRoot')
 let scrollIdleTimer: number | undefined
+const turns = useChatTurnNavigation({
+  path: () => {
+    const wsId = props.vm.route.params.wsId
+    const taskId = props.vm.currentTask?.id
+    return auth.user?.id && wsId && taskId ? `/workspaces/${wsId}/tasks/${taskId}/history/turns` : ''
+  },
+  session: () => `${auth.user?.id || ''}:${props.vm.currentTask?.session_generation ?? ''}:${props.vm.currentTask?.session_revision ?? ''}`,
+  changes: () => props.vm.chatTurnChanges,
+  anchored: () => props.vm.historyAnchored,
+  highlighted: () => props.vm.highlightedMessageId,
+  messages: () => props.vm.messages,
+  container: () => props.containerRef.value,
+  jump: (id) => props.vm.jumpToTurn(id),
+})
+const previewDetails = (id: string) => liveTurnPreview(props.vm.messages, id)
+const toggleBookmark = async (turn: ChatTurn) => {
+  if (!await turns.toggleBookmark(turn)) ElMessage.warning(t('chat.turns.bookmark_failed'))
+}
+const resumeManualScroll = () => {
+  props.vm.resumeManualHistoryScroll()
+  turns.resumeReading()
+}
 
 // 滑动期间在容器外层标记 is-scrolling，避免鼠标经过气泡时连续触发操作胶囊淡入淡出。
 // 标记挂在 panelRoot 而非 .chat-history 上，避免触发滚动容器自身的 MutationObserver。
@@ -37,6 +65,7 @@ const onChatScroll = () => {
     }, 140)
   }
   props.vm.handleChatScroll?.()
+  turns.syncReading()
 }
 
 onBeforeUnmount(() => {
@@ -45,7 +74,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="panelRoot" class="chat-history-panel-root">
+  <div ref="panelRoot" class="chat-history-panel-root" :class="{ 'has-turn-wheel': turns.visible.value }">
     <ReadingResumeBanner
       v-if="props.vm.currentTask && !props.vm.historyAnchored && props.vm.showResumeBanner"
       :unread-count="props.vm.readingUnreadSnapshot"
@@ -59,7 +88,13 @@ onBeforeUnmount(() => {
       <button @click="props.vm.returnToLatest">回到最新</button>
       <button v-if="props.vm.historyHasAfter" :disabled="props.vm.historyContextLoading" @click="props.vm.loadContextDirection('after')">加载后续消息</button>
     </div>
-    <div class="chat-history" :ref="props.containerRef" @scroll.passive="onChatScroll">
+    <div
+      class="chat-history"
+      :ref="props.containerRef"
+      @scroll.passive="onChatScroll"
+      @wheel.passive="resumeManualScroll"
+      @pointerdown.passive="resumeManualScroll"
+    >
       <div v-if="props.vm.loadingMore" class="loading-more-hint">
         <Loader2 class="w-4 h-4 spin" />
         <span>{{ t('common.loading') }}</span>
@@ -99,6 +134,23 @@ onBeforeUnmount(() => {
         <p v-else>{{ t('chat.session_empty') }}</p>
       </div>
     </div>
+    <ChatTurnWheel
+      v-if="turns.visible.value && !props.suspendTurnWheel"
+      :key="`${props.vm.currentTask?.id}:${props.vm.historyAnchored}`"
+      :turns="turns.entries.value"
+      :reading-id="turns.readingId.value"
+      :user-id="auth.user?.id || ''"
+      :pending="turns.pending.value"
+      :failed="turns.pagingFailed.value"
+      :before="Boolean(turns.older.value)"
+      :after="Boolean(turns.newer.value)"
+      :bookmark-pending="Boolean(turns.busyBookmark.value)"
+      :load-page="turns.loadDirection"
+      :preview-details="previewDetails"
+      @jump="turns.jump"
+      @focus="turns.setFocus"
+      @bookmark="toggleBookmark"
+    />
   </div>
 </template>
 
@@ -129,6 +181,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+.has-turn-wheel .chat-history { padding-inline-end: 54px; }
+@container chat-main (max-width: 520px) {
+  .has-turn-wheel .chat-history { padding-inline-end: 39px; padding-inline-start: 12px; }
 }
 .chat-history-panel-root.is-scrolling :deep(.message-actions-pill) {
   transition: none;

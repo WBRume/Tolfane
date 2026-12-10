@@ -8,6 +8,7 @@ from pathlib import PureWindowsPath
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_task, lock_workspace_repo
@@ -37,6 +38,7 @@ from app.domains.task.schemas.task import (
 from app.domains.task.schemas.task_inspection import TaskInspectionResponse
 from app.domains.task.services.chat_submission_service import SubmissionError
 from app.domains.task.services.conversation import history as task_conversation_history
+from app.domains.task.services.conversation import turn_index
 from app.domains.task.services.provisioning import creation as task_provisioning_creation
 from app.domains.task.services.task_records import activity_list
 from app.domains.task.services.task_records import commands as task_task_records_commands
@@ -491,6 +493,52 @@ def get_task_history(
         log_page=log_page,
         include_server_paths=current_user.is_admin,
     )
+
+
+@router.get("/{task_id}/history/turns")
+def get_chat_turns(
+    ws_id: str,
+    task_id: str,
+    limit: int = Query(20, ge=2, le=30),
+    direction: Literal["before", "after"] = "before",
+    cursor: str | None = Query(None, max_length=4096),
+    anchor_message_id: str | None = Query(None, max_length=36),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    verify_workspace_access(ws_id, current_user.id, db)
+    task = get_task_or_404(db, task_id, ws_id)
+    if cursor and anchor_message_id:
+        raise HTTPException(422, "Use either a cursor or an anchor")
+    return turn_index.page(
+        db,
+        task_id=task.id,
+        workspace_id=ws_id,
+        user_id=current_user.id,
+        show_paths=current_user.is_admin or task.execution_location == "LOCAL",
+        limit=limit,
+        direction=direction,
+        cursor=cursor,
+        anchor_message_id=anchor_message_id,
+    )
+
+
+class ChatTurnBookmarkUpdate(BaseModel):
+    bookmarked: bool
+
+
+@router.put("/{task_id}/history/turns/{message_id}/bookmark")
+def update_chat_turn_bookmark(
+    ws_id: str,
+    task_id: str,
+    message_id: str,
+    body: ChatTurnBookmarkUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    verify_workspace_access(ws_id, current_user.id, db)
+    get_task_or_404(db, task_id, ws_id)
+    return turn_index.set_bookmark(db, task_id, message_id, current_user.id, body.bookmarked)
 
 
 @router.delete("/{task_id}/history")
