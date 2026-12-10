@@ -4,6 +4,7 @@ import { BookmarkIcon } from '@/components/icons'
 import type { ChatTurn } from '@/composables/chat/message/useChatTurnNavigation'
 import ChatTurnPreview from '../ChatTurnPreview.vue'
 import ChatTurnWheel from '../ChatTurnWheel.vue'
+import { COLLABORATOR_PALETTE, SELF_TURN_COLOR, computeDialProjection, createTurnColorAssigner } from '../turnWheelMotion'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }) }))
 
@@ -102,4 +103,76 @@ it('offers a Decision action only for an eligible unmarked turn', async () => {
     expect(wrapper.find(action).exists()).toBe(false)
     expect(wrapper.text()).not.toContain('chat.turns.decision')
   } finally { wrapper.unmount() }
+})
+
+describe('chat turn wheel D1 curved dial projection & interaction', () => {
+  it('projects ticks along a symmetric left-convex arc with tangent tilt and hover normal nudge', () => {
+    const center = computeDialProjection(0, 0, null)
+    const upper = computeDialProjection(-4, 0, null)
+    const lower = computeDialProjection(4, 0, null)
+
+    expect(center.y).toBe(0)
+    expect(center.rotate).toBe(0)
+    // 左凸微弧：中心最靠左（x 最小），上下两极对称向右收回且倾角对称
+    expect(center.x).toBeLessThan(upper.x)
+    expect(upper.x).toBe(lower.x)
+    expect(upper.y).toBe(-lower.y)
+    expect(upper.rotate).toBe(-lower.rotate)
+    expect(center.width).toBeGreaterThan(upper.width)
+
+    // 悬停时沿法线向左探出并触发邻近刻度鱼眼增益
+    const hovered = computeDialProjection(2, 0, 2)
+    const baseline = computeDialProjection(2, 0, null)
+    const neighborHovered = computeDialProjection(1, 0, 2)
+    const neighborBaseline = computeDialProjection(1, 0, null)
+    expect(hovered.x).toBeLessThan(baseline.x)
+    expect(hovered.width).toBeGreaterThan(baseline.width)
+    expect(neighborHovered.width).toBeGreaterThan(neighborBaseline.width)
+  })
+
+  it('reveals the arc pointer on hover while preserving the current reading dot', async () => {
+    const { wrapper } = setup(35)
+    try {
+      const pointer = wrapper.get('.turn-wheel-lens')
+      expect(pointer.classes()).not.toContain('is-visible')
+      expect(wrapper.findAll('.turn-wheel-current-dot')).toHaveLength(1)
+
+      const targetTick = wrapper.get('[data-turn-id="turn-33"]')
+      await targetTick.trigger('pointerenter')
+
+      expect(pointer.classes()).toContain('is-visible')
+      expect(targetTick.classes()).toContain('is-previewed')
+      expect(wrapper.get('[data-turn-id="turn-35"]').classes()).toContain('is-current')
+      expect(wrapper.get('.turn-wheel-rail').classes()).toContain('is-engaged')
+    } finally { wrapper.unmount() }
+  })
+
+  it('assigns distinct high-contrast colors to collaborators without hash collisions and keeps them stable across pages', () => {
+    const assigner = createTurnColorAssigner()
+    // 故意构造多位协作者，确保不超过色板容量时 100% 互不撞色且与自己主色隔离
+    const initialIds = ['user-b', 'user-a', 'self', 'user-c', 'user-d']
+    assigner.sync(initialIds, 'self')
+
+    const cSelf = assigner.resolve('self', 'self')
+    const cA = assigner.resolve('user-a', 'self')
+    const cB = assigner.resolve('user-b', 'self')
+    const cC = assigner.resolve('user-c', 'self')
+    const cD = assigner.resolve('user-d', 'self')
+
+    expect(cSelf).toBe(SELF_TURN_COLOR)
+    expect(new Set([cSelf, cA, cB, cC, cD]).size).toBe(5)
+    // 前 4 位协作者按最大色相区分度顺序分配
+    expect([cA, cB, cC, cD]).toEqual(COLLABORATOR_PALETTE.slice(0, 4))
+
+    // 翻页新出现排在字典序更靠前的协作者时，已分配人员颜色必须保持稳定不跳变
+    assigner.sync(['user-0', ...initialIds, 'user-e', 'user-f', 'user-g'], 'self')
+    expect(assigner.resolve('user-a', 'self')).toBe(cA)
+    expect(assigner.resolve('user-b', 'self')).toBe(cB)
+    expect(assigner.resolve('user-c', 'self')).toBe(cC)
+    expect(assigner.resolve('user-d', 'self')).toBe(cD)
+
+    const allCollaborators = ['user-0', 'user-a', 'user-b', 'user-c', 'user-d', 'user-e', 'user-f', 'user-g']
+    const colors = allCollaborators.map(id => assigner.resolve(id, 'self'))
+    expect(new Set(colors).size).toBe(COLLABORATOR_PALETTE.length)
+  })
 })
