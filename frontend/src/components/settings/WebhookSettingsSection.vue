@@ -86,6 +86,15 @@ const groups = computed(() => [
       { value: 'TASK_FAILED', label: t('settings.webhook.event_task_failed') },
     ],
   },
+  ...(props.scope === 'personal' ? [{
+    title: t('settings.webhook.group_inbox_title'),
+    description: t('settings.webhook.group_inbox_desc'),
+    items: [
+      { value: 'PRE_INPUT_MENTION', label: t('settings.webhook.event_pre_input_mention') },
+      { value: 'PRE_INPUT_SUBMITTED', label: t('settings.webhook.event_pre_input_submitted') },
+      { value: 'TASK_MESSAGE', label: t('settings.webhook.event_task_message') },
+    ],
+  }] : []),
 ])
 
 watch(path, async current => {

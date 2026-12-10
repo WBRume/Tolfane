@@ -401,8 +401,7 @@ def _create_pre_input_sync(
             "pre_input_model": {"id": pre_input.id, "selection": selected},
         }
     db.add(SddTaskPreInputContribution(pre_input_id=pre_input.id, user_id=creator_id, content=""))
-    db.commit()
-    return {
+    created = {
         "pre_input_id": str(pre_input.id),
         "task_id": task_id,
         "task_name": str(task.name or ""),
@@ -410,6 +409,23 @@ def _create_pre_input_sync(
         "mentioned": mentioned,
         "deadline_at": pre_input.deadline_at.isoformat() if pre_input.deadline_at else None,
     }
+    if mentioned:
+        creator = db.get(User, creator_id)
+        creator_name = creator.display_name if creator and creator.display_name else "成员"
+        delivery.queue_notifications(
+            db,
+            mentioned,
+            type="pre_input_mention",
+            title=f"{creator_name} 在「{created['task_name']}」会话中 @了你，请参与协作预输入",
+            body=main_text[:120],
+            payload_json={
+                key: created[key] for key in ("task_id", "task_name", "workspace_id", "pre_input_id", "deadline_at")
+            },
+            workspace_id=created["workspace_id"],
+            actor_id=creator_id,
+            dedupe_key=created["pre_input_id"],
+        )
+    return created
 
 
 async def create_pre_input(
@@ -440,31 +456,6 @@ async def create_pre_input(
     )
 
     await _broadcast_pre_input_snapshot(task_id, created["pre_input_id"])
-
-    if created["mentioned"]:
-        creator_info = (
-            await run_db_txn(lambda db: _load_member_info(db, created["workspace_id"], [str(creator_id)]))
-        ).get(str(creator_id), {})
-        creator_name = creator_info.get("display_name") or "成员"
-        try:
-            await delivery.dispatch_notifications(
-                None,
-                created["mentioned"],
-                type="pre_input_mention",
-                title=f"{creator_name} 在「{created['task_name']}」会话中 @了你，请参与协作预输入",
-                body=text[:120],
-                payload_json={
-                    "task_id": created["task_id"],
-                    "task_name": created["task_name"],
-                    "workspace_id": created["workspace_id"],
-                    "pre_input_id": created["pre_input_id"],
-                    "deadline_at": created["deadline_at"],
-                },
-                workspace_id=created["workspace_id"],
-            )
-        except Exception:
-            logger.exception(f"Failed to dispatch mention notifications for pre input {created['pre_input_id']}")
-
     return created
 
 
@@ -857,12 +848,25 @@ def _claim_submit_sync(
             },
         )
     )
-    return {
-        "receipt": receipt,
-        "task_name": str(task.name or ""),
-        "workspace_id": str(task.workspace_id),
-        "participant_ids": [participant["user_id"] for participant in participants],
-    }
+    task_name = str(task.name or "")
+    delivery.queue_notifications(
+        db,
+        [participant["user_id"] for participant in participants],
+        type="pre_input_submitted",
+        title=f"「{task_name}」协作预输入已提交执行",
+        body=f"协作预输入已提交（长度 {len(receipt['content'])}）",
+        payload_json={
+            "task_id": task_id,
+            "task_name": task_name,
+            "workspace_id": task.workspace_id,
+            "pre_input_id": pre_input_id,
+            "submit_reason": reason,
+        },
+        workspace_id=task.workspace_id,
+        actor_id=actor_user_id,
+        dedupe_key=pre_input_id,
+    )
+    return {"receipt": receipt}
 
 
 async def submit_pre_input(
@@ -913,25 +917,6 @@ async def submit_pre_input(
 
     receipt = accepted["receipt"]
     await schedule_control(receipt)
-    try:
-        await delivery.dispatch_notifications(
-            None,
-            accepted["participant_ids"],
-            type="pre_input_submitted",
-            title=f"「{accepted['task_name']}」协作预输入已提交执行",
-            body=f"协作预输入已提交（长度 {len(receipt['content'])}）",
-            payload_json={
-                "task_id": task_id,
-                "task_name": accepted["task_name"],
-                "workspace_id": accepted["workspace_id"],
-                "pre_input_id": pre_input_id,
-                "submit_reason": reason,
-            },
-            workspace_id=accepted["workspace_id"],
-        )
-    except Exception:
-        logger.exception("Failed to dispatch submit notifications for pre input {}", pre_input_id)
-
     return {
         "pre_input_id": pre_input_id,
         "chat_message_id": receipt["chat_message_id"],

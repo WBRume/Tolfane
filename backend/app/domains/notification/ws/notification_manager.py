@@ -6,10 +6,12 @@ user_id → 活跃连接 的映射，用于站内信实时推送。
 出站发送统一委托 ConnectionRegistry（每连接有界队列 + sender task）。
 """
 
+import asyncio
 import json
 
 from fastapi import WebSocket
 
+from app.core.background_tasks import retain_background_task
 from app.core.logging import get_logger
 from app.domains.websocket.ws.connection import ConnectionRegistry, OutboundConnection
 
@@ -19,6 +21,7 @@ logger = get_logger(__name__, category="task_execution")
 class NotificationConnectionManager:
     def __init__(self):
         self.registry = ConnectionRegistry()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     @staticmethod
     def _room_key(user_id: str) -> str:
@@ -49,6 +52,7 @@ class NotificationConnectionManager:
             last_sequence=last_sequence,
             message_kind="text",
         )
+        self._loop = asyncio.get_running_loop()
         logger.info(
             f"Notification websocket connected for user {user_id} (active={len(self.registry.rooms.get(room_key, {}))})"
         )
@@ -81,7 +85,28 @@ class NotificationConnectionManager:
         text = json.dumps({"type": "notification", "payload": payload}, ensure_ascii=False)
         return self.registry.broadcast_text(self._room_key(user_id), text, sequenced=sequenced) > 0
 
+    def publish_committed_inbox(self, items: list[dict]) -> None:
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            loop.call_soon_threadsafe(self._start_inbox_push, items)
+        except RuntimeError:
+            # Clients recover the committed rows through their REST resync.
+            logger.debug("Notification WebSocket loop closed before inbox push")
+
+    def _start_inbox_push(self, items: list[dict]) -> None:
+        retain_background_task(asyncio.create_task(self._push_inbox(items), name="inbox-notification-push"))
+
+    async def _push_inbox(self, items: list[dict]) -> None:
+        for item in items:
+            try:
+                await self.send_message_to_user(item["recipient_user_id"], item)
+            except Exception as exc:
+                logger.warning("Inbox WebSocket push failed: {}", type(exc).__name__)
+
     async def shutdown(self) -> None:
+        self._loop = None
         await self.registry.shutdown()
 
 

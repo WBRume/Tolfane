@@ -8,7 +8,8 @@ from app.domains.ai.models.ai_job import AiJobStatus
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent
 from app.domains.notification.services import task_awareness_worker, task_webhooks
-from app.domains.notification.services.task_awareness import BUSINESS_EVENTS, capture_business, webhook_eligible
+from app.domains.notification.services.task_awareness import capture_business, webhook_eligible
+from app.domains.notification.types import BUSINESS_EVENTS
 from app.domains.task.schemas.task_closeout import CompleteTaskCloseoutRequest, FailTaskCloseoutRequest
 from app.domains.task.services import task_closeout_service, task_session_control_service
 from tests.notification.test_task_awareness import endpoint, latest, start

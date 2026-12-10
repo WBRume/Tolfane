@@ -25,7 +25,6 @@ def save_chat_message(
     commit: bool = True,
 ) -> ChatMessage:
     # 落库序号：同一秒内多条消息的稳定顺序依据（解决历史重载时气泡乱序）。
-    # followers 与 task_name 合并为一条 join 查询，减少每条消息的 DB 往返。
     from app.domains.search.capture import allocate_chat_seq
 
     order_index = allocate_chat_seq(db, task_id)

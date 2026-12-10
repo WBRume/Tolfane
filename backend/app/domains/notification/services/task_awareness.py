@@ -1,21 +1,23 @@
 """Capture actual transitions inside the owning transaction; never perform I/O."""
 
 from datetime import datetime, timezone
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import inspect
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.domains.ai.models.ai_job import SddAiJob
 from app.domains.auth.models.user import User, Workspace
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent
+from app.domains.notification.types import EVENT_CATALOG, EventDefinition
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.task import SddTask
 
 LONG_RUN_SECONDS = 10
-DEFAULT_EVENTS = ["AI_HITL_SUSPENDED", "AI_RUN_FINISHED", "AI_RUN_ERROR"]
-RUNTIME_EVENTS = [*DEFAULT_EVENTS, "AI_RUN_INTERRUPTED"]
-BUSINESS_EVENTS = ["TASK_INITIALIZED", "TASK_COMPLETED", "TASK_FAILED"]
 
 
 def value(item):
@@ -47,18 +49,19 @@ def run_state(job):
 
 
 def task_context(db, *, task_id, workspace_id, initiator_id):
-    task = db.get(SddTask, task_id)
-    workspace = db.get(Workspace, workspace_id)
+    task = db.get(SddTask, task_id) if task_id else None
+    workspace = db.get(Workspace, workspace_id) if workspace_id else None
     creator = db.get(User, initiator_id)
-    url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/workspaces/{workspace_id}/chat/{task_id}"
     return {
-        "workspace": {"id": workspace_id, "name": workspace.name if workspace else ""},
+        "workspace": {"id": workspace_id, "name": workspace.name if workspace else ""} if workspace_id else None,
         "task": {
             "id": task_id,
             "title": task.name if task else "",
-            "url": url,
+            "url": f"{settings.FRONTEND_BASE_URL.rstrip('/')}/workspaces/{workspace_id}/chat/{task_id}",
             "session_generation": task.session_generation if task else None,
-        },
+        }
+        if task_id and workspace_id
+        else None,
         "initiator": {"id": initiator_id, "name": creator.display_name if creator else ""},
     }
 
@@ -180,7 +183,8 @@ def capture_flush(db):
 
 
 def capture_business(db, task, actor_id, event_type, summary=""):
-    if event_type not in BUSINESS_EVENTS:
+    definition = EVENT_CATALOG.get(event_type)
+    if definition is None or definition.category != "business":
         raise ValueError("Unsupported business event")
     if event_type == "TASK_INITIALIZED":
         event_key = f"business:{task.id}:initialize:{task.session_generation}"
@@ -221,13 +225,68 @@ def capture_business(db, task, actor_id, event_type, summary=""):
     )
 
 
+def capture_inbox(
+    db: Session,
+    event: EventDefinition,
+    *,
+    recipient_ids: list[str],
+    actor_id: str | None,
+    workspace_id: str | None,
+    task_id: str | None,
+    summary: str,
+    data: dict,
+    dedupe_key: str | None,
+) -> bool:
+    now = datetime.utcnow()
+    event_id = str(uuid4())
+    event_type = event.event_type
+    if not actor_id:
+        task = db.get(SddTask, task_id) if task_id else None
+        actor_id = task.creator_id if task else recipient_ids[0]
+    context = task_context(db, task_id=task_id, workspace_id=workspace_id, initiator_id=actor_id)
+    event_key = sha256(dedupe_key.encode()).hexdigest() if dedupe_key else event_id
+    payload = {
+        "schema_version": 1,
+        "event_id": event_id,
+        "event_type": event_type,
+        "occurred_at": iso(now),
+        **context,
+        "actor": context["initiator"].copy(),
+        "run": None,
+        "summary": summary[:500],
+        "data": data,
+    }
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    created = db.execute(
+        insert(TaskAwarenessEvent)
+        .values(
+            id=event_id,
+            event_key=f"inbox:{event_type}:{event_key}",
+            creator_id=actor_id,
+            workspace_id=workspace_id,
+            task_id=task_id,
+            event_type=event_type,
+            payload_json=payload,
+            recipient_user_ids_json=recipient_ids,
+            available_at=now,
+            created_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=[TaskAwarenessEvent.event_key])
+        .returning(TaskAwarenessEvent.id)
+    ).scalar_one_or_none()
+    return created is not None
+
+
 def webhook_eligible(event, job, now=None):
     now = now or datetime.utcnow()
-    if event.event_type in BUSINESS_EVENTS:
-        return True
-    if event.event_type not in RUNTIME_EVENTS or not job or not job.started_at:
+    definition = EVENT_CATALOG.get(event.event_type)
+    if definition is None or not definition.allowed_scopes:
         return False
-    if event.event_type == "AI_RUN_ERROR":
+    if definition.category != "runtime":
+        return True
+    if not job or not job.started_at:
+        return False
+    if not definition.requires_long_run_gate:
         return True
     if event.event_type == "AI_HITL_SUSPENDED" and (
         job.awareness_state != "AI_HITL_SUSPENDED"

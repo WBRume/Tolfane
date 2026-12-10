@@ -15,20 +15,15 @@ from app.dependencies import get_current_user, get_db
 from app.domains.ai.models.ai_job import SddAiJob
 from app.domains.auth.models.user import User, Workspace
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookEndpoint
-from app.domains.notification.services.task_awareness import (
-    BUSINESS_EVENTS,
-    DEFAULT_EVENTS,
-    RUNTIME_EVENTS,
-    iso,
-    run_payload,
-)
+from app.domains.notification.services.task_awareness import iso, run_payload
 from app.domains.notification.services.task_webhooks import (
     claim_deliveries,
     finish_delivery,
-    post_webhook,
-    validate_url,
     workspace_user_is_member,
 )
+from app.domains.notification.transports import http_webhook
+from app.domains.notification.transports.base import OutboundEndpoint
+from app.domains.notification.types import DEFAULT_EVENTS, EVENT_CATALOG, SUBSCRIPTION_EVENTS
 from app.domains.workspace.services import workspace_service
 
 router = APIRouter(tags=["Task Awareness"])
@@ -39,16 +34,14 @@ class EndpointInput(BaseModel):
     enabled: bool = False
     url: str = Field(default="", max_length=2048)
     delivery_location: Literal["server", "desktop"] = "server"
-    events: list[str] = Field(
-        default_factory=lambda: DEFAULT_EVENTS.copy(), max_length=len(RUNTIME_EVENTS + BUSINESS_EVENTS)
-    )
+    events: list[str] = Field(default_factory=DEFAULT_EVENTS.copy, max_length=len(SUBSCRIPTION_EVENTS))
     workspace_filter_ids: list[str] = Field(default_factory=list, max_length=50)
     notify_task_creator: bool = False
 
     @field_validator("events")
     @classmethod
     def valid_events(cls, events):
-        if any(item not in RUNTIME_EVENTS + BUSINESS_EVENTS for item in events):
+        if any(item not in SUBSCRIPTION_EVENTS for item in events):
             raise ValueError("Unsupported subscription event")
         return list(dict.fromkeys(events))
 
@@ -57,6 +50,8 @@ def validate_scope_fields(db, user, body, ws_id=None):
     """工作区端点只能是团队广播；个人端点可多选工作区并开启任务创建者通知。"""
     body.workspace_filter_ids = list(dict.fromkeys(body.workspace_filter_ids or []))
     if ws_id:
+        if any("workspace" not in EVENT_CATALOG[event].allowed_scopes for event in body.events):
+            raise HTTPException(422, "工作区 Webhook 不支持订阅个人通知事件")
         if body.workspace_filter_ids or body.notify_task_creator:
             raise HTTPException(422, "工作区 Webhook 不支持个人订阅范围设置")
         return
@@ -107,7 +102,7 @@ def save_endpoint(
     validate_scope_fields(db, user, body, ws_id)
     if body.url or body.enabled:
         try:
-            validate_url(body.url)
+            http_webhook.validate_config(OutboundEndpoint(url=body.url))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     if row is None:
@@ -129,7 +124,7 @@ def build_test_request(db, user_id, body, ws_id):
         raise HTTPException(422, "工作区 Webhook 从服务端投递")
     validate_scope_fields(db, user, body, ws_id)
     try:
-        validate_url(body.url)
+        http_webhook.validate_config(OutboundEndpoint(url=body.url))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     event_id = str(uuid4())
@@ -160,7 +155,9 @@ async def test_endpoint(
     request = await run_db_txn_with_bind(bind, lambda session: build_test_request(session, user_id, body, ws_id))
     if body.delivery_location == "desktop":
         return {"request": request}
-    ok, error = await post_webhook(**request)
+    ok, error = await http_webhook.send(
+        OutboundEndpoint(url=request["url"]), event_id=request["event_id"], body=request["body"]
+    )
     return {"ok": ok, "error": error}
 
 

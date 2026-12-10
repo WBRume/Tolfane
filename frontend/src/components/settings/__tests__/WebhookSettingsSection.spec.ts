@@ -32,6 +32,7 @@ describe('webhook settings', () => {
     const wrapper = mountSection({ scope: 'workspace', workspaceId: 'w1' })
     await flushPromises()
     const groups = wrapper.findAll('fieldset')
+    expect(groups).toHaveLength(2)
     expect(groups[0].findAll('input').map(input => (input.element as HTMLInputElement).checked)).toEqual([true, true, true, false])
     expect(groups[0].text()).toContain('AI 本轮执行被发起人主动中断')
     expect(groups[0].text()).toContain('AI 执行异常或被他人中断')
@@ -104,12 +105,31 @@ describe('webhook settings', () => {
     const wrapper = mountSection({ scope: 'personal' })
     await flushPromises()
     const batchButtons = wrapper.findAll('.btn-batch-select')
-    expect(batchButtons.length).toBe(2)
+    expect(batchButtons).toHaveLength(3)
     await batchButtons[1].trigger('click')
     const group2Inputs = wrapper.findAll('fieldset')[1].findAll('.custom-checkbox')
     expect(group2Inputs.every(input => (input.element as HTMLInputElement).checked)).toBe(true)
     await batchButtons[1].trigger('click')
     expect(group2Inputs.every(input => !(input.element as HTMLInputElement).checked)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('offers the three directed inbox events only in personal settings and saves them on opt-in', async () => {
+    const wrapper = mountSection({ scope: 'personal' })
+    await flushPromises()
+    const group = wrapper.findAll('fieldset')[2]
+    expect(group.text()).toContain('协作与个人消息')
+    expect(group.text()).toContain('受邀参与协作预输入')
+    const codes = ['PRE_INPUT_MENTION', 'PRE_INPUT_SUBMITTED', 'TASK_MESSAGE']
+    expect(group.findAll('input').map(input => input.element.value)).toEqual(codes)
+    expect(group.findAll('input').every(input => !input.element.checked)).toBe(true)
+    await group.get('.btn-batch-select').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/users/me/task-webhook', {
+      ...config,
+      events: [...config.events, ...codes],
+    })
     wrapper.unmount()
   })
 

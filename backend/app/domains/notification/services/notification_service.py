@@ -8,7 +8,12 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.domains.notification.models.notification import SddUserNotification
+from app.domains.notification.services.task_awareness import capture_inbox
+from app.domains.notification.types import inbox_event
+
+logger = get_logger(__name__, category="task_execution")
 
 
 def create_notifications(
@@ -20,32 +25,49 @@ def create_notifications(
     body: str | None = None,
     payload_json: dict | None = None,
     workspace_id: str | None = None,
+    actor_id: str | None = None,
+    dedupe_key: str | None = None,
 ) -> list[SddUserNotification]:
-    """为一批收件人各创建一条站内信（去重收件人，忽略空 id）。"""
-    seen: set[str] = set()
-    rows: list[SddUserNotification] = []
-    for user_id in recipient_user_ids:
-        uid = str(user_id or "").strip()
-        if not uid or uid in seen:
-            continue
-        seen.add(uid)
-        rows.append(
-            SddUserNotification(
-                workspace_id=workspace_id,
-                recipient_user_id=uid,
-                type=type,
-                title=title,
-                body=body,
-                payload_json=payload_json,
-            )
+    """Stage the inbox rows and their outbox event in the caller's transaction."""
+    recipients = list(dict.fromkeys(uid for raw in recipient_user_ids if (uid := str(raw or "").strip())))
+    if not recipients:
+        return []
+    title = title[:300]
+    event = inbox_event(type)
+    if event is None:
+        logger.warning("Unregistered inbox notification type: {}", type)
+    else:
+        data = payload_json or {}
+        if not capture_inbox(
+            db,
+            event,
+            recipient_ids=recipients,
+            actor_id=actor_id,
+            workspace_id=workspace_id,
+            task_id=data.get("task_id"),
+            summary=title,
+            data=data,
+            dedupe_key=dedupe_key,
+        ):
+            return []
+
+    rows = [
+        SddUserNotification(
+            workspace_id=workspace_id,
+            recipient_user_id=uid,
+            type=type,
+            title=title,
+            body=body,
+            payload_json=payload_json,
         )
-    if rows:
-        db.add_all(rows)
-        db.commit()
+        for uid in recipients
+    ]
+    db.add_all(rows)
+    db.flush()
     return rows
 
 
-def _serialize(item: SddUserNotification) -> dict:
+def serialize_notification(item: SddUserNotification) -> dict:
     return {
         "id": item.id,
         "workspace_id": item.workspace_id,
@@ -76,7 +98,7 @@ def list_notifications(
         .limit(page_size)
         .all()
     )
-    return [_serialize(row) for row in rows], total
+    return [serialize_notification(row) for row in rows], total
 
 
 def unread_count(db: Session, user_id: str) -> int:

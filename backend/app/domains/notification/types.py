@@ -1,72 +1,100 @@
-"""
-站内信类型注册表
+"""Catalog for runtime signals, task events and directed inbox notifications."""
 
-各业务线接入站内信时在此注册类型元信息（编码 / 分组 / 说明 / payload 契约）。
-新增通知来源只需两步：
-1. 这里 register 一条 NotificationTypeInfo；
-2. 前端 registry.ts 中注册同名类型的图标与点击跳转行为。
+from dataclasses import dataclass
+from typing import Literal
 
-dispatch_notifications 会对未注册的类型告警（仍会投递，不阻断业务）。
-"""
+Scope = Literal["personal", "workspace", "system"]
+Category = Literal["runtime", "business", "inbox"]
+MatchStrategy = Literal["initiator", "recipients"]
 
-from __future__ import annotations
-
-from dataclasses import dataclass, field
+_TEAM_SCOPES: tuple[Scope, ...] = ("personal", "workspace", "system")
+_INBOX_SCOPES: tuple[Scope, ...] = ("personal", "system")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NotificationTypeInfo:
     code: str
-    category: str  # 展示分组：collab / task / system ...
+    category: str
     description: str
-    payload_keys: tuple[str, ...] = field(default=())  # payload_json 约定字段，用于文档与排障
+    payload_keys: tuple[str, ...]
 
 
-_REGISTRY: dict[str, NotificationTypeInfo] = {}
+@dataclass(frozen=True, slots=True)
+class EventDefinition:
+    event_type: str
+    category: Category
+    allowed_scopes: tuple[Scope, ...] = _TEAM_SCOPES
+    match_strategy: MatchStrategy = "initiator"
+    requires_long_run_gate: bool = False
+    default_subscription: bool = False
+    inbox: NotificationTypeInfo | None = None
 
 
-def register(info: NotificationTypeInfo) -> NotificationTypeInfo:
-    _REGISTRY[info.code] = info
-    return info
+def _inbox(info: NotificationTypeInfo) -> EventDefinition:
+    return EventDefinition(info.code.upper(), "inbox", _INBOX_SCOPES, "recipients", inbox=info)
+
+
+_DEFINITIONS = (
+    EventDefinition("AI_HITL_SUSPENDED", "runtime", requires_long_run_gate=True, default_subscription=True),
+    EventDefinition("AI_RUN_FINISHED", "runtime", requires_long_run_gate=True, default_subscription=True),
+    EventDefinition("AI_RUN_ERROR", "runtime", default_subscription=True),
+    EventDefinition("AI_RUN_INTERRUPTED", "runtime", requires_long_run_gate=True),
+    # Desktop run recovery still needs these signals, which have no subscription scope.
+    EventDefinition("AI_RUNNING", "runtime", ()),
+    EventDefinition("AI_RUN_STOPPED", "runtime", ()),
+    EventDefinition("TASK_INITIALIZED", "business"),
+    EventDefinition("TASK_COMPLETED", "business"),
+    EventDefinition("TASK_FAILED", "business"),
+    _inbox(
+        NotificationTypeInfo(
+            "pre_input_mention",
+            "collab",
+            "协作预输入 @提醒：邀请被 @ 成员参与会话预输入",
+            ("task_id", "task_name", "workspace_id", "pre_input_id", "deadline_at"),
+        )
+    ),
+    _inbox(
+        NotificationTypeInfo(
+            "pre_input_submitted",
+            "collab",
+            "协作预输入已提交执行：通知发起人与参与成员",
+            ("task_id", "task_name", "workspace_id", "pre_input_id", "submit_reason"),
+        )
+    ),
+    _inbox(
+        NotificationTypeInfo(
+            "task_message",
+            "task",
+            "任务消息关注：关注者收到任务新消息提醒",
+            ("task_id", "task_name", "workspace_id", "message_id", "message_type"),
+        )
+    ),
+)
+
+EVENT_CATALOG = {event.event_type: event for event in _DEFINITIONS}
+DEFAULT_EVENTS = [event.event_type for event in _DEFINITIONS if event.default_subscription]
+RUNTIME_EVENTS = [event.event_type for event in _DEFINITIONS if event.category == "runtime" and event.allowed_scopes]
+BUSINESS_EVENTS = [event.event_type for event in _DEFINITIONS if event.category == "business"]
+SUBSCRIPTION_EVENTS = frozenset(
+    event.event_type for event in _DEFINITIONS if {"personal", "workspace"}.intersection(event.allowed_scopes)
+)
+_INBOX_CATALOG = {event.inbox.code: event for event in _DEFINITIONS if event.inbox is not None}
+
+
+def inbox_event(code: str) -> EventDefinition | None:
+    return _INBOX_CATALOG.get(code)
 
 
 def get_notification_type(code: str) -> NotificationTypeInfo | None:
-    return _REGISTRY.get(str(code or ""))
+    event = inbox_event(code)
+    return event.inbox if event else None
 
 
 def list_notification_types() -> list[NotificationTypeInfo]:
-    return sorted(_REGISTRY.values(), key=lambda info: (info.category, info.code))
+    return sorted(
+        (event.inbox for event in _DEFINITIONS if event.inbox is not None), key=lambda info: (info.category, info.code)
+    )
 
 
 def is_registered(code: str) -> bool:
-    return code in _REGISTRY
-
-
-# ── 内置类型：协作预输入 ──
-
-register(
-    NotificationTypeInfo(
-        code="pre_input_mention",
-        category="collab",
-        description="协作预输入 @提醒：邀请被 @ 成员参与会话预输入",
-        payload_keys=("task_id", "task_name", "workspace_id", "pre_input_id", "deadline_at"),
-    )
-)
-
-register(
-    NotificationTypeInfo(
-        code="pre_input_submitted",
-        category="collab",
-        description="协作预输入已提交执行：通知发起人与参与成员",
-        payload_keys=("task_id", "task_name", "workspace_id", "pre_input_id", "submit_reason"),
-    )
-)
-
-register(
-    NotificationTypeInfo(
-        code="task_message",
-        category="task",
-        description="任务消息关注：关注者收到任务新消息提醒",
-        payload_keys=("task_id", "task_name", "workspace_id", "message_id", "message_type"),
-    )
-)
+    return code in _INBOX_CATALOG

@@ -16,6 +16,8 @@ from app.domains.notification.routers import task_awareness as routes
 from app.domains.notification.services import task_awareness_worker as worker
 from app.domains.notification.services import task_webhooks as hooks
 from app.domains.notification.services.task_awareness import capture_business, capture_job, webhook_eligible
+from app.domains.notification.transports import http as http_transport
+from app.domains.notification.types import BUSINESS_EVENTS, DEFAULT_EVENTS, RUNTIME_EVENTS
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.task import TaskStatus
 from app.domains.task.routers import task_closeout as closeout_routes
@@ -82,7 +84,7 @@ def endpoint(
         enabled=True,
         url="https://hooks.example/secret",
         delivery_location=location,
-        events_json=events or [*routes.RUNTIME_EVENTS, *routes.BUSINESS_EVENTS],
+        events_json=events or [*RUNTIME_EVENTS, *BUSINESS_EVENTS],
         workspace_filter_ids=workspace_filter_ids,
         notify_task_creator=notify_task_creator,
         created_at=datetime.utcnow() - timedelta(minutes=1),
@@ -300,7 +302,7 @@ async def test_interrupt_notifies_initiator_unless_they_confirmed_the_stop(
         task.creator_id = actor.id  # The task creator must not replace this run's initiator.
         db.commit()
         endpoint(db, "user:operator-b", user_id=actor.id)
-    default_endpoint = endpoint(db, "user:me", user_id=user.id, events=routes.DEFAULT_EVENTS.copy())
+    default_endpoint = endpoint(db, "user:me", user_id=user.id, events=DEFAULT_EVENTS.copy())
     opted_in = endpoint(db, "workspace:ws", workspace_id=workspace.id, events=["AI_RUN_INTERRUPTED"])
     job = start(db, user, workspace, task, seconds=seconds)
     task.status = TaskStatus.RUNNING
@@ -372,7 +374,7 @@ def test_remote_system_interruption_always_notifies_even_when_error_is_cleared(s
     from app.domains.ai.services.jobs.executors.task_chat import _finalize_task_chat_job_sync
 
     db, _, user, workspace, task = seeded
-    endpoint(db, "user:me", user_id=user.id, location=location, events=routes.DEFAULT_EVENTS.copy())
+    endpoint(db, "user:me", user_id=user.id, location=location, events=DEFAULT_EVENTS.copy())
     job = start(db, user, workspace, task, seconds=2)
     job.run_token = "remote-attempt"
     job.worker_boot_id = registry.WORKER_BOOT_ID
@@ -461,7 +463,7 @@ def test_reaper_retains_notification_cause_and_stop_status(seeded, monkeypatch, 
     from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 
     db, factory, user, workspace, task = seeded
-    endpoint(db, "user:me", user_id=user.id, events=routes.DEFAULT_EVENTS.copy())
+    endpoint(db, "user:me", user_id=user.id, events=DEFAULT_EVENTS.copy())
     actor_id = user.id
     if other_actor:
         actor_id = "operator-b"
@@ -668,7 +670,7 @@ def test_standard_json_retains_metadata_and_full_bounded_summary(seeded):
 )
 def test_invalid_urls_are_rejected(url):
     with pytest.raises(ValueError):
-        hooks.validate_url(url)
+        http_transport.validate_url(url)
 
 
 @pytest.mark.asyncio
@@ -693,7 +695,7 @@ async def test_worker_network_failure_never_changes_successful_ai_job(seeded, mo
         return False
 
     monkeypatch.setattr(worker, "run_db_txn", txn)
-    monkeypatch.setattr(worker, "post_webhook", fail)
+    monkeypatch.setattr(http_transport, "post_webhook", fail)
     monkeypatch.setattr(worker.notification_ws_manager, "send_message_to_user", push)
     await worker.relay_once()
     db.expire_all()
@@ -729,7 +731,7 @@ async def test_slow_webhook_does_not_hold_up_runtime_relay(seeded, monkeypatch):
         return True
 
     monkeypatch.setattr(worker, "run_db_txn", txn)
-    monkeypatch.setattr(worker, "post_webhook", slow)
+    monkeypatch.setattr(http_transport, "post_webhook", slow)
     monkeypatch.setattr(worker.notification_ws_manager, "send_message_to_user", push)
     delivery = asyncio.create_task(worker.deliver_webhooks_once())
     try:
@@ -753,9 +755,11 @@ async def test_generic_http_status_acknowledges_without_parsing_service_specific
     ]:
         transport = httpx.MockTransport(lambda request, *, body=body, status=status: httpx.Response(status, json=body))
         monkeypatch.setattr(
-            hooks.httpx, "AsyncClient", lambda *, transport=transport, **kwargs: original(transport=transport, **kwargs)
+            http_transport.httpx,
+            "AsyncClient",
+            lambda *, transport=transport, **kwargs: original(transport=transport, **kwargs),
         )
-        assert await hooks.post_webhook("https://hooks.example/secret", {}, "event") == expected
+        assert await http_transport.post_webhook("https://hooks.example/secret", {}, "event") == expected
 
 
 def test_settings_permissions_defaults_and_snapshot_visibility(seeded):
@@ -772,9 +776,7 @@ def test_settings_permissions_defaults_and_snapshot_visibility(seeded):
     assert "format" not in response.json()
     assert client.put("/api/users/me/task-webhook", json={"format": "custom"}).status_code == 422
     assert (
-        client.put(
-            "/api/users/me/task-webhook", json={"events": [*routes.RUNTIME_EVENTS, *routes.BUSINESS_EVENTS]}
-        ).status_code
+        client.put("/api/users/me/task-webhook", json={"events": [*RUNTIME_EVENTS, *BUSINESS_EVENTS]}).status_code
         == 200
     )
     assert client.put("/api/users/me/task-webhook", json={"events": ["AI_RUN_INTERRUPTED"]}).status_code == 200
@@ -816,11 +818,11 @@ def test_explicit_test_message_uses_draft_without_creating_task_events_or_saving
     db, _, user, workspace, task = seeded
     sent = []
 
-    async def post(**request):
-        sent.append(request)
+    async def post(url, body, event_id):
+        sent.append({"url": url, "body": body, "event_id": event_id})
         return True, None
 
-    monkeypatch.setattr(routes, "post_webhook", post)
+    monkeypatch.setattr(http_transport, "post_webhook", post)
     app = FastAPI()
     app.include_router(routes.router, prefix="/api")
     app.dependency_overrides[routes.get_db] = lambda: db
