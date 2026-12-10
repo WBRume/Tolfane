@@ -13,11 +13,12 @@ const props = defineProps<{
   failed: boolean
   before: boolean
   after: boolean
-  bookmarkPending: boolean
+  decisionActive?: boolean
+  canMarkDecision: (turn: ChatTurn) => boolean
   loadPage: (direction: 'before' | 'after') => Promise<void>
   previewDetails: (id: string) => { reply: string; decision: boolean }
 }>()
-const emit = defineEmits<{ jump: [messageId: string]; focus: [messageId: string]; bookmark: [turn: ChatTurn] }>()
+const emit = defineEmits<{ jump: [messageId: string]; focus: [messageId: string]; markDecision: [turn: ChatTurn] }>()
 const { t } = useI18n()
 const root = useTemplateRef<HTMLElement>('wheel')
 const TICK_RADIUS = 5
@@ -45,6 +46,7 @@ function tickColor(turn: ChatTurn) {
 }
 
 function inspect(id: string) {
+  if (props.decisionActive) return
   previewId.value = id
   emit('focus', id)
 }
@@ -52,6 +54,7 @@ function inspect(id: string) {
 let stepSequence = 0
 
 function closePreview() {
+  if (props.decisionActive) return
   stepSequence++
   previewId.value = ''
   browsingId.value = ''
@@ -59,12 +62,13 @@ function closePreview() {
 }
 
 function jump(id: string) {
+  if (props.decisionActive) return
   closePreview()
   emit('jump', id)
 }
 
 async function step(delta: number, keyboard = false) {
-  if (!props.turns.length) return
+  if (props.decisionActive || !props.turns.length) return
   const sequence = ++stepSequence
   const previewIndex = keyboard ? props.turns.findIndex(turn => turn.message_id === previewId.value) : -1
   const selected = previewIndex >= 0 ? previewIndex : pivot.value
@@ -76,7 +80,7 @@ async function step(delta: number, keyboard = false) {
   if (remaining() < TICK_RADIUS && hasPage() && (!props.failed || !props.turns[nextIndex])) {
     await props.loadPage(direction)
     await nextTick()
-    if (sequence !== stepSequence) return
+    if (sequence !== stepSequence || props.decisionActive) return
     const index = props.turns.findIndex(turn => turn.message_id === id)
     if (index < 0) return
     nextIndex = index + delta
@@ -126,7 +130,7 @@ watch(() => props.turns, (turns) => {
 })
 onBeforeUnmount(() => {
   window.clearTimeout(exitTimer)
-  closePreview()
+  emit('focus', '')
 })
 </script>
 
@@ -172,7 +176,7 @@ onBeforeUnmount(() => {
           @click="jump(turn.message_id)"
         >
           <span class="turn-wheel-line" />
-          <span v-if="turn.bookmarked || turn.has_decision" class="turn-wheel-mark" />
+          <span v-if="turn.has_decision" class="turn-wheel-mark" />
         </button>
         <div v-else class="turn-wheel-gap" aria-hidden="true" />
       </template>
@@ -190,10 +194,11 @@ onBeforeUnmount(() => {
         :turn="preview"
         :reply="details?.reply || preview.reply_excerpt"
         :has-decision="Boolean(details?.decision || preview.has_decision)"
+        :can-mark-decision="canMarkDecision(preview)"
         :own="preview.author.id === userId"
-        :busy="bookmarkPending"
+        :busy="Boolean(decisionActive)"
         @jump="jump(preview.message_id)"
-        @bookmark="emit('bookmark', preview)"
+        @mark-decision="emit('markDecision', preview)"
       />
     </div>
     <span v-if="failed" class="turn-wheel-status" role="status">{{ t('chat.turns.load_failed') }}</span>

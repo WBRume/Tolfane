@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { ElDialog } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import type { ChatDecisionPayload } from '@/composables/useChatDecision'
 
@@ -7,6 +8,7 @@ const props = defineProps<{
   show: boolean
   message: Record<string, any> | null
   saving?: boolean
+  asDialog?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -25,6 +27,16 @@ const form = reactive({
 const touched = reactive({ title: false })
 
 const titleInvalid = computed(() => touched.title && !form.title.trim())
+const containerProps = computed(() => props.asDialog ? {
+  modelValue: props.show,
+  title: t('chat.decision.mark'),
+  width: 'min(420px, calc(100vw - 32px))',
+  appendToBody: true,
+  closeOnClickModal: !props.saving,
+  closeOnPressEscape: !props.saving,
+  showClose: !props.saving,
+  onClose: closePopover,
+} : { class: 'decision-popover-container' })
 
 function resetForm() {
   const content = String(props.message?.content || '').trim()
@@ -42,6 +54,7 @@ function closePopover() {
 }
 
 function submit() {
+  if (props.saving) return
   touched.title = true
   if (!form.title.trim()) return
   emit('submit', {
@@ -62,13 +75,13 @@ watch(
 </script>
 
 <template>
-  <div v-if="show" class="decision-popover-container">
+  <component v-if="show" :is="asDialog ? ElDialog : 'div'" v-bind="containerProps">
     <!-- Invisible overlay to catch clicks outside -->
-    <div class="popover-backdrop" @click="closePopover"></div>
+    <div v-if="!asDialog" class="popover-backdrop" @click="closePopover"></div>
     
-    <div class="decision-popover glass-panel">
+    <div :class="asDialog ? undefined : 'decision-popover glass-panel'">
       <!-- Caret pointing to the button -->
-      <div class="popover-caret"></div>
+      <div v-if="!asDialog" class="popover-caret"></div>
       
       <form class="decision-form" @submit.prevent="submit">
         <label class="field">
@@ -107,7 +120,7 @@ watch(
         </footer>
       </form>
     </div>
-  </div>
+  </component>
 </template>
 
 <style scoped>

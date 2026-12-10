@@ -993,6 +993,7 @@
       "modal_subtitle": "从当前会话消息沉淀人类敲定的关键方案，并自动关联 Task、会话消息、操作人和时间。",
       "source_message": "来源消息",
       "empty_source": "当前消息没有可记录内容",
+      "unavailable": "当前消息暂不能标记为决策",
       "title": "决策标题",
       "body": "决策说明",
       "impact_scope": "影响范围",
@@ -1129,9 +1130,6 @@
       "ai": "AI",
       "no_reply": "本轮暂无 AI 回复",
       "decision": "已标记为决策",
-      "bookmark": "添加个人书签",
-      "remove_bookmark": "取消个人书签",
-      "bookmark_failed": "书签保存失败，请重试",
       "load_failed": "轮次加载失败，请重试"
     },
     "initializing_session": "正在更新仓库、清理任务产出并建立新会话…",

@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, Loader2 } from '@/components/icons'
 import ChatMessageBubble from '@/components/chat/ChatMessageBubble.vue'
+import DecisionMarkPopover from '@/components/chat/DecisionMarkPopover.vue'
 import ReadingResumeBanner from '@/components/chat/reading/ReadingResumeBanner.vue'
 import ChatTurnWheel from './ChatTurnWheel.vue'
 import { liveTurnPreview, useChatTurnNavigation, type ChatTurn } from '@/composables/chat/message/useChatTurnNavigation'
+import { mapHistoryMessages, type ChatMessageFields } from '@/composables/chat/shared/messageIdentity'
+import type { ChatDecisionPayload } from '@/composables/useChatDecision'
+import { searchApi } from '@/services/searchApi'
 import { useAuthStore } from '@/stores/auth'
 import type { Ref } from 'vue'
 import type { ChatViewVm } from '@/composables/chat/useChatViewModel'
@@ -45,8 +49,63 @@ const turns = useChatTurnNavigation({
   jump: (id) => props.vm.jumpToTurn(id),
 })
 const previewDetails = (id: string) => liveTurnPreview(props.vm.messages, id)
-const toggleBookmark = async (turn: ChatTurn) => {
-  if (!await turns.toggleBookmark(turn)) ElMessage.warning(t('chat.turns.bookmark_failed'))
+
+const turnDecision = shallowRef<{ messageId: string; source: ChatMessageFields | null } | null>(null)
+let decisionRequest: AbortController | undefined
+const decisionActive = computed(() => Boolean(turnDecision.value || props.vm.chatDecisionSaving))
+const findDecisionSource = (id: string): ChatMessageFields | undefined => props.vm.messages.find(message => message.id === id)
+const canMarkTurn = (turn: ChatTurn) => {
+  if (turn.has_decision || !turn.input_excerpt.trim() || !props.vm.canManageTaskStatus) return false
+  const source = findDecisionSource(turn.message_id)
+  return !source || props.vm.canMarkMessageAsDecision(source)
+}
+const closeTurnDecision = () => {
+  decisionRequest?.abort()
+  turnDecision.value = null
+}
+watch([() => props.vm.route.params.wsId, () => props.vm.currentTask?.id, () => auth.user?.id, () => props.vm.canManageTaskStatus],
+  closeTurnDecision, { flush: 'sync' })
+
+const openTurnDecision = async (turn: ChatTurn) => {
+  if (decisionActive.value || !canMarkTurn(turn)) return
+  const workspace = String(props.vm.route.params.wsId || '')
+  const task = String(props.vm.currentTask?.id || '')
+  if (!workspace || !task) return
+  const draft = { messageId: turn.message_id, source: null }
+  turnDecision.value = draft
+  const controller = new AbortController()
+  decisionRequest = controller
+  try {
+    let source = findDecisionSource(draft.messageId)
+    if (!source) {
+      const window = await searchApi.context(workspace, task, draft.messageId, controller.signal, { before: 0, after: 0 })
+      source = mapHistoryMessages(window.messages).find(message => message.id === draft.messageId)
+    }
+    if (turnDecision.value !== draft) return
+    if (source?.decision_id) {
+      turns.markDecision(draft.messageId)
+      ElMessage.info(t('chat.decision.marked'))
+    } else if (source && props.vm.canMarkMessageAsDecision(source)) {
+      turnDecision.value = { ...draft, source }
+      return
+    } else ElMessage.warning(t('chat.decision.unavailable'))
+    closeTurnDecision()
+  } catch {
+    if (turnDecision.value !== draft) return
+    closeTurnDecision()
+    ElMessage.warning(t('chat.turns.load_failed'))
+  } finally {
+    if (decisionRequest === controller) decisionRequest = undefined
+  }
+}
+
+const submitTurnDecision = async (payload: ChatDecisionPayload) => {
+  const draft = turnDecision.value
+  if (!draft?.source || props.vm.chatDecisionSaving || !props.vm.canMarkMessageAsDecision(draft.source)) return
+  if (await props.vm.submitMessageDecision(draft.messageId, payload) && turnDecision.value === draft) {
+    turns.markDecision(draft.messageId)
+    closeTurnDecision()
+  }
 }
 const resumeDegraded = computed(() => props.vm.showResumeBanner
   && (props.vm.readingSyncState === 'stale' || props.vm.readingSyncState === 'offline'))
@@ -77,6 +136,7 @@ const onChatScroll = () => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(scrollIdleTimer)
+  closeTurnDecision()
 })
 </script>
 
@@ -125,6 +185,7 @@ onBeforeUnmount(() => {
           :msg="msg"
           :vm="props.vm"
           @undo-request="emit('undo-request', $event)"
+          @decision-marked="turns.markDecision"
         />
       </template>
 
@@ -159,12 +220,22 @@ onBeforeUnmount(() => {
       :failed="turns.pagingFailed.value"
       :before="Boolean(turns.older.value)"
       :after="Boolean(turns.newer.value)"
-      :bookmark-pending="Boolean(turns.busyBookmark.value)"
+      :decision-active="decisionActive"
+      :can-mark-decision="canMarkTurn"
       :load-page="turns.loadDirection"
       :preview-details="previewDetails"
       @jump="turns.jump"
       @focus="turns.setFocus"
-      @bookmark="toggleBookmark"
+      @mark-decision="openTurnDecision"
+    />
+    <DecisionMarkPopover
+      v-if="turnDecision?.source"
+      show
+      as-dialog
+      :message="turnDecision.source"
+      :saving="props.vm.chatDecisionSaving"
+      @close="closeTurnDecision"
+      @submit="submitTurnDecision"
     />
   </div>
 </template>

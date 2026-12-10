@@ -13,7 +13,6 @@ export interface ChatTurn {
   is_confirmation: boolean
   has_image: boolean
   has_attachment: boolean
-  bookmarked: boolean
   has_decision: boolean
 }
 
@@ -70,7 +69,6 @@ export function useChatTurnNavigation(options: {
   const readingId = ref('')
   const pending = ref(false)
   const pagingFailed = ref(false)
-  const busyBookmark = ref('')
   const jumping = ref(false)
   const entries = computed(() => pages.value.flatMap(page => page.items))
   const older = computed(() => pages.value[0]?.before_cursor)
@@ -84,7 +82,6 @@ export function useChatTurnNavigation(options: {
   let pageFlight: { direction: Direction; promise: Promise<void> } | undefined
   let refreshTimer = 0
   let scrollFrame = 0
-  let bookmarkRequest: AbortController | undefined
   let generation = 0
   let focusId = ''
   let readHoldUntil = 0
@@ -207,26 +204,11 @@ export function useChatTurnNavigation(options: {
     if (!id && readingId.value && !entries.value.some(turn => turn.message_id === readingId.value)) refresh()
   }
 
-  async function toggleBookmark(turn: ChatTurn) {
-    if (busyBookmark.value || !options.path()) return false
-    const controller = new AbortController()
-    bookmarkRequest = controller
-    busyBookmark.value = turn.message_id
-    const next = !turn.bookmarked
-    try {
-      await api.put(`${options.path()}/${turn.message_id}/bookmark`, { bookmarked: next }, { signal: controller.signal })
-      if (controller.signal.aborted) return true
-      pages.value = pages.value.map(page => ({
-        ...page,
-        items: page.items.map(item => item.message_id === turn.message_id ? { ...item, bookmarked: next } : item),
-      }))
-      refresh()
-      return true
-    } catch {
-      return controller.signal.aborted
-    } finally {
-      if (bookmarkRequest === controller) busyBookmark.value = ''
-    }
+  function markDecision(messageId: string) {
+    pages.value = pages.value.map(page => ({
+      ...page,
+      items: page.items.map(turn => turn.message_id === messageId ? { ...turn, has_decision: true } : turn),
+    }))
   }
 
   function reset() {
@@ -237,11 +219,8 @@ export function useChatTurnNavigation(options: {
     request?.abort()
     request = undefined
     pageFlight = undefined
-    bookmarkRequest?.abort()
-    bookmarkRequest = undefined
     pages.value = []
     readingId.value = ''
-    busyBookmark.value = ''
     pending.value = false
     pagingFailed.value = false
     jumping.value = false
@@ -269,8 +248,8 @@ export function useChatTurnNavigation(options: {
   onScopeDispose(reset)
 
   return {
-    entries, readingId, visible, older, newer, pending, pagingFailed, busyBookmark,
-    syncReading, loadDirection, setFocus, jump, toggleBookmark,
+    entries, readingId, visible, older, newer, pending, pagingFailed,
+    syncReading, loadDirection, setFocus, jump, markDecision,
     resumeReading: () => { readHoldUntil = 0 },
   }
 }

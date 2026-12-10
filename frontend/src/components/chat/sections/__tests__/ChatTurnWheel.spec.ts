@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { BookmarkIcon } from '@/components/icons'
 import type { ChatTurn } from '@/composables/chat/message/useChatTurnNavigation'
+import ChatTurnPreview from '../ChatTurnPreview.vue'
 import ChatTurnWheel from '../ChatTurnWheel.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }) }))
 
 function turns(from: number, to: number): ChatTurn[] {
   return Array.from({ length: to - from + 1 }, (_, offset) => ({
@@ -18,7 +20,6 @@ function turns(from: number, to: number): ChatTurn[] {
     is_confirmation: false,
     has_image: false,
     has_attachment: false,
-    bookmarked: false,
     has_decision: false,
   }))
 }
@@ -27,7 +28,7 @@ function setup(reading: number, loadPage = vi.fn().mockResolvedValue(undefined),
   const wrapper = mount(ChatTurnWheel, {
     props: {
       turns: turns(21, 50), readingId: `turn-${reading}`, userId: 'member',
-      pending, failed: false, before: true, after: true, bookmarkPending: false, loadPage,
+      pending, failed: false, before: true, after: true, canMarkDecision: () => false, loadPage,
       previewDetails: () => ({ reply: '', decision: false }),
     },
     global: { stubs: { ChatTurnPreview: true } },
@@ -79,4 +80,26 @@ describe('chat turn wheel pagination', () => {
       expect(center()).toBe(reversed ? 'turn-27' : 'turn-25')
     } finally { wrapper.unmount() }
   })
+})
+
+it('offers a Decision action only for an eligible unmarked turn', async () => {
+  const wrapper = mount(ChatTurnPreview, {
+    props: { turn: turns(1, 1)[0]!, reply: '', hasDecision: false, canMarkDecision: true, own: true, busy: false },
+    global: { stubs: { UserAvatar: true } },
+  })
+  const action = 'button[aria-label="chat.decision.mark"]'
+  try {
+    const decisionButton = wrapper.get(action)
+    expect(decisionButton.element.contains(wrapper.getComponent(BookmarkIcon).element)).toBe(true)
+    await decisionButton.trigger('click')
+    expect(wrapper.emitted('markDecision')).toEqual([[]])
+
+    await wrapper.setProps({ hasDecision: true })
+    expect(wrapper.find(action).exists()).toBe(false)
+    expect(wrapper.text()).toContain('chat.turns.decision')
+
+    await wrapper.setProps({ hasDecision: false, canMarkDecision: false })
+    expect(wrapper.find(action).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('chat.turns.decision')
+  } finally { wrapper.unmount() }
 })

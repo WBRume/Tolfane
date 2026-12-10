@@ -25,6 +25,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'undo-request', message: Record<string, any>): void
+  (event: 'decision-marked', messageId: string): void
 }>()
 
 const { t } = useI18n()
@@ -162,7 +163,9 @@ function handleClosePopover() {
 }
 
 async function handleSubmitDecision(payload: ChatDecisionPayload) {
-  await props.vm.submitMessageDecision(props.msg.id, payload)
+  const messageId = String(props.msg.id)
+  if (!await props.vm.submitMessageDecision(messageId, payload)) return
+  emit('decision-marked', messageId)
   isPopoverOpen.value = false
 }
 
