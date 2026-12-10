@@ -93,9 +93,18 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
   let queuedRevision: Seq | null = null
   /** 连接就绪补取快照的并发去重。 */
   let snapshotPromise: Promise<void> | null = null
+  let scopeVersion = 0
 
   const currentTaskId = (): string => options.getTaskId()
   const currentEpoch = (): Seq | null => progress.value?.reading_epoch ?? null
+  const requestScope = (taskId: string) => {
+    const version = scopeVersion
+    const workspaceId = options.getWorkspaceId()
+    return {
+      workspaceId,
+      isCurrent: () => version === scopeVersion && taskId === currentTaskId() && workspaceId === options.getWorkspaceId(),
+    }
+  }
 
   const markConnected = () => {
     syncState.value = 'connected'
@@ -184,8 +193,10 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
 
   /** POST /reading-sessions（幂等）：初始化/迁移基线，同时拿到增量窗口 token。 */
   const ensureSession = async (taskId: string): Promise<ReadingProgressState | null> => {
+    const { workspaceId, isCurrent } = requestScope(taskId)
     try {
-      const session = await openReadingSession({ workspaceId: options.getWorkspaceId(), taskId })
+      const session = await openReadingSession({ workspaceId, taskId })
+      if (!isCurrent()) return null
       markConnected()
       readingNotReady.value = false
       epochMismatch.value = false
@@ -196,6 +207,7 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
       }
       return session.state
     } catch (error) {
+      if (!isCurrent()) return null
       if (errorStatus(error) === 409 && detailHas(error, READING_ERROR_CODES.historyNotReady)) {
         readingNotReady.value = true
         syncState.value = 'stale'
@@ -208,13 +220,15 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
 
   /** GET /reading-progress：只读快照（合并去重见 mergeProgressState）。 */
   const refresh = async (taskId: string, signal?: AbortSignal): Promise<ReadingProgressState | null> => {
+    const { workspaceId, isCurrent } = requestScope(taskId)
     try {
-      const state = await fetchReadingProgress({ workspaceId: options.getWorkspaceId(), taskId, signal })
+      const state = await fetchReadingProgress({ workspaceId, taskId, signal })
+      if (!isCurrent()) return null
       markConnected()
       mergeProgressState(state)
       return state
     } catch (error) {
-      if (!isCanceledError(error)) handleRequestError(error, taskId)
+      if (isCurrent() && !isCanceledError(error)) handleRequestError(error, taskId)
       return null
     }
   }
@@ -342,18 +356,20 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
     const epoch = currentEpoch()
     const tokenToUse = token ?? windowToken.value
     if (!epoch || !tokenToUse) return null
+    const { workspaceId, isCurrent } = requestScope(taskId)
     try {
       const res = await acknowledgeReadingProgress({
-        workspaceId: options.getWorkspaceId(),
+        workspaceId,
         taskId,
         readingEpoch: epoch,
         windowToken: tokenToUse,
       })
+      if (!isCurrent()) return null
       markConnected()
       mergeProgressState(res.state)
       return res.state
     } catch (error) {
-      handleRequestError(error, taskId)
+      if (isCurrent()) handleRequestError(error, taskId)
       return null
     }
   }
@@ -449,7 +465,7 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
       await refresh(taskId)
     }
     const promise = run().finally(() => {
-      snapshotPromise = null
+      if (snapshotPromise === promise) snapshotPromise = null
     })
     snapshotPromise = promise
     return promise
@@ -457,6 +473,7 @@ export function useTaskReadingProgress(options: UseTaskReadingProgressOptions) {
 
   /** 切任务清理：清空全部本地状态与待提交队列（不 resolve 在途请求）。 */
   const reset = () => {
+    scopeVersion++
     clearPending()
     failedResumeKeys.clear()
     progress.value = null

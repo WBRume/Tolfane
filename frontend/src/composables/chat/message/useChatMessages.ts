@@ -34,7 +34,9 @@ export function useChatMessages(options: {
   // 服务端落库时间可能比本地发送晚数秒；本次会话内按发送时刻固定显示，避免气泡时间跳变
   const localSentTimes = new Map<string, string>()
 
-  const visibleMessages = computed(() => submissions.bubbles(messages.value, options.getCreatorMeta())
+  const visibleMessages = computed(() => submissions.bubbles(
+    messages.value, options.getCreatorMeta(), !historyContext.anchored.value,
+  )
     .map((message: any) => {
       const sentAt = localSentTimes.get(messageIdentity(message))
       return sentAt && sentAt !== message.created_at ? { ...message, created_at: sentAt } : message

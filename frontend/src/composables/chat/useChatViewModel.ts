@@ -1,4 +1,4 @@
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ShallowUnwrapRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -386,78 +386,39 @@ export function useChatViewModel() {
 
   // ─── 续读提示条：进入任务时有未读才出现，点击继续/关闭后消失 ───
 
-  /**
-   * 未读快照：仅在进入任务后第一次看到“有未读”状态时冻结计数（entry-only）。
-   * - 首次进入的会话：基线刚建立、无未读 → 不显示；
-   * - 会话期间新到的消息不弹（用户正在现场看）；
-   * - 关闭/继续后本次访问不再出现，重新进入任务时按最新未读重建。
-   */
-  const readingUnreadSnapshot = ref<{ value: string; relation: 'eq' | 'gte'; atSeq: string } | null>(null)
-  watch(readingProgress.progress, (state) => {
-    if (readingUnreadSnapshot.value) return
-    if (!state?.initialized || !state.has_unread) return
-    readingUnreadSnapshot.value = {
-      value: String(state.unread_count.value),
-      relation: state.unread_count.relation,
-      atSeq: String(state.latest_change_seq),
-    }
-  })
-
-  /**
-   * 提示条展示条件：存在未读快照 且 未被本次点击消除。
-   * 点击「从上次阅读处继续」即记录当时的内容水位，提示条消失；
-   * 之后有更新的内容（latest_change_seq 前进）时重新出现。
-   */
-  const resumeDismissedAtSeq = ref<string | null>(null)
-  /** 用户点击关闭：仅收起提示条，不确认未读；重新进入任务仍会提示。 */
+  const hadUnreadOnEntry = ref<boolean | null>(null)
   const readingBannerClosed = ref(false)
-  const closeResumeBanner = () => {
-    readingBannerClosed.value = true
-  }
-
-  const showResumeBanner = computed(() => {
-    const state = readingProgress.progress.value
-    if (!state?.initialized || !state.has_unread || !readingUnreadSnapshot.value || readingBannerClosed.value) return false
-    if (resumeDismissedAtSeq.value) {
-      try {
-        if (BigInt(state.latest_change_seq) <= BigInt(resumeDismissedAtSeq.value)) return false
-      } catch {
-        return false
-      }
-    }
-    return true
+  const resumingHistory = ref(false)
+  watch(readingProgress.progress, (state) => {
+    if (state?.initialized && hadUnreadOnEntry.value === null) hadUnreadOnEntry.value = state.has_unread
   })
 
-  /** 在当前（最新）视图中定位锚点消息：高亮并滚动到其附近（近似恢复 offset_ratio）。 */
-  const scrollToMessageInLatestView = async (anchorId: string, ratio: number | null): Promise<boolean> => {
-    await nextTick()
-    if (!messages.findById(anchorId)) return false
-    const container = chatContainer.value
-    const target = container?.querySelector(`[data-message-id="${CSS.escape(anchorId)}"]`) as HTMLElement | null
-    if (!target) return false
-    highlight.highlightedMessageId.value = anchorId
-    if (container && typeof ratio === 'number' && target.offsetHeight > container.clientHeight * 0.5) {
-      // 超长消息：按保存的消息内相对位置近似恢复
-      container.scrollTop = Math.max(0, target.offsetTop - container.clientHeight * 0.2 + target.offsetHeight * ratio)
-    } else {
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    }
-    highlight.scheduleClear()
-    return true
-  }
+  const readingUnreadSnapshot = computed(() => {
+    const state = readingProgress.progress.value
+    return state?.initialized && state.has_unread
+      ? { value: String(state.unread_count.value), relation: state.unread_count.relation }
+      : null
+  })
+  const showResumeBanner = computed(() => Boolean(hadUnreadOnEntry.value && !readingBannerClosed.value && readingUnreadSnapshot.value))
+  const closeResumeBanner = () => { readingBannerClosed.value = true }
 
-  /**
-   * “从上次阅读处继续”：在当前最新视图中直接定位到未读起点（上次阅读边界），
-   * 并确认当前整批未读（提示条不再对这批内容重复出现）。
-   * 不进入「正在查看历史消息」锚定模式；锚点早于已加载页面时逐页向前加载
-   * （有界），仍不可达才退回锚定上下文视图兜底。
-   */
+  // 仅在本次入口已有续读提示时刷新条数。合并同一批落库事件触发的请求。
+  watch([chatTurnChanges, taskState.getTaskId], ([, taskId], _, onCleanup) => {
+    if (!taskId || !showResumeBanner.value) return
+    const timer = window.setTimeout(() => { void readingProgress.refresh(taskId) }, 200)
+    onCleanup(() => window.clearTimeout(timer))
+  })
+
   const resumeFromLastRead = async () => {
     const taskId = taskState.getTaskId()
-    if (!taskId) return
-    resumeDismissedAtSeq.value = String(readingProgress.progress.value?.latest_change_seq ?? '0')
+    if (!taskId || resumingHistory.value) return
+    const workspaceId = getWorkspaceId()
+    const signal = sessionState.getAbortSignal()
+    const stillCurrent = () => !signal?.aborted && getWorkspaceId() === workspaceId && taskState.getTaskId() === taskId
+    resumingHistory.value = true
     try {
-      const result = await fetchReadingResume({ workspaceId: getWorkspaceId(), taskId })
+      const result = await fetchReadingResume({ workspaceId, taskId, signal })
+      if (!stillCurrent()) return
       if (!result || result.anchor_status === 'none' || !result.initialized) {
         ElMessage.info(t('reading.resume_none'))
         return
@@ -471,33 +432,19 @@ export function useChatViewModel() {
         ElMessage.info(t('reading.resume_none'))
         return
       }
-      // 确认当前整批未读（显式确认：仅覆盖签名窗口上界）
-      await readingProgress.acknowledgeAll(taskId)
-      // 若正处于锚定定位（搜索/引用跳转），先回到最新视图
-      if (historyContext.anchored.value || String(route.query.messageId || '')) {
-        await history.returnToLatest()
+      if (!await history.jumpToTurn(anchorId, result.anchor?.offset_ratio) || !stillCurrent()) return
+      if (!result.window_token || !await readingProgress.acknowledgeAll(taskId, result.window_token)) {
+        if (stillCurrent()) ElMessage.warning(t('reading.resume_unavailable'))
+        return
       }
-      // 最新页尚未加载完成时先加载一次
-      if (!messages.visibleMessages.value.length) {
-        await history.loadHistory(taskId, true)
-      }
-      // 锚点在已加载范围内 → 直接滚动；否则逐页向前加载（有界 6 页）
-      let found = await scrollToMessageInLatestView(anchorId, result.anchor?.offset_ratio ?? null)
-      let pages = 0
-      while (!found && history.hasMore.value && pages < 6) {
-        await history.loadOlderMessages()
-        found = await scrollToMessageInLatestView(anchorId, result.anchor?.offset_ratio ?? null)
-        pages += 1
-      }
-      if (!found) {
-        // 兜底：锚点非常早（超过有界加载），退回锚定上下文视图
-        await history.loadAnchorContext(anchorId)
-      }
+      if (!stillCurrent()) return
       if (result.anchor_status === 'updated') ElMessage.info(t('reading.anchor_updated'))
       else if (result.anchor_status === 'retracted') ElMessage.info(t('reading.anchor_retracted'))
       else if (result.anchor_status === 'missing') ElMessage.info(t('reading.anchor_missing'))
     } catch {
-      ElMessage.warning(t('reading.resume_unavailable'))
+      if (stillCurrent()) ElMessage.warning(t('reading.resume_unavailable'))
+    } finally {
+      if (stillCurrent()) resumingHistory.value = false
     }
   }
 
@@ -1000,9 +947,9 @@ export function useChatViewModel() {
     }
     // 阅读进度：切任务先清空本地状态与待提交队列，再建立个人基线
     readingProgress.reset()
-    resumeDismissedAtSeq.value = null
-    readingUnreadSnapshot.value = null
+    hadUnreadOnEntry.value = null
     readingBannerClosed.value = false
+    resumingHistory.value = false
     ws.connect(taskId)
     if (!openingMessageLink) void readingProgress.ensureSession(taskId)
   }
@@ -1204,9 +1151,8 @@ export function useChatViewModel() {
     resumeManualHistoryScroll: history.resumeManualScroll,
     historyAnchored: historyContext.anchored,
     historyHasNew: historyContext.hasNew,
-    historyContextLoading: historyContext.loading,
-    historyHasAfter: computed(() => Boolean(historyContext.context.value?.has_after)),
-    loadContextDirection: history.loadContextDirection,
+    chatAtBottom: workbenchScroll.chatAtBottom,
+    returningLatest: history.returningLatest,
     returnToLatest: history.returnToLatest,
 
     // 终端日志
@@ -1427,6 +1373,7 @@ export function useChatViewModel() {
     showResumeBanner,
     closeResumeBanner,
     readingUnreadSnapshot,
+    resumingHistory,
     resumeFromLastRead,
   }
 }

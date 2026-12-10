@@ -28,7 +28,7 @@ from app.domains.task.services.history_window_service import (
     parse_order_key,
 )
 from app.domains.task.services.reading_capture_service import KIND_MESSAGE
-from app.domains.task.services.reading_progress_service import get_state
+from app.domains.task.services.reading_progress_service import get_state, open_window_token
 
 RESUME_CONTEXT_BEFORE = 15
 RESUME_CONTEXT_AFTER = 15
@@ -63,13 +63,14 @@ def _resume_window_payload(
 ) -> dict[str, Any]:
     bounded = fetch_bounded_window(db, task_id, anchor=anchor, before=RESUME_CONTEXT_BEFORE, after=RESUME_CONTEXT_AFTER)
     rows = bounded["rows"]
+    same_position = status == "ok" and str(anchor.id) == str(state.resume_message_id)
     anchor_info = {
         "message_id": str(anchor.id),
         "content_seq": str(int(resume_item.change_seq)) if resume_item is not None else None,
         "saved_content_seq": str(int(state.resume_content_seq)) if state.resume_content_seq is not None else None,
-        "offset_ratio": None
-        if status == "updated"
-        else (float(state.resume_offset_ratio) if state.resume_offset_ratio is not None else None),
+        "offset_ratio": float(state.resume_offset_ratio)
+        if same_position and state.resume_offset_ratio is not None
+        else None,
     }
     payload = {
         **base,
@@ -87,10 +88,12 @@ def _resume_window_payload(
 def _resume_order_key(state, resume_item, resume_message_id):
     order_key = _decode_order_key(state.resume_order_key)
     if order_key is None and resume_item is not None and resume_item.order_created_at is not None:
-        order_key = (
-            resume_item.order_created_at,
-            int(resume_item.order_sort_seq) if resume_item.order_sort_seq is not None else None,
-            str(resume_item.order_message_id or resume_message_id),
+        order_key = parse_order_key(
+            (
+                resume_item.order_created_at,
+                resume_item.order_sort_seq,
+                str(resume_item.order_message_id or resume_message_id),
+            )
         )
     return order_key
 
@@ -116,6 +119,17 @@ def resolve_resume(
     if state is None or not base["initialized"]:
         return {**base, "anchor_status": "none", "anchor": None, "messages": []}
 
+    upper_seq = int(task.reading_change_seq or 0)
+    frontier = int(state.read_frontier_seq or 0)
+    base["window_token"] = open_window_token(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        epoch=int(state.reading_epoch),
+        lower_seq=frontier,
+        upper_seq=upper_seq,
+    )
+
     # 解析续读目标（按优先级）：
     # 1) 上次阅读边界 = 最早的一条未读消息（“从上次阅读处继续”的主语义）；
     # 2) 已保存锚点（含撤回/缺失邻域语义）；
@@ -133,7 +147,8 @@ def resolve_resume(
             TaskReadingItem.task_id == task_id,
             TaskReadingItem.active.is_(True),
             TaskReadingItem.kind == KIND_MESSAGE,
-            TaskReadingItem.change_seq > int(state.read_frontier_seq or 0),
+            TaskReadingItem.change_seq > frontier,
+            TaskReadingItem.change_seq <= upper_seq,
             own_input_condition(str(state.user_id)),
             ~TaskReadingItem.item_key.in_(
                 db.query(TaskReadingReceipt.item_key)

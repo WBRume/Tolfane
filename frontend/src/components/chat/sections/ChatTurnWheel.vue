@@ -20,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{ jump: [messageId: string]; focus: [messageId: string]; bookmark: [turn: ChatTurn] }>()
 const { t } = useI18n()
 const root = useTemplateRef<HTMLElement>('wheel')
+const TICK_RADIUS = 5
+const PREFETCH_DISTANCE = 15
 const browsingId = ref('')
 const previewId = ref('')
 const activeId = computed(() => props.readingId || props.turns.at(-1)?.message_id)
@@ -27,8 +29,8 @@ const pivot = computed(() => {
   const index = props.turns.findIndex(turn => turn.message_id === (browsingId.value || activeId.value))
   return index >= 0 ? index : Math.max(0, props.turns.length - 1)
 })
-const ticks = computed(() => Array.from({ length: 11 }, (_, slot) => {
-  const offset = slot - 5
+const ticks = computed(() => Array.from({ length: TICK_RADIUS * 2 + 1 }, (_, slot) => {
+  const offset = slot - TICK_RADIUS
   return { offset, turn: props.turns[pivot.value + offset] }
 }))
 const preview = computed(() => props.turns.find(turn => turn.message_id === previewId.value))
@@ -47,7 +49,10 @@ function inspect(id: string) {
   emit('focus', id)
 }
 
+let stepSequence = 0
+
 function closePreview() {
+  stepSequence++
   previewId.value = ''
   browsingId.value = ''
   emit('focus', '')
@@ -60,24 +65,35 @@ function jump(id: string) {
 
 async function step(delta: number, keyboard = false) {
   if (!props.turns.length) return
-  const selected = keyboard && previewId.value
-    ? props.turns.findIndex(turn => turn.message_id === previewId.value)
-    : pivot.value
-  const id = props.turns[Math.max(0, selected)]!.message_id
+  const sequence = ++stepSequence
+  const previewIndex = keyboard ? props.turns.findIndex(turn => turn.message_id === previewId.value) : -1
+  const selected = previewIndex >= 0 ? previewIndex : pivot.value
+  const id = props.turns[selected]!.message_id
   const direction = delta < 0 ? 'before' : 'after'
-  const hasPage = direction === 'before' ? props.before : props.after
-  if (!props.turns[selected + delta] && hasPage) {
-    if (props.pending) return
+  const hasPage = () => direction === 'before' ? props.before : props.after
+  let nextIndex = selected + delta
+  const remaining = () => direction === 'before' ? nextIndex : props.turns.length - 1 - nextIndex
+  if (remaining() < TICK_RADIUS && hasPage() && (!props.failed || !props.turns[nextIndex])) {
     await props.loadPage(direction)
     await nextTick()
+    if (sequence !== stepSequence) return
+    const index = props.turns.findIndex(turn => turn.message_id === id)
+    if (index < 0) return
+    nextIndex = index + delta
   }
-  const index = props.turns.findIndex(turn => turn.message_id === id)
-  const next = index >= 0 ? props.turns[index + delta] : undefined
+  const next = props.turns[nextIndex]
   if (!next) return
   browsingId.value = next.message_id
   inspect(next.message_id)
+
+  // Keep enough loaded turns for the outer ticks while the next page is fetching.
+  if (remaining() <= PREFETCH_DISTANCE && hasPage() && !props.pending && !props.failed) {
+    void props.loadPage(direction)
+  }
+
   if (!keyboard) return
   await nextTick()
+  if (sequence !== stepSequence) return
   root.value?.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(next.message_id)}"]`)?.focus({ preventScroll: true })
 }
 
@@ -129,7 +145,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="turn-wheel-arrow"
-        :disabled="pending || (!before && pivot === 0)"
+        :disabled="!before && pivot === 0"
         :aria-label="t('chat.turns.earlier')"
         :title="t('chat.turns.earlier')"
         @click="step(-1, true)"
@@ -163,7 +179,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="turn-wheel-arrow"
-        :disabled="pending || (!after && pivot >= turns.length - 1)"
+        :disabled="!after && pivot >= turns.length - 1"
         :aria-label="t('chat.turns.later')"
         :title="t('chat.turns.later')"
         @click="step(1, true)"

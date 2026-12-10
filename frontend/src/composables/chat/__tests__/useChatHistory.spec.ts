@@ -15,21 +15,24 @@ const setup = (terminalVisible = false) => {
   Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 1000 })
   const restore = vi.fn().mockResolvedValue(true)
   const applyHistoryPage = vi.fn()
+  const appendPage = vi.fn()
+  const scrollToChatBottom = vi.fn()
   const terminalLogs = useTerminalLogs()
   const prependFromHistory = vi.spyOn(terminalLogs, 'prependFromHistory')
+  const historyContext = scope.run(() => useChatMessageContext())!
   const history = scope.run(() => useChatHistory({
     getWorkspaceId: () => 'w', getCurrentTask: () => ({ id: taskId.value }),
     route: reactive({ params: { taskId: 'task' }, query: {} }), router: { replace: vi.fn() },
-    historyContext: useChatMessageContext(),
+    historyContext,
     isTerminalVisible: () => terminalVisible,
-    messages: { reset: vi.fn(), replaceAll: vi.fn(), captureIdentitySnapshot: () => new Map(), applyHistoryPage, appendPage: vi.fn() },
+    messages: { reset: vi.fn(), replaceAll: vi.fn(), captureIdentitySnapshot: () => new Map(), applyHistoryPage, appendPage },
     terminalLogs,
     cards: { syncConfirmationCards: vi.fn() },
     highlight: { highlightedMessageId: { value: '' }, scheduleClear: vi.fn(), clear: vi.fn() },
-    getChatContainer: () => container, restoreWorkbenchScroll: restore, scrollToChatBottom: vi.fn(),
+    getChatContainer: () => container, restoreWorkbenchScroll: restore, scrollToChatBottom,
   }))!
   api.get.mockReset().mockResolvedValue({ data: { messages: [], logs: [], has_more: true } })
-  return { scope, taskId, container, restore, history, applyHistoryPage, prependFromHistory, terminalLogs }
+  return { scope, taskId, container, restore, history, historyContext, applyHistoryPage, appendPage, scrollToChatBottom, prependFromHistory, terminalLogs }
 }
 
 describe('chat history scroll continuity', () => {
@@ -155,6 +158,47 @@ describe('chat history scroll continuity', () => {
       expect(previousSignal.aborted).toBe(true)
       expect(runtime.applyHistoryPage).toHaveBeenCalledOnce()
     } finally { runtime.scope.stop() }
+  })
+
+  it('loads later pages when scrolling down at the end of a historical window', async () => {
+    const { scope, history, historyContext, container, appendPage } = setup()
+    Object.defineProperty(container, 'clientHeight', { value: 400 })
+    try {
+      api.get.mockResolvedValueOnce({ data: { messages: [], has_after: true, after_cursor: 'cursor-1' } })
+      await historyContext.load('w', 'task', 'old')
+      api.get.mockResolvedValueOnce({ data: { messages: [], has_after: false } })
+      container.scrollTop = 300
+      history.handleChatScroll(120)
+      expect(api.get).toHaveBeenCalledOnce()
+      container.scrollTop = 600
+      history.handleChatScroll(120)
+      expect(api.get).toHaveBeenLastCalledWith('/workspaces/w/tasks/task/messages/context', {
+        params: { cursor: 'cursor-1', direction: 'after' }, signal: expect.any(AbortSignal),
+      })
+      await vi.waitFor(() => expect(appendPage).toHaveBeenCalledWith([], 'after'))
+      expect(historyContext.anchored.value).toBe(true)
+      history.resetPaging()
+      expect(historyContext.context.value).toBeNull()
+    } finally { scope.stop() }
+  })
+
+  it('only fetches a new latest page when returning from a historical window', async () => {
+    const { scope, history, historyContext, scrollToChatBottom } = setup()
+    try {
+      await history.returnToLatest()
+      expect(api.get).not.toHaveBeenCalled()
+      expect(scrollToChatBottom).toHaveBeenCalledOnce()
+
+      api.get.mockResolvedValueOnce({ data: { messages: [] } })
+      await historyContext.load('w', 'task', 'old')
+      const flight = history.returnToLatest()
+      expect(history.returnToLatest()).toBe(flight)
+      expect(historyContext.anchored.value).toBe(true)
+      await flight
+      expect(api.get).toHaveBeenCalledTimes(2)
+      expect(historyContext.anchored.value).toBe(false)
+      expect(scrollToChatBottom).toHaveBeenCalledTimes(2)
+    } finally { scope.stop() }
   })
 })
 

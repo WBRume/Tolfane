@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, useTemplateRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
-import { Loader2 } from '@/components/icons'
+import { ArrowDown, Loader2 } from '@/components/icons'
 import ChatMessageBubble from '@/components/chat/ChatMessageBubble.vue'
 import ReadingResumeBanner from '@/components/chat/reading/ReadingResumeBanner.vue'
 import ChatTurnWheel from './ChatTurnWheel.vue'
@@ -12,7 +12,7 @@ import type { Ref } from 'vue'
 import type { ChatViewVm } from '@/composables/chat/useChatViewModel'
 
 /**
- * 对话历史区：续读提示条、历史锚定提示条、分页加载、初始化分隔线与消息气泡列表。
+ * 对话历史区：续读提示、分页加载、返回最新与消息列表。
  * 滚动容器 DOM 与滚动恢复逻辑归视图模型（useChatWorkbenchScroll/useChatHistory），
  * 经 containerRef 注入；消息级动作（撤销）冒泡给视图。
  */
@@ -48,9 +48,16 @@ const previewDetails = (id: string) => liveTurnPreview(props.vm.messages, id)
 const toggleBookmark = async (turn: ChatTurn) => {
   if (!await turns.toggleBookmark(turn)) ElMessage.warning(t('chat.turns.bookmark_failed'))
 }
+const resumeDegraded = computed(() => props.vm.showResumeBanner
+  && (props.vm.readingSyncState === 'stale' || props.vm.readingSyncState === 'offline'))
+const showLatestButton = computed(() => props.vm.historyAnchored || !props.vm.chatAtBottom || resumeDegraded.value)
 const resumeManualScroll = () => {
   props.vm.resumeManualHistoryScroll()
   turns.resumeReading()
+}
+const onChatWheel = (event: WheelEvent) => {
+  resumeManualScroll()
+  if (event.deltaY > 0) props.vm.handleChatScroll(event.deltaY)
 }
 
 // 滑动期间在容器外层标记 is-scrolling，避免鼠标经过气泡时连续触发操作胶囊淡入淡出。
@@ -79,20 +86,15 @@ onBeforeUnmount(() => {
       v-if="props.vm.currentTask && !props.vm.historyAnchored && props.vm.showResumeBanner"
       :unread-count="props.vm.readingUnreadSnapshot"
       :sync-state="props.vm.readingSyncState"
+      :resuming="props.vm.resumingHistory"
       @resume="props.vm.resumeFromLastRead"
       @close="props.vm.closeResumeBanner"
-      @return-latest="props.vm.returnToLatest"
     />
-    <div v-if="props.vm.historyAnchored" class="history-context-bar" role="status">
-      <span>{{ props.vm.historyHasNew ? '历史窗口 · 有新消息' : '正在查看历史消息' }}</span>
-      <button @click="props.vm.returnToLatest">回到最新</button>
-      <button v-if="props.vm.historyHasAfter" :disabled="props.vm.historyContextLoading" @click="props.vm.loadContextDirection('after')">加载后续消息</button>
-    </div>
     <div
       class="chat-history"
       :ref="props.containerRef"
       @scroll.passive="onChatScroll"
-      @wheel.passive="resumeManualScroll"
+      @wheel.passive="onChatWheel"
       @pointerdown.passive="resumeManualScroll"
     >
       <div v-if="props.vm.loadingMore" class="loading-more-hint">
@@ -134,6 +136,19 @@ onBeforeUnmount(() => {
         <p v-else>{{ t('chat.session_empty') }}</p>
       </div>
     </div>
+    <button
+      v-if="showLatestButton && !props.suspendTurnWheel"
+      type="button"
+      class="chat-return-latest"
+      :class="{ 'has-new': props.vm.historyHasNew }"
+      :disabled="props.vm.returningLatest"
+      data-testid="chat-return-latest"
+      @click="props.vm.returnToLatest(resumeDegraded)"
+    >
+      <Loader2 v-if="props.vm.returningLatest" class="spin" aria-hidden="true" />
+      <ArrowDown v-else aria-hidden="true" />
+      {{ t('reading.return_latest') }}
+    </button>
     <ChatTurnWheel
       v-if="turns.visible.value && !props.suspendTurnWheel"
       :key="`${props.vm.currentTask?.id}:${props.vm.historyAnchored}`"
@@ -183,8 +198,39 @@ onBeforeUnmount(() => {
   gap: 18px;
 }
 .has-turn-wheel .chat-history { padding-inline-end: 54px; }
+.chat-return-latest {
+  position: absolute;
+  inset-inline-end: 24px;
+  bottom: calc(var(--chat-actions-inset, 0px) + var(--chat-actions-fade-height, 0px) + 10px);
+  z-index: 21;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  min-height: 32px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: var(--el-bg-color-overlay);
+  color: var(--el-text-color-primary);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 10%);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.chat-return-latest:hover { color: var(--el-color-primary); border-color: var(--el-color-primary-light-5); }
+.chat-return-latest:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.chat-return-latest:disabled { opacity: .65; cursor: wait; }
+.chat-return-latest svg { width: 14px; height: 14px; }
+.chat-return-latest.has-new::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--el-color-primary);
+}
 @container chat-main (max-width: 520px) {
   .has-turn-wheel .chat-history { padding-inline-end: 39px; padding-inline-start: 12px; }
+  .chat-return-latest { inset-inline-end: 14px; }
 }
 .chat-history-panel-root.is-scrolling :deep(.message-actions-pill) {
   transition: none;
@@ -249,8 +295,4 @@ onBeforeUnmount(() => {
   100% { filter: drop-shadow(0 0 0 rgba(14, 165, 233, 0)); }
 }
 
-.history-context-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: calc(var(--chat-overlay-inset, 0px) + 8px) 24px 0; padding: 10px 14px; border: 1px solid var(--el-color-primary-light-7); border-radius: 8px; background: var(--el-color-primary-light-9); color: var(--el-text-color-regular); font-size: 13px; }
-.history-context-bar span { margin-right: auto; }
-.history-context-bar button { cursor: pointer; padding: 4px 9px; background: var(--el-bg-color); color: var(--el-color-primary); border: 1px solid var(--el-border-color); border-radius: 5px; }
-.history-context-bar button:disabled { cursor: wait; opacity: .5; }
 </style>

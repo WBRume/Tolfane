@@ -27,6 +27,7 @@ from app.domains.task.services import diagnosis_result_service
 from app.domains.task.services.conversation import history as task_conversation_history
 from app.domains.task.services.conversation import messages as task_conversation_messages
 from app.domains.task.services.conversation import turn_index
+from app.domains.task.services.history_window_service import fetch_bounded_window
 from app.domains.workspace_asset.models.workspace_asset import SddDecision
 from app.engine.session import TaskAgentEngine
 from app.engine.session import persistence as session_persistence
@@ -220,6 +221,8 @@ def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session
 
     anchor = window(db, task.creator_id, task.workspace_id, task.id, message_id="steered", before=1, after=1)
     assert [m["id"] for m in anchor["messages"]] == ["before-steering", "steered", "answer"]
+    resume_window = fetch_bounded_window(db, task.id, anchor=db.get(ChatMessage, "before-steering"), before=1, after=1)
+    assert [message.id for message in resume_window["rows"]] == ["pending", "before-steering", "steered"]
     assert turn_index.set_bookmark(db, task.id, "steered", task.creator_id, True)["bookmarked"]
     turn_index.set_bookmark(db, task.id, "steered", task.creator_id, True)
     assert next(item for item in page(anchor="steered")["items"] if item["is_steering"])["bookmarked"]

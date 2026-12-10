@@ -81,6 +81,7 @@ export function useChatTurnNavigation(options: {
     return previous?.length === ids.length && ids.every((id, i) => previous[i] === id) ? previous : ids
   })
   let request: AbortController | undefined
+  let pageFlight: { direction: Direction; promise: Promise<void> } | undefined
   let refreshTimer = 0
   let scrollFrame = 0
   let bookmarkRequest: AbortController | undefined
@@ -133,9 +134,16 @@ export function useChatTurnNavigation(options: {
   }
 
   const loadDirection = async (direction: Direction) => {
+    if (pageFlight?.direction === direction) return pageFlight.promise
     const cursor = direction === 'before' ? older.value : newer.value
     if (pending.value || !cursor) return
-    await load({ direction, cursor })
+    const promise = load({ direction, cursor })
+    pageFlight = { direction, promise }
+    try {
+      await promise
+    } finally {
+      if (pageFlight?.promise === promise) pageFlight = undefined
+    }
   }
 
   function syncReading() {
@@ -228,6 +236,7 @@ export function useChatTurnNavigation(options: {
     scrollFrame = 0
     request?.abort()
     request = undefined
+    pageFlight = undefined
     bookmarkRequest?.abort()
     bookmarkRequest = undefined
     pages.value = []

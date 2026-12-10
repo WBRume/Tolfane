@@ -21,6 +21,7 @@ from app.domains.system_config.models.system_config import SystemConfig
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem
 from app.domains.task.models.task import SddTask
+from app.domains.task.services.history_window_service import history_keyset, parse_order_key
 from app.domains.task.services.reading_capture_service import (
     KIND_MESSAGE,
     build_reading_projection,
@@ -112,18 +113,8 @@ def backfill_task_batch(
     cursor = get_checkpoint(db, CHECKPOINT_PREFIX + task_id)
     query = db.query(ChatMessage).filter(ChatMessage.task_id == task_id)
     if cursor:
-        from app.domains.task.services.history_window_service import keyset
-
-        query = query.filter(
-            keyset(
-                (
-                    datetime.fromisoformat(cursor["created_at"]),
-                    cursor.get("sort_seq"),
-                    cursor["id"],
-                ),
-                "after",
-            )
-        )
+        key = parse_order_key((cursor["created_at"], cursor.get("sort_seq"), cursor["id"]))
+        query = query.filter(history_keyset(key, "after"))
     batch = (
         query.order_by(ChatMessage.created_at.asc(), ChatMessage.sort_seq.asc(), ChatMessage.id.asc())
         .limit(batch_size)

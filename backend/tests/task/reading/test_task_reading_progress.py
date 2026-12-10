@@ -403,6 +403,7 @@ def test_resume_prefers_first_unread_over_saved_anchor(seeded_db):
         content="old anchor msg",
     )
     env["db"].commit()
+    _open(env, "user-a")
     _open(env, "user-b")
     # 旧机制保存的锚点（指向 m1）
     rps.submit_receipts(
@@ -431,6 +432,40 @@ def test_resume_prefers_first_unread_over_saved_anchor(seeded_db):
     env["db"].commit()
     assert res["anchor_status"] == "ok", res
     assert res["anchor"]["message_id"] == str(m2.id), res["anchor"]
+    assert res["anchor"]["offset_ratio"] is None
+
+    # A message that arrives while the client navigates stays unread.
+    db = env["db"]
+    task_conversation_messages.save_chat_message(
+        db,
+        task_id=env["task_id"],
+        workspace_id=env["ws_id"],
+        creator_id="user-a",
+        role="user",
+        content="arrives after opening resume",
+    )
+    task_conversation_messages.save_chat_message(
+        db,
+        task_id=env["task_id"],
+        workspace_id=env["ws_id"],
+        creator_id="user-b",
+        role="user",
+        content="unread for the other member",
+    )
+    db.commit()
+    assert _open(env, "user-b")["state"]["unread_count"] == {"value": 2, "relation": "eq"}
+    result = rps.acknowledge_through_window(
+        db,
+        user_id="user-b",
+        workspace_id=env["ws_id"],
+        task_id=env["task_id"],
+        epoch=1,
+        window_token=res["window_token"],
+    )
+    db.commit()
+    assert result["state"]["unread_count"] == {"value": 1, "relation": "eq"}
+    assert _open(env, "user-b")["state"]["unread_count"] == {"value": 1, "relation": "eq"}
+    assert _open(env, "user-a")["state"]["unread_count"] == {"value": 1, "relation": "eq"}
 
 
 def test_retraction_does_not_leave_unread_after_sop_input(seeded_db):

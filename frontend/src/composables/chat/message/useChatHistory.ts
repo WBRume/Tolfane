@@ -1,4 +1,4 @@
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import api from '@/utils/api'
 import { ElMessage } from 'element-plus'
 import type { useChatMessageContext } from '@/composables/useChatMessageContext'
@@ -37,7 +37,7 @@ export function useChatHistory(options: {
   }
   getChatContainer: () => HTMLElement | null
   restoreWorkbenchScroll: (taskId: string) => Promise<boolean>
-  scrollToChatBottom: () => void
+  scrollToChatBottom: () => Promise<void> | void
 }) {
   const { historyContext } = options
 
@@ -54,6 +54,9 @@ export function useChatHistory(options: {
   let historyRequest: AbortController | undefined
   let restoredTaskId = ''
   let anchorScrollUntil = 0
+  let lastScrollTop = 0
+  const latestFlight = shallowRef<Promise<void> | null>(null)
+  const returningLatest = computed(() => Boolean(latestFlight.value))
 
   const abortTerminalRequest = () => {
     terminalRequest?.abort()
@@ -76,6 +79,7 @@ export function useChatHistory(options: {
     historyRequest?.abort()
     abortTerminalRequest()
     historyLoading.value = false
+    latestFlight.value = null
   }
 
   const isCurrentTaskId = (taskId: string) => (
@@ -114,28 +118,36 @@ export function useChatHistory(options: {
     if (hasMoreTerminalLogs.value) await loadTerminalPage(terminalLogPage + 1)
   }
 
-  const highlightMessage = async (messageId: string): Promise<boolean> => {
+  const highlightMessage = async (messageId: string, offsetRatio?: number | null): Promise<boolean> => {
     if (!messageId) return false
     await nextTick()
-    const target = options.getChatContainer()?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`) as HTMLElement | null
-    if (!target) return false
+    const container = options.getChatContainer()
+    const target = container?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
+    if (!container || !target) return false
     options.highlight.highlightedMessageId.value = messageId
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
     // The first frames of a smooth jump can still be near the top. Prepending
     // the previous page in those frames would override the browser's scroll.
     anchorScrollUntil = performance.now() + 650
-    target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+    if (typeof offsetRatio === 'number' && target.offsetHeight > container.clientHeight * 0.5) {
+      container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top
+        - container.clientHeight * 0.2 + target.offsetHeight * offsetRatio
+    } else {
+      target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+    }
     options.highlight.scheduleClear()
     return true
   }
 
   const highlightMessageFromRouteQuery = () => highlightMessage(String(options.route.query.messageId || '').trim())
 
-  const loadHistory = async (taskId: string, reset: boolean = true) => {
-    if (reset && options.route.query.messageId && String(options.route.params.taskId) === taskId) {
-      return loadAnchorContext(String(options.route.query.messageId))
+  const loadHistory = async (taskId: string, reset = true, latest = false) => {
+    if (reset && !latest) {
+      const routeAnchor = String(options.route.params.taskId) === taskId ? options.route.query.messageId : ''
+      const anchor = routeAnchor || historyContext.context.value?.anchor_message_id
+      if (anchor) return loadAnchorContext(String(anchor))
+      historyContext.reset()
     }
-    if (reset) historyContext.reset()
     const workspaceId = options.getWorkspaceId()
     const requestGeneration = ++historyGeneration
     historyRequest?.abort()
@@ -163,6 +175,7 @@ export function useChatHistory(options: {
       const mapped = mapHistoryMessages(hMessages)
 
       if (reset) {
+        if (latest) historyContext.reset()
         options.messages.applyHistoryPage(mapped, true, identitySnapshot)
         options.cards.syncConfirmationCards()
         // 对话区只取接口允许的最小日志页。终端首屏在打开时取完整的日志页。
@@ -175,9 +188,9 @@ export function useChatHistory(options: {
 
         await nextTick()
         if (!stillCurrent()) return false
-        if (options.route.query.messageId) {
+        if (!latest && options.route.query.messageId) {
           await highlightMessageFromRouteQuery()
-        } else if (restoredTaskId !== taskId) {
+        } else if (!latest && restoredTaskId !== taskId) {
           await options.restoreWorkbenchScroll(taskId)
           if (stillCurrent()) restoredTaskId = taskId
         }
@@ -195,7 +208,7 @@ export function useChatHistory(options: {
     }
   }
 
-  const loadAnchorContext = async (messageId: string) => {
+  const loadAnchorContext = async (messageId: string, offsetRatio?: number | null, requireTarget = false) => {
     const taskId = String(options.getCurrentTask()?.id || '')
     if (!taskId) return false
     historyRequest?.abort()
@@ -206,64 +219,87 @@ export function useChatHistory(options: {
       if (!result || requestGeneration !== historyGeneration || !isCurrentTaskId(taskId)) return false
       options.messages.replaceAll(mapHistoryMessages(result.messages))
       hasMore.value = result.has_before
-      await highlightMessage(messageId)
-      return requestGeneration === historyGeneration && isCurrentTaskId(taskId)
+      const located = await highlightMessage(messageId, offsetRatio)
+      return (!requireTarget || located) && requestGeneration === historyGeneration && isCurrentTaskId(taskId)
     } catch (error: any) {
       const missing = error.response?.status === 404
       if (error.code !== 'ERR_CANCELED') ElMessage.warning(missing ? '该消息已被撤销或删除' : '历史上下文暂不可用，请回到最新会话')
-      return missing && isCurrentTaskId(taskId) && String(options.route.query.messageId || '') === messageId
+      return !requireTarget && missing && isCurrentTaskId(taskId) && String(options.route.query.messageId || '') === messageId
     } finally {
       if (requestGeneration === historyGeneration) historyLoading.value = false
     }
   }
 
-  const jumpToTurn = async (messageId: string) => {
+  const jumpToTurn = async (messageId: string, offsetRatio?: number | null) => {
     const taskId = String(options.getCurrentTask()?.id || '')
-    if (await highlightMessage(messageId)) return true
-    return Boolean(taskId && isCurrentTaskId(taskId)) && loadAnchorContext(messageId)
+    if (await highlightMessage(messageId, offsetRatio)) return isCurrentTaskId(taskId)
+    return Boolean(taskId && isCurrentTaskId(taskId)) && loadAnchorContext(messageId, offsetRatio, true)
   }
 
   const loadContextDirection = async (direction: 'before' | 'after') => {
     const task = options.getCurrentTask()
-    if (!task || historyContext.loading.value) return
-    const container = options.getChatContainer()
-    const oldHeight = container?.scrollHeight || 0
-    const oldTop = container?.scrollTop || 0
+    if (!task || historyContext.loading.value || returningLatest.value) return
+    const atGeneration = historyGeneration
     try {
       const result = await historyContext.more(options.getWorkspaceId(), task.id, direction)
-      if (!result) return
+      if (!result || !isCurrentTaskId(task.id) || atGeneration !== historyGeneration) return
+      const container = options.getChatContainer()
+      const oldHeight = container?.scrollHeight || 0
+      const oldTop = container?.scrollTop || 0
       const mapped = mapHistoryMessages(result.messages)
       options.messages.appendPage(mapped, direction)
       hasMore.value = Boolean(historyContext.context.value?.has_before)
       await nextTick()
-      if (container && direction === 'before') container.scrollTop = oldTop + container.scrollHeight - oldHeight
-    } catch { ElMessage.warning('历史窗口已失效，请重新定位或回到最新') }
+      if (container && direction === 'before' && atGeneration === historyGeneration && isCurrentTaskId(task.id)) {
+        container.scrollTop = oldTop + container.scrollHeight - oldHeight
+      }
+    } catch (error: any) {
+      if (error?.code !== 'ERR_CANCELED') ElMessage.warning('历史窗口已失效，请重新定位或回到最新')
+    }
   }
 
-  const returnToLatest = async () => {
-    historyContext.reset()
-    const query = { ...options.route.query }
-    delete query.messageId
-    await options.router.replace({ query })
+  const returnToLatest = (refresh = false): Promise<void> => {
+    if (latestFlight.value) return latestFlight.value
     const taskId = String(options.getCurrentTask()?.id || '')
-    if (taskId) await loadHistory(taskId, true)
-    await nextTick()
-    options.scrollToChatBottom()
+    if (!taskId) return Promise.resolve()
+    const run = async () => {
+      if (refresh || historyContext.anchored.value || options.route.query.messageId) {
+        if (!await loadHistory(taskId, true, true) || !isCurrentTaskId(taskId)) return
+        if (options.route.query.messageId) {
+          const query = { ...options.route.query }
+          delete query.messageId
+          await options.router.replace({ query })
+        }
+      }
+      if (!isCurrentTaskId(taskId)) return
+      options.highlight.clear()
+      restoredTaskId = taskId
+      await options.scrollToChatBottom()
+    }
+    const flight = run().finally(() => {
+      if (latestFlight.value === flight) latestFlight.value = null
+    })
+    latestFlight.value = flight
+    return flight
   }
 
   const loadOlderMessages = async () => {
     const task = options.getCurrentTask()
     if (historyContext.anchored.value) { await loadContextDirection('before'); return }
-    if (!hasMore.value || loadingMore.value || !task) return
+    if (!hasMore.value || historyLoading.value || returningLatest.value || loadingMore.value || !task) return
 
     loadingMore.value = true
     const container = options.getChatContainer()
     const prevScrollHeight = container?.scrollHeight || 0
     const prevScrollTop = container?.scrollTop || 0
 
-    currentPage.value++
+    const page = currentPage.value + 1
+    currentPage.value = page
     try {
-      await loadHistory(task.id, false)
+      if (!await loadHistory(task.id, false)) {
+        if (isCurrentTaskId(task.id) && currentPage.value === page) currentPage.value = page - 1
+        return
+      }
 
       // 保持滚动位置不跳动
       await nextTick()
@@ -276,18 +312,29 @@ export function useChatHistory(options: {
     }
   }
 
-  const handleChatScroll = () => {
+  const handleChatScroll = (wheelDelta = 0) => {
     const container = options.getChatContainer()
-    if (!container || historyLoading.value || performance.now() < anchorScrollUntil) return
+    if (!container) return
+    const top = container.scrollTop
+    const movingDown = wheelDelta > 0 || (wheelDelta === 0 && top > lastScrollTop)
+    lastScrollTop = top
+    if (historyLoading.value || returningLatest.value || performance.now() < anchorScrollUntil) return
+    if (movingDown && historyContext.anchored.value && historyContext.context.value?.has_after
+      && container.scrollHeight - container.clientHeight - top <= 80) {
+      void loadContextDirection('after')
+      return
+    }
     // 滚动到顶部附近时加载更早消息
-    if (container.scrollTop < 50 && hasMore.value && !loadingMore.value) {
+    if (wheelDelta <= 0 && top < 50 && hasMore.value && !loadingMore.value) {
       void loadOlderMessages()
     }
   }
 
   const resetPaging = () => {
+    historyContext.reset()
     restoredTaskId = ''
     anchorScrollUntil = 0
+    lastScrollTop = 0
     currentPage.value = 1
     hasMore.value = false
   }
@@ -295,7 +342,8 @@ export function useChatHistory(options: {
   // 路由 messageId 联动：定位/回到最新
   watch(() => String(options.route.query.messageId || ''), (messageId, old) => {
     const currentTaskId = String(options.getCurrentTask()?.id || '')
-    if (messageId && messageId !== old && currentTaskId === String(options.route.params.taskId)) void loadAnchorContext(messageId)
+    if (currentTaskId !== String(options.route.params.taskId)) return
+    if (messageId && messageId !== old) void loadAnchorContext(messageId)
     else if (!messageId && historyContext.anchored.value) {
       historyContext.reset()
       if (currentTaskId) void loadHistory(currentTaskId, true)
@@ -317,6 +365,7 @@ export function useChatHistory(options: {
     jumpToTurn,
     loadContextDirection,
     returnToLatest,
+    returningLatest,
     loadOlderMessages,
     handleChatScroll,
     resumeManualScroll: () => { anchorScrollUntil = 0 },

@@ -7,17 +7,17 @@ import { X, ArrowDown } from '@/components/icons'
  * 进入任务时有未读 → 「有 N 条未读」+「从上次阅读处继续」。
  * - 点击继续：跳转未读起点并确认整批（由父级处理）；
  * - 点击关闭：仅收起提示条，不确认未读（下次进入仍会提示）；
- * - 同步状态过期/离线时额外提供「回到最新」出口。
+ * - 同步状态过期或离线时显示降级样式。
  * 纯展示组件：不发 HTTP、不改 props，交互全部经事件上抛。
  */
 const props = defineProps<{
   unreadCount: { value: string; relation: 'eq' | 'gte' } | null
   syncState: string
+  resuming: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'resume'): void
-  (e: 'return-latest'): void
   (e: 'close'): void
 }>()
 
@@ -27,26 +27,20 @@ const unreadLabel = computed(() => {
   return props.unreadCount.relation === 'gte' ? `${value}+` : value
 })
 
-/** 数据可能过期或通道离线：给一个回到最新的出口。 */
-const needsReturnLatest = computed(() => props.syncState === 'stale' || props.syncState === 'offline')
+const isDegraded = computed(() => props.syncState === 'stale' || props.syncState === 'offline')
 </script>
 
 <template>
   <div v-if="props.unreadCount" class="reading-resume-banner-wrapper">
     <div
       class="reading-resume-banner"
-      :class="{ 'is-degraded': needsReturnLatest }"
-      role="button"
-      tabindex="0"
-      @click="emit('resume')"
-      @keydown.enter.prevent="emit('resume')"
-      @keydown.space.prevent="emit('resume')"
+      :class="{ 'is-degraded': isDegraded }"
     >
-      <div class="banner-main">
-        <div class="unread-dot-wrapper" aria-hidden="true">
+      <button type="button" class="banner-main" data-testid="reading-resume" :disabled="props.resuming" @click="emit('resume')">
+        <span class="unread-dot-wrapper" aria-hidden="true">
           <span class="unread-dot-pulse"></span>
           <span class="unread-dot"></span>
-        </div>
+        </span>
         <span class="banner-text">
           {{ $t('reading.unread_count_label', { count: unreadLabel }) }}
         </span>
@@ -55,18 +49,10 @@ const needsReturnLatest = computed(() => props.syncState === 'stale' || props.sy
           {{ $t('reading.resume_from_anchor') }}
         </span>
         <ArrowDown class="banner-arrow-icon" aria-hidden="true" />
-      </div>
+      </button>
 
-      <div class="banner-side-actions" @click.stop>
+      <div class="banner-side-actions">
         <div class="banner-divider" aria-hidden="true"></div>
-        <button
-          v-if="needsReturnLatest"
-          type="button"
-          class="banner-return-btn"
-          @click.stop="emit('return-latest')"
-        >
-          {{ $t('reading.return_latest') }}
-        </button>
         <button
           type="button"
           class="banner-close"
@@ -110,7 +96,6 @@ const needsReturnLatest = computed(() => props.syncState === 'stale' || props.sy
   -webkit-backdrop-filter: none;
   border: 1px solid rgba(226, 232, 240, 0.95);
   box-shadow: 0 4px 14px -2px rgba(15, 23, 42, 0.08), 0 1px 3px -1px rgba(15, 23, 42, 0.03);
-  cursor: pointer;
   user-select: none;
   transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
               box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1),
@@ -147,7 +132,12 @@ const needsReturnLatest = computed(() => props.syncState === 'stale' || props.sy
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
+.banner-main:disabled { cursor: wait; opacity: .65; }
 
 .unread-dot-wrapper {
   position: relative;
@@ -276,24 +266,6 @@ const needsReturnLatest = computed(() => props.syncState === 'stale' || props.sy
 
 .is-degraded .banner-divider {
   background-color: rgba(251, 191, 36, 0.6);
-}
-
-.banner-return-btn {
-  padding: 2px 8px;
-  font-size: 0.74rem;
-  line-height: 1.4;
-  border-radius: 9999px;
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #92400e;
-  background: rgba(254, 243, 199, 0.6);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.banner-return-btn:hover {
-  background: #f59e0b;
-  border-color: #f59e0b;
-  color: #ffffff;
 }
 
 .banner-close {

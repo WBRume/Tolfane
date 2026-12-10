@@ -111,6 +111,15 @@ describe('durable chat submissions', () => {
     expect(items).toHaveLength(1)
     expect(items[0].delivery_status).toBe('executing')
   })
+  it('keeps provisional bubbles outside a bounded history window', () => {
+    const { model } = setup()
+    model.put({ ...receipt, status: 'EXECUTING', version: 2, chat_message_id: 'm' })
+    model.put({ ...receipt, id: 'new-receipt', client_message_id: 'new', creator_id: 'other' })
+    const existing = { id: 'm', content: 'prompt', client_message_id: 'c' }
+
+    expect(model.bubbles([existing], undefined, false)).toEqual([{ ...existing, delivery_status: 'executing' }])
+    expect(model.bubbles([existing])).toHaveLength(2)
+  })
   it('renders a pending bubble with the local creator profile and metadata', () => {
     const { model } = setup()
     model.put({ ...receipt, creator_id: 'u', status: 'SENDING', metadata: { participants: ['u'] } })

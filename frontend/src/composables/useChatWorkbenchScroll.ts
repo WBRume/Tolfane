@@ -10,8 +10,9 @@ interface UseChatWorkbenchScrollOptions {
 }
 
 const scrollPositionKey = (taskId: string, mode: ChatWorkbenchMode) => `${taskId}:${mode}`
+const reachesBottom = (height: number, viewport: number, top: number) => height - viewport - top <= 24
 const isAtBottom = (container: HTMLElement) => (
-  container.scrollHeight - container.clientHeight - container.scrollTop <= 24
+  reachesBottom(container.scrollHeight, container.clientHeight, container.scrollTop)
 )
 
 export const useChatWorkbenchScroll = ({
@@ -20,6 +21,7 @@ export const useChatWorkbenchScroll = ({
   canFollow = () => true,
 }: UseChatWorkbenchScrollOptions) => {
   const chatContainer = shallowRef<HTMLElement | null>(null)
+  const chatAtBottom = shallowRef(true)
   const terminalContainer = shallowRef<HTMLElement | null>(null)
   const scrollPositions = new Map<string, { top: number; atBottom: boolean }>()
   let followingBottom = true
@@ -49,6 +51,7 @@ export const useChatWorkbenchScroll = ({
   const stopObserving = watch(
     () => [containerFor(activeMode.value), getTaskId(), activeMode.value] as const,
     ([container, taskId, mode], _previous, onCleanup) => {
+      if (mode === 'platform') chatAtBottom.value = true
       if (!container || !taskId) return
       const key = scrollPositionKey(taskId, mode)
       restoringView = true
@@ -68,7 +71,7 @@ export const useChatWorkbenchScroll = ({
         if (typeof requestAnimationFrame !== 'function') {
           scrollPositions.set(key, {
             top: lastTop,
-            atBottom: lastHeight - lastClientHeight - lastTop <= 24,
+            atBottom: reachesBottom(lastHeight, lastClientHeight, lastTop),
           })
           return
         }
@@ -99,6 +102,7 @@ export const useChatWorkbenchScroll = ({
         }
         lastHeight = height
         lastClientHeight = clientHeight
+        if (mode === 'platform' && !restoringView) chatAtBottom.value = reachesBottom(height, clientHeight, lastTop)
       }
       const alignBottom = () => {
         applyAlignBottom(container.scrollHeight, container.clientHeight, container.scrollTop)
@@ -109,7 +113,7 @@ export const useChatWorkbenchScroll = ({
         const top = container.scrollTop
         const layoutChanged = lastHeight !== height || lastClientHeight !== clientHeight
         if (!layoutChanged && top !== lastTop) {
-          followingBottom = height - clientHeight - top <= 24
+          followingBottom = reachesBottom(height, clientHeight, top)
         }
         if (layoutChanged) {
           applyAlignBottom(height, clientHeight, top)
@@ -118,6 +122,7 @@ export const useChatWorkbenchScroll = ({
         lastTop = top
         lastHeight = height
         lastClientHeight = clientHeight
+        if (mode === 'platform' && !restoringView) chatAtBottom.value = reachesBottom(height, clientHeight, top)
         scheduleRemember()
       }
       alignActiveBottom = alignBottom
@@ -185,6 +190,7 @@ export const useChatWorkbenchScroll = ({
     followingBottom = savedPosition?.atBottom ?? true
     restoringView = false
     container.scrollTop = followingBottom ? container.scrollHeight : savedPosition!.top
+    if (mode === 'platform') chatAtBottom.value = isAtBottom(container)
     return true
   }
 
@@ -211,6 +217,7 @@ export const useChatWorkbenchScroll = ({
     if (container) {
       restoringView = false
       container.scrollTop = container.scrollHeight
+      if (mode === 'platform') chatAtBottom.value = true
       rememberScrollPosition(mode, taskId)
     }
   }
@@ -230,6 +237,7 @@ export const useChatWorkbenchScroll = ({
 
   return {
     chatContainer,
+    chatAtBottom,
     terminalContainer,
     rememberScrollPosition,
     restoreScrollPosition,

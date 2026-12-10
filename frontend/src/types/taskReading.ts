@@ -194,6 +194,7 @@ export type ReadingResumeResponse = {
   task_id: string
   reading_epoch: Seq
   initialized: boolean
+  window_token?: string
   anchor_status: ReadingAnchorStatus
   anchor?: ReadingResumeAnchorStatus | null
   messages: ReadingHistoryMessage[]

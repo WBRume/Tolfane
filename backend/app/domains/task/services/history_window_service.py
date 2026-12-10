@@ -1,9 +1,6 @@
 """任务域共享的历史消息 keyset 窗口服务。
 
-从 app.domains.search.context.py 抽取，由现有搜索路由与
-reading_resume_service 共同调用；保持旧搜索接口行为不变。
-签名/授权仍由各调用方自带（搜索 cursor 用 search purpose，
-阅读窗口令牌用 reading purpose），本模块只负责窗口几何。
+搜索定位、续读和轮次索引共用会话顺序。签名和授权由各调用方处理。
 """
 
 from __future__ import annotations
@@ -11,13 +8,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, tuple_
+from sqlalchemy import and_, func, tuple_
 from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
-
-ORDER_COLUMNS = (ChatMessage.created_at, ChatMessage.sort_seq, ChatMessage.id)
 
 
 def history_order_columns(model=ChatMessage):
@@ -39,47 +33,35 @@ def history_keyset(key, direction, *, model=ChatMessage):
     return and_(columns[0] >= key[0], ordered > values)
 
 
-def order_key_of(message: ChatMessage) -> tuple[datetime, int | None, str]:
-    return (message.created_at, message.sort_seq, str(message.id))
+def order_key_of(message: ChatMessage) -> tuple[datetime, int, str]:
+    sequence = message.sort_seq
+    if sequence is None:
+        metadata = message.metadata_json if isinstance(message.metadata_json, dict) else {}
+        try:
+            sequence = int(metadata.get("order_index") or 0)
+        except (TypeError, ValueError):
+            sequence = 0
+    return message.created_at or datetime.min, sequence, str(message.id)
 
 
-def parse_order_key(raw: Sequence) -> tuple[datetime, int | None, str]:
+def parse_order_key(raw: Sequence) -> tuple[datetime, int, str]:
     created, seq, identity = raw[0], raw[1], raw[2]
     if isinstance(created, str):
         created = datetime.fromisoformat(created)
-    return (created, int(seq) if seq is not None else None, str(identity))
-
-
-def keyset(key: tuple[datetime, int | None, str], direction: str):
-    """双向 keyset 谓词：(created_at, sort_seq, id) 严格前/后。"""
-    created, seq, identity = key
-    if isinstance(created, str):
-        created = datetime.fromisoformat(created)
-    compare = (lambda a, b: a < b) if direction == "before" else (lambda a, b: a > b)
-    return or_(
-        compare(ORDER_COLUMNS[0], created),
-        and_(ORDER_COLUMNS[0] == created, compare(ORDER_COLUMNS[1], seq)),
-        and_(ORDER_COLUMNS[0] == created, ORDER_COLUMNS[1] == seq, compare(ORDER_COLUMNS[2], identity)),
-    )
+    return created, int(seq) if seq is not None else 0, str(identity)
 
 
 def find_neighbor_message(
     db: Session,
     task_id: str,
-    key: tuple[datetime, int | None, str],
+    key: tuple[datetime, int, str],
     direction: str,
 ) -> ChatMessage | None:
     """同任务内按历史排序键找最近的一条仍存在消息（源被删后的邻域定位）。"""
-    query = db.query(ChatMessage).filter(ChatMessage.task_id == task_id)
-    if direction == "before":
-        return (
-            query.filter(keyset(key, "before"))
-            .order_by(ChatMessage.created_at.desc(), ChatMessage.sort_seq.desc(), ChatMessage.id.desc())
-            .first()
-        )
     return (
-        query.filter(keyset(key, "after"))
-        .order_by(ChatMessage.created_at.asc(), ChatMessage.sort_seq.asc(), ChatMessage.id.asc())
+        db.query(ChatMessage)
+        .filter(ChatMessage.task_id == task_id, history_keyset(key, direction))
+        .order_by(*[c.desc() if direction == "before" else c.asc() for c in history_order_columns()])
         .first()
     )
 
@@ -94,13 +76,11 @@ def fetch_bounded_window(
 ) -> dict:
     """以 anchor 为中心的双向有界窗口（与旧搜索 window 相同语义）。"""
     query = db.query(ChatMessage).filter(ChatMessage.task_id == task_id)
-    if query.filter(ChatMessage.sort_seq.is_(None)).with_entities(ChatMessage.id).first():
-        raise HTTPException(409, "READING_HISTORY_NOT_READY")
 
     def fetch(key, way, count):
         rows = (
-            query.filter(keyset(key, way))
-            .order_by(*[c.desc() if way == "before" else c.asc() for c in ORDER_COLUMNS])
+            query.filter(history_keyset(key, way))
+            .order_by(*[c.desc() if way == "before" else c.asc() for c in history_order_columns()])
             .limit(count + 1)
             .all()
         )

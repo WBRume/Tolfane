@@ -1,7 +1,5 @@
 """Query, order, serialize and export the task conversation."""
 
-from datetime import datetime
-
 from sqlalchemy import func as sqlfunc
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -18,7 +16,7 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurnStatus,
 )
 from app.domains.task.models.task import SddTask
-from app.domains.task.services.history_window_service import history_order_columns
+from app.domains.task.services.history_window_service import history_order_columns, order_key_of
 
 TERMINAL_LOG_HISTORY_LIMIT = 500
 
@@ -31,14 +29,6 @@ def _terminal_execution_log_filter():
     )
 
 
-def _message_order_index(msg) -> int:
-    meta = msg.metadata_json if isinstance(msg.metadata_json, dict) else {}
-    try:
-        return int(meta.get("order_index") or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
 def sort_chat_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
     """按真实落库先后稳定排序：created_at -> 写入序号 -> id 兜底。
 
@@ -46,14 +36,7 @@ def sort_chat_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
     必须用写入时分配的 order_index 兜底，否则按随机 uuid id 排序会
     导致重新加载历史时气泡顺序被随机打乱（逆序 / 不稳定）。
     """
-    return sorted(
-        messages,
-        key=lambda msg: (
-            msg.created_at or datetime.min,
-            _message_order_index(msg),
-            msg.id,
-        ),
-    )
+    return sorted(messages, key=order_key_of)
 
 
 def export_task_session(

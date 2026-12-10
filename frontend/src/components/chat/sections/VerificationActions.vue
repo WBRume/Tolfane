@@ -114,7 +114,7 @@ const canShowStatusSummary = computed(() => (
   left: 0;
   right: 0;
   bottom: 100%;
-  height: 32px;
+  height: var(--chat-actions-fade-height, 32px);
   background: linear-gradient(to top, var(--chat-surface-bg, #FFFFFF) 0%, rgba(247, 249, 252, 0) 100%);
   pointer-events: none;
 }

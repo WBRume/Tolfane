@@ -177,12 +177,13 @@ export function useChatSubmissions(options: {
     }
     persistUnconfirmed(removed)
   }
-  const bubbles = (messages: any[], creatorMeta?: Record<string, any>) => {
+  const bubbles = (messages: any[], creatorMeta?: Record<string, any>, includeProvisional = true) => {
     const mapped = messages.map(message => {
       const row = current.value.find(item => item.chat_message_id && item.chat_message_id === message.id)
       if (row) provisional.delete(keyForReceipt(row))
       return row ? { ...message, delivery_status: row.status.toLowerCase(), delivery_error: row.error_message } : message
     })
+    if (!includeProvisional) return mapped
     for (const row of current.value) {
       // A preparation failure without a chat message belongs to the sender's history.
       if (row.status === 'FAILED' && !row.chat_message_id && !row.ai_job_id && row.creator_id !== options.userId()) continue

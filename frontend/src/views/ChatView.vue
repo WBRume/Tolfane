@@ -615,6 +615,7 @@ watch(
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   position: relative;
   --chat-actions-inset: 44px;
+  --chat-actions-fade-height: 32px;
 }
 .chat-history-stack :deep(.chat-history-panel-root) {
   grid-area: 1 / 1;
