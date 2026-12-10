@@ -594,6 +594,7 @@
       "load_failed": "成员数据加载失败",
       "add_failed": "添加成员失败",
       "save_failed": "保存成员权限失败",
+      "save_success": "成员权限已保存。",
       "remove_failed": "移除成员失败",
       "save_member": "保存",
       "edit_member": "编辑",
@@ -5238,6 +5239,8 @@
   "notification": {
     "title": "通知",
     "empty": "暂无通知",
+    "load_failed": "通知加载失败",
+    "retry": "重试",
     "mark_all_read": "全部已读",
     "clear_all": "清空",
     "delete": "删除",

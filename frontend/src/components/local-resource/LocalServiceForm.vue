@@ -49,13 +49,11 @@ async function synchronizeRepo(mapping: ResourceDraft['repositories'][number]) {
 }
 
 const starting = ref(false)
-const serviceStarted = ref(false)
 const selected = ref('')
 const engine = ref('')
 const currentStep = ref(0)
 const showAgentToken = ref(false)
 const connectionStatus = ref<'idle' | 'checking' | 'failed'>('idle')
-const saveFeedback = ref('')
 const connections = useLocalServiceConnectionsStore()
 const connectionKey = computed(() => JSON.stringify([
   api.defaults?.baseURL || '', auth.user?.id || '', props.workspaceId, selected.value, form.backend,
@@ -113,13 +111,11 @@ const form = reactive<ResourceDraft>({
 
 const supported = computed(() => ['opencode', 'dsh'].includes(engine.value))
 watch([connectionDraft, connectionKey], () => { connectionStatus.value = 'idle' }, { flush: 'sync' })
-watch(form, () => { saveFeedback.value = '' }, { deep: true, flush: 'sync' })
 
 watch(
   () => props.workspaceId,
   async () => {
     selected.value = ''
-    serviceStarted.value = false
     currentStep.value = 0
     if (!desktop.value) return
     await load()
@@ -144,9 +140,7 @@ watch(
 )
 
 function edit() {
-  saveFeedback.value = ''
   currentStep.value = 0
-  serviceStarted.value = false
   const item = items.value.find((r) => r.id === selected.value)
   if (!item) {
     Object.assign(form, {
@@ -179,7 +173,6 @@ function edit() {
 
 async function persist() {
   if (!desktop.value || currentStep.value !== 2 || busy.value || starting.value || !connectionChecked.value) return
-  saveFeedback.value = ''
 
   const defaultName = form.name?.trim() || (selected.value ? '' : '我的本地服务')
   let profileName = ''
@@ -224,14 +217,12 @@ async function persist() {
   }
   const result = await save(draft, selected.value || undefined)
   if (result) {
-    serviceStarted.value = false
     selected.value = result.id
     rememberSelectedProfile(result.id)
     form.host_token = ''
     form.agent_token = ''
     connections.save(connectionKey.value, connectionDraft.value)
-    saveFeedback.value = '本地服务配置已保存'
-    ElMessage.success(saveFeedback.value)
+    ElMessage.success('本地服务配置已保存')
     emit('saved')
   }
 }
@@ -242,7 +233,6 @@ async function startLocal() {
   const key = connectionKey.value
 
   starting.value = true
-  serviceStarted.value = false
   error.value = ''
   try {
     const result = await desk.resources.start({
@@ -250,7 +240,7 @@ async function startLocal() {
     })
     if (key !== connectionKey.value) return
     Object.assign(form, result)
-    serviceStarted.value = true
+    ElMessage.success('服务已启动，地址与凭据已填写。')
     await check()
   } catch (e) {
     error.value = formatApiError(e, '启动本地服务失败')
@@ -615,15 +605,6 @@ const steps = [
         </div>
       </div>
 
-      <!-- Feedback Messages -->
-      <div v-if="saveFeedback && !error" class="feedback-banner success" role="status" data-testid="save-feedback">
-        <CheckCircle2 class="w-5 h-5" />
-        <span>{{ saveFeedback }}</span>
-      </div>
-      <div v-if="serviceStarted && !error" class="feedback-banner success" role="status">
-        <CheckCircle2 class="w-5 h-5" />
-        <span>服务已启动，地址与凭据已填写。</span>
-      </div>
       <div v-if="error" class="feedback-banner error" role="alert">
         <AlertCircle class="w-4 h-4 flex-shrink-0" />
         <span>{{ error }}</span>

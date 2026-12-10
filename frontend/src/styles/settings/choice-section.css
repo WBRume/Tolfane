@@ -110,11 +110,6 @@
   font-size: 0.875rem;
 }
 
-.success-text {
-  color: #059669;
-  font-size: 0.875rem;
-}
-
 .actions {
   display: flex;
   justify-content: flex-end;

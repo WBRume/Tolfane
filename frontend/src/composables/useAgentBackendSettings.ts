@@ -1,4 +1,5 @@
-import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '@/utils/api'
@@ -36,7 +37,8 @@ export function useAgentBackendSettings() {
   const testing = ref(false)
   const testResult = ref<{ success: boolean; message: string; duration_ms?: number } | null>(null)
   const error = ref('')
-  const success = ref('')
+  let disposed = false
+  onScopeDispose(() => { disposed = true })
 
   const options = computed(() => payload.value?.options || [])
   const defaultBackend = computed(() => payload.value?.default_agent_backend || '')
@@ -49,15 +51,10 @@ export function useAgentBackendSettings() {
     options.value.find((option) => option.value === selected.value)?.supports_fork !== false
   ))
 
-  const clearMessage = () => {
-    error.value = ''
-    success.value = ''
-  }
-
   const load = async () => {
     if (!workspaceId.value) return
     loading.value = true
-    clearMessage()
+    error.value = ''
     try {
       const res = await api.get(`/workspaces/${workspaceId.value}/agent-backends`)
       payload.value = res.data
@@ -70,19 +67,21 @@ export function useAgentBackendSettings() {
   }
 
   const save = async () => {
-    if (!workspaceId.value || !selected.value) return
+    const id = workspaceId.value
+    if (!id || !selected.value || saving.value) return
     saving.value = true
-    clearMessage()
+    error.value = ''
     try {
       const override = selected.value === defaultBackend.value ? null : selected.value
-      const res = await api.put(`/workspaces/${workspaceId.value}/agent-backend`, {
+      const res = await api.put(`/workspaces/${id}/agent-backend`, {
         agent_backend: override,
       })
+      if (disposed || workspaceId.value !== id) return
       payload.value = res.data
       selected.value = res.data.agent_backend || res.data.effective_agent_backend || ''
-      success.value = t('settings.agent.save_success')
+      ElMessage.success(t('settings.agent.save_success'))
     } catch (err) {
-      error.value = formatApiError(err, t('settings.agent.save_failed'), t)
+      if (!disposed && workspaceId.value === id) error.value = formatApiError(err, t('settings.agent.save_failed'), t)
     } finally {
       saving.value = false
     }
@@ -92,7 +91,7 @@ export function useAgentBackendSettings() {
     if (!workspaceId.value || !selected.value) return
     testing.value = true
     testResult.value = null
-    clearMessage()
+    error.value = ''
     try {
       const res = await api.post(`/workspaces/${workspaceId.value}/agent-backends/test`, {
         backend: selected.value,
@@ -126,7 +125,6 @@ export function useAgentBackendSettings() {
     testing,
     testResult,
     error,
-    success,
     load,
     save,
     testBackend,

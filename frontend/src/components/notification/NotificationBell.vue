@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Bell } from '@/components/icons'
@@ -15,6 +15,7 @@ const store = useNotificationStore()
 
 const popoverOpen = ref(false)
 const popoverStyle = ref<Record<string, string>>({})
+const popoverId = useId()
 
 // 弹层 Teleport 到 body 并用 fixed 定位锚定在铃铛右侧:
 // 侧栏容器 overflow: hidden,absolute 定位会被裁剪在侧栏区域内
@@ -27,23 +28,30 @@ const unreadBadgeText = computed(() => (store.unreadCount > 99 ? '99+' : String(
 const updatePosition = () => {
   const rect = bellButtonRef.value?.getBoundingClientRect()
   if (!rect) return
-  const left = rect.right + 8
+  const width = Math.min(320, window.innerWidth - 16)
+  const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - width - 8))
+  const bottom = Math.max(window.innerHeight - rect.top + 6, 8)
   popoverStyle.value = {
     position: 'fixed',
-    left: `${Math.max(left, 8)}px`,
-    bottom: `${Math.max(window.innerHeight - rect.top + 6, 8)}px`,
-    width: '320px',
-    maxWidth: `min(320px, calc(100vw - ${Math.max(left, 8)}px - 16px))`,
+    left: `${left}px`,
+    bottom: `${bottom}px`,
+    width: `${width}px`,
+    maxHeight: `calc(100dvh - ${bottom + 8}px - var(--desktop-titlebar-height, 0px))`,
     zIndex: '1200',
   }
 }
 
-const togglePopover = async () => {
+const refreshNotifications = async () => {
+  await store.fetchList()
+  void store.refreshUnreadCount()
+}
+
+const togglePopover = (event: MouseEvent) => {
   popoverOpen.value = !popoverOpen.value
   if (popoverOpen.value) {
     updatePosition()
-    await store.fetchList()
-    void store.refreshUnreadCount()
+    if (event.detail === 0) void nextTick(() => popoverRef.value?.focus())
+    void refreshNotifications()
   }
 }
 
@@ -79,7 +87,10 @@ const onPointerDown = (event: PointerEvent) => {
 }
 
 const onKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Escape') closePopover()
+  if (event.key !== 'Escape') return
+  const restoreFocus = popoverRef.value?.contains(document.activeElement)
+  closePopover()
+  if (restoreFocus) bellButtonRef.value?.focus()
 }
 
 const onResize = () => {
@@ -112,6 +123,8 @@ onUnmounted(() => {
       type="button"
       class="notification-nav-item"
       :title="t('notification.title')"
+      :aria-expanded="popoverOpen"
+      :aria-controls="popoverOpen ? popoverId : undefined"
       @click="togglePopover"
     >
       <span class="bell-icon-wrap">
@@ -124,10 +137,12 @@ onUnmounted(() => {
 
     <Teleport to="body">
       <Transition name="notif-pop">
-        <div v-if="popoverOpen" ref="popoverRoot" class="notification-popover-anchor" :style="popoverStyle">
+        <div v-if="popoverOpen" :id="popoverId" ref="popoverRoot" class="notification-popover-anchor" :style="popoverStyle" tabindex="-1">
           <NotificationPopover
             :items="store.items"
             :loading="store.loading"
+            :failed="store.listFailed"
+            @retry="refreshNotifications"
             @consume="handleConsume"
             @remove="handleRemove"
             @mark-all-read="handleReadAll"

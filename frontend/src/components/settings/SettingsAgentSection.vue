@@ -81,10 +81,9 @@ const dirty = computed(() => {
           <span>{{ t('settings.agent.no_fork_warning') }}</span>
         </div>
 
-        <div v-if="vm.error.value" class="error-text mt-4">{{ vm.error.value }}</div>
-        <div v-if="vm.success.value" class="success-text mt-4">{{ vm.success.value }}</div>
+        <div v-if="vm.error.value" class="error-text mt-4" role="alert">{{ vm.error.value }}</div>
 
-        <div v-if="vm.testResult.value" class="test-result mt-4" :class="vm.testResult.value.success ? 'success' : 'error'">
+        <div v-if="vm.testResult.value" class="test-result mt-4" :class="vm.testResult.value.success ? 'success' : 'error'" role="status">
           <span class="test-result-label">
             {{ vm.testResult.value.success ? t('settings.agent.test_success') : t('settings.agent.test_failed') }}
           </span>

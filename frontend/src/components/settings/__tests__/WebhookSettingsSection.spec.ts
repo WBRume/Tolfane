@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { ElMessage } from 'element-plus'
 import WebhookSettingsSection from '../WebhookSettingsSection.vue'
 import api from '@/utils/api'
 import i18n from '@/i18n'
@@ -16,6 +17,7 @@ const config = {
 const mountSection = (props: any) => mount(WebhookSettingsSection, { props, global: { plugins: [i18n] } })
 
 beforeEach(() => {
+  vi.spyOn(ElMessage, 'success').mockReturnValue({ close: vi.fn() })
   vi.mocked(api.get).mockImplementation(async (url: string) => (
     url === '/workspaces'
       ? { data: [{ id: 'w1', name: '工作区一' }, { id: 'w2', name: '工作区二' }] }
@@ -44,7 +46,9 @@ describe('webhook settings', () => {
     for (const input of groups[1].findAll('input')) await input.setValue(true)
     await wrapper.find('form').trigger('submit'); await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/workspaces/w1/task-webhook', { ...config, url: 'http://127.0.0.1:9000/hook', events: [...config.events, 'TASK_INITIALIZED', 'TASK_COMPLETED', 'TASK_FAILED'] })
-    expect(wrapper.text()).toContain('Webhook 配置已保存'); wrapper.unmount()
+    expect(ElMessage.success).toHaveBeenCalledTimes(1)
+    expect(ElMessage.success).toHaveBeenCalledWith('Webhook 配置已保存')
+    expect(wrapper.text()).not.toContain('Webhook 配置已保存'); wrapper.unmount()
   })
   it('subscribes to interruption as a runtime event without a task cancellation state', async () => {
     const wrapper = mountSection({ scope: 'personal' })
@@ -62,7 +66,10 @@ describe('webhook settings', () => {
     vi.mocked(api.post).mockResolvedValue({ data: { request } })
     const wrapper = mountSection({ scope: 'personal' }); await flushPromises()
     await wrapper.findAll('button').find(button => button.text().includes('发送测试消息'))!.trigger('click'); await flushPromises()
-    expect(send).toHaveBeenCalledWith(request); expect(wrapper.text()).toContain('测试消息已送达'); wrapper.unmount()
+    expect(send).toHaveBeenCalledWith(request)
+    expect(ElMessage.success).toHaveBeenCalledTimes(1)
+    expect(ElMessage.success).toHaveBeenCalledWith('测试消息已送达')
+    expect(wrapper.text()).not.toContain('测试消息已送达'); wrapper.unmount()
   })
   it('switches delivery location using scene cards in personal settings', async () => {
     window.sddDesktop = { webhooks: { send: vi.fn() } } as any

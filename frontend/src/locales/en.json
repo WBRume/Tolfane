@@ -594,6 +594,7 @@
       "load_failed": "Failed to load member data",
       "add_failed": "Failed to add member",
       "save_failed": "Failed to save member permissions",
+      "save_success": "Member permissions saved.",
       "remove_failed": "Failed to remove member",
       "save_member": "Save",
       "edit_member": "Edit",
@@ -5229,6 +5230,8 @@
   "notification": {
     "title": "Notifications",
     "empty": "No notifications",
+    "load_failed": "Could not load notifications",
+    "retry": "Retry",
     "mark_all_read": "Mark all read",
     "clear_all": "Clear all",
     "delete": "Delete",

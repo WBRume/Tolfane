@@ -1,4 +1,5 @@
 import { isAxiosError } from 'axios'
+import { ElMessage } from 'element-plus'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -37,7 +38,6 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
   const loading = shallowRef(false)
   const saving = shallowRef(false)
   const error = shallowRef('')
-  const success = shallowRef('')
   let disposed = false
   let activeEncoding: AbortController | null = null
 
@@ -70,9 +70,8 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
     return () => auth.token === token && getApiServerUrl() === server
   }
 
-  function clearFeedback() {
+  function clearError() {
     error.value = ''
-    success.value = ''
   }
 
   function replaceDraft(next: AvatarDraft | null) {
@@ -93,12 +92,12 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
   function changeMode(next: AvatarMode) {
     if (busy.value || mode.value === next) return
     mode.value = next
-    clearFeedback()
+    clearError()
   }
 
   async function selectFile(file: File) {
     if (!editable.value || busy.value) return
-    clearFeedback()
+    clearError()
     loading.value = true
     const sameSession = captureSession()
     const id = target.value?.id
@@ -120,7 +119,7 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
   function updateCrop(crop: AvatarCrop) {
     if (!draft.value || busy.value) return
     draft.value = { ...draft.value, crop }
-    clearFeedback()
+    clearError()
   }
 
   async function persist(useDefault: boolean) {
@@ -129,7 +128,7 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
       ? options && editable.value && !busy.value && hasCustomAvatar.value
       : canSave.value
     if (!id || !allowed) return
-    clearFeedback()
+    clearError()
     saving.value = true
     const photo = useDefault ? null : editing.value
     const svg = useDefault ? null : templateSvg.value
@@ -154,7 +153,7 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
       if (!isCurrent()) return
       if (photo || useDefault) replaceDraft(null)
       if (useDefault) mode.value = 'upload'
-      success.value = t(useDefault ? 'settings.workspace_avatar.reset_success' : 'settings.appearance.save_success')
+      ElMessage.success(t(useDefault ? 'settings.workspace_avatar.reset_success' : 'settings.appearance.save_success'))
     } catch (cause) {
       if (!isCurrent() || encoding?.signal.aborted) return
       if (encoding && isAxiosError(cause) && cause.response?.status === 413) {
@@ -170,9 +169,9 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
   watch([() => auth.token, () => target.value?.id], () => {
     activeEncoding?.abort()
     replaceDraft(null)
-    clearFeedback()
+    clearError()
   })
-  watch([style, color], clearFeedback)
+  watch([style, color], clearError)
   onScopeDispose(() => {
     disposed = true
     activeEncoding?.abort()
@@ -181,7 +180,7 @@ export function useAvatarPreference(options?: AvatarPreferenceOptions) {
 
   return {
     target, shape, editable, mode, style, color, templateOptions, editing, previewSvg, previewUrl,
-    loading, saving, busy, canSave, hasCustomAvatar, error, success, changeMode, selectFile, updateCrop,
+    loading, saving, busy, canSave, hasCustomAvatar, error, changeMode, selectFile, updateCrop,
     save: () => persist(false),
     reset: () => persist(true),
   }

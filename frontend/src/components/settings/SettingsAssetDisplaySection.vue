@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Workflow } from '@/components/icons'
@@ -8,18 +9,20 @@ import { useAuthStore, type AssetDisplayMode } from '@/stores/auth'
 const { t } = useI18n()
 const auth = useAuthStore()
 const draft = shallowRef<AssetDisplayMode>(auth.assetDisplayMode)
-const saved = shallowRef(false)
 const error = shallowRef('')
 const modes = ['table', 'canvas'] as const
 
 watch(() => auth.assetDisplayMode, mode => { draft.value = mode })
 
 async function save() {
-  saved.value = false
+  const userId = auth.user?.id
+  const token = auth.token
+  const mode = draft.value
+  if (!userId || auth.savingAssetDisplay || mode === auth.assetDisplayMode) return
   error.value = ''
   try {
-    await auth.setAssetDisplayMode(draft.value)
-    saved.value = true
+    await auth.setAssetDisplayMode(mode)
+    if (auth.user?.id === userId && auth.token === token) ElMessage.success(t('workspace_canvas.settings.saved'))
   } catch (cause) {
     error.value = formatApiError(cause, t('workspace_canvas.settings.save_failed'), t)
   }
@@ -41,7 +44,7 @@ async function save() {
       <div class="option-list mt-6" role="radiogroup" :aria-label="t('workspace_canvas.display_mode')">
         <label v-for="mode in modes" :key="mode" class="option-row" :class="{ selected: mode === draft }">
           <input v-model="draft" type="radio" name="asset-display" :value="mode"
-            :disabled="auth.savingAssetDisplay || !auth.user" @change="saved = false; error = ''" />
+            :disabled="auth.savingAssetDisplay || !auth.user" @change="error = ''" />
           <span class="option-body">
             <strong class="option-name">{{ t(`workspace_canvas.mode.${mode}`) }}</strong>
             <span class="option-desc">{{ t(`workspace_canvas.settings.${mode}_hint`) }}</span>
@@ -49,7 +52,6 @@ async function save() {
         </label>
       </div>
       <p v-if="error" class="error-text mt-4" role="alert">{{ error }}</p>
-      <p v-else-if="saved" class="success-text mt-4" role="status">{{ t('workspace_canvas.settings.saved') }}</p>
       <div class="actions mt-6">
         <button class="btn-primary" type="submit" :disabled="!auth.user || auth.savingAssetDisplay || draft === auth.assetDisplayMode">
           {{ t(auth.savingAssetDisplay ? 'workspace_canvas.saving' : 'common.save') }}

@@ -139,7 +139,7 @@ describe('NotificationBell', () => {
     const wrapper = await mountBell()
     await openPopover(wrapper)
 
-    const rows = document.body.querySelectorAll('.notification-item')
+    const rows = document.body.querySelectorAll('.item-open')
     expect(rows.length).toBe(1)
     ;(rows[0] as HTMLElement).click()
     await flushAsync()
@@ -170,6 +170,30 @@ describe('NotificationBell', () => {
     expect(document.body.querySelector('.notification-popover')).not.toBeNull()
     expect(document.body.querySelectorAll('.notification-item').length).toBe(0)
 
+    wrapper.unmount()
+  })
+
+  it('shows a retry action when the list request fails and shows the recovered items', async () => {
+    let failed = true
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url.includes('unread-count')) return { data: { count: 1 } }
+      if (failed) throw new Error('Unavailable')
+      return { data: { items: [makeItem()], total: 1 } }
+    })
+
+    const wrapper = await mountBell()
+    await openPopover(wrapper)
+
+    const popover = document.body.querySelector('.notification-popover')!
+    expect(popover.querySelector('[role="alert"]')?.textContent).toBe('通知加载失败')
+    expect(popover.textContent).not.toContain('暂无通知')
+
+    failed = false
+    popover.querySelector<HTMLButtonElement>('.load-failure button')!.click()
+    await flushAsync()
+
+    expect(popover.querySelector('[role="alert"]')).toBeNull()
+    expect(popover.textContent).toContain('someone @了你')
     wrapper.unmount()
   })
 
@@ -238,7 +262,7 @@ describe('NotificationBell', () => {
     const wrapper = await mountBell()
     await openPopover(wrapper)
 
-    ;(document.body.querySelector('.notification-item') as HTMLElement).click()
+    ;(document.body.querySelector('.item-open') as HTMLElement).click()
     await flushAsync()
 
     // 未注册类型:仍消费删除,但不跳转

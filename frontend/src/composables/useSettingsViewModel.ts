@@ -1,3 +1,4 @@
+import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -653,28 +654,35 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
   }
   
   const saveMember = async (member: WorkspaceMember) => {
-    if (!workspaceId.value || !canManageMembers.value || member.is_owner) return
+    const id = workspaceId.value
+    if (!id || !canManageMembers.value || member.is_owner) return false
 
     const draft = getDraft(member)
     savingMemberId.value = member.id
     membersError.value = ''
     try {
-      await api.put(`/workspaces/${workspaceId.value}/members/${member.id}`, {
+      await api.put(`/workspaces/${id}/members/${member.id}`, {
         role: draft.role,
         is_expert: draft.is_expert,
         permissions: draft.permissions,
       })
-      editingMemberId.value = ''
-      await loadMembers()
+      if (workspaceId.value === id) {
+        editingMemberId.value = ''
+        ElMessage.success(t('settings.members.save_success'))
+        await loadMembers()
+      }
+      return true
     } catch (error) {
-      membersError.value = formatApiError(error, t('settings.members.save_failed'), t)
+      if (workspaceId.value === id) ElMessage.error(formatApiError(error, t('settings.members.save_failed'), t))
+      return false
     } finally {
       savingMemberId.value = ''
     }
   }
   
   const applyBatchRole = async () => {
-    if (!workspaceId.value || !canManageMembers.value || batchApplying.value) return
+    const id = workspaceId.value
+    if (!id || !canManageMembers.value || batchApplying.value) return
 
     const targets = selectedMembers.value
     if (targets.length === 0) return
@@ -685,7 +693,7 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
     try {
       for (const member of targets) {
         try {
-          await api.put(`/workspaces/${workspaceId.value}/members/${member.id}`, {
+          await api.put(`/workspaces/${id}/members/${member.id}`, {
             role: batchRoleValue.value,
             is_expert: Boolean(member.is_expert),
             permissions: defaultPermissionsByRole(batchRoleValue.value),
@@ -695,9 +703,8 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
         }
       }
 
-      if (failures > 0) {
-        membersError.value = t('settings.members.batch_partial_failed', { count: failures })
-      }
+      if (workspaceId.value !== id) return
+      if (failures > 0) ElMessage.warning(t('settings.members.batch_partial_failed', { count: failures }))
       clearMemberSelection()
       await loadMembers()
     } finally {
@@ -706,7 +713,8 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
   }
 
   const applyBatchExpert = async (expert: boolean) => {
-    if (!workspaceId.value || !canManageMembers.value || batchApplying.value) return
+    const id = workspaceId.value
+    if (!id || !canManageMembers.value || batchApplying.value) return
 
     const targets = selectedMembers.value
     if (targets.length === 0) return
@@ -717,7 +725,7 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
     try {
       for (const member of targets) {
         try {
-          await api.put(`/workspaces/${workspaceId.value}/members/${member.id}`, {
+          await api.put(`/workspaces/${id}/members/${member.id}`, {
             role: member.role === 'VIEWER' ? 'VIEWER' : 'DEVELOPER',
             is_expert: expert,
             permissions: member.permissions,
@@ -727,9 +735,8 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
         }
       }
 
-      if (failures > 0) {
-        membersError.value = t('settings.members.batch_partial_failed', { count: failures })
-      }
+      if (workspaceId.value !== id) return
+      if (failures > 0) ElMessage.warning(t('settings.members.batch_partial_failed', { count: failures }))
       clearMemberSelection()
       await loadMembers()
     } finally {
@@ -748,7 +755,8 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
   }
 
   const confirmRemoveSelectedMembers = async () => {
-    if (!workspaceId.value || !canManageMembers.value || batchRemoving.value) return
+    const id = workspaceId.value
+    if (!id || !canManageMembers.value || batchRemoving.value) return
 
     const targets = selectedMembers.value
     if (targets.length === 0) return
@@ -759,15 +767,14 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
     try {
       for (const member of targets) {
         try {
-          await api.delete(`/workspaces/${workspaceId.value}/members/${member.id}`)
+          await api.delete(`/workspaces/${id}/members/${member.id}`)
         } catch {
           failures += 1
         }
       }
 
-      if (failures > 0) {
-        membersError.value = t('settings.members.batch_partial_failed', { count: failures })
-      }
+      if (workspaceId.value !== id) return
+      if (failures > 0) ElMessage.warning(t('settings.members.batch_partial_failed', { count: failures }))
       showBatchRemoveConfirm.value = false
       clearMemberSelection()
       await loadMembers()
@@ -789,17 +796,19 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
   }
   
   const confirmRemoveMember = async () => {
-    if (!workspaceId.value || !memberToRemove.value) return
+    const id = workspaceId.value
+    if (!id || !memberToRemove.value) return
   
     removingMemberId.value = memberToRemove.value.id
     membersError.value = ''
     try {
-      await api.delete(`/workspaces/${workspaceId.value}/members/${memberToRemove.value.id}`)
+      await api.delete(`/workspaces/${id}/members/${memberToRemove.value.id}`)
+      if (workspaceId.value !== id) return
       showRemoveConfirm.value = false
       memberToRemove.value = null
       await loadMembers()
     } catch (error) {
-      membersError.value = formatApiError(error, t('settings.members.remove_failed'), t)
+      if (workspaceId.value === id) ElMessage.error(formatApiError(error, t('settings.members.remove_failed'), t))
     } finally {
       removingMemberId.value = ''
     }

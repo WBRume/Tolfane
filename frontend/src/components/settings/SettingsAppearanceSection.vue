@@ -123,7 +123,6 @@ function handleFileDrop(event: DragEvent) {
         </div>
 
         <div v-if="avatar.error" class="error-banner mt-sm" role="alert">{{ avatar.error }}</div>
-        <div v-if="avatar.success" class="success-banner mt-sm" role="status">{{ avatar.success }}</div>
 
         <div class="avatar-actions">
           <button type="button" class="btn-primary" :disabled="!avatar.canSave" @click="avatar.save">

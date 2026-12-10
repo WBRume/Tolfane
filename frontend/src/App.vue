@@ -65,8 +65,11 @@ onMounted(async () => {
 </template>
 
 <style>
-.desktop-app {
+body:has(> #app > .desktop-app) {
   --desktop-titlebar-height: max(46px, env(titlebar-area-height, 0px));
+}
+
+.desktop-app {
   --app-viewport-height: calc(100dvh - var(--desktop-titlebar-height));
 }
 .desktop-route { position: relative; z-index: 0; height: var(--app-viewport-height); overflow: auto; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { onMounted, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ExternalLink, PencilLine } from '@/components/icons'
@@ -11,7 +12,6 @@ const state = shallowRef<DiagramShortcutState>()
 const recording = shallowRef(false)
 const busy = shallowRef(false)
 const error = shallowRef('')
-const updated = shallowRef(false)
 const capture = useTemplateRef<HTMLButtonElement>('capture')
 
 onMounted(async () => {
@@ -24,10 +24,9 @@ async function save(shortcut: string) {
   busy.value = true
   recording.value = false
   error.value = ''
-  updated.value = false
   try {
     state.value = await launcher.setShortcut(shortcut)
-    updated.value = true
+    ElMessage.success(t('diagram.shortcuts.saved'))
   } catch (cause) {
     const message = String(cause)
     error.value = t(message.includes('DIAGRAM_SHORTCUT_CONFLICT') ? 'diagram.shortcuts.conflict'
@@ -69,14 +68,13 @@ async function openDiagram() {
       </div>
       <kbd v-if="state" class="accelerator">{{ state.accelerator }}</kbd>
       <button ref="capture" type="button" class="btn-secondary" :aria-pressed="recording" :disabled="busy"
-        @click="recording = true; error = ''; updated = false; capture?.focus()" @keydown="record" @blur="recording = false">
+        @click="recording = true; error = ''; capture?.focus()" @keydown="record" @blur="recording = false">
         {{ t(recording ? 'diagram.shortcuts.capture' : 'diagram.shortcuts.change') }}
       </button>
       <button type="button" class="btn-secondary" :disabled="busy || (state?.registered && state.accelerator === DEFAULT_DIAGRAM_SHORTCUT)"
         @click="save(DEFAULT_DIAGRAM_SHORTCUT)">{{ t('diagram.shortcuts.reset') }}</button>
     </div>
     <p v-if="error" class="error-banner mt-sm" role="alert">{{ error }}</p>
-    <p v-else-if="updated" class="success-banner mt-sm" role="status">{{ t('diagram.shortcuts.saved') }}</p>
     <button type="button" class="btn-primary launch-diagram" @click="openDiagram">
       <ExternalLink :size="16" />{{ t('diagram.shortcuts.diagram') }}
     </button>

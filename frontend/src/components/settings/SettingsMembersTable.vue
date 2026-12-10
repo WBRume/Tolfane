@@ -88,9 +88,8 @@ const handleDrawerSave = async (payload: {
     draft.permissions = payload.permissions
     draft.is_expert = payload.isExpert
     draft.role = payload.role
-    await vm.saveMember(member)
+    if (await vm.saveMember(member)) drawerVisible.value = false
   }
-  drawerVisible.value = false
 }
 
 // 快速切换专家标签

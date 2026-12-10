@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '@/utils/api'
 import { Loader2, Send, Save, AlertTriangle } from '@/components/icons'
@@ -30,9 +31,9 @@ const config = ref(defaults())
 const workspaces = ref<WorkspaceOption[]>([])
 const busy = ref(false)
 const loading = ref(false)
-const message = ref('')
 const error = ref('')
 let version = 0
+onScopeDispose(() => { version++ })
 
 const path = computed(() => props.scope === 'workspace' ? `/workspaces/${props.workspaceId}/task-webhook` : '/users/me/task-webhook')
 const hasDesktopNative = computed(() => Boolean(window.sddDesktop?.webhooks))
@@ -89,7 +90,7 @@ const groups = computed(() => [
 
 watch(path, async current => {
   const revision = ++version
-  config.value = defaults(); error.value = ''; message.value = ''; loading.value = true
+  config.value = defaults(); error.value = ''; loading.value = true
   try {
     const { data } = await api.get(current)
     if (revision === version) applyConfig(data)
@@ -138,17 +139,17 @@ const toggleGroupAll = (group: (typeof groups.value)[number]) => {
 const act = async (test = false) => {
   if (busy.value || loading.value) return
   const revision = version, current = path.value
-  busy.value = true; error.value = ''; message.value = ''
+  busy.value = true; error.value = ''
   try {
     if (!test) {
       await api.put(current, requestPayload())
-      if (revision === version) message.value = t('settings.webhook.saved_success')
+      if (revision === version) ElMessage.success(t('settings.webhook.saved_success'))
     } else {
       const { data } = await api.post(`${current}/test`, requestPayload())
       const result = data.request ? await window.sddDesktop?.webhooks?.send(data.request) : data
       if (revision !== version) return
       if (result?.ok) {
-        message.value = t('settings.webhook.test_success')
+        ElMessage.success(t('settings.webhook.test_success'))
       } else {
         error.value = `${t('settings.webhook.test_failed_prefix')}${result?.error || t('settings.webhook.test_failed_desktop_hint')}`
       }
@@ -328,8 +329,7 @@ const act = async (test = false) => {
       <!-- 操作按钮栏：调换位置，挪到右下角，对齐系统统一按钮样式 -->
       <div class="actions">
         <div class="action-feedback">
-          <p v-if="message" class="status-msg success" role="status">{{ message }}</p>
-          <p v-if="error" class="status-msg error" role="alert">{{ error }}</p>
+          <p v-if="error" class="status-msg" role="alert">{{ error }}</p>
         </div>
 
         <div class="button-group">
@@ -708,9 +708,8 @@ h2 { margin: 0; font-size: 20px; font-weight: 700; color: #0f172a; }
   margin: 0;
   font-size: 13px;
   font-weight: 500;
+  color: #be123c;
 }
-.status-msg.success { color: #15803d; }
-.status-msg.error { color: #be123c; }
 
 /* 按钮样式对齐系统设计系统 */
 .btn-secondary {

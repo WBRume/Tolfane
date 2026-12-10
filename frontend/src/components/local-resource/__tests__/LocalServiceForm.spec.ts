@@ -261,7 +261,9 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
     expect(api.post).toHaveBeenCalledWith('/workspaces/ws-123/local-resources/check-connection', expect.any(Object))
     expect(Object.values(useLocalServiceConnectionsStore().checked)[0]).toMatchObject({ host_token: 'auto-host-token' })
     expect(wrapper.find<HTMLInputElement>('#service-url').element.value).toBe('http://192.168.1.10:4096')
-    expect(wrapper.text()).toContain('服务已启动')
+    expect(ElMessage.success).toHaveBeenCalledTimes(1)
+    expect(ElMessage.success).toHaveBeenCalledWith('服务已启动，地址与凭据已填写。')
+    expect(wrapper.text()).not.toContain('服务已启动')
   })
 
   it('submits form and emits saved event on save', async () => {
@@ -292,11 +294,12 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
       resourceServiceUrl: 'http://192.168.1.10:4098',
     }))
     expect(wrapper.emitted('saved')).toBeTruthy()
+    expect(ElMessage.success).toHaveBeenCalledTimes(1)
     expect(ElMessage.success).toHaveBeenCalledWith('本地服务配置已保存')
-    expect(wrapper.get('[data-testid="save-feedback"]').text()).toBe('本地服务配置已保存')
+    expect(wrapper.text()).not.toContain('本地服务配置已保存')
     expect(wrapper.get('.title-row .status-badge').text()).toBe('连接检测通过')
     await wrapper.find('#service-url').setValue('http://192.168.1.51:4096')
-    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(false)
+    expect(wrapper.get('.title-row .status-badge').text()).toBe('待检测连接')
   })
   it('reuses shared mappings without overwriting them when customizing a directory', async () => {
     saveRepoPreferences('ws-123', '', [{ repository_id: 'repo-1', configured_git_url: 'git@github.com:me/repo.git', local_path: 'G:/shared/repo' }])
@@ -536,7 +539,6 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(false)
     expect(ElMessage.success).not.toHaveBeenCalled()
     expect(wrapper.emitted('saved')).toBeUndefined()
     expect(wrapper.get('.title-row .status-badge').text()).toBe('连接检测通过')

@@ -7,6 +7,7 @@ import type { AppNotificationItem } from '@/stores/notification'
 const props = defineProps<{
   items: AppNotificationItem[]
   loading: boolean
+  failed: boolean
 }>()
 
 const emit = defineEmits<{
@@ -14,6 +15,7 @@ const emit = defineEmits<{
   (e: 'remove', id: string): void
   (e: 'mark-all-read'): void
   (e: 'clear-all'): void
+  (e: 'retry'): void
 }>()
 
 const { t } = useI18n()
@@ -58,34 +60,36 @@ const formatTime = (iso: string | null): string => {
     </div>
 
     <div class="popover-body">
+      <div v-if="failed" class="empty-hint load-failure">
+        <span role="alert">{{ $t('notification.load_failed') }}</span>
+        <button type="button" class="header-btn" @click="emit('retry')">{{ $t('notification.retry') }}</button>
+      </div>
       <div v-if="loading && items.length === 0" class="empty-hint">
         {{ $t('common.loading') }}
       </div>
-      <div v-else-if="items.length === 0" class="empty-hint">
+      <div v-else-if="items.length === 0 && !failed" class="empty-hint">
         {{ $t('notification.empty') }}
       </div>
       <template v-else>
         <div
           v-for="item in items"
           :key="item.id"
-          role="button"
-          tabindex="0"
           class="notification-item"
           :class="{ 'is-unread': !item.read_at }"
-          @click="emit('consume', item)"
-          @keydown.enter="emit('consume', item)"
         >
-          <span class="item-dot" :class="{ 'is-unread': !item.read_at }"></span>
-          <span class="item-main">
-            <span class="item-title">{{ item.title }}</span>
-            <span v-if="item.body" class="item-body">{{ item.body }}</span>
-            <span class="item-time">{{ formatTime(item.created_at) }}</span>
-          </span>
+          <button type="button" class="item-open" @click="emit('consume', item)">
+            <span class="item-dot" :class="{ 'is-unread': !item.read_at }"></span>
+            <span class="item-main">
+              <span class="item-title">{{ item.title }}</span>
+              <span v-if="item.body" class="item-body">{{ item.body }}</span>
+              <span class="item-time">{{ formatTime(item.created_at) }}</span>
+            </span>
+          </button>
           <button
             type="button"
             class="item-remove"
             :title="$t('notification.delete')"
-            @click.stop="emit('remove', item.id)"
+            @click="emit('remove', item.id)"
           >
             <X class="w-3.5 h-3.5" />
           </button>
@@ -99,7 +103,7 @@ const formatTime = (iso: string | null): string => {
 .notification-popover {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 24px);
+  max-height: inherit;
   border-radius: var(--radius-lg);
   background: var(--color-surface-white);
   border: 1px solid #E2E8F0;
@@ -109,6 +113,7 @@ const formatTime = (iso: string | null): string => {
 
 .popover-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -172,16 +177,37 @@ const formatTime = (iso: string | null): string => {
   font-size: 0.8rem;
 }
 
+.load-failure {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--color-text-body);
+}
+
 .notification-item {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   width: 100%;
-  text-align: left;
   border-radius: var(--radius-md);
   padding: 10px;
-  cursor: pointer;
   transition: background var(--transition-fast);
+}
+
+.item-open {
+  display: flex;
+  align-items: flex-start;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .notification-item:hover {
@@ -224,6 +250,7 @@ const formatTime = (iso: string | null): string => {
   font-weight: 600;
   color: var(--color-text-body);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .notification-item.is-unread .item-title {

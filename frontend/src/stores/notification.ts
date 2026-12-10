@@ -29,8 +29,10 @@ export const useNotificationStore = defineStore('appNotification', () => {
   const items = ref<AppNotificationItem[]>([])
   const unreadCount = ref(0)
   const loading = ref(false)
+  const listFailed = ref(false)
   const connected = ref(false)
 
+  let listRequest = 0
   let ws: WebSocket | null = null
   let reconnectTimer: number | null = null
   let started = false
@@ -48,7 +50,9 @@ export const useNotificationStore = defineStore('appNotification', () => {
   }
 
   const fetchList = async (options?: { unread_only?: boolean; page?: number; page_size?: number }) => {
+    const request = ++listRequest
     loading.value = true
+    listFailed.value = false
     try {
       const res = await api.get('/notifications', {
         params: {
@@ -58,6 +62,7 @@ export const useNotificationStore = defineStore('appNotification', () => {
         },
       })
       const list: AppNotificationItem[] = res.data?.items || []
+      if (request !== listRequest) return list
       if ((options?.page ?? 1) <= 1) {
         items.value = list
       } else {
@@ -65,9 +70,10 @@ export const useNotificationStore = defineStore('appNotification', () => {
       }
       return list
     } catch {
+      if (request === listRequest) listFailed.value = true
       return []
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -268,14 +274,18 @@ export const useNotificationStore = defineStore('appNotification', () => {
   const reset = () => {
     stop()
     useSkillAnalysisStore().reset()
+    listRequest++
     items.value = []
     unreadCount.value = 0
+    loading.value = false
+    listFailed.value = false
   }
 
   return {
     items,
     unreadCount,
     loading,
+    listFailed,
     connected,
     refreshUnreadCount,
     fetchList,

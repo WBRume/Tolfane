@@ -7,6 +7,7 @@
  *   复用 useOAuthFlow.startAuthorize（intent=bind），与登录共用同一套状态机
  * 加载 / 空 / 错误态齐备，文案走 i18n。
  */
+import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Link2, Loader2, Unlink } from '@/components/icons'
@@ -33,7 +34,6 @@ const availableProviders = ref<string[]>([])
 const loading = ref(false)
 const error = ref('')
 const errorMessage = ref('')
-const successMessage = ref('')
 
 const linkingProvider = ref<string | null>(null)
 const unbindingId = ref<string | null>(null)
@@ -88,17 +88,21 @@ const linkProvider = async (providerName: string): Promise<void> => {
     if (isDesktop) {
       const result = await startAuthorize(providerName, { intent: 'bind' })
       if (oauthStore.completedBindProvider) {
-        successMessage.value = t('settings.connected_accounts.link_success', {
+        ElMessage.success(t('settings.connected_accounts.link_success', {
           provider: oauthStore.completedBindProvider,
-        })
+        }))
         oauthStore.completedBindProvider = null
         await refresh()
       } else if (oauthStore.pendingTicket && result?.status === 'CONFIRM_REQUIRED') {
         adminTicket.value = oauthStore.pendingTicket
         adminProvider.value = result.provider ?? providerName
         showAdminDialog.value = true
-      } else if (result?.status === 'ALREADY_BOUND' || result?.status === 'BIND_CONFLICT') {
-        successMessage.value = t('settings.connected_accounts.already_bound', { provider: providerName })
+      } else if (result?.status === 'ALREADY_BOUND') {
+        ElMessage.info(t('settings.connected_accounts.already_bound', { provider: providerDisplayName(providerName) }))
+        oauthStore.pendingTicket = null
+        await refresh()
+      } else if (result?.status === 'BIND_CONFLICT') {
+        ElMessage.error(t('auth.oauth.errors.identity_conflict'))
         oauthStore.pendingTicket = null
         await refresh()
       }
@@ -124,7 +128,7 @@ const confirmAdminBind = async (): Promise<void> => {
   try {
     await bindOAuthIdentity(adminTicket.value, adminPassword.value)
     await authStore.fetchCurrentUser()
-    successMessage.value = t('settings.connected_accounts.link_success', { provider: adminProvider.value })
+    ElMessage.success(t('settings.connected_accounts.link_success', { provider: providerDisplayName(adminProvider.value) }))
     showAdminDialog.value = false
     adminTicket.value = null
     adminPassword.value = ''
@@ -161,9 +165,9 @@ const confirmUnbind = async (): Promise<void> => {
   errorMessage.value = ''
   try {
     await unbindOAuthIdentity(unbindTarget.value.id)
-    successMessage.value = t('settings.connected_accounts.unbind_success', {
+    ElMessage.success(t('settings.connected_accounts.unbind_success', {
       provider: unbindTarget.value.provider_display_name,
-    })
+    }))
     unbindTarget.value = null
     await refresh()
   } catch (e: unknown) {
@@ -197,8 +201,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div v-if="successMessage" class="banner banner-success">{{ successMessage }}</div>
-    <div v-if="errorMessage" class="banner banner-error">{{ errorMessage }}</div>
+    <div v-if="errorMessage" class="banner banner-error" role="alert">{{ errorMessage }}</div>
 
     <!-- 加载态 -->
     <div v-if="loading" class="state-block">
@@ -339,12 +342,6 @@ onMounted(async () => {
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
   font-size: 0.875rem;
-}
-
-.banner-success {
-  background: rgba(22, 163, 74, 0.1);
-  color: #15803d;
-  border: 1px solid rgba(22, 163, 74, 0.25);
 }
 
 .banner-error {
