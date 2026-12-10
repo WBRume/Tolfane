@@ -6,6 +6,24 @@ import { useI18n } from 'vue-i18n'
 import type { TaskListFilters, TaskRelationFilter, TaskSessionFilter, TaskTypeFilterValue } from '../types'
 import type { TaskRailView } from '@/types/taskRail'
 
+type TaskListPage = {
+  items: any[]
+  has_more: boolean
+  next_cursor?: string | null
+  priority_refresh_ms?: number | null
+}
+
+type TaskListLoadOptions = {
+  reset?: boolean
+  clear?: boolean
+  trySelectRouteTask?: boolean
+  preserveRange?: boolean
+}
+
+const PAGE_SIZE = 20
+const REFRESH_BATCH_SIZE = 100
+const ACTIVITY_REFRESH_DELAY = 200
+
 /**
  * 会话（任务）列表：分页加载、状态/类型/关系三维筛选、跟随切换、滚动加载。
  * 会话选中（selectTask）由组合根注入，列表自身不感知会话编排。
@@ -15,10 +33,9 @@ export function useTaskList(options: {
   selectRouteTask: (loadOptions?: { allowFetch?: boolean }) => Promise<void>
   canCreateTask: () => boolean
   getRailFilter?: () => { view: TaskRailView; requirementId?: string }
+  onLoaded?: () => void
 }) {
   const { t } = useI18n()
-
-  const TASK_LIST_PAGE_SIZE = 20
 
   const tasks = ref<any[]>([])
   const taskListContainer = ref<HTMLElement | null>(null)
@@ -34,53 +51,74 @@ export function useTaskList(options: {
   const taskListError = ref(false)
   let requestGeneration = 0
   let requestController: AbortController | undefined
+  let nextCursor: string | undefined
   let searchTimer: ReturnType<typeof setTimeout> | undefined
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
+  let priorityExpiryTimer: ReturnType<typeof setTimeout> | undefined
+  let refreshPending = false
+  let disposed = false
 
   const resolveTaskStatusQuery = () => taskStatusFilter.value === 'ALL' ? undefined : taskStatusFilter.value
 
-  /** 列表加载完成后是否允许对路由任务做单条补拉（筛选状态下不做）。 */
-  const canAutoFetchRouteTask = () => (
-    !resolveTaskStatusQuery()
-    && taskRelationFilter.value.length === 0
-    && taskTypeFilter.value === 'ALL'
-    && !taskSearchQuery.value.trim()
-    && (!options.getRailFilter || options.getRailFilter().view === 'all')
-  )
+  function scheduleActivityRefresh() {
+    if (disposed || !options.getWorkspaceId()) return
+    refreshPending = true
+    if (taskListLoadingMore.value) {
+      requestGeneration++
+      requestController?.abort()
+      taskListLoadingMore.value = false
+    }
+    if (refreshTimer !== undefined || taskListLoading.value) return
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
+      if (refreshPending && !taskListLoading.value) {
+        void loadTasks({ preserveRange: true, trySelectRouteTask: false })
+      }
+    }, ACTIVITY_REFRESH_DELAY)
+  }
 
-  const loadTasks = async (loadOptions?: { reset?: boolean; clear?: boolean; trySelectRouteTask?: boolean; onLoaded?: () => void }) => {
+  async function loadTasks(loadOptions?: TaskListLoadOptions) {
     const reset = loadOptions?.reset ?? true
     const trySelectRouteTask = loadOptions?.trySelectRouteTask ?? reset
     const shouldClear = loadOptions?.clear ?? (tasks.value.length === 0)
+    const preserveRange = Boolean(loadOptions?.preserveRange)
+    const requestedCount = preserveRange ? Math.max(1, taskListPage.value) * PAGE_SIZE : PAGE_SIZE
+    const firstPage = reset ? 1 : taskListPage.value + 1
     if (reset) {
       clearTimeout(searchTimer)
+      clearTimeout(refreshTimer)
+      clearTimeout(priorityExpiryTimer)
+      refreshTimer = undefined
+      refreshPending = false
       requestGeneration++
       requestController?.abort()
       taskListLoading.value = true
       taskListLoadingMore.value = false
-      taskListPage.value = 1
       if (shouldClear) {
         tasks.value = []
         taskListHasMore.value = false
       }
-      if (taskListContainer.value) taskListContainer.value.scrollTop = 0
+      if (!preserveRange) {
+        taskListPage.value = 1
+        nextCursor = undefined
+        if (taskListContainer.value) taskListContainer.value.scrollTop = 0
+      }
     } else {
-      if (taskListLoading.value || taskListLoadingMore.value || !taskListHasMore.value) return
+      if (refreshPending || taskListLoading.value || taskListLoadingMore.value || !taskListHasMore.value) return
       taskListLoadingMore.value = true
-      taskListPage.value += 1
     }
 
-    requestController = new AbortController()
+    const controller = new AbortController()
+    requestController = controller
     const generation = requestGeneration
-    const requestPage = taskListPage.value
     taskListError.value = false
 
     const wsId = options.getWorkspaceId()
     const statusQuery = resolveTaskStatusQuery()
+    const isCurrent = () => generation === requestGeneration && wsId === options.getWorkspaceId()
+    let cursor = reset ? undefined : nextCursor
     try {
-      const params: Record<string, string | number> = {
-        page: taskListPage.value,
-        page_size: TASK_LIST_PAGE_SIZE,
-      }
+      const params: Record<string, string | number> = { ordering: 'activity' }
       if (statusQuery) {
         params.status = statusQuery
       }
@@ -98,34 +136,62 @@ export function useTaskList(options: {
       if (rail?.view === 'independent') params.independent = 'true'
       if (rail?.view === 'requirement' && rail.requirementId) params.requirement_id = rail.requirementId
 
-      const res = await api.get(`/workspaces/${wsId}/tasks`, { params, signal: requestController.signal })
-      if (generation !== requestGeneration || wsId !== options.getWorkspaceId()) return
-      const items = (Array.isArray(res.data?.items) ? res.data.items : []).map((item: any) => {
-        const target = tasks.value.find((old: any) => old.id === item.id) || {}
+      const fetched: any[] = []
+      let hasMore = false
+      let expiryDelay: number | null | undefined
+      let requested = 0
+      do {
+        const pageSize = Math.min(REFRESH_BATCH_SIZE, requestedCount - requested)
+        const { data } = await api.get<TaskListPage>(`/workspaces/${wsId}/tasks`, {
+          params: {
+            ...params,
+            page: firstPage + requested / PAGE_SIZE,
+            page_size: pageSize,
+            ...(cursor ? { cursor } : {}),
+          },
+          signal: controller.signal,
+        })
+        if (!isCurrent()) return
+        if (Array.isArray(data?.items)) fetched.push(...data.items)
+        hasMore = Boolean(data?.has_more)
+        cursor = data?.next_cursor || undefined
+        expiryDelay = data?.priority_refresh_ms
+        requested += pageSize
+      } while (cursor && hasMore && requested < requestedCount)
+
+      const existing = new Map(tasks.value.map(task => [task.id, task]))
+      const ordered = reset ? new Map() : new Map(existing)
+      for (const item of fetched) {
+        const target = existing.get(item.id) || ordered.get(item.id) || {}
         mergeTaskSnapshot(target, item)
-        return target
-      })
-      taskListHasMore.value = Boolean(res.data?.has_more)
-      tasks.value = reset ? items : [...tasks.value, ...items]
-      loadOptions?.onLoaded?.()
+        ordered.set(item.id, target)
+      }
+      taskListPage.value = firstPage + requested / PAGE_SIZE - 1
+      nextCursor = cursor
+      taskListHasMore.value = hasMore
+      tasks.value = [...ordered.values()]
+      clearTimeout(priorityExpiryTimer)
+      if (typeof expiryDelay === 'number' && Number.isFinite(expiryDelay)) {
+        priorityExpiryTimer = setTimeout(scheduleActivityRefresh, Math.max(1, expiryDelay))
+      }
+      options.onLoaded?.()
 
       if (trySelectRouteTask) {
-        // 深链接始终可打开目标会话；unshiftTask 会阻止其混入筛选列表。
-        await options.selectRouteTask({
-          allowFetch: reset,
-        })
+        await options.selectRouteTask({ allowFetch: reset })
       }
     } catch (e) {
-      if (generation !== requestGeneration || wsId !== options.getWorkspaceId()) return
-      taskListError.value = true
-      if (!reset) {
-        taskListPage.value = Math.max(1, requestPage - 1)
+      if (!isCurrent()) return
+      if (cursor && (e as { response?: { status?: number } })?.response?.status === 409) {
+        refreshPending = true
+        return
       }
+      taskListError.value = true
       console.error('Failed to load tasks', e)
     } finally {
       if (generation === requestGeneration) {
         if (reset) taskListLoading.value = false
         else taskListLoadingMore.value = false
+        if (refreshPending) scheduleActivityRefresh()
       }
     }
   }
@@ -203,20 +269,6 @@ export function useTaskList(options: {
     tasks.value = tasks.value.filter((item: any) => item.id !== taskId)
   }
 
-  /** 把任务置顶插入列表（路由补拉的场景：移除旧条目并置顶）。 */
-  const unshiftTask = (task: any) => {
-    if (!canAutoFetchRouteTask()) return
-    tasks.value = [task, ...tasks.value.filter((item: any) => item.id !== task.id)]
-  }
-
-  /** 用最新任务快照更新列表：已有条目原位合并，否则置顶插入。 */
-  const upsertTask = (task: any) => {
-    if (!task?.id) return
-    const existing = tasks.value.find((item: any) => item.id === task.id)
-    if (existing) mergeTaskSnapshot(existing, task)
-    else unshiftTask(task)
-  }
-
   /** 列表刷新后把最新摘要合并进当前会话对象，避免旧状态覆盖。 */
   const syncCurrentTaskFromList = (currentTask: any, currentTaskId: string) => {
     if (!currentTaskId) return
@@ -234,8 +286,11 @@ export function useTaskList(options: {
   return {
     taskListError,
     dispose: () => {
+      disposed = true
       stopSearchWatch()
       clearTimeout(searchTimer)
+      clearTimeout(refreshTimer)
+      clearTimeout(priorityExpiryTimer)
       requestGeneration++
       requestController?.abort()
     },
@@ -250,6 +305,7 @@ export function useTaskList(options: {
     taskListLoadingMore,
     showTaskModal,
     loadTasks,
+    scheduleActivityRefresh,
     loadMoreTasks,
     applyTaskFilters,
     resetTaskFilters,
@@ -258,8 +314,6 @@ export function useTaskList(options: {
     findTask,
     patchTask,
     removeTask,
-    unshiftTask,
-    upsertTask,
     syncCurrentTaskFromList,
     openNewTaskModal,
   }

@@ -72,6 +72,7 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("ix_chat_message_context", "task_id", "created_at", "sort_seq", "id"),
         Index("ix_chat_messages_workspace_created_task", "workspace_id", "created_at", "task_id"),
+        Index("ix_chat_messages_workspace_sender_created", "workspace_id", "creator_id", "created_at", "task_id"),
     )
 
     # Relationships

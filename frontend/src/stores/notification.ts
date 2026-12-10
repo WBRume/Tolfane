@@ -38,6 +38,23 @@ export const useNotificationStore = defineStore('appNotification', () => {
   let started = false
   let wsReconnectAttempt = 0
   let wsConsumer: ReturnType<typeof createSerializedWsConsumer> | null = null
+  let taskListSubscription: { workspaceId: string; onChange: () => void } | undefined
+
+  const sendTaskListSubscription = () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    ws.send(JSON.stringify({ type: 'task_list_subscribe', workspace_id: taskListSubscription?.workspaceId ?? null }))
+  }
+
+  const subscribeToTaskList = (workspaceId: string, onChange: () => void) => {
+    const subscription = { workspaceId, onChange }
+    taskListSubscription = subscription
+    sendTaskListSubscription()
+    return () => {
+      if (taskListSubscription !== subscription) return
+      taskListSubscription = undefined
+      sendTaskListSubscription()
+    }
+  }
 
   const refreshUnreadCount = async () => {
     if (!authStore.isAuthenticated) return
@@ -200,10 +217,13 @@ export const useNotificationStore = defineStore('appNotification', () => {
         await useSkillAnalysisStore().refresh()
         if (!signal.aborted && context.socket === ws && context.socket.readyState === WebSocket.OPEN) {
           sendResyncComplete(context.socket, frame, room)
+          taskListSubscription?.onChange()
         }
       },
       onControl: (frame) => {
-        if (frame?.type === 'notification' && frame.payload) {
+        if (frame?.type === 'task_list_changed' && frame.workspace_id === taskListSubscription?.workspaceId) {
+          taskListSubscription?.onChange()
+        } else if (frame?.type === 'notification' && frame.payload) {
           handleIncoming(frame.payload as AppNotificationItem)
         }
       },
@@ -215,6 +235,7 @@ export const useNotificationStore = defineStore('appNotification', () => {
     const generation = consumer.resetForConnection(socket)
     ws.onopen = () => {
       connected.value = true
+      if (taskListSubscription) sendTaskListSubscription()
       void useTaskAwarenessStore().refresh()
       void flushDesktopWebhooks()
       window.dispatchEvent(new Event('playbook-promotion-resync'))
@@ -287,6 +308,7 @@ export const useNotificationStore = defineStore('appNotification', () => {
     loading,
     listFailed,
     connected,
+    subscribeToTaskList,
     refreshUnreadCount,
     fetchList,
     markRead,

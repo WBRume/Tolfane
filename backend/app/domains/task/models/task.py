@@ -56,6 +56,7 @@ class SddTask(Base):
     __table_args__ = (
         CheckConstraint("interrupt_kind IN ('MANUAL', 'ABNORMAL')", name="ck_sdd_tasks_interrupt_kind"),
         Index("ix_sdd_tasks_workspace_created", "workspace_id", "created_at", "id"),
+        Index("ix_sdd_tasks_workspace_activity", "workspace_id", "last_activity_at", "id"),
         {"extend_existing": True},
     )
 
@@ -105,6 +106,7 @@ class SddTask(Base):
     total_duration_ms = Column(BigInteger, nullable=False, default=0)  # 累计执行耗时(ms)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    last_activity_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     # Relationships
     workspace = relationship("Workspace", back_populates="tasks")
@@ -187,6 +189,16 @@ class SddTask(Base):
     @property
     def creator_name(self):
         return self.creator.display_name if self.creator else None
+
+
+class TaskSessionVisit(Base):
+    """The last explicit entry into a task conversation, private to the viewer."""
+
+    __tablename__ = "task_session_visits"
+
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True, index=True)
+    last_entered_at = Column(DateTime, nullable=False)
 
 
 class SddTaskFollower(Base):

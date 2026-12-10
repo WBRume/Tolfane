@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from math import ceil
 from pathlib import PureWindowsPath
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
@@ -35,6 +38,7 @@ from app.domains.task.schemas.task_inspection import TaskInspectionResponse
 from app.domains.task.services.chat_submission_service import SubmissionError
 from app.domains.task.services.conversation import history as task_conversation_history
 from app.domains.task.services.provisioning import creation as task_provisioning_creation
+from app.domains.task.services.task_records import activity_list
 from app.domains.task.services.task_records import commands as task_task_records_commands
 from app.domains.task.services.task_records import deletion as task_deletion
 from app.domains.task.services.task_records import queries as task_task_records_queries
@@ -187,29 +191,49 @@ def list_tasks(
     search: str | None = Query(default=None, max_length=200),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    ordering: Literal["created", "activity"] = "created",
+    cursor: str | None = Query(default=None, max_length=900),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     verify_workspace_access(ws_id, current_user.id, db)
-    # 多取一条探测是否还有下一页，避免为展示计数额外执行 COUNT 查询。
-    items, _ = task_task_records_queries.list_tasks(
-        db,
-        ws_id,
-        status,
-        page,
-        page_size,
-        task_type=task_type,
-        relation=relation,
-        current_user_id=current_user.id,
-        requirement_id=requirement_id,
-        independent=independent,
-        following=following,
-        search=search,
-        with_total=False,
-        limit=page_size + 1,
-    )
-    has_more = len(items) > page_size
-    if has_more:
+    filters = {
+        "status_filter": status,
+        "task_type": task_type,
+        "relation": relation,
+        "requirement_id": requirement_id,
+        "independent": independent,
+        "following": following,
+        "search": search,
+    }
+    next_cursor = None
+    priority_refresh_ms = None
+    if ordering == "activity":
+        try:
+            ranked = activity_list.list_activity_tasks(db, ws_id, current_user.id, page_size, cursor, **filters)
+        except activity_list.ActivityCursorExpired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        items = ranked.items
+        next_cursor = ranked.next_cursor
+        if ranked.next_priority_change_at is not None:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            priority_refresh_ms = max(0, ceil((ranked.next_priority_change_at - now).total_seconds() * 1000))
+        has_more = next_cursor is not None
+    else:
+        # 旧列表按创建时间分页，额外读取一条来判断是否还有下一页。
+        items, _ = task_task_records_queries.list_tasks(
+            db,
+            ws_id,
+            page=page,
+            page_size=page_size,
+            current_user_id=current_user.id,
+            with_total=False,
+            limit=page_size + 1,
+            **filters,
+        )
+        has_more = len(items) > page_size
         items = items[:page_size]
     following_ids = task_task_records_queries.list_following_task_ids(
         db,
@@ -227,7 +251,25 @@ def list_tasks(
         "has_more": has_more,
         "page": page,
         "page_size": page_size,
+        "next_cursor": next_cursor,
+        "priority_refresh_ms": priority_refresh_ms,
     }
+
+
+@router.post("/{task_id}/visit")
+def visit_task(
+    ws_id: str,
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    verify_workspace_access(ws_id, current_user.id, db)
+    task = get_task_or_404(db, task_id, ws_id)
+    if task.status == TaskStatus.PROVISIONING:
+        raise HTTPException(status_code=404, detail="Task not ready")
+    priority_affected = activity_list.record_task_visit(db, ws_id, task_id, current_user.id)
+    db.commit()
+    return {"priority_affected": priority_affected}
 
 
 @router.get("/{task_id}", response_model=TaskResponse)

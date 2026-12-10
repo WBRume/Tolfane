@@ -122,6 +122,8 @@ class TaskListResponse(BaseModel):
     has_more: bool
     page: int
     page_size: int
+    next_cursor: str | None = None
+    priority_refresh_ms: int | None = None
 
 
 class TaskFollowResponse(BaseModel):

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { useChatViewModel } from '@/composables/chat/useChatViewModel'
 import { useTaskRailStore } from '@/stores/taskRail'
+import { useNotificationStore } from '@/stores/notification'
 import { clearWsCursorMemory } from '@/utils/wsCursor'
 
 const apiMock = vi.hoisted(() => ({
@@ -41,16 +42,18 @@ vi.mock('element-plus', () => ({
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     token: 'test-token',
+    isAuthenticated: true,
     user: { id: 'u1', display_name: 'Tester' },
     fetchCurrentUser: vi.fn().mockResolvedValue(undefined),
     logout: vi.fn(),
   }),
 }))
 vi.mock('@/stores/provisioning', () => ({
-  useProvisioningStore: () => ({ taskListRefreshToken: 0, startWatching: vi.fn() }),
+  useProvisioningStore: () => ({ taskListRefreshToken: 0, startWatching: vi.fn(), refreshPromotionJobs: vi.fn() }),
 }))
 
 class FakeWebSocket {
+  static instances: FakeWebSocket[] = []
   static OPEN = 1
   readyState = 1
   onopen: ((event: any) => void) | null = null
@@ -62,6 +65,7 @@ class FakeWebSocket {
   url: string
   constructor(url: string) {
     this.url = url
+    FakeWebSocket.instances.push(this)
   }
 }
 
@@ -102,6 +106,7 @@ describe('useChatViewModel task list scope', () => {
     localStorage.clear()
     sessionStorage.clear()
     clearWsCursorMemory()
+    FakeWebSocket.instances = []
     apiMock.get.mockReset()
     apiMock.post.mockReset()
     apiMock.get.mockImplementation((url: string) => resolveByUrl(String(url)))
@@ -114,6 +119,8 @@ describe('useChatViewModel task list scope', () => {
 
   afterEach(() => {
     wrapper?.unmount()
+    useNotificationStore().stop()
+    vi.useRealTimers()
     wrapper = null
   })
 
@@ -177,5 +184,41 @@ describe('useChatViewModel task list scope', () => {
     expect(taskListLoads()).toBe(loadsBefore + 1)
     expect(container.scrollTop).toBe(0)
     expect(apiMock.get.mock.calls.some(([url]) => String(url).includes('/workspaces/w2/tasks'))).toBe(true)
+  })
+
+  it('resubscribes after disconnect and reloads the ranked list with a fresh cursor', async () => {
+    vi.useFakeTimers()
+    let promoted = false
+    apiMock.get.mockImplementation((url: string) => {
+      if (!String(url).endsWith('/tasks')) return resolveByUrl(String(url))
+      return Promise.resolve({ data: {
+        items: [{ id: promoted ? 'during-disconnect' : 'before-disconnect' }],
+        has_more: true,
+        next_cursor: promoted ? 'fresh' : 'old',
+      } })
+    })
+    await mountViewModel()
+    useNotificationStore().start()
+    const firstSocket = FakeWebSocket.instances.at(-1)!
+    firstSocket.onopen?.(new Event('open'))
+    expect(firstSocket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'task_list_subscribe', workspace_id: 'w' }))
+    expect(vm.tasks.value[0]?.id).toBe('before-disconnect')
+
+    firstSocket.readyState = 3
+    firstSocket.onclose?.({ code: 1006 })
+    promoted = true
+    await vi.advanceTimersByTimeAsync(6000)
+    const secondSocket = FakeWebSocket.instances.at(-1)!
+    expect(secondSocket).not.toBe(firstSocket)
+    secondSocket.onopen?.(new Event('open'))
+    expect(secondSocket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'task_list_subscribe', workspace_id: 'w' }))
+    secondSocket.onmessage?.({ data: JSON.stringify({ type: 'task_list_changed', workspace_id: 'w' }) })
+    await vi.advanceTimersByTimeAsync(200)
+    await flushPromises()
+    expect(vm.tasks.value[0]?.id).toBe('during-disconnect')
+
+    vm.taskListContainer.value = { scrollTop: 90, clientHeight: 100, scrollHeight: 200 } as HTMLElement
+    vm.handleTaskListScroll()
+    expect(apiMock.get.mock.calls.filter(([url]) => String(url).endsWith('/tasks')).at(-1)?.[1].params.cursor).toBe('fresh')
   })
 })

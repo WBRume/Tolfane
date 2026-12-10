@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import api, { getApiServerUrl } from '@/utils/api'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notification'
 import { useProvisioningStore } from '@/stores/provisioning'
 import { useChatMessageContext } from '@/composables/useChatMessageContext'
 import { useChatSubmissions } from '@/composables/useChatSubmissions'
@@ -67,6 +68,7 @@ export function useChatViewModel() {
   const route = useRoute()
   const router = useRouter()
   const authStore = useAuthStore()
+  const notifications = useNotificationStore()
   const taskRail = useTaskRailStore()
   taskRail.setContext(String(route.params.wsId || ''), String(authStore.user?.id || ''))
   const newTaskRequirement = ref<RequirementOption | null>(null)
@@ -231,7 +233,19 @@ export function useChatViewModel() {
     selectRouteTask: (loadOptions) => selectRouteTask(loadOptions),
     canCreateTask: () => workspaceContext.canCreateTask.value,
     getRailFilter: () => ({ view: taskRail.view, requirementId: taskRail.selectedRequirement?.id }),
+    onLoaded: syncCurrentTaskFromList,
   })
+
+  watch(getWorkspaceId, (workspaceId, _, onCleanup) => {
+    if (workspaceId) onCleanup(notifications.subscribeToTaskList(workspaceId, taskList.scheduleActivityRefresh))
+  }, { immediate: true })
+  watch(() => [notifications.connected, getWorkspaceId()] as const, ([connected, workspaceId], _, onCleanup) => {
+    if (connected || !workspaceId) return
+    const fallbackTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') taskList.scheduleActivityRefresh()
+    }, 30_000)
+    onCleanup(() => clearInterval(fallbackTimer))
+  }, { immediate: true })
   /**
    * 列表重载触发键 = 工作区 + 轨道视图 + 选中需求（三者才决定服务端查询范围）。
    * 必须用标量字符串作 watch 源：每次导航后路由对象都是新实例，
@@ -886,11 +900,12 @@ export function useChatViewModel() {
     if (listed) applyStatusProjection(listed, snapshot)
   }
 
+  function syncCurrentTaskFromList(): void {
+    taskList.syncCurrentTaskFromList(taskState.currentTask.value, taskState.getTaskId())
+  }
+
   function loadTasks(loadOptions?: { reset?: boolean; clear?: boolean; trySelectRouteTask?: boolean }) {
-    return taskList.loadTasks({
-      ...loadOptions,
-      onLoaded: () => taskList.syncCurrentTaskFromList(taskState.currentTask.value, taskState.getTaskId()),
-    })
+    return taskList.loadTasks(loadOptions)
   }
 
   /**
@@ -919,7 +934,6 @@ export function useChatViewModel() {
       if (!routeTask?.id) return
       // 准备中的任务不出现在任务列表（进度由全局浮窗跟踪），也不自动选中
       if (String(routeTask.status || '') === 'PROVISIONING') return
-      taskList.unshiftTask(routeTask)
       if (taskState.getTaskId() !== String(routeTask.id)) {
         await selectTask(routeTask)
       }
@@ -948,6 +962,7 @@ export function useChatViewModel() {
     specDrawer.resetForTask(task)
     contextPanel.resetForTask()
     taskState.setCurrent(task)
+    void recordTaskVisit(workspaceId, taskId)
     preinput.reset()
     resetConversationView()
     skills.resetForTask()
@@ -986,6 +1001,15 @@ export function useChatViewModel() {
     if (!openingMessageLink) void readingProgress.ensureSession(taskId)
   }
 
+  async function recordTaskVisit(workspaceId: string, taskId: string) {
+    try {
+      const response = await api.post<{ priority_affected: boolean }>(`/workspaces/${workspaceId}/tasks/${taskId}/visit`)
+      if (response?.data?.priority_affected && getWorkspaceId() === workspaceId) taskList.scheduleActivityRefresh()
+    } catch (error) {
+      console.warn('Failed to record task visit', error)
+    }
+  }
+
   async function openTaskSession(taskId: string) {
     const wsId = getWorkspaceId()
     router.push(`/workspaces/${wsId}/chat/${taskId}`)
@@ -993,7 +1017,7 @@ export function useChatViewModel() {
     try {
       const latestTaskRes = await api.get(`/workspaces/${wsId}/tasks/${taskId}`)
       const latestTask = latestTaskRes.data
-      taskList.upsertTask(latestTask)
+      taskList.patchTask(taskId, latestTask)
       if (taskState.getTaskId() === taskId) taskState.patchCurrent(latestTask)
       else await selectTask(latestTask)
     } catch (e) {
@@ -1064,6 +1088,7 @@ export function useChatViewModel() {
   // ─── Lifecycle ───
   const handleVisibilityRecovery = () => {
     if (document.visibilityState !== 'visible') return
+    taskList.scheduleActivityRefresh()
     const taskId = taskState.getTaskId()
     if (!taskId) return
     // 回到页面时发现连接或恢复状态失效：仅异常路径（断开 + 仍有待处理回执）触发

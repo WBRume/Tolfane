@@ -9,30 +9,20 @@ from app.domains.task.models.task import SddTask, SddTaskFollower, TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import SddTaskRequirement
 
 
-def list_tasks(
+def filtered_task_query(
     db: Session,
     workspace_id: str,
     status_filter: str | None = None,
-    page: int = 1,
-    page_size: int = 20,
+    *,
     task_type: str | None = None,
     relation: str | None = None,
     current_user_id: str | None = None,
     requirement_id: str | None = None,
     independent: bool = False,
     following: bool = False,
-    with_total: bool = True,
-    limit: int | None = None,
     search: str | None = None,
-) -> tuple[list[SddTask], int]:
-    query = (
-        db.query(SddTask)
-        .options(
-            joinedload(SddTask.creator),
-            selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
-        )
-        .filter(SddTask.workspace_id == workspace_id)
-    )
+):
+    query = db.query(SddTask).filter(SddTask.workspace_id == workspace_id)
 
     linked = exists().where(
         SddTaskRequirement.task_id == SddTask.id,
@@ -106,11 +96,49 @@ def list_tasks(
         if relation_filters:
             query = query.filter(or_(*relation_filters))
 
-    # 列表分页只需要「是否还有下一页」，不必为展示计数额外执行 COUNT。
+    return query
+
+
+def with_task_list_details(query):
+    return query.options(
+        joinedload(SddTask.creator),
+        selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
+    )
+
+
+def list_tasks(
+    db: Session,
+    workspace_id: str,
+    status_filter: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    task_type: str | None = None,
+    relation: str | None = None,
+    current_user_id: str | None = None,
+    requirement_id: str | None = None,
+    independent: bool = False,
+    following: bool = False,
+    with_total: bool = True,
+    limit: int | None = None,
+    search: str | None = None,
+) -> tuple[list[SddTask], int]:
+    query = filtered_task_query(
+        db,
+        workspace_id,
+        status_filter,
+        task_type=task_type,
+        relation=relation,
+        current_user_id=current_user_id,
+        requirement_id=requirement_id,
+        independent=independent,
+        following=following,
+        search=search,
+    )
     total = query.count() if with_total else 0
     fetch_limit = page_size if limit is None else limit
     items = (
-        query.order_by(SddTask.created_at.desc(), SddTask.id.desc())
+        with_task_list_details(query)
+        .order_by(SddTask.created_at.desc(), SddTask.id.desc())
         .offset((page - 1) * page_size)
         .limit(fetch_limit)
         .all()

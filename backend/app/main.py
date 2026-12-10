@@ -120,7 +120,7 @@ def _log_worker_exit(task: asyncio.Task[None]) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from app.domains.notification.services import task_awareness_worker
+    from app.domains.notification.services import task_awareness_worker, task_list_listener
     from app.domains.system_config.services.feature_runtime import FeatureRuntime
     from app.domains.task.services.task_records import deletion as task_deletion
     from app.workspace_host import client as workspace_host
@@ -165,6 +165,7 @@ async def lifespan(app: FastAPI):
         if recovered_queue_count:
             logger.info("Recovered {} pending AI job queues", recovered_queue_count)
         start_worker("task_awareness", task_awareness_worker.run_worker)
+        start_worker("task_list_listener", task_list_listener.run_listener)
         start_worker("task_deletion", task_deletion.run_worker)
         if workspace_host.enabled():
             from app.workspace_host import maintenance, repo_gc
@@ -504,11 +505,12 @@ async def notification_websocket_endpoint(websocket: WebSocket):
     )
     try:
         while True:
-            # 通道只下行；仅处理 resync_complete 控制帧。
             raw = await receive_text_until_evicted(websocket, connection)
             try:
                 data = json.loads(raw)
             except (TypeError, ValueError):
+                continue
+            if not isinstance(data, dict):
                 continue
             if data.get("type") == "resync_complete":
                 payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
@@ -521,10 +523,24 @@ async def notification_websocket_endpoint(websocket: WebSocket):
                     )
                 except (TypeError, ValueError):
                     continue
+            elif data.get("type") == "task_list_subscribe":
+                notification_ws_manager.watch_task_list(connection, user_id, None)
+                workspace_id = data.get("workspace_id")
+                if not isinstance(workspace_id, str) or not 1 <= len(workspace_id) <= 36:
+                    continue
+                is_member = await run_db_txn(
+                    lambda db, scope_id=workspace_id: (
+                        db.query(WorkspaceMember.id).filter_by(workspace_id=scope_id, user_id=user_id).first()
+                        is not None
+                    )
+                )
+                if is_member:
+                    notification_ws_manager.watch_task_list(connection, user_id, workspace_id)
     except (WebSocketDisconnect, ConnectionEvicted):
-        notification_ws_manager.disconnect(websocket, user_id)
+        pass
     except Exception:
         logger.exception("Notification websocket endpoint failed")
+    finally:
         notification_ws_manager.disconnect(websocket, user_id)
 
 

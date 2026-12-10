@@ -22,6 +22,7 @@ class NotificationConnectionManager:
     def __init__(self):
         self.registry = ConnectionRegistry()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._task_list_subscriptions: dict[WebSocket, tuple[str, str, OutboundConnection]] = {}
 
     @staticmethod
     def _room_key(user_id: str) -> str:
@@ -59,7 +60,30 @@ class NotificationConnectionManager:
         return connection
 
     def disconnect(self, websocket: WebSocket, user_id: str):
+        self._task_list_subscriptions.pop(websocket, None)
         self.registry.disconnect(self._room_key(user_id), websocket)
+
+    def watch_task_list(
+        self,
+        connection: OutboundConnection,
+        user_id: str,
+        workspace_id: str | None,
+    ) -> None:
+        if workspace_id is None:
+            self._task_list_subscriptions.pop(connection.websocket, None)
+            return
+        self._task_list_subscriptions[connection.websocket] = (workspace_id, user_id, connection)
+        self._send_task_list_change(workspace_id, connection)
+
+    def notify_task_lists(self, changes: set[tuple[str, str | None]] | None) -> None:
+        for workspace_id, user_id, connection in tuple(self._task_list_subscriptions.values()):
+            if changes is None or (workspace_id, None) in changes or (workspace_id, user_id) in changes:
+                self._send_task_list_change(workspace_id, connection)
+
+    @staticmethod
+    def _send_task_list_change(workspace_id: str, connection: OutboundConnection) -> None:
+        # A hint to refresh authoritative list data. It does not enter the inbox or replay journal.
+        connection.submit_text(json.dumps({"type": "task_list_changed", "workspace_id": workspace_id}))
 
     async def complete_resync(
         self,
@@ -107,6 +131,7 @@ class NotificationConnectionManager:
 
     async def shutdown(self) -> None:
         self._loop = None
+        self._task_list_subscriptions.clear()
         await self.registry.shutdown()
 
 
