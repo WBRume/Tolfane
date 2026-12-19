@@ -148,6 +148,10 @@ const showStandaloneJointCard = computed(() =>
   Boolean(!visibleDetail.value && props.joint && props.joint.status !== 'verified'),
 )
 
+const hideEmptySidebar = computed(() =>
+  !center.loadingList.value && center.entries.value.length === 0 && showStandaloneJointCard.value,
+)
+
 function shortFile(path: string): string {
   return path.split('/').pop() || path
 }
@@ -221,8 +225,8 @@ watch(
 
 <template>
   <div class="unified-review-layout">
-    <!-- 左栏：全工作区 / 当前任务一体化队列 -->
-    <aside class="review-sidebar" aria-label="冲突验收列表">
+    <!-- 左栏：全工作区 / 当前任务一体化队列（无任何专家案的纯联合校验失败态自动隐藏，避免空栏占位） -->
+    <aside v-if="!hideEmptySidebar" class="review-sidebar" aria-label="冲突验收列表">
       <div class="sidebar-scope-row">
         <div class="scope-segmented" role="tablist" aria-label="验收范围">
           <button

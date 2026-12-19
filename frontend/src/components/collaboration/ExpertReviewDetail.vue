@@ -39,9 +39,11 @@ const emit = defineEmits<{
 }>()
 
 const expandedReqIds = shallowRef<Record<string, boolean>>({})
+const pastOpen = shallowRef(false)
 
 watch(() => props.item.version, () => {
   expandedReqIds.value = {}
+  pastOpen.value = false
 })
 
 const selectedId = computed(() => props.item.selected || props.choice)
@@ -227,12 +229,25 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         <h3 class="question-title">{{ item.question }}</h3>
       </header>
 
-      <details v-if="item.references?.length" class="past-decisions">
-        <summary>相关验收记录 · {{ item.references.length }}</summary>
-        <p v-for="reference in item.references" :key="reference.source">
-          <strong>{{ reference.source }}</strong> {{ reference.summary }}
-        </p>
-      </details>
+      <div v-if="item.references?.length" class="past-decisions-card">
+        <button
+          type="button"
+          class="past-decisions-toggle"
+          :aria-expanded="pastOpen"
+          @click="pastOpen = !pastOpen"
+        >
+          <FileText :size="13" />
+          <span>相关验收记录 · {{ item.references.length }}</span>
+          <ChevronUp v-if="pastOpen" :size="13" class="past-chevron" />
+          <ChevronDown v-else :size="13" class="past-chevron" />
+        </button>
+        <div v-show="pastOpen" class="past-decisions-body">
+          <p v-for="reference in item.references" :key="reference.source" class="past-decision-row">
+            <strong>{{ reference.source }}</strong>
+            <span>{{ reference.summary }}</span>
+          </p>
+        </div>
+      </div>
 
       <SemanticDecision
         v-if="item.contract"
@@ -299,7 +314,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
                       {{ option.name }}
                     </button>
                     <span class="track-role">
-                      {{ item.selected === option.task_id ? (item.contract ? '负责调整' : '基准方案') : '自动对齐' }}
+                      {{ item.selected === option.task_id ? (item.contract ? '负责调整' : '基准方案') : (item.contract ? '联合复核' : '自动对齐') }}
                     </span>
                   </div>
                 </div>
@@ -450,8 +465,45 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 </template>
 
 <style scoped>
-.past-decisions { margin: 8px 0; overflow-wrap: anywhere; font-size: 13px; }
-.past-decisions summary { cursor: pointer; color: #0369a1; }
+.past-decisions-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+.past-decisions-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #0369a1;
+  cursor: pointer;
+}
+.past-decisions-toggle:hover { background: #f0f9ff; }
+.past-chevron { margin-left: auto; color: #94a3b8; }
+.past-decisions-body {
+  padding: 8px 12px 10px;
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.past-decision-row {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #475569;
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.past-decision-row strong { color: #0f172a; flex-shrink: 0; }
 .review-detail-shell {
   flex: 1;
   min-height: 0;

@@ -267,11 +267,18 @@ describe('local collaboration presentation and review', () => {
     expect(recoveryBtn.attributes('aria-label')).toBe('重试接收')
     expect(recoveryBtn.text()).toBe('')
     expect(actions.find('.session-button.primary').exists()).toBe(false)
+    // 方案 A：最右侧单槽位互斥，异常恢复态不与常规刷新图标同时存在
+    expect(actions.findAll('.icon-btn')).toHaveLength(1)
+    expect(actions.find('button[aria-label="刷新文件状态"]').exists()).toBe(false)
     await recoveryBtn.trigger('click')
     expect(model.recover).toHaveBeenCalledOnce()
     expect(model.enable).not.toHaveBeenCalled()
+    // 恢复正常后，单槽位切回常规刷新图标
+    model.error.value = ''; await nextTick()
+    expect(actions.find('.recovery-icon-btn').exists()).toBe(false)
+    expect(actions.find('button[aria-label="刷新文件状态"]').exists()).toBe(true)
     // 断连时直接表现为开关关闭，不再出现「重新连接」按钮
-    state.value.driver_connected = false; await nextTick()
+    model.error.value = 'delivery failed'; state.value.driver_connected = false; await nextTick()
     expect((actions.get('input[role="switch"][aria-label="本地协同"]').element as HTMLInputElement).checked).toBe(false)
     expect(actions.find('.recovery-icon-btn').exists()).toBe(false)
     actions.unmount()
