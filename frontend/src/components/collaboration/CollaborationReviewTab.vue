@@ -52,6 +52,11 @@ const center = useExpertReviewCenter({
 })
 
 const checkNameMap: Record<string, string> = {
+  replay: '独立补丁重放',
+  owner_tests: '独立业务测试',
+  joint_tests: '联合业务测试',
+  owner_types: '独立类型检查',
+  joint_types: '联合类型检查',
   owner_probe: '独立行为对比',
   joint_probe: '联合行为对比',
   base: '基线构建',
@@ -62,6 +67,7 @@ const checkNameMap: Record<string, string> = {
 }
 
 function jointCheckLabel(raw: string): string {
+  if (raw.startsWith('without-') && raw.endsWith('_tests')) return '移除单个任务后的业务测试'
   return checkNameMap[raw] || (raw.startsWith('protected') ? '受保护检查' : '移除单个任务')
 }
 
@@ -69,7 +75,10 @@ function jointCheckStatusText(check: JointAssessment['checks'][number]): string 
   if (check.changes !== undefined) return `${check.changes} / ${check.count} 项变化`
   if (check.status === 'syntax_checked') return `${check.count} 项语法通过`
   if (check.status === 'passed') return `${check.count} 项通过`
-  if (check.status === 'failed') return '未通过'
+  if (check.status === 'failed') {
+    const reason = check.failures?.[0] || check.diagnostics?.[0]
+    return reason ? `未通过 · ${reason}` : '未通过'
+  }
   return '缺少判据'
 }
 

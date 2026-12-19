@@ -655,6 +655,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     try {
       const current = await remote().state(); check(token); state.value = current
       if (!driver.value || !current.enabled || current.driver_connected === false) throw new Error(t('collaboration.claimDriverRequired'))
+      if (current.joint?.allow === false && current.sync_phase !== 'RECOVERY_REQUIRED') return
       if (state.value.recovery_kind === 'SERVER_INPUT') state.value = await remote().post('recover-input', { ...fence(), operation_id: state.value.recovery_operation_id || `handoff:${state.value.pending_submission_id}` })
       else if (state.value.recovery_kind === 'SERVER_OUTPUT' || phase.value === 'STOPPING') state.value = await remote().post('recover-output', { ...fence(), operation_id: crypto.randomUUID() })
       else if (['RUNNING', 'WAITING_HITL'].includes(state.value.sync_phase) && state.value.progress_snapshot_id) {
@@ -727,7 +728,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     } finally { if (token === generation) busy.value = false }
   }
   async function receiveOnce() {
-    if (!available || busy.value || participating.value || !state.value) return
+    if (!available || busy.value || participating.value || !state.value || state.value.joint?.allow === false) return
     const token = generation
     busy.value = true; error.value = ''; receivedOnce.value = false
     try {

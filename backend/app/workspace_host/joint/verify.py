@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 
 from ..reflink import clone_tree
+from . import behavior, compose, languages, probe, sandbox, trees
 from . import checks as constraints
-from . import compose, languages, probe, sandbox, trees
 
 
 def changed(root, member):
@@ -55,23 +55,23 @@ def _unchanged(base, own, paths):
     return True
 
 
-def _structural(root, owner, members, paths, result):
-    """Prove syntax and order only. No project scripts or invented business verdicts."""
+def _structural(root, owner, members, result, verification):
+    """Run independent and cross-task contracts without changing any author tree."""
     runs = result["runs"]
-    base, _ = trees.version(root / owner["id"], owner["base"])
     active = [owner, *[m for m in members if m["id"] != owner["id"] and changed(root, m)]]
     result["affected"] = [m["id"] for m in active[1:]]
     reference = None
+    failures = set()
     groups = [("owner", [owner]), ("joint", active), ("reverse", list(reversed(active)))]
     if len(active) > 1:
         groups.extend(("without-" + str(i), [m for m in active if m != item]) for i, item in enumerate(active))
     for label, group in groups:
+        if not verification.fresh():
+            raise behavior.Superseded
         layers = compose.layers(root, group, owner)
-        current = {}
+        current = {k: layer.value for k, layer in layers.items()}
         count = 0
-        for key in paths:
-            value = layers[key].value if key in layers else trees.value(base, key)
-            current[key] = value
+        for key, value in current.items():
             if value and languages.supported(key):
                 languages.validate(key, value[0])
                 count += 1
@@ -80,15 +80,36 @@ def _structural(root, owner, members, paths, result):
         if label == "reverse" and current != reference:
             return dict(result, status="order_conflict")
         runs.append({"label": label, "status": "syntax_checked" if count else "unknown", "count": count})
+        if label == "reverse" or label == "joint" and len(active) == 1:
+            continue
+        if label.startswith("without-") and len(active) > 6:
+            continue
+        performed = verification.execute(label, current, compile_sources=label in {"owner", "joint"})
+        runs.extend(performed)
+        if any(run["status"] == "failed" for run in performed):
+            failures.add(label)
+        if label == "owner":
+            if label in failures:
+                return dict(result, status="independent_failed", independent="failed")
+            if any(r["label"] == "owner_tests" for r in performed) and all(r["status"] == "passed" for r in performed):
+                result["independent"] = "passed"
+    if failures:
+        return dict(result, status="semantic_conflict")
     return dict(result, status="review")
 
 
-def evaluate(root, owner, members):
+def evaluate(root, owner, members, *, fresh=lambda: True):
     runs = []
     touched = changed(root, owner)
     base, _ = trees.version(root / owner["id"], owner["base"])
     own, _ = trees.version(root / owner["id"], owner["head"])
-    result = {"status": "unknown", "runs": runs, "paths": touched[:40], "affected": [], "independent": "unknown"}
+    visible = [name for name in touched if name not in owner["private"]]
+    result = {"status": "unknown", "runs": runs, "paths": visible[:40], "affected": [], "independent": "unknown"}
+    try:
+        if not constraints.protected(root / owner["id"], owner):
+            return dict(result, status="weakened")
+    except (SyntaxError, UnicodeError):
+        return dict(result, status="syntax")
     if not touched:
         # A requirement may already be satisfied by a peer in the live view.
         # Their implementation cannot stand in for this task's delivery.
@@ -101,8 +122,13 @@ def evaluate(root, owner, members):
             if (own / name).is_file() and languages.grammar(name):
                 languages.validate(name, (own / name).read_bytes())
         has_python = any(name.endswith(".py") for name in touched)
+        verification = behavior.Verification(root, owner, fresh)
+        replay = verification.independent(own, touched)
+        runs.append(dict(label="replay", **replay))
+        if replay["status"] != "passed":
+            return dict(result, status="independent_failed", independent="failed")
         if not has_python or any(languages.grammar(name) for name in touched):
-            structure = _structural(root, owner, members, touched, result)
+            structure = _structural(root, owner, members, result, verification)
             if not has_python or structure["status"] != "review":
                 return structure
         return _python(root, owner, members, touched, base, own, result)
@@ -126,8 +152,6 @@ def _python(root, owner, members, touched, base, own, result):
         paths = set(touched)
         active = [owner, *peers]
         result["affected"] = [m["id"] for m in peers]
-        if not constraints.protected(root / owner["id"], owner):
-            return dict(result, status="weakened")
         same = _unchanged(base, own, touched)
         trusted = True
         for index, repo in enumerate(owner["repositories"]):

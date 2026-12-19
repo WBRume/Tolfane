@@ -1,4 +1,4 @@
-"""Conservative positive evidence and monotone obligations for Python revisions."""
+"""Conservative positive evidence and assertion history for owner revisions."""
 
 import ast
 import io
@@ -7,7 +7,7 @@ import re
 import tokenize
 from collections import Counter
 
-from . import compose, trees
+from . import compose, languages, trees
 
 _PLAIN = re.compile(r"^# [\w ,.'!?，。！？、-]+$")
 _DIRECTIVE = re.compile(
@@ -58,7 +58,15 @@ def non_behavior(before, after):
 def obligations(tree, paths):
     result = Counter()
     for name in paths:
-        if not compose.is_test(name) or not name.endswith(".py") or not (tree / name).exists():
+        if not compose.is_test(name) or not (tree / name).is_file():
+            continue
+        if languages.grammar(name) in {"typescript", "javascript", "tsx"}:
+            raw = (tree / name).read_bytes()
+            if b"node:test" in raw:
+                for assertion in languages.node_assertions(name, raw):
+                    result[trees.digest([name, assertion])] += 1
+            continue
+        if not name.endswith(".py"):
             continue
         try:
             module = ast.parse((tree / name).read_bytes())
@@ -79,14 +87,17 @@ def obligations(tree, paths):
 def protected(store, owner):
     rev = owner["head"]
     required = Counter()
+    changed = set()
+    latest_tree, _ = trees.version(store, rev)
     while rev:
-        tree, inventory = trees.version(store, rev)
-        actual = obligations(tree, inventory)
-        if rev == owner["head"]:
-            latest = actual
-        required |= actual
+        tree, _ = trees.version(store, rev)
         if rev == owner["base"]:
-            return not (required - latest)
+            required |= obligations(tree, changed)
+            return not (required - obligations(latest_tree, changed))
+        # Every revision is a flat delta relative to the Git anchor. Avoid
+        # parsing thousands of unrelated tests for every tool invocation.
+        changed.update(tree.delta)
+        required |= obligations(tree, tree.delta)
         from ..layout import read_json
 
         parent = read_json(store / "records" / (rev + ".json"))

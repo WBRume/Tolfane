@@ -25,8 +25,8 @@ export function collaborationPresentation(c: CollaborationContext) {
   else if (c.state?.driver_connected === false) { key = 'offline'; tone = 'warning' }
   else if (!c.driver) { key = 'device' }
   else if (c.busy) key = c.preparationRequired ? 'connecting' : c.phase === 'PREPARING' ? 'preparing' : 'transferring'
-  else if (c.preparationRequired || !c.local?.baseline) { key = 'unprepared'; tone = 'warning' }
   else if (c.error || c.local?.errors?.length || c.local?.state === 'RECOVERY_REQUIRED' || c.phase === 'RECOVERY_REQUIRED') { key = 'error'; action = 'recover'; tone = 'warning' }
+  else if (c.preparationRequired || !c.local?.baseline) { key = 'unprepared'; tone = 'warning' }
   else if (c.phase === 'CONFLICT_PENDING') { key = 'conflict'; count = conflicts; tone = 'warning' }
   else if (c.phase === 'PREPARING') key = 'preparing'
   else if (running) { key = c.phase === 'WAITING_HITL' ? 'waiting' : 'running'; count = conflicts }
@@ -36,7 +36,7 @@ export function collaborationPresentation(c: CollaborationContext) {
   }
   else if (['SETTLING', 'STOPPING', 'DELIVERY_PENDING'].includes(c.phase)) key = 'transferring'
   else if (localCount) key = 'local'
-  else if (c.blocked) { key = 'unavailable'; action = 'recover'; tone = 'warning' }
+  else if (c.blocked) { key = 'unavailable'; tone = 'warning' }
   const setup = Boolean(c.participating && c.driver && (c.preparationRequired || !c.local?.baseline))
   const canRestore = localAvailable && !c.busy && !c.error && (c.receivedOnce && !c.participating || c.phase === 'CONFLICT_PENDING')
   const inputKey = !c.enabled || (!c.participating && !c.remoteSender) ? '' : c.blocked ? key : localCount && localAvailable ? 'local' : ''

@@ -33,13 +33,21 @@ def main():
     for src in ("usr", "dev/null", "dev/urandom"):
         mount("--bind", "/" + src, root / src)
     mount("-o", "remount,bind,ro,nosuid,nodev", root / "usr")
+    if tools := config.get("toolchain"):
+        mount("--bind", tools, root / "tools")
+        mount("-o", "remount,bind,ro,nosuid,nodev", root / "tools")
+    # A multi-layer mount repeats the box prefix. Keep the option string
+    # short even when a checkout is nested under a long release directory.
+    os.chdir(box)
+    lower = os.path.relpath(config["lower"], box)
+    if "anchor" in config:
+        lower += ":" + os.path.relpath(config["anchor"], box)
     mount(
         "-t",
         "overlay",
         "overlay",
         "-o",
-        ("userxattr," if delegated else "")
-        + f"nodev,nosuid,lowerdir={config['lower']},upperdir={box}/upper,workdir={box}/work",
+        ("userxattr," if delegated else "") + f"nodev,nosuid,lowerdir={lower},upperdir=upper,workdir=work",
         root / directory[1:],
     )
     (box / "ready").touch()
@@ -52,7 +60,7 @@ def main():
     env = {
         "HOME": "/tmp",
         "TMPDIR": "/tmp",
-        "PATH": "/usr/bin:/bin",
+        "PATH": "/tools/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPYCACHEPREFIX": "/tmp/pycache",

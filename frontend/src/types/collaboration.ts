@@ -65,7 +65,7 @@ export type JointAssessment = {
   expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
   accepted: boolean; allow: boolean; participants: number; paths: string[]
-  checks: Array<{ label: string; status: string; count: number; changes?: number; differences?: string[][] }>
+  checks: Array<{ label: string; status: string; count: number; changes?: number; differences?: string[][]; failures?: string[]; diagnostics?: string[] }>
 }
 export type CollaborationState = {
   joint?: JointAssessment | null

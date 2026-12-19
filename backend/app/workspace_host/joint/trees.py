@@ -121,8 +121,8 @@ def _copy_input(task, target, key):
             os.fchmod(copy.fileno(), 0o755 if st.st_mode & 0o111 else 0o644)
 
 
-def verify_installed(task, repositories, links, expected):
-    """A continuation reuses the sealed anchor only after verifying the complete checkout."""
+def installed(task, repositories, links):
+    """Read the authorized checkout once. Only its delta will be copied into a snapshot."""
     actual = {}
     for repo in repositories:
         prefix = relative(repo["rel_path"])
@@ -150,11 +150,27 @@ def verify_installed(task, repositories, links, expected):
                 raise ValueError("Unsafe continuation input")
             stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             actual[key] = [_fingerprint(file, stamp), bool(st.st_mode & 0o111)]
-    if actual != expected:
-        raise ValueError("Task files changed since approval")
+    return actual
 
 
-def checkout(task, repo, base, target):
+def _clone_blob(task, base, key, oid, executable):
+    # Match the clone against the pinned Git object, never the mutable index.
+    # Avoid staging the whole repository in a cat-file temporary file.
+    output = base / check_name(key)
+    _copy_input(task, base, key)
+    if not output.exists():
+        return False
+    raw = output.read_bytes()
+    digest = hashlib.new({40: "sha1", 64: "sha256"}[len(oid)], usedforsecurity=False)
+    digest.update(b"blob %d\0" % len(raw))
+    digest.update(raw)
+    if digest.hexdigest().encode() != oid:
+        return False
+    output.chmod(0o755 if executable else 0o644)
+    return True
+
+
+def checkout(task, repo, base):
     root = inside(task, task / relative(repo["rel_path"]), equal=True)
     commit = repo["base_commit_sha"]
     raw = git(root, "ls-tree", "-r", "-z", commit)
@@ -173,8 +189,11 @@ def checkout(task, repo, base, target):
             links.add(key)
         if mode not in (b"100644", b"100755", b"120000") or kind != b"blob":
             raise ValueError("Linked repositories or symbolic links require review")
-        blobs.append((oid, key, mode == b"100755"))
-    # Read the pinned Git blobs in one process. No checkout filters or archive attributes.
+        if key in links or not _clone_blob(task, base, key, oid, mode == b"100755"):
+            blobs.append((oid, key, mode == b"100755"))
+    if not blobs:
+        return links
+    # Only dirty, missing, filtered or symbolic entries need the Git bytes.
     with tempfile.TemporaryFile() as stream:
         result = run_git(
             ["cat-file", "--batch"],
@@ -194,20 +213,15 @@ def checkout(task, repo, base, target):
             data = stream.read(int(size))
             if stream.read(1) != b"\n":
                 raise ValueError("Incomplete baseline")
-            output = base / check_name(key)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            with output.open("xb") as fp:
-                fp.write(data)
-            output.chmod(0o755 if executable else 0o644)
-    for path in set(git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split(b"\0")) - {b""}:
-        key = (prefix / path.decode()).as_posix()
-        if key in links:
-            source = task / key
-            if not source.is_symlink() or os.fsencode(os.readlink(source)) != (base / key).read_bytes():
-                raise ValueError("Changed link requires review")
-            replace(target, key, value(base, key))
-        elif _scope(key):
-            _copy_input(task, target, key)
+            if key in links:
+                source = task / key
+                if (
+                    not source.is_symlink()
+                    or source.parent.resolve() != source.parent
+                    or os.fsencode(os.readlink(source)) != data
+                ):
+                    raise ValueError("Changed link requires review")
+            replace(base, key, (data, executable))
     return links
 
 

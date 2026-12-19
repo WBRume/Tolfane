@@ -43,6 +43,7 @@ function fixture() {
   const model = {
     reviewDiff: ref<CollaborationReviewDiff | null>(changeSet('')),
     roundDiff: ref<CollaborationReviewDiff | null>({ ...changeSet(''), files: [] }),
+    canReconnect: ref(false),
     participating: ref(true), leaving: ref(false), receivedOnce: ref(false), leave: vi.fn(), receiveOnce: vi.fn(), enable: vi.fn(), state, local, input: ref(input), cloud: ref<CollaborationManifest | null>(cloud), available: true, supported: ref(true), enabled: ref(true), driver: ref(true), remoteSender: ref(false), phase: computed(() => state.value.sync_phase),
     conflicts: computed(() => local.value.conflicts || []), error: ref(''), busy: ref(false), blocked: ref(false), loading: ref(false), preparationRequired: ref(false), mappingChecks: ref([]), mappings: ref({}),
     activity: ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }), progressive: ref(false), operationStage: ref(''), operationSeconds: ref(0),
@@ -280,6 +281,7 @@ describe('local collaboration presentation and review', () => {
     model.participating.value = false
     model.driver.value = false
     state.value.enabled = true
+    model.canReconnect.value = false
     state.value.driver_connected = true
     state.value.driver_profile = { display_name: '林夏', avatar_url: null, avatar_svg: null }
     const header = mount(CollaborationHeader, { props: { controller }, global: global() })
@@ -288,7 +290,47 @@ describe('local collaboration presentation and review', () => {
     expect(actions.find('.session-button.primary').exists()).toBe(false)
     expect(actions.text()).not.toContain('查看同步设备')
     expect(actions.text()).not.toContain('连接本地')
+    expect(actions.get('input[role="switch"]').attributes('disabled')).toBeDefined()
     header.unmount(); actions.unmount()
+  })
+  it('uses only the same switch to enable and reconnect, never a stale recovery action', async () => {
+    const { controller, model, state } = fixture()
+    model.mappings.value = { dsh: { local_path: '/dsh' }, repo: { local_path: '/repo' } }
+    model.participating.value = false
+    model.enabled.value = state.value.enabled = false
+    const actions = mount(CollaborationActions, { props: { controller }, global: global() })
+    const selector = 'input[role="switch"][aria-label="本地协同"]'
+    await actions.get(selector).setValue(true)
+    expect(model.enable).toHaveBeenCalledOnce()
+    model.enabled.value = state.value.enabled = true
+    model.participating.value = true
+    await nextTick()
+    state.value.driver_connected = false
+    model.participating.value = false
+    model.canReconnect.value = true
+    model.error.value = 'connection lost'
+    await nextTick()
+    expect(actions.find('.recovery-icon-btn').exists()).toBe(false)
+    await actions.get(selector).setValue(true)
+    expect(model.enable).toHaveBeenCalledTimes(2)
+    expect(model.recover).not.toHaveBeenCalled()
+    expect(actions.text()).not.toMatch(/连接本地|重新连接|查看同步设备|重试接收/)
+    actions.unmount()
+  })
+  it('does not present a held joint delivery as a recoverable transfer error', async () => {
+    const { controller, model, state } = fixture()
+    state.value.sync_phase = 'DELIVERY_PENDING'
+    state.value.joint = { status: 'semantic_conflict', allow: false, accepted: false, version: 'v1',
+      snapshot_id: 'final', paths: [], participants: 3, checks: [] }
+    model.error.value = 'stale delivery failure'
+    const actions = mount(CollaborationActions, { props: { controller }, global: global() })
+    expect(actions.find('.recovery-icon-btn').exists()).toBe(false)
+    expect(actions.find('.session-button').exists()).toBe(false)
+    state.value.sync_phase = 'RECOVERY_REQUIRED'
+    model.preparationRequired.value = true
+    await nextTick()
+    expect(actions.get('.recovery-icon-btn').attributes('aria-label')).toBe('重试接收')
+    actions.unmount()
   })
   it('keeps auto-receive beside refresh as an accessible switch only on the participating desktop', async () => {
     const { controller, model } = fixture()

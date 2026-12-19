@@ -8,7 +8,7 @@ from threading import Lock
 from app.config import settings
 
 from ..layout import read_json, segment, write_json
-from . import adapt, alignment, compose, disputes, trees, verify
+from . import adapt, alignment, behavior, compose, disputes, trees, verify
 
 _jobs = {}
 _mutex = Lock()
@@ -57,17 +57,18 @@ class Coordinator:
             _, inputs = trees.version(store, head)
             if trees.digest(inputs) != inventory:
                 raise ValueError("Reviewed inventory changed")
-            trees.verify_installed(self.layout.task(task_id), repositories, links, inputs)
+            if trees.installed(self.layout.task(task_id), repositories, links) != inputs:
+                raise ValueError("Task files changed since approval")
         else:
-            base, own = store / "baseline", store / "input"
-            for p in (base, own):
-                if p.exists():
-                    shutil.rmtree(p)
-                p.mkdir()
+            task = self.layout.task(task_id)
+            base = store / "baseline"
+            if base.exists():
+                shutil.rmtree(base)
+            base.mkdir()
             links = set()
             for repo in repositories:
-                links.update(trees.checkout(self.layout.task(task_id), repo, base, own))
-            inputs = trees.files(own)
+                links.update(trees.checkout(task, repo, base))
+            inputs = trees.installed(task, repositories, links)
             if trees.digest(inputs) != inventory:
                 raise ValueError("Input is different from the authorized collaboration snapshot")
             anchor = trees.seal(store, base, None, task_id, "git")
@@ -76,9 +77,7 @@ class Coordinator:
                 if previous and previous["base"] == anchor and previous["generation"] == generation
                 else anchor
             )
-            head = trees.seal(store, own, parent, task_id, "input:" + input_id, inputs)
-
-            shutil.rmtree(own)
+            head = trees.seal(store, task, parent, task_id, "input:" + input_id, inputs)
         return anchor, parent, head, links, inputs
 
     def prepare(self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory, rules=None):
@@ -207,11 +206,13 @@ class Coordinator:
                 m["private"],
                 m["clashes"],
                 m["open"],
+                m.get("rules", []),
+                [compose.identity(r) for r in m["repositories"]],
                 [m.get("failed_call"), m["scope"], m["participating"]] if m["id"] == task_id else None,
             ]
             for m in members
         }
-        return owner, members, trees.digest(["expression-projections", vector])
+        return owner, members, trees.digest([behavior.environment(), vector])
 
     def _scope(self, state):
         task = state["id"]
@@ -234,8 +235,17 @@ class Coordinator:
             cached = read_json(self.root / task_id / "evidence.json")
             if cached and cached["key"] == key:
                 return cached
+            if state["open"]:
+                # Collapse a burst into one job. Never sleep in a tool hook.
+                time.sleep(0.35)
+                if self.plan(task_id)[2] != key:
+                    continue
+            started = time.monotonic()
             try:
-                result = verify.evaluate(self.root, state, members)
+                result = verify.evaluate(self.root, state, members, fresh=lambda key=key: self.plan(task_id)[2] == key)
+            except behavior.Superseded:
+                self.event(task_id, event="superseded", key=key)
+                continue
             except Exception:
                 import logging
 
@@ -243,7 +253,8 @@ class Coordinator:
                 result = {"status": "unavailable", "runs": [], "paths": []}
             if state.get("failed_call"):
                 result["status"] = "unfinished"
-            if state["scope"] and state["participating"] and self.plan(task_id)[2] == key:
+            needs_scope = result["status"] in {"verified", "review", "unfinished"} or bool(state["clashes"])
+            if needs_scope and state["scope"] and state["participating"] and self.plan(task_id)[2] == key:
                 result["scope"] = self._scope(state)
                 if (
                     not state.get("failed_call")
@@ -253,17 +264,60 @@ class Coordinator:
                     and all(r["winner"] != task_id for r in state["rules"])
                 ):
                     result["status"] = "covered"
-                if result["scope"]["decision"] == "mismatch":
+                if result["scope"]["decision"] == "mismatch" and result["status"] in {
+                    "verified",
+                    "review",
+                    "covered",
+                    "unfinished",
+                }:
                     result["status"] = "scope_mismatch"
             if self.plan(task_id)[2] != key:
                 continue
             record = dict(key=key, revision=state["head"], members={m["id"]: m["head"] for m in members}, **result)
             write_json(self.root / task_id / "evidence.json", record)
             write_json(self.root / task_id / "records" / ("proof-" + key + ".json"), record)
-            self.event(task_id, event="verified", key=key, status=record["status"])
+            self.event(
+                task_id,
+                event="verified",
+                key=key,
+                status=record["status"],
+                elapsed_ms=round((time.monotonic() - started) * 1000),
+            )
             return record
-        # Yield hot revisions to queued owners instead of monopolising a validator.
         return None
+
+    def _schedule(self, task_id):
+        tag = (self.root, task_id)
+        with _mutex:
+            current = _jobs.get(tag)
+            if current and not current.done():
+                return current
+            future = _jobs[tag] = _pool.submit(self._verify, task_id)
+
+        def complete(done):
+            with _mutex:
+                if _jobs.get(tag) is not done:
+                    return
+                _jobs.pop(tag)
+            if done.cancelled() or done.exception() is not None:
+                return
+            # A hot workspace yields to other owners after two attempts.
+            # Recheck even on success: a write may have raced publication.
+            state = self.state(task_id)
+            if (
+                state
+                and state["participating"]
+                and (not done.result() or done.result()["key"] != self.plan(task_id)[2])
+            ):
+                self._schedule(task_id)
+
+        future.add_done_callback(complete)
+        return future
+
+    def invalidate_peers(self, state):
+        for peer in self.members(state):
+            if peer["id"] != state["id"]:
+                self._schedule(peer["id"])
 
     def evidence(self, task_id, wait=0):
         result = self._evidence(task_id, wait)
@@ -301,11 +355,7 @@ class Coordinator:
             return cached
         deadline = time.monotonic() + wait
         while True:
-            with _mutex:
-                tag = (self.root, task_id)
-                future = _jobs.get(tag)
-                if not future or future.done():
-                    future = _jobs[tag] = _pool.submit(self._verify, task_id)
+            future = self._schedule(task_id)
             try:
                 result = future.result(timeout=max(0, deadline - time.monotonic()))
             except TimeoutError:
@@ -338,10 +388,13 @@ class Coordinator:
                         state["failed_call"] = "decision-not-read"
                     elif initial == final and not state.get("rules"):
                         state["failed_call"] = "no-independent-change"
-                    state["scope"] = trees.digest([job, epoch, state["session"], state["input"], state["head"]])
+                    state["scope"] = trees.digest(
+                        [job, epoch, state["session"], state["input"], state["head"], state.get("rules", [])]
+                    )
                 state.update(open=False, call=None, participating=state["participating"] and not cancel)
                 with self.gate(state):
                     self.save(state)
+                self.invalidate_peers(state)
             interrupted = read_json(store / "install.json")
             if interrupted:
                 if state["installed"] not in interrupted.values():
@@ -385,4 +438,5 @@ class Coordinator:
                 with self.gate(state):
                     self.save(state)
                 self.event(task_id, event="withdraw")
+                self.invalidate_peers(state)
         return True

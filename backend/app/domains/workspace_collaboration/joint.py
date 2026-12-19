@@ -51,6 +51,7 @@ def prepare(db, task, job, backend, token):
         raise ValueError("Execution input is unavailable")
     state = service._state(db, task.id)
     execution = {"job": job.id, "epoch": state.execution_epoch}
+    inventory = identity(manifest["repositories"])
     path = call(
         task,
         "prepare",
@@ -58,11 +59,11 @@ def prepare(db, task, job, backend, token):
         workspace=task.workspace_id,
         repositories=service.repository_metadata(db, task),
         input_id=state.input_snapshot_id,
-        inventory=identity(manifest["repositories"]),
+        inventory=inventory,
         generation=state.session_generation,
         rules=rules,
     )
-    _save(task, dict(**execution, directory=path, running=True))
+    _save(task, dict(**execution, directory=path, running=True, inventory=inventory))
     return bool(job.session_id and (not current or current["directory"] != path))
 
 
@@ -103,6 +104,7 @@ def publish(task, manifest, cut, *, stop):
     current = context(task)
     if not current or current["job"] != manifest["run_id"]:
         raise ValueError("Author changed")
+    inventory = identity(manifest["repositories"])
     _save(
         task,
         dict(
@@ -110,7 +112,8 @@ def publish(task, manifest, cut, *, stop):
             running=not stop,
             snapshot=manifest["snapshot_id"],
             revision=cut["revision"],
-            matches=identity(manifest["repositories"]) == cut["inventory"],
+            inventory=inventory,
+            matches=inventory == cut["inventory"],
             cancelled=cut["cancelled"],
         ),
     )
@@ -159,7 +162,11 @@ def assessment(db, task, state):
         "participants": len(result["members"]),
         "paths": result["paths"],
         "checks": [
-            {k: r[k] for k in ("label", "status", "count", "differences", "changes") if k in r}
+            {
+                k: r[k]
+                for k in ("label", "status", "count", "differences", "changes", "failures", "diagnostics")
+                if k in r
+            }
             for r in result["runs"][:24]
         ],
     }

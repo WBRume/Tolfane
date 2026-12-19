@@ -94,6 +94,8 @@ async def _progress_loop(job_id: str, stop: asyncio.Event, run_token: str | None
                 staged = await run_db_txn(lambda db: _stage_progress(db, job_id, run_token))
                 if staged is None:
                     return
+                if staged.get("unchanged"):
+                    continue
                 # One collection at a time; filesystem work does not hold a
                 # database transaction or enqueue an unbounded preview backlog.
                 captured = await run_file_job(service.collect_progress, staged)
@@ -104,6 +106,8 @@ async def _progress_loop(job_id: str, stop: asyncio.Event, run_token: str | None
                         )
                     )
             except service.CollaborationError as exc:
+                if exc.code == "TASK_BUSY":
+                    continue
                 if exc.code in {"EXECUTION_FENCED", "SESSION_CHANGED", "REPOSITORY_SET_CHANGED"}:
                     return
                 logger.warning("Collaboration preview deferred: job_id={}, code={}", job_id, exc.code)

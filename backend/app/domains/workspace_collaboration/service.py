@@ -960,20 +960,27 @@ def validate_execution(
 
 def capture_progress(db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     staged = stage_progress(db, task, job_id, expected_run_token=expected_run_token)
-    if staged is None:
+    if staged is None or staged.get("unchanged"):
         return None
     return publish_progress(db, task, job_id, staged, collect_progress(staged), expected_run_token=expected_run_token)
 
 
 def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     """Short transaction: capture immutable execution and repository identities."""
-    state = _state(db, task.id)
+    # A preview is disposable. Never queue behind input materialization on
+    # the same worker pool that advances the execution lease.
+    state = _state(db, task.id, nowait=True)
     if not state or not state.enabled:
         return None
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
+    cut = joint.checkpoint(task, job_id)
+    # A read-only tool or peer-only edit cannot change this owner's preview.
+    # Final settlement always captures and compares the physical files again.
+    if cut and (joint.context(task) or {}).get("inventory") == cut["inventory"]:
+        return {"unchanged": True}
     store = content.ObjectStore(task)
     return {
-        "joint": joint.checkpoint(task, job_id),
+        "joint": cut,
         "task_id": task.id,
         "project_path": task.project_path,
         "store_root": str(store.root),

@@ -14,13 +14,14 @@ const c = computed(() => proxyRefs(props.controller))
 const ui = useCollaborationPresentation(() => props.controller)
 const available = computed(() => c.value.available && Boolean(c.value.state) && c.value.state?.repository_configured !== false)
 const disabled = computed(() => c.value.busy || c.value.leaving || c.value.loading)
-const connectedParticipating = computed(() => c.value.participating && c.value.state?.driver_connected !== false)
+const connectedParticipating = computed(() => c.value.participating && c.value.driver && c.value.state?.driver_connected !== false)
 const mappingMissing = computed(() => c.value.state?.repositories.some(repo => !c.value.mappings[repo.task_repository_id]?.local_path?.trim()))
 const deviceUnavailable = computed(() => c.value.enabled && !c.value.canReconnect)
 const switchDisabled = computed(() => disabled.value || !connectedParticipating.value && (mappingMissing.value || deviceUnavailable.value))
 const canHandoff = computed(() => connectedParticipating.value && c.value.driver && c.value.phase === 'READY'
   && Boolean(c.value.local?.local_changes?.length))
-const canRecover = computed(() => connectedParticipating.value && ui.value?.action === 'recover' && available.value)
+const canRecover = computed(() => connectedParticipating.value && available.value && ui.value?.action === 'recover'
+  && (c.value.phase === 'RECOVERY_REQUIRED' || c.value.state?.joint?.allow !== false))
 const switchHint = computed(() => {
   if (connectedParticipating.value || c.value.loading) return ''
   if (mappingMissing.value) return t('collaboration.mappingRequired')
@@ -31,18 +32,16 @@ watch(() => props.controller, () => { confirmingDisconnect.value = false })
 async function toggleCollaboration(value: boolean) {
   if (switchDisabled.value) return
   if (!value) confirmingDisconnect.value = true
-  else await connectOrReceive()
+  else await c.value.enable()
 }
 async function disconnect() {
   if (await c.value.leave()) confirmingDisconnect.value = false
 }
-async function connectOrReceive(receive = false) {
+async function receiveOnce() {
   if (mappingMissing.value) {
     c.value.view.page = 'settings'; return
   }
-  if (receive) await c.value.receiveOnce()
-  else if (connectedParticipating.value) await c.value.recover()
-  else await c.value.enable()
+  await c.value.receiveOnce()
 }
 async function recover() {
   if (mappingMissing.value) {
@@ -54,7 +53,7 @@ async function recover() {
 
 <template>
   <div class="collaboration-actions">
-    <button v-if="!connectedParticipating && available && c.state?.joint?.allow !== false" class="session-button" type="button" :disabled="disabled" @click="connectOrReceive(true)">{{ t('collaboration.session.receive') }}</button>
+    <button v-if="!c.participating && available && c.state?.joint?.allow !== false" class="session-button" type="button" :disabled="disabled" @click="receiveOnce">{{ t('collaboration.session.receive') }}</button>
     <ElTooltip v-if="available" :content="switchHint" :disabled="!switchHint" :trigger="['hover', 'focus']" placement="top" :show-after="80">
       <div class="collaboration-switch" :tabindex="switchHint ? 0 : undefined">
         <span>{{ t('collaboration.connectionLabel') }}</span>

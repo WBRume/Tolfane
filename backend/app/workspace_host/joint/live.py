@@ -67,13 +67,21 @@ def _symbols(key, value):
 
 def _dependencies(layers, own, candidate, paths):
     peer_names = set()
+    private_names = {}
+    exported = set()
     peer_blobs = set()
     for key, layer in layers.items():
         local = trees.value(own, key)
         if layer.value and layer.value != local and layer.value[0]:
             peer_blobs.add(layer.value[0])
         if languages.supported(key):
-            peer_names |= _symbols(key, layer.value)[0] - _symbols(key, local)[0]
+            added = _symbols(key, layer.value)[0] - _symbols(key, local)[0]
+            public = languages.module_exports(key, layer.value)
+            if public is None:
+                peer_names |= added
+            else:
+                private_names[key] = added
+                exported |= public - (languages.module_exports(key, local) or set())
     for key in paths:
         value = candidate[key]
         if value and value[0] in peer_blobs:
@@ -81,7 +89,8 @@ def _dependencies(layers, own, candidate, paths):
         if not languages.supported(key):
             continue
         definitions, reads = _symbols(key, value)
-        if (reads - _symbols(key, trees.value(own, key))[1] - definitions) & peer_names:
+        new_reads = reads - _symbols(key, trees.value(own, key))[1]
+        if new_reads & exported or (new_reads - definitions) & (peer_names | private_names.get(key, set())):
             raise compose.Conflict("New reference depends on a peer definition")
 
 

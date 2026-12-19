@@ -252,6 +252,7 @@ def _feedback(service, task, bound, call, paths):
     key = evidence["key"]
     observations = [r["changes"] for r in evidence["runs"] if "changes" in r]
     facts = [pair for r in evidence["runs"] for pair in r.get("differences", [])]
+    failing = sorted({name for r in evidence["runs"] for name in r.get("failures", [])})
     with service.layout.lock("author", task):
         current = service.require(task, bound["job"], bound["epoch"])
         if not current["open"]:
@@ -297,6 +298,13 @@ def _feedback(service, task, bound, call, paths):
                 feedback += " Changed observations (own, combined): " + str(observations[:2])
             if facts and problem:
                 feedback += " Assertion differences: " + str(facts[:3])
+            if problem and failing:
+                feedback += (
+                    " Failed checks: "
+                    + str(failing[:3])
+                    + ". Read the current combined source. Fix only your independent implementation, preserve tests "
+                    "and approved lines. If requirements conflict, report the conflict instead of changing the contract."
+                )
             current["reported"] = [key, status]
             receipts.append(feedback)
         feedback = "\n".join(receipts)
@@ -311,6 +319,8 @@ def _feedback(service, task, bound, call, paths):
             feedback=bool(feedback),
             paths=paths,
         )
+    if paths:
+        service.invalidate_peers(current)
     return {"feedback": feedback}
 
 

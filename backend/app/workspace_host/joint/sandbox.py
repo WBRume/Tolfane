@@ -13,6 +13,20 @@ from ..layout import relative
 MAX_FILE = 8 * 1024**2
 
 
+def toolchain():
+    """Only an operator-installed, read-only tool directory may enter the jail."""
+    raw = os.environ.get("WORKSPACE_JOINT_TOOLCHAIN")
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute() or path.resolve(strict=True) != path or not (path / "bin").is_dir():
+        raise ValueError("Invalid joint toolchain")
+    for item in (path, path / "bin"):
+        if item.stat().st_uid != 0 or item.stat().st_mode & 0o022:
+            raise ValueError("Untrusted joint toolchain")
+    return path
+
+
 def outputs(upper, lower):
     changes = {}
     size = 0
@@ -40,15 +54,27 @@ def outputs(upper, lower):
     return changes
 
 
-def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, collect=False):
+def _mounts(root, opts, anchor, collect):
+    if anchor:
+        if collect or not anchor.is_absolute() or anchor.resolve(strict=True) != anchor:
+            raise ValueError("Verification requires an immutable anchor")
+        opts["anchor"] = str(anchor)
+    if tools := toolchain():
+        (root / "tools").mkdir()
+        (root / "tools").chmod(0o755)
+        opts["toolchain"] = str(tools)
+
+
+def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, collect=False, anchor=None):
     """Only the launcher sees host paths. No user code runs before privilege drop."""
-    if any(c in str(lower) for c in ",:\n "):
+    if any(c in str(lower) + str(anchor) for c in ",:\n "):
         raise ValueError("Overlay execution needs a safe mount path")
     directory = Path(directory or "/work")
     if (
         not directory.is_absolute()
         or ".." in directory.parts
-        or directory.parts[1] in {"dev", "usr", "proc", "tmp", "bin", "lib", "lib64"}
+        or len(directory.parts) < 2
+        or directory.parts[1] in {"dev", "usr", "proc", "tmp", "bin", "lib", "lib64", "tools"}
     ):
         raise ValueError("Invalid execution directory")
     with tempfile.TemporaryDirectory(prefix="joint-box-", dir=lower.parent) as temp:
@@ -74,7 +100,12 @@ def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, colle
             clone_tree(lower, box / "lower")
             lower = box / "lower"
             editable(lower, 65534)
+            if anchor:
+                clone_tree(anchor, box / "anchor")
+                anchor = box / "anchor"
+                editable(anchor, 65534)
         opts = {"lower": str(lower), "command": command, "directory": str(directory), "cwd": relative(cwd)}
+        _mounts(root, opts, anchor, collect)
         (box / "options").write_text(json.dumps(opts))
         unit = "joint-" + uuid4().hex
         with tempfile.TemporaryFile(dir=box) as output:

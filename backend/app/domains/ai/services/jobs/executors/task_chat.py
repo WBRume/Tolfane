@@ -28,7 +28,7 @@ from app.agents import (
 from app.agents.errors import AgentExecutionDetached
 from app.agents.service_binding import OLD_SERVICE_UNKNOWN
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
-from app.core.offload import run_db, run_db_txn
+from app.core.offload import run_db, run_db_txn, run_git_job
 from app.database import SessionLocal
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.services import ai_job_convergence_service as convergence
@@ -257,6 +257,12 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
 
     recovery = dict(job.provider_execution_json or {})
     moved = joint.prepare(db, task, job, task_backend, run_token)
+    if run_token and (job.context_json or {}).get("collaboration"):
+        # Materializing a large repository can outlive the original lease.
+        # Keep the prepared handle for settlement, but fence a cancelled dispatch.
+        db.refresh(job)
+        if not attempt_is_current_sync(db, job_id=job_id, run_token=run_token):
+            return None
     return {
         "task_id": task.id,
         "workspace_id": task.workspace_id,
@@ -340,11 +346,20 @@ async def _verify_recovery_target(engine, binding, session_id):
     engine.cli._dispatch_identity = binding["native_session"]
 
 
-async def _run_task_chat_turn(job_id: str, prompt: str) -> bool | None:
+def _prepare_collaboration_turn(job_id: str, run_token: str | None):
+    # Keep the task lock through snapshot authorization and binding. These
+    # blocking Git/XFS calls must not occupy the pool used for lease renewals.
+    with SessionLocal() as db, db.begin():
+        return _load_task_chat_turn_state_sync(db, job_id, run_token)
+
+
+async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool = False) -> bool | None:
     attempt = current_agent_attempt()
-    state_row = await run_db_txn(
-        lambda db: _load_task_chat_turn_state_sync(db, job_id, attempt.run_token if attempt else None)
-    )
+    token = attempt.run_token if attempt else None
+    if collaboration:
+        state_row = await run_git_job(_prepare_collaboration_turn, job_id, token)
+    else:
+        state_row = await run_db_txn(lambda db: _load_task_chat_turn_state_sync(db, job_id, token))
     if state_row is None:
         return None
     recovery = state_row["recovery"]
@@ -440,6 +455,7 @@ async def execute_task_chat_job(job_id: str, dispatch: dict[str, Any]) -> bool |
                 return await _run_task_chat_turn(
                     job_id,
                     prompt + ("" if dispatch.get("agent_service_replacement") else minimal_context(accepted_input)),
+                    collaboration=bool(accepted_input),
                 )
     finally:
         # 取消事件在执行结束（含取消/异常/超时）后统一回收，避免泄漏；

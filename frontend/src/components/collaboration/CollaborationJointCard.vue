@@ -144,14 +144,15 @@ const presentation = computed(() => {
     syntax: '联合语法校验未通过',
     regression: '原有测试未通过',
     order_conflict: '组合顺序影响结果',
-    semantic_conflict: '联合检查未通过',
+    semantic_conflict: '并行改动组合后未通过验证',
     independent_failed: '独立检查未通过',
   }
+  const failed = j.checks.find(check => check.status === 'failed')
   return {
     tone: 'is-amber',
     icon: 'alert',
     title: fallbackLabels[j.status] || '联合校验待确认',
-    desc: `涉及 ${j.paths.length} 个文件`,
+    desc: failed?.failures?.[0] || failed?.diagnostics?.[0] || `涉及 ${j.paths.length} 个文件`,
     cta: '查看详情',
     action: 'review' as const,
   }

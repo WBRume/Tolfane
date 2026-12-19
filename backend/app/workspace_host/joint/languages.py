@@ -141,6 +141,49 @@ def validate(key, raw):
             pass
 
 
+def node_assertions(key, raw):
+    """Preserve Node assertions even when a later revision removes the entire file."""
+    for root in roots(key, raw):
+        names = {"assert"}
+        for statement in root.named_children:
+            if statement.type == "import_statement" and b"node:assert" in statement.text:
+                names.update(n.text.decode() for n in _nodes(statement) if n.type == "identifier")
+        for node in _nodes(root):
+            if node.type != "call_expression":
+                continue
+            func = node.child_by_field_name("function")
+            if func and func.text.decode().split(".", 1)[0] in names:
+                yield node.text.decode()
+
+
+def module_exports(key, value):
+    """Names visible to other files. Script globals still use the conservative symbol check."""
+    if not value or grammar(key) not in {"typescript", "tsx", "javascript"}:
+        return None
+    try:
+        statements = next(roots(key, value[0])).named_children
+        if not any(n.type in {"import_statement", "export_statement"} for n in statements):
+            return None
+        names = set()
+        for statement in statements:
+            if statement.type != "export_statement":
+                continue
+            for child in statement.named_children:
+                entries = (
+                    child.named_children
+                    if child.type in {"lexical_declaration", "variable_declaration", "export_clause"}
+                    else [child]
+                )
+                for entry in entries:
+                    name = entry.child_by_field_name("alias") or entry.child_by_field_name("name")
+                    if name is None:
+                        return None
+                    names.add(name.text.decode())
+        return names
+    except (SyntaxError, UnicodeError):
+        return None
+
+
 def symbols(key, value):
     writes, reads = set(), set()
     if value:
