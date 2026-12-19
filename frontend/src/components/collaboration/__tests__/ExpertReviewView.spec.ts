@@ -86,6 +86,52 @@ beforeEach(() => {
 })
 
 describe('collaboration review notification deep link and drawer workflow', () => {
+  it('only submits the chosen owner and explicit numeric boundary for a cross-file observation', async () => {
+    const contract = {
+      origin: 'observation', authors: ['b'], impact: '合计发生变化', failed_tests: [],
+      probe: { actual: 41, name: 'amount', without: { b: 15 }, baseline: 20, args: [5] },
+    }
+    list.mockResolvedValue([{ ...entry, line: null }])
+    expertReviews.mockResolvedValue([{ ...review, line: null, contract, references: [{ source: '业务规则', summary: '建议按整单确认' }] }])
+    const wrapper = mountQueue()
+    await flushPromises()
+    expect(wrapper.text()).toContain('合计发生变化')
+    expect(wrapper.text()).toContain('建议按整单确认')
+    const buttons = wrapper.findAll('.semantic [aria-pressed]')
+    expect(buttons).toHaveLength(1)
+    await buttons[0]!.trigger('click')
+    const confirm = wrapper.get('.confirm-primary-btn')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="验收数值"]').setValue('0')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('review/expert', { task_id: 'b', target: 0, comparison: 'lte', version, note: '' })
+    wrapper.unmount()
+  })
+
+  it('keeps model-suggested reference values unselected and shows a verified receipt', async () => {
+    const contract = {
+      origin: 'reference', authors: ['a'], impact: '不同取整方式', failed_tests: [],
+      probe: { name: 'amount', actual: 4, suggested: 3, reference: { path: 'item.ts' }, quote: 'return floor(value)', without: {}, baseline: null, args: [1] },
+    }
+    list.mockResolvedValue([{ ...entry, line: null }])
+    expertReviews.mockResolvedValue([{ ...review, line: null, contract }])
+    const wrapper = mountQueue()
+    await flushPromises()
+    expect((wrapper.get('input[aria-label="验收数值"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.text()).toContain('核对原实现')
+    wrapper.unmount()
+    list.mockResolvedValue([{ ...entry, line: null, phase: 'DONE' }])
+    expertReviews.mockResolvedValue([{ ...review, selected: 'a', can_review: false, phase: 'DONE', line: null,
+      contract: { ...contract, comparison: 'eq', target: 3 }, observations: [{ version, actual: 3 }] }])
+    const done = mountQueue()
+    await flushPromises()
+    expect(done.text()).toContain('调整后复测')
+    expect(done.find('.confirm-primary-btn').exists()).toBe(false)
+    done.unmount()
+  })
+
   it('resolves expert review notifications directly to task chat drawer deep links', () => {
     const withTask: AppNotificationItem = {
       id: 'n1',

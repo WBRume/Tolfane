@@ -282,12 +282,14 @@ def _feedback(service, task, bound, call, paths):
             from difflib import unified_diff
 
             store = service.root / task
-            original, own = [trees.value(trees.version(store, current[k])[0], call["key"])[0] for k in ("base", "head")]
+            original, own = [
+                (trees.value(trees.version(store, current[k])[0], call["key"]) or (b"", False))[0]
+                for k in ("base", "head")
+            ]
             delta = "".join(unified_diff(original.decode().splitlines(True), own.decode().splitlines(True), n=2))
             receipts.append(
                 "Expert continuation. Your own diff against Git (other tasks excluded). "
-                "Revert your superseded comments or side effects to the original; keep your independent work.\n"
-                + (delta[:5000] or "(empty)")
+                "Follow the approved scope only. Keep your independent work.\n" + (delta[:5000] or "(empty)")
             )
         receipt = _receipt(service, current, call, paths)
         if receipt:

@@ -238,7 +238,7 @@ watch(
       >
         <span class="conflict-question">{{ row.question }}</span>
         <span class="conflict-meta">
-          <span class="conflict-file">{{ shortFile(row.path) }}:{{ row.line }}</span>
+          <span class="conflict-file">{{ shortFile(row.path) }}{{ row.line == null ? '' : ':' + row.line }}</span>
           <span class="conflict-phase" :class="`is-${row.phase.toLowerCase()}`">
             {{ REVIEW_PHASE_LABELS[row.phase] }}
           </span>

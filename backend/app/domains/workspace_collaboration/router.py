@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import gzip
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,7 +19,7 @@ from app.domains.task.models.task import SddTask
 from app.domains.workspace.services import workspace_service
 from app.workspace_host import binary
 
-from . import content, expert, export, history, joint, permit, service, session
+from . import content, expert, export, history, joint, permit, review_knowledge, service, session
 from .parallel_review import ParallelReview, compare
 from .schemas import (
     DeliveryReceipt,
@@ -132,6 +133,10 @@ def review_queue(ws_id: str, user: User = Depends(get_current_user), db: Session
 
 
 class ExpertDecision(BaseModel):
+    comparison: str = Field(default="recheck", pattern=r"^(lte|gte|eq|recheck)$")
+    target: Annotated[float, Field(allow_inf_nan=False, strict=True)] | Annotated[bool, Field(strict=True)] | None = (
+        None
+    )
     note: str = Field(default="", max_length=600)
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     task_id: str = Field(min_length=1, max_length=36)
@@ -142,10 +147,13 @@ def expert_review(
     ws_id: str,
     task_id: str,
     version: str | None = None,
+    adapter=Depends(review_knowledge.provider),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return _invoke(db, expert.view, _task(db, ws_id, task_id, user), user.id, version)
+    actor = user.id
+    rows = _invoke(db, expert.view, _task(db, ws_id, task_id, user), actor, version)
+    return review_knowledge.enrich(adapter, ws_id, actor, rows)
 
 
 @router.post("/review/expert")
@@ -153,10 +161,24 @@ async def expert_decision(
     ws_id: str,
     task_id: str,
     data: ExpertDecision,
+    background: BackgroundTasks,
+    adapter=Depends(review_knowledge.provider),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return await _locked(db, ws_id, task_id, user, expert.decide, data, write=False)
+    actor = user.id
+
+    def decide(tx, task, viewer, request):
+        result = expert.decide(tx, task, viewer, request)
+        if adapter is not None:
+            receipt = expert.view(tx, task, viewer, request.version)[0]
+            context = review_knowledge.ReviewContext(
+                ws_id, actor, request.version, receipt["path"], receipt["question"]
+            )
+            background.add_task(review_knowledge.publish, adapter, context, request)
+        return result
+
+    return await _locked(db, ws_id, task_id, user, decide, data, write=False)
 
 
 @router.post("/review/rework")

@@ -7,6 +7,7 @@ permission to publish. Drafts stay out of both active trees.
 
 import json
 import time
+from pathlib import Path
 
 import httpx
 
@@ -32,16 +33,6 @@ def _ask(node, state, sources):
         )["text"]
         if not request or len(request) > 12000:
             raise ValueError("Cannot bind a bounded task description")
-        empty = node.views / ".audit"
-        empty.mkdir(exist_ok=True, mode=0o755)
-        empty.chmod(0o755)
-        body = {
-            "model": source["model"],
-            "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-            "location": {"directory": str(empty)},
-        }
-        review = client.post("session", json=body).raise_for_status().json()["data"]["id"]
-        path = "session/" + segment(review)
         prompt = (
             "Review the following data only. Do not call tools. Compare the task's independent files to "
             "its input and request. Check for missing requested behavior and extra unrelated behavior. "
@@ -55,20 +46,35 @@ def _ask(node, state, sources):
             "no technical labels, instructions, or speculation. Leave unsupported fields blank.\n"
             + json.dumps({"request": request, "sources": sources}, ensure_ascii=False)
         )
-        client.post(path + "/prompt", json={"text": prompt}).raise_for_status()
-        until = time.monotonic() + 25
-        while time.monotonic() < until:
-            time.sleep(0.5)
-            messages = client.get(path + "/message?limit=25&order=asc").raise_for_status().json()["data"]
-            if not messages or messages[-1]["type"] != "idle":
-                continue
-            content = [c for m in messages if m["type"] == "assistant" for c in m.get("content", [])]
-            if messages[-1].get("outcome") != "succeeded" or any(c["type"] == "tool" for c in content):
-                raise ValueError("Unexpected adaptation execution")
-            text = next(c["text"] for c in reversed(content) if c["type"] == "text")
-            return json.loads(text.strip().removeprefix("```json").removesuffix("```").strip())
-        client.post(path + "/interrupt?resume=false")
-        raise TimeoutError
+        return tool_less(client, node, source, prompt, timeout=25)
+
+
+def tool_less(client, node, source, prompt, *, timeout):
+    empty = node.views / ".audit"
+    empty.mkdir(exist_ok=True, mode=0o755)
+    empty.chmod(0o755)
+    body = {
+        "model": source["model"],
+        "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+        "location": {"directory": str(empty)},
+    }
+    review = client.post("session", json=body).raise_for_status().json()["data"]["id"]
+    path = "session/" + segment(review)
+    node.event(Path(source["location"]["directory"]).name, event="audit", session=review)
+    client.post(path + "/prompt", json={"text": prompt}).raise_for_status()
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        time.sleep(0.5)
+        messages = client.get(path + "/message?limit=25&order=asc").raise_for_status().json()["data"]
+        if not messages or messages[-1]["type"] != "idle":
+            continue
+        content = [c for m in messages if m["type"] == "assistant" for c in m.get("content", [])]
+        if messages[-1].get("outcome") != "succeeded" or any(c["type"] == "tool" for c in content):
+            raise ValueError("Unexpected adaptation execution")
+        text = next(c["text"] for c in reversed(content) if c["type"] == "text")
+        return json.loads(text.strip().removeprefix("```json").removesuffix("```").strip())
+    client.post(path + "/interrupt?resume=false")
+    raise TimeoutError
 
 
 def _draft(node, state, sources, files):

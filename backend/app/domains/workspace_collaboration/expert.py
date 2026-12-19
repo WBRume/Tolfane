@@ -11,6 +11,7 @@ from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput, SddTaskPreInputContribution
 from app.domains.task.models.session_turn import TaskSessionTurn
 from app.domains.task.models.task import SddTask
+from app.workspace_host.joint import contracts
 from app.workspace_host.joint.trees import digest
 
 from . import followup, joint, service
@@ -116,7 +117,7 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 {
                     "task_id": k,
                     "name": tasks[k].name,
-                    "requirement": requirement(db, tasks[k], choices[k].get("job")),
+                    "requirement": choices[k].get("intent") or requirement(db, tasks[k], choices[k].get("job")),
                     "impact": briefs.get(k, {}).get("impact", ""),
                     "tradeoff": briefs.get(k, {}).get("tradeoff", ""),
                     "preferred": k in eligible,
@@ -126,11 +127,15 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 for k in sorted(choices, key=lambda k: (k not in eligible, k))
             ],
         }
+        if contract := item.get("contract"):
+            row.update(question=contract["question"], contract=contract)
         if notify and not selected and not frozen:
             followup.index(db, row, actors)
             for uid in actors:
                 source = next(t for t in preferred if uid in eligible[t])
                 title = "待验收 · 你的任务存在互斥修改" if role == "owner" else "请参与验收 · 你参与的任务存在互斥修改"
+                if "contract" in item:
+                    title = "待验收 · 并行任务存在业务取舍" if role == "owner" else "请参与验收 · 并行任务存在业务取舍"
                 _notify(db, [uid], tasks[source], row, version, title, "expert-" + uid)
         yield row
 
@@ -151,6 +156,8 @@ def _notify(db, users, task, item, version, title, kind, actor=None):
 
 def notify(db, task, cut):
     list(_reviews(db, task, cut, notify=True))
+    if cut.get("status") == "pending" and len(cut["members"]) > 1:
+        followup.watch(db, task, cut)
 
 
 def gate(db, task, facts):
@@ -205,6 +212,12 @@ def decide(db, task, user_id, request):
         "jobs": {k: c["job"] for k, c in item["choices"].items()},
     }
     note = request.note.strip()
+    if "contract" in row:
+        try:
+            rule["contract"] = contracts.bind(row, selected, request.comparison, request.target, note)
+        except ValueError as exc:
+            service._fail("INVALID_CONTRACT", str(exc))
+        row = {**row, "contract": rule["contract"]}
     record = {**result, "rule": rule, "receipt": {**row, "note": note, "selected": selected, "can_review": False}}
     followup.index(db, row, {user_id})
     try:
@@ -243,7 +256,7 @@ def decide(db, task, user_id, request):
         primary,
         row,
         request.version,
-        "专家已确认 · " + primary.name,
+        ("专家已确认调整 · " if "contract" in row else "专家已确认 · ") + primary.name,
         "decision",
         user_id,
     )

@@ -15,7 +15,7 @@ from . import compose, sandbox, trees
 
 NODE = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
 TYPES = (".ts", ".mts", ".cts")
-POLICY = "independent-overlay-2"
+POLICY = "semantic-contracts-5"
 
 
 def environment():

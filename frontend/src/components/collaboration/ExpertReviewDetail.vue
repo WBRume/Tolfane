@@ -12,8 +12,10 @@ import {
   FileText,
 } from '@/components/icons'
 import { REVIEW_PHASE_LABELS, REVIEW_STEP_LABELS } from '@/composables/collaboration/useExpertReviewCenter'
-import type { ExpertReview, ReviewEntry } from '@/types/collaboration'
+import SemanticDecision from './SemanticDecision.vue'
+import type { AcceptanceDraft, ExpertReview, ReviewEntry } from '@/types/collaboration'
 
+const bounds = defineModel<AcceptanceDraft>('bounds', { default: () => ({ comparison: 'lte', target: '' }) })
 const props = defineProps<{
   item: ExpertReview
   currentTaskId?: string
@@ -194,11 +196,11 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             @click="emit('open-file', item.path)"
           >
             <Code :size="12" />
-            <span>{{ shortFile }}:{{ item.line }}</span>
+            <span>{{ shortFile }}{{ item.line == null ? '' : ':' + item.line }}</span>
           </button>
           <span v-else class="file-loc-chip" :title="item.path">
             <Code :size="12" />
-            <span>{{ shortFile }}:{{ item.line }}</span>
+            <span>{{ shortFile }}{{ item.line == null ? '' : ':' + item.line }}</span>
           </span>
 
           <button
@@ -225,14 +227,32 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         <h3 class="question-title">{{ item.question }}</h3>
       </header>
 
+      <details v-if="item.references?.length" class="past-decisions">
+        <summary>相关验收记录 · {{ item.references.length }}</summary>
+        <p v-for="reference in item.references" :key="reference.source">
+          <strong>{{ reference.source }}</strong> {{ reference.summary }}
+        </p>
+      </details>
+
+      <SemanticDecision
+        v-if="item.contract"
+        v-model:bounds="bounds"
+        :contract="item.contract"
+        :item="item"
+        :choice="choice"
+        :sending="sending"
+        @choose="emit('update:choice', $event)"
+        @open-task="emit('open-task', $event)"
+      />
+
       <!-- ═══ 状态 A：已裁决（结论代码卡 + 可视化任务对齐轨道） ═══ -->
       <template v-if="item.selected">
         <section class="decision-card" :class="phaseTone">
           <div class="decision-head">
             <div class="decision-title-wrap">
               <CheckCircleIcon :size="16" class="decision-icon" />
-              <strong class="decision-winner">已采用「{{ winner?.name }}」</strong>
-              <span v-if="item.note" class="decision-note-pill" :title="item.note">“{{ item.note }}”</span>
+              <strong class="decision-winner">{{ item.contract ? '负责调整' : '已采用' }}「{{ winner?.name }}」</strong>
+              <span v-if="item.note && !item.contract" class="decision-note-pill" :title="item.note">“{{ item.note }}”</span>
             </div>
             <button
               v-if="item.phase === 'QUEUED' && relatedOpen"
@@ -254,6 +274,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             </button>
           </div>
 
+          <p v-if="item.note && item.contract" class="contract-note">{{ item.note }}</p>
           <div v-if="winner?.source" class="winner-code-strip">
             <span class="code-line-tag">L{{ item.line }}</span>
             <code class="code-text">{{ winner.source.trim() }}</code>
@@ -266,7 +287,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             <li v-for="(option, index) in item.options" :key="option.task_id" class="track-item">
               <div class="track-row">
                 <div class="track-task">
-                  <span class="letter-badge is-sm" :class="{ 'is-picked': item.selected === option.task_id }">
+                  <span v-if="!item.contract" class="letter-badge is-sm" :class="{ 'is-picked': item.selected === option.task_id }">
                     {{ optionLetter(index) }}
                   </span>
                   <div class="track-task-copy">
@@ -278,7 +299,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
                       {{ option.name }}
                     </button>
                     <span class="track-role">
-                      {{ item.selected === option.task_id ? '基准方案' : '自动对齐' }}
+                      {{ item.selected === option.task_id ? (item.contract ? '负责调整' : '基准方案') : '自动对齐' }}
                     </span>
                   </div>
                 </div>
@@ -317,7 +338,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
       </template>
 
       <!-- ═══ 状态 B：待裁决（并排直视决策矩阵：高亮差异代码 + 结果/代价 + 按需原需求） ═══ -->
-      <section v-else class="decision-matrix">
+      <section v-else-if="!item.contract" class="decision-matrix">
         <div class="option-grid" :class="{ 'is-multi': item.options.length >= 3 }">
           <article
             v-for="(option, index) in item.options"
@@ -409,17 +430,18 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         :value="note"
         maxlength="600"
         aria-label="决定理由"
-        placeholder="补充裁决备注（选填）"
+        :placeholder="item.contract && !item.contract.probe ? '填写验收要求' : '补充裁决备注（选填）'"
         @input="emit('update:note', ($event.target as HTMLInputElement).value)"
       >
       <button
         type="button"
         class="confirm-primary-btn"
         :disabled="!canConfirm || sending"
-        :title="winner ? `采用「${winner.name}」并继续对齐` : ''"
+        :title="!item.contract && winner ? `采用「${winner.name}」并继续对齐` : ''"
         @click="emit('confirm')"
       >
         <template v-if="sending">正在确认…</template>
+        <template v-else-if="item.contract">确认并继续开发</template>
         <template v-else-if="winner">采用方案 {{ optionLetter(winnerIndex) }} · 确认继续</template>
         <template v-else>请选择上方方案</template>
       </button>
@@ -428,6 +450,8 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 </template>
 
 <style scoped>
+.past-decisions { margin: 8px 0; overflow-wrap: anywhere; font-size: 13px; }
+.past-decisions summary { cursor: pointer; color: #0369a1; }
 .review-detail-shell {
   flex: 1;
   min-height: 0;
@@ -906,6 +930,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   color: var(--color-text-title, #0f172a);
 }
 
+.contract-note { margin: 6px 0 0; color: #475569; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .decision-note-pill {
   font-size: 12px;
   color: #64748b;

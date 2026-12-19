@@ -52,6 +52,10 @@ def prepare(db, task, job, backend, token):
     state = service._state(db, task.id)
     execution = {"job": job.id, "epoch": state.execution_epoch}
     inventory = identity(manifest["repositories"])
+    from app.domains.task.models.chat_submission import TaskChatSubmission
+
+    source = db.get(TaskChatSubmission, submission) if submission else None
+    intent = source.content if source and source.task_id == task.id else task.description or task.name
     path = call(
         task,
         "prepare",
@@ -62,6 +66,7 @@ def prepare(db, task, job, backend, token):
         inventory=inventory,
         generation=state.session_generation,
         rules=rules,
+        intent=intent[:1200],
     )
     _save(task, dict(**execution, directory=path, running=True, inventory=inventory))
     return bool(job.session_id and (not current or current["directory"] != path))
@@ -160,6 +165,8 @@ def assessment(db, task, state):
         "accepted": accepted,
         "allow": status == "verified" or accepted,
         "participants": len(result["members"]),
+        "observations": result.get("observations", []),
+        "risk": result.get("risk"),
         "paths": result["paths"],
         "checks": [
             {

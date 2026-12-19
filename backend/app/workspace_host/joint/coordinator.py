@@ -1,5 +1,6 @@
 """Node-local durable membership, independent commits and version-fenced validation."""
 
+import logging
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
@@ -8,7 +9,7 @@ from threading import Lock
 from app.config import settings
 
 from ..layout import read_json, segment, write_json
-from . import adapt, alignment, behavior, compose, disputes, trees, verify
+from . import adapt, alignment, behavior, compose, disputes, semantic, trees, verify
 
 _jobs = {}
 _mutex = Lock()
@@ -80,7 +81,9 @@ class Coordinator:
             head = trees.seal(store, task, parent, task_id, "input:" + input_id, inputs)
         return anchor, parent, head, links, inputs
 
-    def prepare(self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory, rules=None):
+    def prepare(
+        self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory, rules=None, intent=None
+    ):
         store = self.root / segment(task_id)
         work = self.views / task_id
         with self.layout.lock("author", task_id):
@@ -115,6 +118,7 @@ class Coordinator:
                 "job": job,
                 "epoch": epoch,
                 "workspace": workspace,
+                "intent": previous.get("intent") if rules else intent,
                 "generation": generation,
                 "repositories": repositories,
                 "base": anchor,
@@ -191,7 +195,8 @@ class Coordinator:
                 and item["workspace"] == state["workspace"]
                 and targets & keys(item)
             ):
-                members.append(alignment.project(self, item, state.get("rules", [])) if state["open"] else item)
+                row_rules = [r for r in state.get("rules", []) if "contract" not in r]
+                members.append(alignment.project(self, item, row_rules) if state["open"] and row_rules else item)
         return members
 
     def plan(self, task_id):
@@ -202,6 +207,8 @@ class Coordinator:
                 m["base"],
                 m["head"],
                 m["generation"],
+                m["job"],
+                m.get("intent"),
                 m["positions"],
                 m["private"],
                 m["clashes"],
@@ -242,19 +249,28 @@ class Coordinator:
                     continue
             started = time.monotonic()
             try:
-                result = verify.evaluate(self.root, state, members, fresh=lambda key=key: self.plan(task_id)[2] == key)
+
+                def current(key=key):
+                    return self.plan(task_id)[2] == key
+
+                result = verify.evaluate(self.root, state, members, fresh=current)
+                semantic.assess(self, state, members, result, current)
             except behavior.Superseded:
                 self.event(task_id, event="superseded", key=key)
                 continue
             except Exception:
-                import logging
-
                 logging.getLogger(__name__).exception("Joint verification failed for %s", task_id)
                 result = {"status": "unavailable", "runs": [], "paths": []}
             if state.get("failed_call"):
                 result["status"] = "unfinished"
             needs_scope = result["status"] in {"verified", "review", "unfinished"} or bool(state["clashes"])
-            if needs_scope and state["scope"] and state["participating"] and self.plan(task_id)[2] == key:
+            if (
+                needs_scope
+                and not any("contract" in r for r in state.get("rules", []))
+                and state["scope"]
+                and state["participating"]
+                and self.plan(task_id)[2] == key
+            ):
                 result["scope"] = self._scope(state)
                 if (
                     not state.get("failed_call")
@@ -286,13 +302,21 @@ class Coordinator:
             return record
         return None
 
-    def _schedule(self, task_id):
+    def _schedule(self, task_id, *, background=False):
         tag = (self.root, task_id)
         with _mutex:
             current = _jobs.get(tag)
             if current and not current.done():
                 return current
-            future = _jobs[tag] = _pool.submit(self._verify, task_id)
+            try:
+                future = _jobs[tag] = _pool.submit(self._verify, task_id)
+            except RuntimeError:
+                # A completion callback can race executor shutdown. The next foreground
+                # evidence request recomputes a missing proof from the durable heads.
+                if not background:
+                    raise
+                logging.getLogger(__name__).debug("Verification pool no longer accepts background work", exc_info=True)
+                return None
 
         def complete(done):
             with _mutex:
@@ -309,7 +333,7 @@ class Coordinator:
                 and state["participating"]
                 and (not done.result() or done.result()["key"] != self.plan(task_id)[2])
             ):
-                self._schedule(task_id)
+                self._schedule(task_id, background=True)
 
         future.add_done_callback(complete)
         return future
@@ -332,7 +356,7 @@ class Coordinator:
                 "paths": [],
             }
         owner = members[0]
-        disputes_list = disputes.groups(task_id, members)
+        disputes_list = [*disputes.groups(task_id, members), *result.get("issues", [])]
         briefs = {}
         if disputes_list:
             for member in members:
@@ -345,7 +369,12 @@ class Coordinator:
             disputes=disputes_list,
             briefs=briefs,
             diagnostics=alignment.diagnostics(self, owner),
-            aligned=[r["version"] for r in owner.get("rules", []) if alignment.key_for(owner, r) in owner["observed"]],
+            aligned=[
+                r["version"]
+                for r in owner.get("rules", [])
+                if alignment.required(owner, r) <= set(owner["observed"])
+                and ("contract" not in r or any(o["version"] == r["version"] for o in result.get("observations", [])))
+            ],
         )
 
     def _evidence(self, task_id, wait=0):

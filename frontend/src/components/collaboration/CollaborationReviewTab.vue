@@ -54,6 +54,9 @@ const center = useExpertReviewCenter({
 const checkNameMap: Record<string, string> = {
   replay: '独立补丁重放',
   owner_tests: '独立业务测试',
+  reference: '基线行为对照',
+  scenarios: '跨任务行为对照',
+  contract: '专家验收条件',
   joint_tests: '联合业务测试',
   owner_types: '独立类型检查',
   joint_types: '联合类型检查',
@@ -73,6 +76,8 @@ function jointCheckLabel(raw: string): string {
 
 function jointCheckStatusText(check: JointAssessment['checks'][number]): string {
   if (check.changes !== undefined) return `${check.changes} / ${check.count} 项变化`
+  if (check.status === 'observed') return `已采样 ${check.count} 次`
+  if (check.status === 'different') return '发现组合差异'
   if (check.status === 'syntax_checked') return `${check.count} 项语法通过`
   if (check.status === 'passed') return `${check.count} 项通过`
   if (check.status === 'failed') {
@@ -296,7 +301,7 @@ watch(
         >
           <span class="queue-question">{{ row.question }}</span>
           <span class="queue-meta">
-            <span class="queue-file">{{ shortFile(row.path) }}:{{ row.line }}</span>
+            <span class="queue-file">{{ shortFile(row.path) }}{{ row.line == null ? '' : ':' + row.line }}</span>
             <span v-if="isCurrentTaskEntry(row) && scope === 'all'" class="queue-task-tag">本任务</span>
             <span v-if="row.mine && row.phase === 'OPEN'" class="queue-mine-hint">待我确认</span>
             <span v-else class="queue-phase-hint" :class="`is-${row.phase.toLowerCase()}`">
@@ -345,6 +350,7 @@ watch(
         v-if="visibleDetail"
         :item="visibleDetail"
         :current-task-id="taskId"
+        v-model:bounds="center.bounds.value"
         :choice="center.choice.value"
         :note="center.note.value"
         :sending="center.sending.value"
@@ -352,7 +358,7 @@ watch(
         :error="center.error.value"
         :related-open="center.relatedOpenEntry.value"
         :next-mine="center.nextMineEntry.value"
-        :can-open-file="visibleDetail.options.some(opt => opt.task_id === taskId)"
+        :can-open-file="!visibleDetail.contract && visibleDetail.options.some(opt => opt.task_id === taskId)"
         @update:choice="center.choice.value = $event"
         @update:note="center.note.value = $event"
         @confirm="center.confirm()"

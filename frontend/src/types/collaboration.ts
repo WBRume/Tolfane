@@ -51,13 +51,39 @@ export type CollaborationReviewDiff = {
 }
 export type ReviewPhase = 'OPEN' | 'QUEUED' | 'RUNNING' | 'BLOCKED' | 'DONE' | 'EXPIRED'
 export type ReviewEntry = {
-  anchor: string; version: string; question: string; path: string; line: number
+  anchor: string; version: string; question: string; path: string; line: number | null
   phase: ReviewPhase; tasks: Record<string, string>; mine: boolean
 }
+export type AcceptanceDraft = {
+  comparison: 'lte' | 'gte' | 'eq'
+  target: string
+}
+export type SemanticContract = {
+  impact: string
+  origin: 'observation' | 'test' | 'reference'
+  preserve?: Array<{ version: string; comparison: AcceptanceDraft['comparison']; target: number | boolean; probe: { name: string } }>
+  authors: string[]
+  failed_tests: string[]
+  probe: {
+    name: string
+    args: Array<number | string | boolean>
+    actual: number | boolean
+    suggested?: number | boolean
+    reference?: { path: string }
+    quote?: string
+    without: Record<string, number | boolean>
+    baseline: number | boolean | null
+  } | null
+  comparison?: AcceptanceDraft['comparison'] | 'recheck'
+  target?: number | boolean | null
+}
 export type ExpertReview = {
+  references?: Array<{ source: string; summary: string }>
+  contract?: SemanticContract
+  observations?: Array<{ version: string; actual: number | boolean | null; comparison: string; target?: number | boolean }>
   anchor: string; question: string; phase: ReviewPhase; note?: string
   progress?: Record<string, { phase: string; reason?: string }>
-  path: string; line: number; version: string; role: 'owner' | 'participant'
+  path: string; line: number | null; version: string; role: 'owner' | 'participant'
   selected: string | null; can_review: boolean; waiting: boolean; stale: boolean
   options: Array<{ task_id: string; name: string; preferred: boolean; isolated: boolean; source: string; requirement: string; impact: string; tradeoff: string }>
 }
