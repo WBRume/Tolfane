@@ -5,6 +5,7 @@ import { Download, GitBranch, FileText } from '@/components/icons'
 import FileTypeBadge from '@/components/file-preview/FileTypeBadge.vue'
 import { formatFileSize } from '@/components/file-preview/fileTypes'
 import type { CollaborationReviewFile } from '@/composables/collaboration/review'
+import type { ParallelFile } from '@/types/collaboration'
 
 type FileItem = Pick<CollaborationReviewFile, 'key' | 'path' | 'task_repository_id' | 'kind' | 'delivered'> & { statusLabel?: string }
 const props = defineProps<{
@@ -13,6 +14,8 @@ const props = defineProps<{
   exports?: ReadonlyMap<string, { path: string; size: number }>
   exportChecked?: ReadonlySet<string>
   exporting?: boolean
+  previewOnly?: boolean
+  parallel?: ReadonlyMap<string, ParallelFile[]>
 }>()
 const emit = defineEmits<{ select: [key: string]; check: [key: string, checked: boolean]; exportCheck: [key: string, checked: boolean]; download: [key: string] }>()
 const { t } = useI18n()
@@ -52,7 +55,7 @@ const statusLabel = (file: FileItem) => {
       </div>
       <div v-for="file in repo.files" :key="file.key" class="file-row" :class="{ selected: selected === file.key, conflict: file.kind === 'conflicts' }">
         <input v-if="file.kind === 'conflicts' && canRestore" type="checkbox" :checked="checked.includes(file.key)" :aria-label="t('collaboration.ui.selectFile', { path: displayPath(repo.repo_slug, file.path) })" @change="emit('check', file.key, ($event.target as HTMLInputElement).checked)" />
-        <input v-else-if="exports?.has(file.key)" type="checkbox" :checked="exportChecked?.has(file.key)" :aria-label="t('task_deliverables.select_file', { path: displayPath(repo.repo_slug, file.path) })" @change="emit('exportCheck', file.key, ($event.target as HTMLInputElement).checked)" />
+        <input v-else-if="!previewOnly && exports?.has(file.key)" type="checkbox" :checked="exportChecked?.has(file.key)" :aria-label="t('task_deliverables.select_file', { path: displayPath(repo.repo_slug, file.path) })" @change="emit('exportCheck', file.key, ($event.target as HTMLInputElement).checked)" />
         <button type="button" class="file" :aria-pressed="selected === file.key" :title="displayPath(repo.repo_slug, file.path)" @click="emit('select', file.key)">
           <FileTypeBadge v-if="exports" :path="file.path" />
           <span v-else class="file-icon-box" :class="{ conflict: file.kind === 'conflicts', local: file.kind === 'local', agent: file.kind === 'cloud' }">
@@ -64,11 +67,12 @@ const statusLabel = (file: FileItem) => {
               {{ [parent(file.path), exports?.has(file.key) ? formatFileSize(exports.get(file.key)!.size) : ''].filter(Boolean).join(' · ') }}
             </small>
           </span>
+          <GitBranch v-if="parallel?.has(file.key)" class="parallel-mark" :size="14" aria-label="有并行改动" />
           <span v-if="!exports || file.kind !== 'cloud' || file.delivered" class="file-status" :class="{ warning: file.kind === 'conflicts', synced: file.delivered, local: file.kind === 'local', agent: file.kind === 'cloud' }">
             {{ statusLabel(file) }}
           </span>
         </button>
-        <button v-if="exports?.has(file.key)" class="file-download" type="button" :disabled="exporting" :aria-label="t('task_deliverables.download_file', { path: displayPath(repo.repo_slug, file.path) })" :title="t('task_deliverables.download_file', { path: displayPath(repo.repo_slug, file.path) })" @click="emit('download', file.key)">
+        <button v-if="!previewOnly && exports?.has(file.key)" class="file-download" type="button" :disabled="exporting" :aria-label="t('task_deliverables.download_file', { path: displayPath(repo.repo_slug, file.path) })" :title="t('task_deliverables.download_file', { path: displayPath(repo.repo_slug, file.path) })" @click="emit('download', file.key)">
           <Download :size="14" />
         </button>
       </div>
@@ -80,6 +84,7 @@ const statusLabel = (file: FileItem) => {
 </template>
 
 <style scoped>
+.parallel-mark { flex:none; color:var(--color-primary-600, #0284c7); }
 .file-navigation {
   width: 280px;
   flex-shrink: 0;

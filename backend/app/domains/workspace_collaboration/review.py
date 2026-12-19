@@ -296,6 +296,13 @@ def diff(db, task, user_id, scope: str = "cumulative"):
         "scope": scope,
         "baseline_snapshot_id": baseline["snapshot_id"],
         "cloud_snapshot_id": cloud["snapshot_id"],
+        "parallel_review": bool(
+            scope == "cumulative"
+            and state
+            and state.enabled
+            and task.business_state == "TASK_IN_PROGRESS"
+            and not task.baselined_at
+        ),
         "protocol_version": cloud["protocol_version"],
         "repositories": repositories,
         "files": files,

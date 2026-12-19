@@ -8,7 +8,7 @@ const props = withDefaults(defineProps<{
   leftHash?: string; rightHash?: string; leftLabel: string; rightLabel: string
   readText?: (hash: string) => Promise<string>; path: string
   leftText?: string; rightText?: string; leftExists?: boolean; rightExists?: boolean; editable?: boolean
-  wordWrap?: boolean; openInIde?: boolean; ideTitle?: string; hidePath?: boolean
+  wordWrap?: boolean; openInIde?: boolean; ideTitle?: string; hidePath?: boolean; disableAnnotations?: boolean
 }>(), { leftExists:undefined, rightExists:undefined })
 const emit = defineEmits<{ 'open-in-ide': [position: { line: number; column: number }]; 'ide-error': [message: string]; 'update:rightText': [text: string] }>()
 const { t } = useI18n()
@@ -86,7 +86,7 @@ const pathParts = computed(() => {
     <p v-if="error" role="alert" class="state-message error">{{ error }}</p>
     <p v-else-if="loading" role="status" class="state-message loading">{{ t('common.loading') }}</p>
     <div v-else class="monaco-wrapper">
-      <MonacoDiffViewer :file-path="path" :original-label="leftLabel" :modified-label="rightLabel" :original-revision="leftHash" :modified-revision="rightHash" :open-in-ide="openInIde" :ide-title="ideTitle" @open-in-ide="emit('open-in-ide', $event)" :original="leftText ?? original" :modified="rightText ?? modified" :editable="editable" @update:modified="emit('update:rightText', $event)" :render-side-by-side="layout === 'split'" :word-wrap="wordWrap ? 'on' : 'off'" theme="vs" height="100%" />
+      <MonacoDiffViewer :file-path="disableAnnotations ? undefined : path" :original-label="leftLabel" :modified-label="rightLabel" :original-revision="leftHash" :modified-revision="rightHash" :open-in-ide="openInIde" :ide-title="ideTitle" @open-in-ide="emit('open-in-ide', $event)" :original="leftText ?? original" :modified="rightText ?? modified" :editable="editable" @update:modified="emit('update:rightText', $event)" :render-side-by-side="layout === 'split'" :word-wrap="wordWrap ? 'on' : 'off'" theme="vs" height="100%" />
     </div>
   </section>
 </template>

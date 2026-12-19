@@ -22,6 +22,7 @@ from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
 from . import READ_ONLY_OPERATIONS, asset_files, binary, collaboration, provision, repo_gc, tool_relay
 from .client import local_host
+from .joint.tools import api as joint_tools
 from .layout import read_json, write_json
 from .operations import dispatch
 
@@ -75,6 +76,7 @@ app = FastAPI(
 )
 app.include_router(tool_relay.router)
 app.mount("/domain-tools", tool_relay.tool_api)
+app.mount("/joint-tools", joint_tools)
 
 
 @app.get("/v1/health")

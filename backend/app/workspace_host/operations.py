@@ -47,6 +47,21 @@ class DiskOperations:
 
         return execute(self, task_id, action, data)
 
+    def joint(self, task_id: str, action: str, data: dict):
+        from .joint.coordinator import Coordinator
+
+        if self.host.strategy != "xfs_reflink" or not settings.WORKSPACE_JOINT_TOKEN.get_secret_value():
+            raise ValueError("Joint execution requires a configured XFS node")
+        node = Coordinator(self.layout)
+        operations = {
+            "prepare": node.prepare,
+            "bind": node.bind,
+            "checkpoint": node.checkpoint,
+            "withdraw": node.withdraw,
+            "evidence": node.evidence,
+        }
+        return operations[action](task_id, **data)
+
     def checkout_state(self, task_id: str) -> dict:
         from app.domains.task.services.task_repository_details import read_commit_info
 
@@ -567,6 +582,7 @@ DISK_OPERATIONS = {
     "task.prune": "prune",
     "task.repository_update": "repository_update",
     "task.collaboration": "collaboration",
+    "task.joint": "joint",
 }
 
 

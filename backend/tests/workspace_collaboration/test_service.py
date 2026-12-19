@@ -838,10 +838,13 @@ def test_api_authentication_and_raw_transfer(environment):
     prefix = "/api/workspaces/w/tasks/t/collaboration"
     with TestClient(app) as client:
         response = client.post(
-            prefix + "/enable", json={"operation_id": "api-enable", "client_id": "desktop", "instance_id": "boot"}
+            prefix + "/enable", json=enable_request(db, _task, operation_id="api-enable").model_dump()
         )
         assert response.status_code == 200, response.text
         state = response.json()
+        target = {"snapshot_id": state["snapshot_id"], "binding_id": state["binding_id"]}
+        issued = client.post(prefix + "/permit", json=target)
+        assert issued.status_code == 200 and issued.json()["signature"] and state["delivery_key"]
         raw = b"\x00\xff\r\n"
         sha = hashlib.sha256(raw).hexdigest()
         params = {key: state[key] for key in ("client_id", "instance_id", "lease_epoch")}

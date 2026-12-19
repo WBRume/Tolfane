@@ -66,13 +66,16 @@ def _sync_engine_session_sync(
         return False
     task = db.get(SddTask, job.task_id)
     if task_session_matches_job(task, job):
+        from app.domains.workspace_collaboration import joint
+
+        joint.bind(task, job, session_id)
         task.session_id = session_id
         if job.agent_service_binding and not (job.provider_execution_json or {}).get("phase"):
             from app.domains.task.services.agent_session_switch import session_key
 
             binding = job.agent_service_binding
             task.agent_session_verification = {
-                "key": session_key(binding["backend"], binding["generation"], session_id, str(task.project_path)),
+                "key": session_key(binding["backend"], binding["generation"], session_id, joint.directory(task)),
                 "status": "verified",
             }
         return True
@@ -250,14 +253,18 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
         from app.domains.task.services.repository_updates.adaptation import prepare_job
 
         additional_directories = [prepare_job(db, job.id, run_token)]
+    from app.domains.workspace_collaboration import joint
+
     recovery = dict(job.provider_execution_json or {})
+    moved = joint.prepare(db, task, job, task_backend, run_token)
     return {
         "task_id": task.id,
         "workspace_id": task.workspace_id,
         "creator_id": job.creator_id,
-        "fresh_session": bool((job.context_json if isinstance(job.context_json, dict) else {}).get("fresh_session")),
+        "fresh_session": moved
+        or bool((job.context_json if isinstance(job.context_json, dict) else {}).get("fresh_session")),
         "task_backend": task_backend,
-        "project_path": str(task.project_path),
+        "project_path": joint.directory(task),
         "job_session_id": job.session_id,
         "session_turn_id": getattr(job, "session_turn_id", None),
         "session_revision": getattr(job, "session_revision", None),

@@ -352,6 +352,9 @@ def apply_plan(db, task, actor_id, plan):
                 **{r["id"]: r["target"] for r in plan["repositories"]},
             },
         }
+        from app.domains.workspace_collaboration import joint
+
+        joint.withdraw(task)
         # Keep provider history and the visible conversation. Only old worktree
         # undo checkpoints become invalid when the repository baseline changes.
         task.session_revision = int(task.session_revision or 0) + 1

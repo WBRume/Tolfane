@@ -1,0 +1,94 @@
+"""Short-lived grants for exactly one full independent manifest and native binding."""
+
+import base64
+import hashlib
+import json
+import time
+from datetime import datetime
+from functools import lru_cache
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from app.config import settings
+
+from . import initial_delivery, joint
+
+
+@lru_cache
+def _key():
+    seed = hashlib.sha256(b"workspace-delivery-v1\0" + settings.JWT_SECRET_KEY.encode()).digest()
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def public_key():
+    raw = _key().public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(raw).decode()
+
+
+def message(target, grant):
+    repos = sorted(
+        [
+            r["task_repository_id"],
+            r["repository_id"],
+            r["branch_name"],
+            r["rel_path"],
+            r["base_commit_sha"],
+            initial_delivery.files_digest(r["files"]),
+        ]
+        for r in target["repositories"]
+    )
+    body = [
+        "delivery",
+        grant["binding_id"],
+        grant["expires"],
+        grant["version"],
+        target["task_id"],
+        target["snapshot_id"],
+        target["source"],
+        target["session_generation"],
+        target["session_revision"],
+        target["workspace_revision"],
+        target["repository_set_digest"],
+        repos,
+    ]
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def issue(db, task, user_id, request):
+    from . import service
+
+    state = service._state(db, task.id)
+    target = service.get_snapshot(db, task.id, request.snapshot_id)
+    version = ""
+    if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
+        service._fail("SESSION_CHANGED", "Session changed")
+    if state and state.enabled:
+        service._check_session(state, task)
+        service._check_repositories(db, state, task)
+        latest = (
+            state.progress_snapshot_id if state.sync_phase in service.ACTIVE_PHASES else None
+        ) or state.snapshot_id
+        handoff = request.snapshot_id == state.input_snapshot_id and target["source"] == "HUMAN_HANDOFF"
+        if request.snapshot_id != latest and not handoff:
+            service._fail("SNAPSHOT_CHANGED", "Snapshot changed")
+        review = joint.assessment(task, state)
+        if joint.context(task) and joint.context(task)["running"] and not review and not handoff:
+            service._fail("DELIVERY_HELD", "Awaiting the first sealed revision")
+        if review and not handoff:
+            if not review["allow"] or review["snapshot_id"] != request.snapshot_id:
+                service._fail("DELIVERY_HELD", "Delivery requires review")
+            if review["accepted"] and (
+                user_id != state.driver_user_id
+                or request.binding_id != state.binding_id
+                or state.lease_expires_at <= datetime.utcnow()
+            ):
+                service._fail("DRIVER_REQUIRED", "Manual receipt belongs to the active driver")
+            version = review["version"]
+    elif target["source"] != "DOWNLOAD" or target["repository_set_digest"] != service.content.digest(
+        service.repository_metadata(db, task)
+    ):
+        service._fail("DELIVERY_HELD", "Not a current download")
+    grant = {"binding_id": request.binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
+    grant["signature"] = base64.b64encode(_key().sign(message(target, grant))).decode()
+    return grant

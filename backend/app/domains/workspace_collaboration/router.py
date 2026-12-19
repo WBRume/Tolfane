@@ -18,7 +18,8 @@ from app.domains.task.models.task import SddTask
 from app.domains.workspace.services import workspace_service
 from app.workspace_host import binary
 
-from . import content, export, history, service, session
+from . import content, export, history, joint, permit, service, session
+from .parallel_review import ParallelReview, compare
 from .schemas import (
     DeliveryReceipt,
     DisableRequest,
@@ -108,6 +109,34 @@ async def enable(
     return await _locked(db, ws_id, task_id, user, service.enable, data)
 
 
+class ReceiveReview(Fence):
+    snapshot_id: str = Field(min_length=1, max_length=128)
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class DeliveryTarget(BaseModel):
+    binding_id: str = Field(min_length=1, max_length=128)
+    snapshot_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/review/receive")
+async def receive_review(
+    ws_id: str, task_id: str, data: ReceiveReview, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    return await _locked(db, ws_id, task_id, user, joint.accept, data)
+
+
+@router.post("/permit")
+async def delivery_permit(
+    ws_id: str,
+    task_id: str,
+    data: DeliveryTarget,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await _locked(db, ws_id, task_id, user, permit.issue, data, write=False)
+
+
 @router.get("/review/diff")
 async def review_diff(
     ws_id: str,
@@ -121,6 +150,20 @@ async def review_diff(
     return await _locked(
         db, ws_id, task_id, user, lambda session, task, user_id: review.diff(session, task, user_id, scope), write=False
     )
+
+
+@router.post("/review/parallel")
+def parallel_review(
+    ws_id: str,
+    task_id: str,
+    data: ParallelReview,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    task = _task(db, ws_id, task_id, user)
+    if data.selection:
+        _task(db, ws_id, data.selection.peer_id, user)
+    return _invoke(db, compare, task, data)
 
 
 @router.post("/lease")

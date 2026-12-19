@@ -224,7 +224,9 @@ def verified_for_dispatch(task, service, session_id):
     if not session_id or not service.generation:
         return True
     verification = task.agent_session_verification or {}
-    key = session_key(service.name, service.generation, session_id, str(task.project_path or "").strip() or ".")
+    from app.domains.workspace_collaboration import joint
+
+    key = session_key(service.name, service.generation, session_id, joint.directory(task))
     return verification.get("key") == key and verification.get("status") == "verified"
 
 

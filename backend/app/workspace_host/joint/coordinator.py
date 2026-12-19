@@ -1,0 +1,301 @@
+"""Node-local durable membership, independent commits and version-fenced validation."""
+
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from threading import Lock
+
+from app.config import settings
+
+from ..layout import read_json, segment, write_json
+from . import adapt, compose, trees, verify
+
+_jobs = {}
+_mutex = Lock()
+_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="joint-verify")
+
+
+class Coordinator:
+    def __init__(self, layout):
+        self.layout = layout
+        self.root = layout.root / "state" / "joint"
+        self.views = layout.root / "joint-work"
+        self.root.mkdir(exist_ok=True, mode=0o700)
+        self.views.mkdir(exist_ok=True, mode=0o711)
+        self.views.chmod(0o711)
+        self.uid = settings.WORKSPACE_JOINT_UID
+
+    def gate(self, state):
+        return self.layout.lock("joint-commit", state["workspace"])
+
+    def state(self, task_id):
+        return read_json(self.root / segment(task_id) / "state.json")
+
+    def save(self, state):
+        write_json(self.root / state["id"] / "state.json", state)
+
+    def event(self, task_id, **event):
+        import json
+
+        with (self.root / task_id / "events.jsonl").open("a") as stream:
+            stream.write(json.dumps({"time": time.time(), **event}, separators=(",", ":")) + "\n")
+
+    def prepare(self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory):
+        store = self.root / segment(task_id)
+        work = self.views / task_id
+        with self.layout.lock("author", task_id):
+            previous = self.state(task_id)
+            if previous and previous["job"] == job:
+                if epoch < previous["epoch"] or not previous["open"]:
+                    raise ValueError("Execution fenced")
+                if epoch > previous["epoch"]:
+                    previous.update(epoch=epoch, call=None, session=None, seen={})
+                    trees.reset_view(store / "versions" / previous["view"], work, self.uid)
+                    self.save(previous)
+                return str(work)
+            if previous and previous["open"]:
+                raise ValueError("Author still running")
+            for folder in ("versions", "records"):
+                (store / folder).mkdir(parents=True, exist_ok=True)
+            base, own = store / "baseline", store / "input"
+            for p in (base, own):
+                if p.exists():
+                    shutil.rmtree(p)
+                p.mkdir()
+            for repo in repositories:
+                trees.checkout(self.layout.task(task_id), repo, base, own)
+            inputs = trees.files(own)
+            if trees.digest(inputs) != inventory:
+                raise ValueError("Input is different from the authorized collaboration snapshot")
+            anchor = trees.seal(store, base, None, task_id, "git")
+            parent = (
+                previous["head"]
+                if previous and previous["base"] == anchor and previous["generation"] == generation
+                else anchor
+            )
+            head = trees.seal(store, own, parent, task_id, "input:" + input_id, inputs)
+            trees.reset_view(store / "versions" / head, work, self.uid)
+            _, baseline = trees.version(store, anchor)
+            _, prior = trees.version(store, parent)
+            # A local IDE input is authorized for this task only. Preserve
+            # attribution only on paths identical to our last sealed delivery.
+            local = set(trees.changes(prior, inputs))
+            private = local.copy()
+            positions = {}
+            if parent != anchor:
+                private.update(previous["private"])
+                positions = {k: v for k, v in previous["positions"].items() if k not in local}
+            state = {
+                "id": task_id,
+                "job": job,
+                "epoch": epoch,
+                "workspace": workspace,
+                "generation": generation,
+                "repositories": repositories,
+                "base": anchor,
+                "head": head,
+                "installed": head,
+                "private": sorted(private.intersection(trees.changes(baseline, inputs))),
+                "positions": positions,
+                "view": head,
+                "input": head,
+                "disputed": [],
+                "observed": [],
+                "message": None,
+                "scope": None,
+                "conflicts": {},
+                "open": True,
+                "call": None,
+                "session": None,
+                "seen": {},
+                "participating": True,
+            }
+            with self.gate(state):
+                self.save(state)
+            self.event(task_id, event="input", revision=head, parent=parent, job=job)
+        return str(work)
+
+    def require(self, task_id, job, epoch):
+        state = self.state(task_id)
+        if not state or (state["job"], state["epoch"]) != (job, epoch):
+            raise ValueError("Execution fenced")
+        return state
+
+    def bind(self, task_id, job, epoch, session):
+        with self.layout.lock("author", task_id):
+            state = self.require(task_id, job, epoch)
+            if not state["open"] or state["session"] not in (None, session):
+                raise ValueError("Session fenced")
+            state["session"] = segment(session)
+            self.save(state)
+            write_json(self.root / ("session-" + session + ".json"), {"task": task_id, "job": job, "epoch": epoch})
+            return True
+
+    def members(self, state):
+        def keys(item):
+            return {compose.identity(r) for r in item["repositories"] if r["repository_id"]}
+
+        targets = keys(state)
+        members = [state]
+        for file in sorted(self.root.glob("*/state.json")):
+            item = read_json(file)
+            if (
+                item
+                and item["id"] != state["id"]
+                and item["participating"]
+                and item["workspace"] == state["workspace"]
+                and targets & keys(item)
+            ):
+                members.append(item)
+        return members
+
+    def plan(self, task_id):
+        owner = self.state(task_id)
+        members = self.members(owner)
+        vector = {
+            m["id"]: [
+                m["base"],
+                m["head"],
+                m["generation"],
+                m["positions"],
+                m["private"],
+                [m.get("failed_call"), m["scope"], m["participating"]] if m["id"] == task_id else None,
+            ]
+            for m in members
+        }
+        return owner, members, trees.digest(["expression-projections", vector])
+
+    def _scope(self, state):
+        task = state["id"]
+        path = self.root / task / "records" / ("scope-" + state["scope"] + ".json")
+        with self.layout.lock("joint-scope", task):
+            cached = read_json(path)
+            if cached:
+                return cached
+            try:
+                result = adapt.assess(self, state)
+            except Exception as exc:
+                result = {"decision": "unknown", "error": type(exc).__name__}
+            write_json(path, result)
+            self.event(task, event="scope", **result)
+            return result
+
+    def _verify(self, task_id):
+        for _ in range(2):
+            state, members, key = self.plan(task_id)
+            cached = read_json(self.root / task_id / "evidence.json")
+            if cached and cached["key"] == key:
+                return cached
+            try:
+                result = verify.evaluate(self.root, state, members)
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception("Joint verification failed for %s", task_id)
+                result = {"status": "unavailable", "runs": [], "paths": []}
+            if state.get("failed_call"):
+                result["status"] = "unfinished"
+            if state["scope"] and state["participating"] and self.plan(task_id)[2] == key:
+                result["scope"] = self._scope(state)
+                if result["scope"]["decision"] == "mismatch":
+                    result["status"] = "scope_mismatch"
+            if self.plan(task_id)[2] != key:
+                continue
+            record = dict(key=key, revision=state["head"], members={m["id"]: m["head"] for m in members}, **result)
+            write_json(self.root / task_id / "evidence.json", record)
+            write_json(self.root / task_id / "records" / ("proof-" + key + ".json"), record)
+            self.event(task_id, event="verified", key=key, status=record["status"])
+            return record
+        # Yield hot revisions to queued owners instead of monopolising a validator.
+        return None
+
+    def evidence(self, task_id, wait=0):
+        state, members, key = self.plan(task_id)
+        cached = read_json(self.root / task_id / "evidence.json")
+        if cached and cached["key"] == key:
+            return cached
+        deadline = time.monotonic() + wait
+        while True:
+            with _mutex:
+                tag = (self.root, task_id)
+                future = _jobs.get(tag)
+                if not future or future.done():
+                    future = _jobs[tag] = _pool.submit(self._verify, task_id)
+            try:
+                result = future.result(timeout=max(0, deadline - time.monotonic()))
+            except TimeoutError:
+                break
+            state, members, key = self.plan(task_id)
+            if result and result["key"] == key:
+                return result
+            if time.monotonic() >= deadline:
+                break
+        return {
+            "status": "pending",
+            "key": key,
+            "revision": state["head"],
+            "members": {m["id"]: m["head"] for m in members},
+            "runs": [],
+            "paths": [],
+        }
+
+    def checkpoint(self, task_id, job, epoch, stop=False, cancel=False):
+        with self.layout.lock("author", task_id):
+            state = self.require(task_id, job, epoch)
+            store = self.root / task_id
+            if (stop and state["open"]) or cancel:
+                if state["call"] or trees.files(self.views / task_id) != trees.version(store, state["view"])[1]:
+                    state["failed_call"] = "unsealed"
+                if not cancel and state["session"] and not state["call"] and len(self.members(state)) > 1:
+                    _, initial = trees.version(store, state["input"])
+                    _, final = trees.version(store, state["head"])
+                    if initial == final:
+                        state["failed_call"] = "no-independent-change"
+                    state["scope"] = trees.digest([job, epoch, state["session"], state["input"], state["head"]])
+                state.update(open=False, call=None, participating=state["participating"] and not cancel)
+                with self.gate(state):
+                    self.save(state)
+            interrupted = read_json(store / "install.json")
+            if interrupted:
+                if state["installed"] not in interrupted.values():
+                    raise ValueError("Stale installation")
+                trees.install(store, self.layout.task(task_id), **interrupted)
+                state["installed"] = interrupted["current"]
+                self.save(state)
+                (store / "install.json").unlink()
+            if state["installed"] != state["head"]:
+                trees.install(store, self.layout.task(task_id), state["installed"], state["head"])
+                state["installed"] = state["head"]
+                self.save(state)
+                (store / "install.json").unlink(missing_ok=True)
+            result = self.evidence(task_id, wait=2 if stop else 0)
+            return dict(
+                result,
+                revision=state["installed"],
+                cancelled=not state["participating"],
+                inventory=trees.digest(trees.version(store, state["installed"])[1]),
+                blocked=state.get("blocked", False),
+            )
+
+    def release(self, task_id):
+        self.withdraw(task_id)
+        with _mutex:
+            future = _jobs.pop((self.root, task_id), None)
+        if future:
+            future.result(timeout=90)
+        for path in self.root.glob("session-*.json"):
+            if (read_json(path) or {}).get("task") == task_id:
+                path.unlink(missing_ok=True)
+        for path in (self.views / task_id, self.root / task_id):
+            if path.exists():
+                shutil.rmtree(path)
+
+    def withdraw(self, task_id):
+        with self.layout.lock("author", task_id):
+            state = self.state(task_id)
+            if state:
+                state.update(participating=False, open=False, call=None)
+                with self.gate(state):
+                    self.save(state)
+                self.event(task_id, event="withdraw")
+        return True

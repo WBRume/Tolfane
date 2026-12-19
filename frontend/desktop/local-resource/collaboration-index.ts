@@ -52,6 +52,8 @@ export class CollaborationIndex {
         index.barrier = { name, done: () => finish(true) }
         try { fs.writeFileSync(file, '') } catch { finish(false) }
       })
+      // Recursive watches can deliver root markers before events on nested descriptors.
+      await new Promise<void>(resolve => setImmediate(resolve))
       fs.rmSync(file, { force: true })
     }))
   }

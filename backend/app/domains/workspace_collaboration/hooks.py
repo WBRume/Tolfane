@@ -148,7 +148,13 @@ def _settle_job(db, job_id: str) -> None:
         return
     task = db.get(SddTask, job.task_id)
     if task is not None:
-        service.finish_execution(db, task, job.id, confirmed_stopped=job.status in STOPPED_STATUSES)
+        service.finish_execution(
+            db,
+            task,
+            job.id,
+            confirmed_stopped=job.status in STOPPED_STATUSES,
+            cancelled=job.status in {AiJobStatus.CANCELLED, AiJobStatus.FAILED},
+        )
 
 
 async def settle_job(job_id: str) -> None:

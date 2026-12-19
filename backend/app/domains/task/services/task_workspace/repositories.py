@@ -169,7 +169,10 @@ def resolve_task_cli_dir(db: Session, task: SddTask) -> str:
     from app.workspace_host import client as workspace_host
 
     if workspace_host.task_profile(task) and task.status != "PROVISIONING":
-        return workspace_host.task_call(task, "task.activate")
+        from app.domains.workspace_collaboration import joint
+
+        workspace_host.task_call(task, "task.activate")
+        return joint.directory(task)
     return str(task.project_path or "").strip() or "."
 
 

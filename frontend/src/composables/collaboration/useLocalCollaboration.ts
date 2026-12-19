@@ -50,7 +50,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const canReconnect = computed(() => available && enabled.value && state.value?.driver_user_id === auth.user?.id && (driver.value || state.value?.driver_connected === false))
   const phase = computed(() => busy.value && !enabled.value ? 'ENABLING' : state.value?.sync_phase || 'DISABLED')
   const label = computed(() => (preparationRequired.value ? t('collaboration.preparationRequired') : deliveryRetryRequired.value && !busy.value ? t('collaboration.deliveryRetryRequired') : t(`collaboration.phases.${phase.value}`, phase.value)) + (phase.value === 'READY' && local.value?.local_changes?.length ? ` · ${t('collaboration.localCount', { count: local.value.local_changes.length })}` : ''))
-  const blocked = computed(() => supported.value && (busy.value || leaving.value || (participating.value || remoteSender.value) && (loading.value || enabled.value && (preparationRequired.value || Boolean(error.value) || local.value?.state === 'RECOVERY_REQUIRED' || (!driver.value && !remoteSender.value) || state.value?.driver_connected === false || !['READY', 'DISABLED'].includes(phase.value)))))
+  const held = computed(() => state.value?.joint?.allow === false && phase.value === 'DELIVERY_PENDING')
+  const blocked = computed(() => supported.value && (busy.value || leaving.value || (participating.value || remoteSender.value) && (loading.value || enabled.value && (preparationRequired.value || Boolean(error.value) || local.value?.state === 'RECOVERY_REQUIRED' || (!driver.value && !remoteSender.value) || state.value?.driver_connected === false || (!held.value && !['READY', 'DISABLED'].includes(phase.value))))))
   const conflicts = computed(() => participating.value && ['RUNNING', 'WAITING_HITL'].includes(phase.value) ? previewConflicts.value : local.value?.conflicts || [])
   let generation = 0, refreshing = false, disposed = false
   let refreshQueued = false, localRefreshQueued = false, eventVersion = 0, observedVersion = 0
@@ -66,7 +67,13 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const native = async <T>(kind: string, payload: Record<string, unknown>): Promise<T> => {
     if (!desktop?.collaboration) throw new Error(t('collaboration.desktopRequired'))
     const target = payload.target as CollaborationManifest | undefined
-    const response = await desktop.collaboration.execute({ kind, payload: { ...payload,
+    const snapshotId = kind === 'restore' ? local.value?.target?.snapshot_id
+      : kind === 'prepare' && payload.initial_delivery ? payload.snapshot_id
+      : kind === 'accept_input' || (kind === 'reconcile' && (!payload.preview || payload.progressive)) ? target?.snapshot_id : null
+    const permit = snapshotId ? await remote().post('permit', {
+      snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id,
+    }) : undefined
+    const response = await desktop.collaboration.execute({ kind, payload: { ...payload, permit,
       json_transport: true,
       ...(target && transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? { target: manifestDelta(local.value.baseline, target) } : {}),
       delta_transport: true, status_token: transportStatus?.transport?.token,
@@ -97,6 +104,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   const heartbeat = setInterval(() => {
     const current = state.value
+    if (current?.joint && !busy.value && (current.joint.status === 'pending' ||
+      (current.sync_phase === 'DELIVERY_PENDING' && document.visibilityState === 'visible'))) void refresh()
     if (available && !participating.value && !busy.value && current?.enabled && current.driver_connected
       && current.driver_user_id === auth.user?.id && current.lease_expires_at
       && Date.parse(current.lease_expires_at) <= Date.now()) {
@@ -421,6 +430,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         }
         input.value = accepted
       }
+      if (next.joint?.allow === false) return
       if (next.sync_phase === 'PREPARING') await prepareInput(token)
       else if (next.snapshot_id && next.snapshot_id !== lastTarget && ['DELIVERY_PENDING', 'CONFLICT_PENDING'].includes(next.sync_phase)) {
         await reconcile(await snapshot(next.snapshot_id), token)
@@ -660,6 +670,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       binding_id: local.value?.binding_id || `receive-${options.task()?.id}`, directory_mode: 'MAPPED', repositories })
     check(token)
   }
+  async function receiveReviewed() {
+    const assessment = state.value?.joint
+    if (!assessment || !driver.value || busy.value || assessment.status !== 'review') return
+    busy.value = true
+    const token = generation
+    try {
+      const next = await remote().post('review/receive', { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
+      check(token)
+      state.value = next
+      busy.value = false
+      await refresh()
+    } catch (reason) {
+      if (token === generation) error.value = formatApiError(reason, t('collaboration.failed'))
+    } finally { if (token === generation) busy.value = false }
+  }
   async function receiveOnce() {
     if (!available || busy.value || participating.value || !state.value) return
     const token = generation
@@ -703,7 +728,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   const submissionMetadata = () => {
     // Only a persisted PREPARING state or explicit handoff may upload local input.
-    return enabled.value && (participating.value || remoteSender.value) ? { collaboration: { ...(remoteSender.value ? { request_driver_input: true } : identity), binding_id: state.value?.binding_id, lease_epoch: state.value?.lease_epoch } } : {}
+    return !held.value && enabled.value && (participating.value || remoteSender.value) ? { collaboration: { ...(remoteSender.value ? { request_driver_input: true } : identity), binding_id: state.value?.binding_id, lease_epoch: state.value?.lease_epoch } } : {}
   }
   async function initializationIdentity() {
     if (!available || !supported.value) return undefined
@@ -741,7 +766,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   onScopeDispose(() => {
     disposed = true; generation++; clearInterval(heartbeat); clearInterval(stageClock); stopMappingUpdates(); stopLocalUpdates?.()
   })
-  return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, view, handoffLocalChanges, listBackups, exportBackup }
+  return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, view, handoffLocalChanges, listBackups, exportBackup }
 }
 type Controller = ReturnType<typeof createController>
 const controllers = new Map<string, { scope: EffectScope; controller: Controller; users: number }>()
@@ -781,6 +806,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
   return {
     participating: computed(() => active.value?.participating.value || false), leaving: computed(() => active.value?.leaving.value || false),
     receivedOnce: computed(() => active.value?.receivedOnce.value || false),
+    receiveReviewed: async () => { await active.value?.receiveReviewed() },
     leave: async () => active.value ? active.value.leave() : true, receiveOnce: async () => { await active.value?.receiveOnce() },
     supported: computed(() => Boolean(active.value)), available: Boolean(getSddDesktop()?.collaboration),
     state: computed(() => active.value?.state.value || null), local: computed(() => active.value?.local.value || null),

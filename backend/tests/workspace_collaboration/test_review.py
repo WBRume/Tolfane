@@ -27,7 +27,7 @@ def test_committed_review_reads_immutable_objects_without_walking_checkout_paren
     assert {repo["repo_slug"] for repo in baseline["repositories"]} == {"api", "web"}
 
 
-def test_provisioning_prepares_the_immutable_review_baseline(environment, monkeypatch):
+def test_provisioning_pins_checkpoint_and_first_review_caches_the_baseline(environment, monkeypatch):
     from app.domains.auth.models.user import Workspace
     from app.domains.task.services.provisioning.resources import _prepare_initial_workspace_checkpoint
 
@@ -35,7 +35,13 @@ def test_provisioning_prepares_the_immutable_review_baseline(environment, monkey
     _prepare_initial_workspace_checkpoint(db, db.get(Workspace, task.workspace_id), task)
     from app.domains.workspace_collaboration.models import CollaborationSnapshot
 
-    assert db.query(CollaborationSnapshot).filter_by(task_id=task.id, source="DOWNLOAD").count() == 1
+    assert task.task_meta_json["initial_workspace_checkpoint"]
+    assert db.query(CollaborationSnapshot).filter_by(task_id=task.id, source="DOWNLOAD").count() == 0
+    first = review.committed_baseline(db, task, "viewer")
+    assert (
+        db.query(CollaborationSnapshot).filter_by(task_id=task.id, source="REVIEW_BASELINE").one().id
+        == first["snapshot_id"]
+    )
     assert db.query(CollaborationState).filter_by(task_id=task.id).first() is None
     monkeypatch.setattr(review.git_store, "tree_entries", lambda *args, **kwargs: pytest.fail("Already prepared"))
     assert len(review.committed_baseline(db, task, "viewer")["repositories"]) == 2
@@ -227,6 +233,7 @@ def test_active_collaboration_review_reuses_published_snapshots_without_changing
     state = enabled(environment)
     monkeypatch.setattr(service, "_inventory", lambda *args, **kwargs: pytest.fail("No rescan for published results"))
     assert review.diff(db, task, "viewer")["cloud_snapshot_id"] == state["snapshot_id"]
+    assert state.pop("initial_delivery")["target"]["snapshot_id"] == state["snapshot_id"]
     assert service.get_state(db, task) == state
 
 

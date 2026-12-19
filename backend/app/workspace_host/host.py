@@ -516,6 +516,10 @@ class WorkspaceHost:
         state = read_json(path)
         if state is None:
             return
+        if (self.layout.root / "state" / "joint" / task_id).exists():
+            from .joint.coordinator import Coordinator
+
+            Coordinator(self.layout).release(task_id)
         candidates.discard_task(self, task_id)
         for base, worktree, _ in self._entries(task_id, state):
             with self._use_repositories([base]):

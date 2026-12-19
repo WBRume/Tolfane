@@ -10,6 +10,7 @@ import type { GitScanMetrics } from './collaboration-git'
 import { observeFile, updateObservation } from './collaboration-observation'
 import { prepareTaskWorktree } from './collaboration-prepare'
 import { inspectMappedRepositories } from './collaboration-mapped'
+import { authorizeDelivery } from './collaboration-permit'
 import { checkoutFilesDigest } from './collaboration-clean'
 import { initializeMapped } from './collaboration-initialize'
 import {
@@ -234,7 +235,7 @@ export class CollaborationRuntime {
     } else {
       if (fs.existsSync(taskRoot) && fs.readdirSync(taskRoot).length) fail('COLLABORATION_DIRECTORY_ALREADY_EXISTS')
       fs.mkdirSync(taskRoot, { recursive: true })
-      binding = { task_id: payload.task_id, binding_id: payload.binding_id, task_root: taskRoot,
+      binding = { delivery_key: payload.delivery_key, task_id: payload.task_id, binding_id: payload.binding_id, task_root: taskRoot,
         expected_repository_ids: inputs.map(repo => repo.task_repository_id),
         repositories: [], baseline: null, target: null, conflicts: [], conflict_set_id: null, applied: {}, errors: [],
         metadata: { protocol_version: 2, task_id: payload.task_id, snapshot_id: '', workspace_revision: payload.workspace_revision ?? 0,
@@ -284,7 +285,7 @@ export class CollaborationRuntime {
     this.requireUnoccupied(payload.task_id, repositories)
     if (previous && (previous.target || previous.conflicts.length || Object.keys(previous.applied).length)) fail('COLLABORATION_DELIVERY_REQUIRED')
     if (previous && !previous.released && previous.binding_id !== payload.binding_id && payload.previous_binding_id !== previous.binding_id) fail('COLLABORATION_BINDING_CONFLICT')
-    const binding: SyncBinding = { task_id: payload.task_id, binding_id: payload.binding_id, directory_mode: 'MAPPED',
+    const binding: SyncBinding = { delivery_key: payload.delivery_key, task_id: payload.task_id, binding_id: payload.binding_id, directory_mode: 'MAPPED',
       task_root: path.join(this.state, 'mapped-tasks', payload.task_id), repositories, large_manifest: payload.large_manifest === true,
       expected_repository_ids: repositories.map(repo => repo.task_repository_id), baseline: null, target: null,
       conflicts: [], conflict_set_id: null, applied: {}, errors: [],
@@ -297,6 +298,7 @@ export class CollaborationRuntime {
     const target = delivery && this.checkoutTarget(baseline, payload.snapshot_id, delivery)
     const changed = delivery?.target.repositories.some(repo => repo.files.length || repo.deleted.length)
     if (target && !changed) {
+      authorizeDelivery(binding, target, payload.permit)
       binding.baseline = target
       binding.metadata = this.metadata(target)
     }
@@ -439,6 +441,7 @@ export class CollaborationRuntime {
     if (binding.target || binding.conflicts.length || binding.errors.length) fail('COLLABORATION_DELIVERY_REQUIRED')
     const saved = readJson(path.join(this.state, 'captures', binding.task_id, hash(String(payload.operation_id)) + '.json'))
     const captured: SyncManifest = saved.manifest ?? saved
+    authorizeDelivery(binding, target, payload.permit)
     this.validateTarget(binding, target, captured)
     if (captured.repositories.length !== target.repositories.length || captured.repositories.some(repo => {
       const accepted = target.repositories.find(item => item.task_repository_id === repo.task_repository_id)
@@ -502,6 +505,8 @@ export class CollaborationRuntime {
   }
   private reconcile(payload: any, initial?: {binding: SyncBinding; local: SyncManifest}) {
     const binding = initial?.binding ?? this.load(payload.task_id), target = payload.target as SyncManifest
+    const writing = !payload.preview || payload.progressive
+    if (writing) authorizeDelivery(binding, target, payload.permit)
     this.validateTarget(binding, target)
     if (!payload.preview) {
       identifier(payload.operation_id)
@@ -513,6 +518,7 @@ export class CollaborationRuntime {
       binding.target = target; binding.errors = []; this.save(binding)
     }
     const local = initial ? structuredClone(initial.local) : this.scan(binding), conflicts: SyncConflict[] = []
+    const writes: Array<() => void> = []
     const newlyApplied: Record<string, SyncFile | null> = {}
     for (const repo of target.repositories) {
       const bound = binding.repositories.find(item => item.task_repository_id === repo.task_repository_id)!
@@ -563,16 +569,26 @@ export class CollaborationRuntime {
         if (!sameFile(before, left)) {
           conflicts.push({ task_repository_id: repo.task_repository_id, path: name, expected_sha256: left?.sha256 ?? null, base: before, local: left, cloud: right, reason: 'BOTH_CHANGED' }); continue
         }
-        if (payload.preview && !payload.progressive) continue
-        try {
-          applyFile({ state: this.state, operation_id: payload.operation_id, task_repository_id: repo.task_repository_id,
-            root: bound.local_worktree_path, expected: left, target: right, relative: name, objects: this.objects,
-            scratch_root: this.scratch(binding, bound), checkout: checkout(name),
-            context: { ...this.metadata(target), kind: 'receive', repo_slug: repo.repo_slug, branch_name: repo.branch_name } })
-          binding.applied[key] = right; this.save(binding)
-          newlyApplied[key] = right
-          updateObservation(local, repo.task_repository_id, name, right)
-        } catch (error) { binding.errors.push(repo.task_repository_id + '/' + name + ': ' + String(error)); this.save(binding) }
+        if (!writing) continue
+        writes.push(() => {
+          try {
+            applyFile({ state: this.state, operation_id: payload.operation_id, task_repository_id: repo.task_repository_id,
+              root: bound.local_worktree_path, expected: left, target: right, relative: name, objects: this.objects,
+              scratch_root: this.scratch(binding, bound), checkout: checkout(name),
+              context: { ...this.metadata(target), kind: 'receive', repo_slug: repo.repo_slug, branch_name: repo.branch_name } })
+            binding.applied[key] = right; this.save(binding)
+            newlyApplied[key] = right
+            updateObservation(local, repo.task_repository_id, name, right)
+          } catch (error) { binding.errors.push(repo.task_repository_id + '/' + name + ': ' + String(error)); this.save(binding) }
+        })
+      }
+    }
+    // One revision is a single delivery group, including script outputs in different repositories.
+    if (!conflicts.length && writes.length) {
+      authorizeDelivery(binding, target, payload.permit)
+      for (const write of writes) {
+        write()
+        if (binding.errors.length) break
       }
     }
     if (payload.preview) {
@@ -607,6 +623,7 @@ export class CollaborationRuntime {
     if (payload.decision && !['keep', 'accept'].includes(payload.decision)) fail('COLLABORATION_INVALID_DECISION')
     if (!binding.target || !binding.conflict_set_id || payload.conflict_set_id !== binding.conflict_set_id) fail('COLLABORATION_CONFLICT_CONFIRMATION_EXPIRED')
     const target = binding.target!
+    authorizeDelivery(binding, target, payload.permit)
     if (!Array.isArray(payload.selected) || !payload.selected.length) fail('COLLABORATION_SELECTED_FILES_REQUIRED')
     for (const selected of payload.selected) {
       const conflict = binding.conflicts.find(file => file.task_repository_id === selected.task_repository_id && file.path === selected.path)
@@ -652,10 +669,9 @@ export class CollaborationRuntime {
     if (!keepLocal) this.verifyApplied(binding, local, restored)
     binding.conflicts = binding.conflicts.filter(file => !Object.hasOwn(restored, fileKey(file.task_repository_id, file.path)))
     binding.conflict_set_id = binding.conflicts.length ? hash(JSON.stringify([target.snapshot_id, binding.conflicts])) : null
-    if (!binding.conflicts.length && !binding.errors.length) {
-      binding.baseline = target; binding.metadata = this.metadata(target); binding.target = null; binding.applied = {}
-    }
     this.index.invalidate(restored); this.save(binding)
+    if (!binding.conflicts.length && !binding.errors.length)
+      return this.reconcile({ ...payload, target })
     return this.status(binding, local)
   }
   private backupDirectories(binding: SyncBinding) {

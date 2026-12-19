@@ -1,3 +1,4 @@
+import { delivery_key, permit } from './delivery-fixture'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -24,7 +25,7 @@ beforeEach(() => {
   git(source, 'remote', 'add', 'origin', 'https://example.com/repo.git')
   runtime = new CollaborationRuntime(path.join(root, 'state'), () => [root])
   if (process.platform !== 'win32') return
-  prepared = runtime.execute('prepare', { task_id: 'task', binding_id: 'binding', workspace_root: path.join(root, 'tasks'),
+  prepared = runtime.execute('prepare', { delivery_key, task_id: 'task', binding_id: 'binding', workspace_root: path.join(root, 'tasks'),
     repositories: [{ task_repository_id: 'repo', repository_id: 'repo', repo_url: 'https://example.com/repo.git', repo_slug: 'repo',
       rel_path: 'repo', branch_name: 'main', base_commit_sha: git(source, 'rev-parse', 'HEAD'), local_path: source }],
     session_generation: 1, session_revision: 1, repository_set_digest: 'set', workspace_revision: 1 })
@@ -43,10 +44,10 @@ windowsTest('round trips tracked Windows Git link text, restores conflicts and n
   const cloud = target(), entry = cloud.repositories[0].files.find(file => file.path === placeholder.path)!
   entry.sha256 = runtime.objects.put(Buffer.from('../../cloud-destination')); entry.content_sha256 = contentHash(Buffer.from('../../cloud-destination')); entry.size = 23
   fs.writeFileSync(path.join(tree, placeholder.path), '../../human-destination')
-  const pending = runtime.execute('reconcile', { task_id: 'task', operation_id: 'deliver', target: cloud })
+  const pending = runtime.execute('reconcile', { task_id: 'task', operation_id: 'deliver', target: cloud, permit: permit(cloud, 'binding') })
   expect(pending.state).toBe('CONFLICT_PENDING')
   expect(pending.conflicts[0].local.mode).toBe('120000')
-  const restored = runtime.execute('restore', { task_id: 'task', operation_id: 'restore', conflict_set_id: pending.conflict_set_id,
+  const restored = runtime.execute('restore', { permit: permit(cloud, 'binding'), task_id: 'task', operation_id: 'restore', conflict_set_id: pending.conflict_set_id,
     selected: [{ task_repository_id: 'repo', path: placeholder.path, expected_sha256: hash('../../human-destination') }] })
   expect(restored.state).toBe('READY')
   expect(fs.lstatSync(path.join(tree, placeholder.path)).isFile()).toBe(true)
@@ -60,11 +61,11 @@ windowsTest('rejects injected placeholder paths, Git type conversion and manifes
     const cloud = target()
     cloud.repositories[0].files = cloud.repositories[0].files.filter(file => file.path !== name)
     cloud.repositories[0].files.push({ path: name, sha256: runtime.objects.put(Buffer.from('../outside')), content_sha256: contentHash(Buffer.from('../outside')), size: 10, mode: '120000' })
-    expect(() => runtime.execute('reconcile', { task_id: 'task', operation_id: 'injected', target: cloud })).toThrow('PLACEHOLDER_TYPE_CHANGED')
+    expect(() => runtime.execute('reconcile', { task_id: 'task', operation_id: 'injected', target: cloud, permit: permit(cloud, 'binding') })).toThrow('PLACEHOLDER_TYPE_CHANGED')
   }
   const cloud = target(), placeholder = cloud.repositories[0].files.find(file => file.path === 'links/reference')!
   placeholder.mode = '100644'
-  expect(() => runtime.execute('reconcile', { task_id: 'task', operation_id: 'converted', target: cloud })).toThrow('PLACEHOLDER_TYPE_CHANGED')
+  expect(() => runtime.execute('reconcile', { task_id: 'task', operation_id: 'converted', target: cloud, permit: permit(cloud, 'binding') })).toThrow('PLACEHOLDER_TYPE_CHANGED')
   const expected = prepared.baseline.repositories[0].files.find((file: any) => file.path === 'links/reference')
   expect(() => applyFile({ state: path.join(root, 'state'), operation_id: 'direct', task_repository_id: 'repo', root: tree,
     relative: expected.path, expected, target: placeholder, objects: runtime.objects })).toThrow('PLACEHOLDER_TYPE_CHANGED')

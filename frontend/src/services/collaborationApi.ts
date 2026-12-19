@@ -1,4 +1,5 @@
 import api from '@/utils/api'
+import type { ParallelFile, ParallelPreview } from '@/types/collaboration'
 import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
@@ -11,6 +12,12 @@ export function collaborationApi(workspaceId: string, taskId: string) {
     // Both review scopes are computed on the server; only changed files travel.
     reviewDiff: async (scope: CollaborationReviewScope = 'cumulative', signal?: AbortSignal): Promise<CollaborationReviewDiff> =>
       (await api.get(`${path}/review/diff`, { ...contentRequest, params: { scope }, signal })).data,
+    parallelFiles: async (snapshot_id: string, signal: AbortSignal, revision?: string): Promise<
+      { unchanged: true } | { items: ParallelFile[]; partial: boolean; revision?: string | null }
+    > =>
+      (await api.post(`${path}/review/parallel`, { snapshot_id, revision }, { signal })).data,
+    parallelPreview: async (snapshot_id: string, selection: ParallelFile, signal: AbortSignal): Promise<ParallelPreview> =>
+      (await api.post(`${path}/review/parallel`, { snapshot_id, selection }, { signal })).data,
     state: async (): Promise<CollaborationState> => (await api.get(path)).data,
     humanChanges: async (page = 1): Promise<CollaborationHumanChangePage> => (await api.get(`${path}/human-changes`, { params: { page } })).data,
     humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`)).data,

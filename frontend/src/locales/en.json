@@ -5646,6 +5646,8 @@
           "description": "Respond in the conversation. File changes remain available.",
           "input": ""
         },
+        "checking": { "short": "Verifying", "title": "Verifying", "description": "", "input": "" },
+        "held": { "short": "Local files unchanged", "title": "Local files unchanged", "description": "", "input": "" },
         "transferring": {
           "short": "Reconciling",
           "title": "Syncing and checking code",

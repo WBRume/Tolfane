@@ -1,3 +1,4 @@
+import { delivery_key, permit } from './delivery-fixture'
 import { afterEach, beforeEach, expect, vi, test } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -26,7 +27,7 @@ beforeEach(() => {
       rel_path: slug, branch_name: i ? 'master' : 'main', base_commit_sha: git(directory, 'rev-parse', 'HEAD'), local_path: resolved(directory) }
   })
   runtime = new CollaborationRuntime(path.join(root, 'private'), () => [path.join(root, 'user-repositories')])
-  input = { directory_mode: 'MAPPED', task_id: 'task', binding_id: 'binding', repositories,
+  input = { delivery_key, directory_mode: 'MAPPED', task_id: 'task', binding_id: 'binding', repositories,
     workspace_revision: 1, session_generation: 1, session_revision: 1, repository_set_digest: 'dual' }
 }, 60_000)
 afterEach(async () => { await runtime.close(); fs.rmSync(root, { recursive: true, force: true }) })
@@ -257,7 +258,7 @@ test('uses the mapped directories for dual delivery and selected recovery withou
   expect(prepared.repositories.map((repo: any) => repo.local_worktree_path)).toEqual(repositories.map(repo => repo.local_path))
   repositories.forEach(repo => expect(git(repo.local_path, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length).toBe(1))
   const initial = { ...prepared.manifest, source: 'INITIAL', snapshot_id: 'base' }
-  await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'initial', target: initial })
+  await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'initial', permit: permit(initial, 'binding'), target: initial })
   const target = structuredClone(initial); target.snapshot_id = 'output'; target.workspace_revision = 2; target.source = 'AGENT_OUTPUT'
   target.session_turn_id = 'turn-1'; target.turn_index = 1
   for (const repo of target.repositories) {
@@ -266,7 +267,7 @@ test('uses the mapped directories for dual delivery and selected recovery withou
     repo.files[0] = { ...repo.files[0], sha256: hash(raw), content_sha256: contentHash(raw), size: raw.length }
   }
   for (const repo of repositories) fs.writeFileSync(path.join(repo.local_path, 'shared.txt'), repo.repo_slug + ':human\n')
-  let status = await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'final', target })
+  let status = await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'final', permit: permit(target, 'binding'), target })
   expect(status.conflicts).toHaveLength(2)
   expect(runtime.execute('suspend', { task_id: 'task', binding_id: 'binding' }).managed_roots).toEqual([])
   expect(() => runtime.execute('capture', { task_id: 'task' })).toThrow('binding released')
@@ -276,7 +277,7 @@ test('uses the mapped directories for dual delivery and selected recovery withou
   status = await runtime.executeAsync('prepare', input)
   expect(status.conflicts).toHaveLength(2)
   const first = status.conflicts.find((row: any) => row.task_repository_id === 'api')
-  status = runtime.execute('restore', { task_id: 'task', operation_id: 'restore-api', conflict_set_id: status.conflict_set_id, selected: [first] })
+  status = runtime.execute('restore', { permit: permit(target, 'binding'), task_id: 'task', operation_id: 'restore-api', conflict_set_id: status.conflict_set_id, selected: [first] })
   expect(status.conflicts).toHaveLength(1)
   expect(fs.readFileSync(path.join(repositories[0].local_path, 'shared.txt'), 'utf8')).toBe('api:cloud\n')
   expect(fs.readFileSync(path.join(repositories[1].local_path, 'shared.txt'), 'utf8')).toBe('web:human\n')
@@ -293,12 +294,12 @@ test('uses the mapped directories for dual delivery and selected recovery withou
   fs.writeFileSync(path.join(repositories[0].local_path, 'independent.txt'), 'independent')
   const next = await runtime.executeAsync('status', { task_id: 'task' })
   expect(next.local_changes.some((row: any) => row.path === 'independent.txt')).toBe(true)
-  runtime.execute('restore', { task_id: 'task', operation_id: 'restore-web', conflict_set_id: next.conflict_set_id, selected: next.conflicts })
+  runtime.execute('restore', { permit: permit(target, 'binding'), task_id: 'task', operation_id: 'restore-web', conflict_set_id: next.conflict_set_id, selected: next.conflicts })
   const second = structuredClone(target); second.snapshot_id = 'output-2'; second.workspace_revision = 3; second.session_turn_id = 'turn-2'; second.turn_index = 2
   const raw = Buffer.from('api:second round\n')
   runtime.execute('cache_objects', { objects: [{ sha256: hash(raw), content: raw.toString('base64') }] })
   second.repositories[0].files[0] = { ...second.repositories[0].files[0], sha256: hash(raw), content_sha256: contentHash(raw), size: raw.length }
-  await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'receive-second', target: second })
+  await runtime.executeAsync('reconcile', { task_id: 'task', operation_id: 'receive-second', permit: permit(second, 'binding'), target: second })
   runtime.close()
   runtime = new CollaborationRuntime(path.join(root, 'private'), () => [path.join(root, 'user-repositories')])
   const history = runtime.execute('backups', { task_id: 'task' }).backups

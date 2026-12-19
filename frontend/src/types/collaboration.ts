@@ -29,8 +29,17 @@ export type CollaborationConflict = {
   local?: CollaborationFile | null; base?: CollaborationFile | null; cloud?: CollaborationFile | null; reason?: string
 }
 export type CollaborationReviewScope = 'cumulative' | 'round'
+export type ParallelFile = {
+  task_repository_id: string; path: string; peer_id: string; peer_snapshot_id: string
+  name: string; same_base: boolean
+}
+export type ParallelPreview = {
+  status: 'combined' | 'conflict' | 'different_base' | 'structural' | 'unsupported'
+  mine?: string | null; other?: string | null; combined?: string
+}
 /** Server-computed review containing only the changed files. */
 export type CollaborationReviewDiff = {
+  parallel_review?: boolean
   scope: CollaborationReviewScope
   baseline_snapshot_id: string | null; cloud_snapshot_id: string | null; protocol_version: number
   repositories: Array<{ task_repository_id: string; repo_slug: string; branch_name: string }>
@@ -40,7 +49,14 @@ export type CollaborationReviewDiff = {
   }>
   running: boolean
 }
+export type JointAssessment = {
+  status: string; version: string; snapshot_id: string
+  accepted: boolean; allow: boolean; participants: number; paths: string[]
+  checks: Array<{ label: string; status: string; count: number; changes?: number; differences?: string[][] }>
+}
 export type CollaborationState = {
+  joint?: JointAssessment | null
+  delivery_key?: string
   capabilities?: { manifest_delta?: number; checkout_delivery?: number; large_manifest?: number }
   repository_configured?: boolean
   checkout_delivery_pending?: boolean

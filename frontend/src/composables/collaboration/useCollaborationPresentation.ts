@@ -29,6 +29,10 @@ export function collaborationPresentation(c: CollaborationContext) {
   else if (c.phase === 'CONFLICT_PENDING') { key = 'conflict'; count = conflicts; tone = 'warning' }
   else if (c.phase === 'PREPARING') key = 'preparing'
   else if (running) { key = c.phase === 'WAITING_HITL' ? 'waiting' : 'running'; count = conflicts }
+  else if (c.phase === 'DELIVERY_PENDING' && c.state?.joint?.allow === false) {
+    key = c.state.joint.status === 'pending' ? 'checking' : 'held'
+    tone = key === 'held' ? 'warning' : 'neutral'
+  }
   else if (['SETTLING', 'STOPPING', 'DELIVERY_PENDING'].includes(c.phase)) key = 'transferring'
   else if (localCount) key = 'local'
   else if (c.blocked) { key = 'unavailable'; action = 'recover'; tone = 'warning' }

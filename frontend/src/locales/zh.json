@@ -5655,6 +5655,8 @@
           "description": "请在会话中完成当前确认，文件修改仍可查看。",
           "input": ""
         },
+        "checking": { "short": "正在验证", "title": "正在验证", "description": "", "input": "" },
+        "held": { "short": "尚未写入本机", "title": "尚未写入本机", "description": "", "input": "" },
         "transferring": {
           "short": "核对中",
           "title": "正在同步并核对代码",

@@ -86,9 +86,9 @@ export function applyFile(options: {
       save('SUCCEEDED'); return record
     }
     if (record.state === 'PLANNED') {
-      if (!sameFile(readCurrent(), expected)) fail('LOCAL_FILE_CHANGED_RECONFIRM')
-      // CAS backup is flushed before moving anything out of the working directory.
+      // Validate the original object before observing the worktree can re-import its bytes.
       if (expected) objects.get(expected.sha256)
+      if (!sameFile(readCurrent(), expected)) fail('LOCAL_FILE_CHANGED_RECONFIRM')
       if (target) {
         const data = objects.get(target.sha256)
         if (data.length !== target.size) fail('CONTENT_OBJECT_SIZE_MISMATCH')

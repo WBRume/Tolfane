@@ -27,6 +27,7 @@ export interface SyncConflict {
   related_paths?: string[];
 }
 export interface SyncBinding {
+  delivery_key: string
   large_manifest?: boolean
   task_id: string; binding_id: string; task_root: string; repositories: LocalRepository[];
   expected_repository_ids: string[];

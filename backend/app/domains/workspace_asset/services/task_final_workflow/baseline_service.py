@@ -295,6 +295,9 @@ def baseline_task(db: Session, task: SddTask, actor_id: str | None) -> SddTaskBa
     db.add(baseline)
     db.flush()
 
+    from app.domains.workspace_collaboration import joint
+
+    joint.withdraw(task)
     task.baseline_version = version
     task.baselined_at = datetime.utcnow()
     task.baselined_by_id = actor_id

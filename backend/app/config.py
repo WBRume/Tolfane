@@ -259,6 +259,8 @@ class Settings(BaseSettings):
     WORKSPACE_AGENT_TOKEN: SecretStr = SecretStr("")
     WORKSPACE_AGENT_TIMEOUT_SECONDS: float = Field(default=300, gt=0)
     WORKSPACE_AGENT_TOOL_URL: str = ""
+    WORKSPACE_JOINT_TOKEN: SecretStr = SecretStr("")
+    WORKSPACE_JOINT_UID: int = Field(default=65534, ge=1)
     WORKSPACE_AGENT_RECEIPT_TTL_HOURS: float = Field(default=168, gt=0)
     WORKSPACE_TEMPLATE_LIMIT: int = Field(default=6, ge=1, le=32)
     WORKSPACE_HIBERNATE_ENABLED: bool = False

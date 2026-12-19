@@ -5,6 +5,8 @@ import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, Refre
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import CodeComparison from './CodeComparison.vue'
+import ParallelComparison from './ParallelComparison.vue'
+import { useParallelReview } from '@/composables/collaboration/useParallelReview'
 import CollaborationBackups from './CollaborationBackups.vue'
 import CollaborationFiles from './CollaborationFiles.vue'
 import CollaborationHistory from './CollaborationHistory.vue'
@@ -31,6 +33,18 @@ const props = defineProps<{ controller: LocalCollaboration; reviewQuery: Collabo
 const emit = defineEmits<{ error: [message: string] }>()
 const { t } = useI18n()
 const c = computed(() => proxyRefs(props.controller))
+const joint = computed(() => c.value.state?.joint)
+const jointLabels: Record<string, string> = {
+  weakened: '受保护断言已变化', pending: '正在验证', overlap: '修改重叠', syntax: '语法错误', regression: '原有检查未通过',
+  order_conflict: '组合顺序影响结果', semantic_conflict: '联合检查未通过', independent_failed: '独立检查未通过',
+  unfinished: '独立改动未完成', scope_mismatch: '需核对任务范围', unavailable: '验证不可用', source_changed: '来源已变化', cancelled: '已撤回', review: '业务待确认',
+}
+const jointLabel = computed(() => {
+  const a = joint.value
+  if (!a) return ''
+  if (a.accepted && c.value.phase === 'READY') return '已接收，业务待确认'
+  return jointLabels[a.status] || '待验证'
+})
 const repositoryFree = computed(() => c.value.state?.repository_configured === false)
 const updates = useRepositoryUpdates(() => props, () => !repositoryFree.value)
 const diffScope = shallowRef<CollaborationReviewScope>('cumulative')
@@ -103,6 +117,9 @@ const hiddenFiles = computed(() => Math.max(0, filteredFiles.value.length - REVI
 const reviewPending = computed(() => !review.value.cloudKnown && !reviewError.value)
 
 const active = computed(() => visibleFiles.value.find(file => file.key === selected.value))
+const parallel = proxyRefs(useParallelReview(() => props,
+  () => c.value.view.page === 'files' && diffScope.value === 'cumulative' && !reviewError.value
+    ? cloudResult.value.diff : null, () => selected.value))
 const exports = proxyRefs(useTaskFileExport({
   workspaceId: () => props.workspaceId,
   taskId: () => props.taskId,
@@ -249,11 +266,24 @@ async function confirmRestore() {
           <button type="button" :class="{ active:diffScope === 'cumulative' }" :aria-pressed="diffScope === 'cumulative'" @click="selectDiffScope('cumulative')">累计差异</button>
           <button type="button" :class="{ active:diffScope === 'round' }" :aria-pressed="diffScope === 'round'" @click="selectDiffScope('round')">本轮差异</button>
         </nav>
+        <details v-if="joint && joint.status !== 'verified'" class="joint-check">
+          <summary>{{ jointLabel }}</summary>
+          <div class="joint-check-list">
+            <strong>本任务 · {{ joint.paths.length }} 个文件</strong>
+            <span v-for="name in joint.paths" :key="name">{{ name }}</span>
+            <div v-for="(check, i) in joint.checks" :key="i" class="joint-check-row">
+              <span>{{ ({ owner_probe: '独立行为对比', joint_probe: '联合行为对比', base: '基线', owner: '独立版本', frozen: '原有测试', joint: '联合版本', reverse: '反向组合' } as Record<string, string>)[check.label] || (check.label.startsWith('protected') ? '受保护检查' : '移除单个任务') }}</span>
+              <span>{{ check.changes !== undefined ? check.changes + ' / ' + check.count + ' 项变化' : check.status === 'passed' ? check.count + ' 项通过' : check.status === 'failed' ? '未通过' : '缺少判据' }}</span>
+            </div>
+          </div>
+        </details>
+        <button v-if="joint?.status === 'review' && !joint.accepted && c.driver && c.participating && c.phase === 'DELIVERY_PENDING'" type="button"
+          class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">接收到本机审阅</button>
         <RepositoryUpdateEntry class="update-entry" :model="updates" @open="showRemoteChanges" />
       </div>
         <!-- 分段筛选条与搜索过滤 -->
         <div class="filter-bar-wrapper">
-          <span v-if="diffScope === 'cumulative' && !reviewPending" class="result-summary">任务执行成果 <small>{{ review.files.length }} 个文件</small></span>
+          <span v-if="diffScope === 'cumulative' && !reviewPending" class="result-summary">{{ review.files.length }} 个文件</span>
           <nav v-else class="file-filters" :aria-label="t('collaboration.ui.fileSources')">
             <button v-for="item in filters" :key="item.value" type="button" :class="{ active: tab === item.value, 'is-warning': item.value === 'conflicts' }" :aria-pressed="tab === item.value" :disabled="item.value === 'local' && !ui.localAvailable" :title="item.value === 'local' && !ui.localAvailable ? t('collaboration.ui.localUnavailable') : ''" @click="tab = item.value">
               <span>{{ t(downloadOnly && item.value === 'cloud' ? 'collaboration.session.cloudChanges' : `collaboration.ui.filters.${item.value}`) }}</span>
@@ -261,6 +291,7 @@ async function confirmRestore() {
             </button>
           </nav>
           <div class="filter-right-tools">
+            <span v-if="parallel.warning" class="parallel-warning" role="status">{{ parallel.warning }}</span>
             <button class="review-refresh" type="button" :title="t('task_deliverables.refresh')" :aria-label="t('task_deliverables.refresh')" @click="reviewQuery.refresh()">
               <RefreshCw :size="14" />
             </button>
@@ -291,49 +322,60 @@ async function confirmRestore() {
         <p v-if="reviewError && files.length" class="review-error" role="alert">{{ reviewError }}</p>
         <div v-if="!reviewPending && files.length" class="file-comparison">
           <CollaborationFiles
+            :parallel="parallel.grouped"
             :files="visibleFiles" :repositories="repositories" :selected="selected" :checked="checked"
             :can-restore="ui.canRestore" :local-available="ui.localAvailable" :running="running"
-            :exports="exports.entries" :export-checked="exports.selected" :exporting="exports.pending"
+            :exports="exports.entries" :export-checked="exports.selected" :exporting="exports.pending" :preview-only="parallel.opened"
             @select="selected = $event; pair = 'auto'" @check="checkFile" @download="exports.single"
             @export-check="(key, value) => exports.check([key], value)"
           >
             <template #toolbar>
-              <TaskFileFilters v-model="category" :counts="counts" :checked="exports.allChecked" :partial="exports.partial" :can-select="!!exports.visibleKeys.length" @select-all="exports.check(exports.visibleKeys, $event)" />
+              <TaskFileFilters v-model="category" :counts="counts" :checked="exports.allChecked" :partial="exports.partial" :can-select="!parallel.opened && !!exports.visibleKeys.length" @select-all="exports.check(exports.visibleKeys, $event)" />
             </template>
             <template #empty><p v-if="!visibleFiles.length" class="filtered-empty">{{ t('task_deliverables.no_matches') }}</p></template>
-            <template #footer><TaskFileExportBar :count="exports.selectedFiles.length" :pending="exports.pending" @download="exports.zip" /></template>
+            <template #footer><TaskFileExportBar v-if="!parallel.opened" :count="exports.selectedFiles.length" :pending="exports.pending" @download="exports.zip" /></template>
           </CollaborationFiles>
           <div v-if="active" class="diff-workspace">
-            <TaskFilePreviewBar :path="activePath" :size="activeExport?.size" :pending="exports.pending" :removed="active.kind === 'cloud' && !active.right" @download="exports.single(active.key)" />
-            <TaskPatchPreview v-if="previewSource && previewEngine === 'patch'" :source="previewSource" />
-            <ArtifactPreview v-else-if="previewSource" :key="active.key" :name="active.path" :source="previewSource" :resolve-html-asset="resolveHtmlAsset" />
-            <CodeComparison
-              v-else
-              :path="activePath"
-              hide-path
-              :left-hash="comparison.left?.sha256"
-              :right-hash="comparison.right?.sha256"
-              :left-label="comparison.leftLabel"
-              :right-label="comparison.rightLabel"
-              :read-text="readComparisonText"
-              :open-in-ide="ide.available && !!active.repo_slug"
-              :ide-title="ide.hint(active.task_repository_id)"
-              @ide-error="ide.error.value = $event"
-              @open-in-ide="position => ide.open(active!.task_repository_id, active!.path, position.line, position.column)"
-            >
-              <template v-if="diffScope === 'round'" #tools><BaseSelect v-model="pair" size="sm" :aria-label="t('collaboration.ui.compareVersions')" :options="[{ value: 'auto', label: t('collaboration.ui.defaultComparison') }, { value: 'local-cloud', label: t('collaboration.localCloud'), disabled: !ui.localAvailable }, { value: 'input-cloud', label: t('collaboration.inputCloud') }]" /></template>
-            </CodeComparison>
-            <div v-if="!previewSource" class="diff-note-bar" :class="{ 'is-decision-bar': active.kind === 'conflicts' && ui.canRestore }">
-              <p class="diff-note">
-                <span class="diff-note-icon">ℹ</span>
-                <span>{{ diffScope === 'cumulative' && active.kind === 'cloud' ? active.repo_slug ? '显示任务相对当前远端基线的全部累计修改。' : t('task_deliverables.workspace_diff') : t(active.kind === 'conflicts' ? running ? 'collaboration.ui.previewConflictHint' : 'collaboration.ui.restoreNotice' : active.kind === 'local' ? 'collaboration.ui.localNotice' : running ? 'collaboration.ui.runningNotice' : 'collaboration.ui.agentNotice') }}</span>
-                <span v-if="comparison.left?.mode !== comparison.right?.mode" class="mode-tag"> · {{ t('collaboration.ui.fileMode') }} {{ comparison.left?.mode || '—' }} → {{ comparison.right?.mode || '—' }}</span>
-              </p>
-              <div v-if="active.kind === 'conflicts' && ui.canRestore" class="single-file-actions">
-                <button type="button" class="btn-secondary btn-xs" :disabled="c.busy || activeConflict?.reason === 'PATH_STRUCTURE'" title="保留当前文件，作为下一次发送时的本地修改" @click="resolveActiveSingle('keep')">保留本地</button>
-                <button type="button" class="btn-primary btn-xs" :disabled="c.busy" @click="resolveActiveSingle('accept')">采纳 Agent 版本</button>
+            <ParallelComparison v-if="parallel.opened && parallel.snapshot && parallel.peers.length"
+              :workspace-id="workspaceId" :task-id="taskId" :path="activePath" :snapshot="parallel.snapshot"
+              :peers="parallel.peers" @close="parallel.opened = false" @refresh="reviewQuery.refresh()" />
+            <template v-else>
+              <TaskFilePreviewBar :path="activePath" :size="activeExport?.size" :pending="exports.pending" :removed="active.kind === 'cloud' && !active.right" @download="exports.single(active.key)">
+                <button v-if="parallel.peers.length" type="button" class="btn-secondary btn-xs" @click="parallel.opened = true">
+                  <GitBranch :size="13" />并行改动 · {{ parallel.peers.length }}
+                </button>
+              </TaskFilePreviewBar>
+              <TaskPatchPreview v-if="previewSource && previewEngine === 'patch'" :source="previewSource" />
+              <ArtifactPreview v-else-if="previewSource" :key="active.key" :name="active.path" :source="previewSource" :resolve-html-asset="resolveHtmlAsset" />
+              <CodeComparison
+                v-else
+                :path="activePath"
+                hide-path
+                word-wrap
+                :left-hash="comparison.left?.sha256"
+                :right-hash="comparison.right?.sha256"
+                :left-label="comparison.leftLabel"
+                :right-label="comparison.rightLabel"
+                :read-text="readComparisonText"
+                :open-in-ide="ide.available && !!active.repo_slug"
+                :ide-title="ide.hint(active.task_repository_id)"
+                @ide-error="ide.error.value = $event"
+                @open-in-ide="position => ide.open(active!.task_repository_id, active!.path, position.line, position.column)"
+              >
+                <template v-if="diffScope === 'round'" #tools><BaseSelect v-model="pair" size="sm" :aria-label="t('collaboration.ui.compareVersions')" :options="[{ value: 'auto', label: t('collaboration.ui.defaultComparison') }, { value: 'local-cloud', label: t('collaboration.localCloud'), disabled: !ui.localAvailable }, { value: 'input-cloud', label: t('collaboration.inputCloud') }]" /></template>
+              </CodeComparison>
+              <div v-if="!previewSource && (active.kind === 'conflicts' || comparison.left && comparison.right && comparison.left.mode !== comparison.right.mode)" class="diff-note-bar" :class="{ 'is-decision-bar': active.kind === 'conflicts' && ui.canRestore }">
+                <p class="diff-note">
+                  <span class="diff-note-icon">ℹ</span>
+                  <span v-if="active.kind === 'conflicts'">{{ t(running ? 'collaboration.ui.previewConflictHint' : 'collaboration.ui.restoreNotice') }}</span>
+                  <span v-if="comparison.left?.mode !== comparison.right?.mode" class="mode-tag"> · {{ t('collaboration.ui.fileMode') }} {{ comparison.left?.mode || '—' }} → {{ comparison.right?.mode || '—' }}</span>
+                </p>
+                <div v-if="active.kind === 'conflicts' && ui.canRestore" class="single-file-actions">
+                  <button type="button" class="btn-secondary btn-xs" :disabled="c.busy || activeConflict?.reason === 'PATH_STRUCTURE'" title="保留当前文件，作为下一次发送时的本地修改" @click="resolveActiveSingle('keep')">保留本地</button>
+                  <button type="button" class="btn-primary btn-xs" :disabled="c.busy" @click="resolveActiveSingle('accept')">采纳 Agent 版本</button>
+                </div>
               </div>
-            </div>
+            </template>
           </div>
         </div>
 
@@ -380,6 +422,11 @@ async function confirmRestore() {
 </template>
 
 <style scoped>
+.parallel-warning { font-size:12px; color:#92400e; }
+.joint-check { position:relative; font-size:12px; color:#975109; }
+.joint-check summary { cursor:pointer; padding:4px 8px; background:#fff7e8; border-radius:6px; }
+.joint-check-list { position:absolute; top:calc(100% + 6px); left:0; z-index:15; display:grid; gap:7px; width:min(300px,60vw); max-height:45vh; overflow:auto; overflow-wrap:anywhere; padding:14px; border:1px solid #e2e8f0; border-radius:8px; background:white; color:#475569; box-shadow:0 10px 28px #0f172a16; }
+.joint-check-row { display:flex; justify-content:space-between; gap:8px; }
 .diff-scope-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid #e2e8f0; }
 .diff-purpose-tabs { display:flex; gap:2px; padding:3px; border-radius:9999px; background:#f1f5f9; }
 .diff-purpose-tabs button { border:0; border-radius:9999px; padding:5px 14px; color:#64748b; font-size:12px; background:transparent; cursor:pointer; transition:all 0.15s ease; }
@@ -389,7 +436,7 @@ async function confirmRestore() {
 .review-error { margin:0; padding:8px 16px; color:var(--color-danger, #b91c1c); font-size:12px; }
 .diff-purpose-tabs button:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
 .update-entry { margin-left:auto; }
-.result-summary { font-size:12px; font-weight:500; color:#334155; } .result-summary small { margin-left:8px; color:#64748b; font-size:11px; font-weight:400; }
+.result-summary { font-size:12px; font-weight:500; color:#334155; }
 .human-records-link { border:0; background:none; color:#0284c7; padding:0; font-size:11px; cursor:pointer; }
 .repository-version-settings { flex:1; min-height:0; display:flex; overflow:hidden; }
 .collaboration-panel {

@@ -1,3 +1,5 @@
+import { delivery_key, permit } from './delivery-fixture'
+let deliveredTarget: SyncManifest
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -30,7 +32,7 @@ beforeEach(() => {
       repo_slug: name, branch_name: index ? 'feature/login' : 'release/2.x', base_commit_sha,
       local_path: local, configured_git_url: url }
   })
-  prepared = runtime.execute('prepare', { task_id: task, binding_id: 'binding1', workspace_root: path.join(root, 'tasks'),
+  prepared = runtime.execute('prepare', { delivery_key, task_id: task, binding_id: 'binding1', workspace_root: path.join(root, 'tasks'),
     repositories, session_generation: 1, session_revision: 1, repository_set_digest: 'set', workspace_revision: 1 })
 }, 60_000)
 afterEach(() => { runtime.close(); fs.rmSync(root, { recursive: true, force: true }) })
@@ -44,7 +46,8 @@ function setFile(manifest: SyncManifest, repo: string, name: string, content: st
   if (content !== null) repository.files.push({ path: name, sha256: runtime.objects.put(Buffer.from(content)), content_sha256: contentHash(Buffer.from(content)), size: Buffer.byteLength(content), mode: '100644' })
 }
 function deliver(manifest: SyncManifest, operation_id = 'delivery1', preview = false) {
-  return runtime.execute('reconcile', { task_id: task, operation_id, target: manifest, preview })
+  deliveredTarget = manifest
+  return runtime.execute('reconcile', { permit: permit(manifest), task_id: task, operation_id, target: manifest, preview })
 }
 
 describe('embedded local collaboration with real Git worktrees', () => {
@@ -63,7 +66,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
   })
   test('delta IPC fences status, freezes input retries and falls back after renderer or worker restart', async () => {
     const base = target()
-    let current = expandStatus(null, await runtime.executeAsync('reconcile', { task_id: task, operation_id: 'init-delta', target: base, delta_transport: true }))
+    let current = expandStatus(null, await runtime.executeAsync('reconcile', { task_id: task, operation_id: 'init-delta', target: base, permit: permit(base), delta_transport: true }))
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'human delta')
     fs.unlinkSync(path.join(worktree('web'), 'deleted.txt'))
     const capture = await runtime.executeAsync('capture', { task_id: task, operation_id: 'delta-input', include_objects: false, delta_transport: true, status_token: current.transport.token })
@@ -74,7 +77,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     expect(capture.status.transport.base_token).toBe(current.transport.token)
     current = expandStatus(current, capture.status)
     const accepted = { ...expandManifest(base, capture.manifest), snapshot_id: 'accepted-delta', workspace_revision: base.workspace_revision + 1 }
-    const receipt = await runtime.executeAsync('accept_input', { task_id: task, operation_id: 'delta-input', target: manifestDelta(base, accepted), delta_transport: true, status_token: current.transport.token })
+    const receipt = await runtime.executeAsync('accept_input', { task_id: task, operation_id: 'delta-input', permit: permit(accepted), target: manifestDelta(base, accepted), delta_transport: true, status_token: current.transport.token })
     current = expandStatus(current, receipt)
     expect(current.local_changes).toEqual([])
     const retry = await runtime.executeAsync('capture', { task_id: task, operation_id: 'delta-input', include_objects: false, delta_transport: true, status_token: current.transport.token })
@@ -140,13 +143,14 @@ describe('embedded local collaboration with real Git worktrees', () => {
     expect(delivered.state).toBe('CONFLICT_PENDING')
     expect(delivered.conflicts.map((item: any) => item.task_repository_id + '/' + item.path)).toEqual(['api/shared.txt'])
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('human')
-    expect(fs.readFileSync(path.join(worktree('web'), 'shared.txt'), 'utf8')).toBe('cloud web')
-    expect(fs.existsSync(path.join(worktree(), 'deleted.txt'))).toBe(false)
+    expect(fs.readFileSync(path.join(worktree('web'), 'shared.txt'), 'utf8')).toBe('base web')
+    expect(fs.existsSync(path.join(worktree(), 'deleted.txt'))).toBe(true)
     expect(() => runtime.execute('capture', { task_id: task })).toThrow('DELIVERY_REQUIRED')
-    const restored = runtime.execute('restore', { task_id: task, operation_id: 'restore1', conflict_set_id: delivered.conflict_set_id,
+    const restored = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'restore1', conflict_set_id: delivered.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human') }] })
     expect(restored.state).toBe('READY')
-    expect(restored.scan_metrics).toEqual([])
+    expect(fs.readFileSync(path.join(worktree('web'), 'shared.txt'), 'utf8')).toBe('cloud web')
+    expect(fs.existsSync(path.join(worktree(), 'deleted.txt'))).toBe(false)
     expect(restored.local_changes.map((item: any) => item.path)).toEqual(['local.txt'])
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('cloud')
     expect(runtime.objects.get(hash('human')).toString()).toBe('human')
@@ -157,7 +161,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'human')
     const pending = deliver(final)
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'new human')
-    const failed = runtime.execute('restore', { task_id: task, operation_id: 'restore-stale', conflict_set_id: pending.conflict_set_id,
+    const failed = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'restore-stale', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human') }] })
     expect(failed.state).toBe('RECOVERY_REQUIRED')
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('new human')
@@ -172,20 +176,20 @@ describe('embedded local collaboration with real Git worktrees', () => {
       fs.writeFileSync(path.join(worktree(repo), 'shared.txt'), 'human ' + repo)
     }
     const pending = deliver(final)
-    const first = runtime.execute('restore', { task_id: task, operation_id: 'keep-api', decision: 'keep', conflict_set_id: pending.conflict_set_id,
+    const first = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'keep-api', decision: 'keep', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human api') }] })
     expect(first.conflicts.map((row: any) => row.task_repository_id)).toEqual(['web'])
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('human api')
     runtime.close(); runtime = new CollaborationRuntime(path.join(root, 'state'), () => [root])
     const rechecked = deliver(final, 'after-keep-restart')
     expect(rechecked.conflicts.map((row: any) => row.task_repository_id)).toEqual(['web'])
-    const ready = runtime.execute('restore', { task_id: task, operation_id: 'keep-web', decision: 'keep', conflict_set_id: rechecked.conflict_set_id,
+    const ready = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'keep-web', decision: 'keep', conflict_set_id: rechecked.conflict_set_id,
       selected: [{ task_repository_id: 'web', path: 'shared.txt', expected_sha256: hash('human web') }] })
     expect(ready.state).toBe('READY')
     expect(ready.local_changes.filter((row: any) => row.path === 'shared.txt')).toHaveLength(2)
     const captured = runtime.execute('capture', { task_id: task })
     expect(captured.manifest.repositories[0].files.find((row: any) => row.path === 'shared.txt').sha256).toBe(hash('human api'))
-    expect(() => runtime.execute('restore', { task_id: task, operation_id: 'repeat', decision: 'keep', conflict_set_id: rechecked.conflict_set_id,
+    expect(() => runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'repeat', decision: 'keep', conflict_set_id: rechecked.conflict_set_id,
       selected: [{ task_repository_id: 'web', path: 'shared.txt', expected_sha256: hash('human web') }] })).toThrow('CONFIRMATION_EXPIRED')
   }, 60_000)
   test('keeping a conflict refuses a new save after the displayed comparison', () => {
@@ -193,7 +197,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'human')
     const pending = deliver(final)
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'new human')
-    const failed = runtime.execute('restore', { task_id: task, operation_id: 'keep-stale', decision: 'keep', conflict_set_id: pending.conflict_set_id,
+    const failed = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'keep-stale', decision: 'keep', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human') }] })
     expect(failed.state).toBe('RECOVERY_REQUIRED')
     expect(failed.conflicts).toHaveLength(1)
@@ -205,7 +209,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     const pending = deliver(final)
     git(worktree(), 'checkout', '-b', 'changed-task-branch')
     runtime.index.scan = () => { throw new Error('restore must not scan the repository') }
-    expect(() => runtime.execute('restore', { task_id: task, operation_id: 'changed-branch', conflict_set_id: pending.conflict_set_id,
+    expect(() => runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'changed-branch', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human') }] })).toThrow('IDENTITY_CHANGED')
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('human')
   })
@@ -221,7 +225,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     expect(rebound.conflict_set_id).not.toBe(pending.conflict_set_id)
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('human')
     expect(fs.readFileSync(path.join(worktree(), 'local-only.txt'), 'utf8')).toBe('keep')
-    expect(() => runtime.execute('restore', { task_id: task, operation_id: 'old-confirmation', conflict_set_id: pending.conflict_set_id,
+    expect(() => runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'old-confirmation', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human') }] })).toThrow('CONFIRMATION_EXPIRED')
     const different = structuredClone(duplicate); different.snapshot_id = 'different-final'; setFile(different, 'api', 'shared.txt', 'other')
     expect(() => deliver(different, 'different-delivery')).toThrow('PENDING_TARGET_REQUIRED')
@@ -236,7 +240,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     }
     const pending = deliver(final)
     runtime.close(); runtime = new CollaborationRuntime(path.join(root, 'state'), () => [root])
-    const partial = runtime.execute('restore', { task_id: task, operation_id: 'restore-partial', conflict_set_id: pending.conflict_set_id,
+    const partial = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'restore-partial', conflict_set_id: pending.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'shared.txt', expected_sha256: hash('human api') }] })
     expect(partial.state).toBe('CONFLICT_PENDING')
     expect(partial.conflicts[0].task_repository_id).toBe('web')
@@ -261,7 +265,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
     expect(repeated.manifest).toEqual(captured.manifest)
     expect(repeated.input_cut_seq).toBe(captured.input_cut_seq)
     const accepted = { ...captured.manifest, snapshot_id: 'human1', source: 'HUMAN_HANDOFF', workspace_revision: 2 }
-    const state = runtime.execute('accept_input', { task_id: task, operation_id: 'handoff:submission', target: accepted })
+    const state = runtime.execute('accept_input', { task_id: task, operation_id: 'handoff:submission', target: accepted, permit: permit(accepted) })
     expect(state.state).toBe('READY')
     expect(state.local_changes[0].local.sha256).toBe(hash('after capture'))
     expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('after capture')
@@ -269,7 +273,7 @@ describe('embedded local collaboration with real Git worktrees', () => {
   test('persists progressive P, preserves subsequent local edits and handles final cloud reverts', () => {
     deliver(target(), 'initial')
     const candidate = target(2); setFile(candidate, 'api', 'shared.txt', 'candidate')
-    runtime.execute('reconcile', { task_id: task, operation_id: 'progress1', target: candidate, preview: true, progressive: true })
+    runtime.execute('reconcile', { task_id: task, operation_id: 'progress1', target: candidate, permit: permit(candidate), preview: true, progressive: true })
     fs.writeFileSync(path.join(worktree(), 'shared.txt'), 'edited candidate')
     const completed = deliver(candidate, 'final-same')
     expect(completed.state).toBe('READY')
@@ -286,9 +290,9 @@ describe('embedded local collaboration with real Git worktrees', () => {
     const blocked = deliver(final, 'structural')
     expect(blocked.state).toBe('CONFLICT_PENDING')
     expect(blocked.conflicts.map((file: any) => file.path).sort()).toEqual(['nested', 'nested/local.txt'])
-    expect(() => runtime.execute('restore', { task_id: task, operation_id: 'incomplete-group', conflict_set_id: blocked.conflict_set_id,
+    expect(() => runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'incomplete-group', conflict_set_id: blocked.conflict_set_id,
       selected: [{ task_repository_id: 'api', path: 'nested', expected_sha256: null }] })).toThrow('RELATED_PATHS_REQUIRED')
-    const restored = runtime.execute('restore', { task_id: task, operation_id: 'restore-group', conflict_set_id: blocked.conflict_set_id,
+    const restored = runtime.execute('restore', { permit: permit(deliveredTarget), task_id: task, operation_id: 'restore-group', conflict_set_id: blocked.conflict_set_id,
       selected: blocked.conflicts.map((file: any) => ({ task_repository_id: file.task_repository_id, path: file.path, expected_sha256: file.expected_sha256 })) })
     expect(restored.state).toBe('READY')
     expect(fs.readFileSync(path.join(worktree(), 'nested'), 'utf8')).toBe('cloud flat file')
@@ -348,4 +352,16 @@ describe('no-clobber file replacement boundary', () => {
     expect(fs.readFileSync(path.join(directory, 'shared.txt'), 'utf8')).toBe('new destination')
     expect(objects.get(hash('base api')).toString()).toBe('base api')
   })
+})
+
+test('requires current authority for the entire manifest before touching disk', () => {
+  const revision = target()
+  const payload = { task_id: task, operation_id: 'blocked', target: revision }
+  expect(() => runtime.execute('reconcile', payload)).toThrow('PERMIT_REQUIRED')
+  const stale = permit(revision, 'binding1', Date.now() - 1000)
+  expect(() => runtime.execute('reconcile', { ...payload, permit: stale })).toThrow('PERMIT_REQUIRED')
+  const grant = permit(revision)
+  setFile(revision, 'api', 'shared.txt', 'tampered')
+  expect(() => runtime.execute('reconcile', { ...payload, permit: grant })).toThrow('INVALID_PERMIT')
+  expect(fs.readFileSync(path.join(worktree(), 'shared.txt'), 'utf8')).toBe('base api')
 })

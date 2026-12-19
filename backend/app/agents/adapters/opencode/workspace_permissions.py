@@ -37,6 +37,13 @@ def same_directory(first: str, second: str) -> bool:
 def workspace_permissions(directory: str, additional_directories=()) -> list[dict[str, str]]:
     """Restrict directory access while retaining existing in-task tool permissions."""
     root = normalize_directory(directory)
+    if "/joint-work/" in root:
+        if additional_directories:
+            raise ValueError("An isolated author session cannot mount external directories")
+        return [{"action": "*", "resource": "*", "effect": "deny"}] + [
+            {"action": tool, "resource": "*", "effect": "allow"}
+            for tool in ("read", "edit", "write", "shell", "grep", "glob")
+        ]
     rules = [
         {"action": "external_directory", "resource": "*", "effect": "deny"},
         {"action": "external_directory", "resource": root + "/*", "effect": "allow"},

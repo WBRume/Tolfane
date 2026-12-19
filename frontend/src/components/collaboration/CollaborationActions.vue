@@ -51,7 +51,7 @@ async function recover() {
 
 <template>
   <div class="collaboration-actions">
-    <button v-if="!c.participating && available" class="session-button" type="button" :disabled="disabled" @click="connectOrReceive(true)">{{ t('collaboration.session.receive') }}</button>
+    <button v-if="!c.participating && available && c.state?.joint?.allow !== false" class="session-button" type="button" :disabled="disabled" @click="connectOrReceive(true)">{{ t('collaboration.session.receive') }}</button>
     <ElTooltip v-if="available" :content="switchHint" :disabled="!switchHint" :trigger="['hover', 'focus']" placement="top" :show-after="80">
       <div class="collaboration-switch" :tabindex="switchHint ? 0 : undefined">
         <span>{{ t('collaboration.connectionLabel') }}</span>

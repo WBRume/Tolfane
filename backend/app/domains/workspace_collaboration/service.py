@@ -22,7 +22,8 @@ from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessi
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.task.models.task_repository import SddTaskRepository
 
-from . import content, identity, initial_delivery, manifest_store
+from . import content, identity, initial_delivery, joint, manifest_store, permit
+from .guards import assert_no_writer
 from .models import CollaborationHandoff, CollaborationOperation, CollaborationSnapshot, CollaborationState
 from .schemas import DeliveryReceipt, DriverOperation, EnableRequest, Fence, HandoffRequest, LeaseRequest
 
@@ -187,6 +188,7 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
         return {
             "enabled": False,
             "capabilities": capabilities,
+            "delivery_key": permit.public_key(),
             "sync_phase": "OFF",
             "task_id": task.id,
             "state_version": 0,
@@ -208,6 +210,8 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     result["repositories"] = repositories
     result["repository_configured"] = configured
     result["capabilities"] = capabilities
+    result["delivery_key"] = permit.public_key()
+    result["joint"] = joint.assessment(task, state)
     result["repository_error"] = repository_error
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z"
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
@@ -597,39 +601,7 @@ def renew_lease(db: Session, task: SddTask, user_id: str, request: LeaseRequest)
 
 
 def _assert_no_writer(db: Session, task_id: str, *, read_only: bool = False) -> None:
-    from app.domains.task.services.initialization.state import require_available as require_initialized
-    from app.domains.task.services.repository_updates.storage import require_available
-
-    try:
-        task = db.get(SddTask, task_id)
-        require_initialized(task)
-        update = (getattr(task, "task_meta_json", None) or {}).get("repository_update") or {}
-        if not read_only or update.get("state") in {"APPLYING", "RECOVERY_REQUIRED"}:
-            require_available(task)
-    except ValueError as exc:
-        _fail("REPOSITORY_UPDATE_BUSY", str(exc))
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
-
-    live = (
-        db.query(SddAiJob.id)
-        .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.id != update.get("job_id") if read_only and update.get("state") == "ADAPTING" else True,
-            SddAiJob.status.in_(
-                [
-                    AiJobStatus.PENDING,
-                    AiJobStatus.RUNNING,
-                    AiJobStatus.WAITING_HITL,
-                    AiJobStatus.TERMINATING,
-                    AiJobStatus.ORPHANED,
-                ]
-            ),
-        )
-        .first()
-    )
-    if live:
-        _fail("WRITER_ACTIVE", "Wait for the server execution writer to stop")
+    assert_no_writer(db, task_id, read_only=read_only, fail=_fail)
 
 
 def request_input(db: Session, task: SddTask, submission_id: str, user_id: str) -> dict | None:
@@ -998,6 +970,7 @@ def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_toke
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
     store = content.ObjectStore(task)
     return {
+        "joint": joint.checkpoint(task, job_id),
         "task_id": task.id,
         "project_path": task.project_path,
         "store_root": str(store.root),
@@ -1055,12 +1028,15 @@ def publish_progress(
         return None
     state.progress_seq += 1
     candidate = _snapshot(db, task, state, "PROGRESS", captured["repositories"])
+    joint.publish(task, candidate, staged["joint"], stop=False)
     state.progress_snapshot_id = candidate["snapshot_id"]
     _bump(state)
     return candidate
 
 
-def finish_execution(db: Session, task: SddTask, job_id: str, *, confirmed_stopped: bool) -> dict | None:
+def finish_execution(
+    db: Session, task: SddTask, job_id: str, *, confirmed_stopped: bool, cancelled: bool = False
+) -> dict | None:
     state = _state(db, task.id, nowait=True)
     if not state or not state.enabled:
         return None
@@ -1075,7 +1051,9 @@ def finish_execution(db: Session, task: SddTask, job_id: str, *, confirmed_stopp
         return get_state(db, task)
     reserved_lease = _reserve_driver_lease(state)
     state.sync_phase = "SETTLING"
+    cut = joint.checkpoint(task, job_id, stop=True, cancel=cancelled)
     manifest = _capture(db, task, state, "AGENT_OUTPUT", stable=True)
+    joint.publish(task, manifest, cut, stop=True)
     _renew_reserved_lease(state, reserved_lease)
     state.final_progress_seq = state.progress_seq
     manifest["final_progress_seq"] = state.final_progress_seq
@@ -1103,6 +1081,8 @@ def receipt(db: Session, task: SddTask, user_id: str, request: DeliveryReceipt) 
         _fail("RECOVERY_REQUIRED", "Server workspace recovery must finish before local delivery can be acknowledged")
     if request.snapshot_id != state.snapshot_id:
         _fail("SNAPSHOT_CHANGED", "Receipt targets an old snapshot")
+    if (review := joint.assessment(task, state)) and not review["allow"]:
+        _fail("DELIVERY_HELD", "Independent delivery needs verification")
     metadata = _check_repositories(db, state, task)
     if sorted(r.task_repository_id for r in request.repository_results) != sorted(
         r["task_repository_id"] for r in metadata
@@ -1140,6 +1120,7 @@ def disable(db: Session, task: SddTask, user_id: str, request: Fence, operation_
     if state.sync_phase != "READY":
         _fail("DELIVERY_REQUIRED", "Finish code delivery before disabling collaboration")
     _assert_no_writer(db, task.id)
+    joint.withdraw(task)
     state.enabled = False
     state.sync_phase = "OFF"
     state.lease_expires_at = datetime.utcnow()
@@ -1166,6 +1147,7 @@ def begin_restore(db: Session, task: SddTask, operation_id: str | None = None) -
     if state.sync_phase != "READY" and not recovering:
         _fail("DELIVERY_REQUIRED", "Finish current delivery before restoring task history")
     _assert_no_writer(db, task.id)
+    joint.withdraw(task)
     state.sync_phase = "SETTLING"
     state.recovery_kind = None
     state.recovery_message = None
@@ -1286,6 +1268,7 @@ def reset_session(db: Session, task: SddTask, *, actor_id: str | None = None) ->
     cloud_reset = actor_id and not uses_local_input(state, actor_id) and cloud_input_available(state)
     if state.sync_phase != "READY" and not cloud_reset:
         _fail("DELIVERY_REQUIRED", "Finish code delivery before initializing a new session")
+    joint.withdraw(task)
     state.session_generation = task.session_generation
     state.session_revision = task.session_revision
     state.pending_submission_id = None

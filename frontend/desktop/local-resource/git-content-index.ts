@@ -69,6 +69,7 @@ export class GitContentIndex {
   }
 
   locations(digest: string): GitRecord[] {
+    if (!this.opened && !fs.existsSync(this.state)) return []
     return this.use(() => [
       ...this.opened!.commitsByDigest.all(digest), ...this.opened!.byDigest.all(digest),
     ] as unknown as GitRecord[])

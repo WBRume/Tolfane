@@ -84,6 +84,21 @@ afterEach(async () => {
 })
 
 describe('local collaboration coordinator', () => {
+  it.each(['pending', 'overlap', 'semantic_conflict', 'review'])('holds %s without forcing another local input', async status => {
+    setup(); await flushPromises(); await controller.enable()
+    mocks.native.mockClear(); mocks.api.post.mockClear()
+    state = { ...state, snapshot_id: 'revision2', sync_phase: 'DELIVERY_PENDING', joint: {
+      snapshot_id: 'revision2', status, version: 'a'.repeat(64), allow: false, accepted: false,
+      participants: 3, paths: ['api/auth.py'], checks: [],
+    } }
+    await controller.refresh()
+    expect(controller.submissionMetadata()).toEqual({})
+    expect(mocks.native.mock.calls.some(([command]) => command.kind === 'reconcile')).toBe(false)
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'permit')).toBe(false)
+    await controller.receiveReviewed()
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'review/receive')).toBe(status === 'review')
+  })
+
   it('hydrates JSON scalar replies from the desktop bridge before using their status', async () => {
     const native = mocks.native.getMockImplementation()!
     mocks.native.mockImplementation(async request => JSON.stringify(await native(request)))
@@ -404,7 +419,7 @@ describe('local collaboration coordinator', () => {
     await controller.receiveOnce()
     expect(controller.receivedOnce.value).toBe(true)
     expect(controller.participating.value).toBe(false)
-    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual(['latest-snapshot'])
+    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual(['latest-snapshot', 'permit'])
     expect(mocks.api.upload).not.toHaveBeenCalled()
     expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'suspend' }))
     const downloaded = controller.cloud.value, beforeDownload = controller.input.value
@@ -427,7 +442,7 @@ describe('local collaboration coordinator', () => {
     await controller.restore(controller.conflicts.value, 'one-shot')
     expect(mocks.native.mock.calls.some(([r]) => r.kind === 'restore')).toBe(true)
     expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({kind:'suspend'}))
-    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual(['latest-snapshot'])
+    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual(['latest-snapshot', 'permit', 'permit'])
   })
   it.each([false, true])('keeps a failed one-time delivery visible and releases it when collaboration is enabled=%s', async enabled => {
     state.enabled = enabled

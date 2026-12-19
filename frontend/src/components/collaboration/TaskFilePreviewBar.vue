@@ -15,6 +15,7 @@ const { t } = useI18n()
     <strong :title="path">{{ path }}</strong>
     <small v-if="size !== undefined">{{ formatFileSize(size) }}</small>
     <small v-if="removed">{{ t('task_deliverables.removed') }}</small>
+    <slot />
     <button type="button" class="btn-primary btn-xs" :disabled="pending || size === undefined" @click="emit('download')">
       <Download :size="14" />{{ t(removed ? 'task_deliverables.export_previous' : 'task_deliverables.export_current') }}
     </button>
