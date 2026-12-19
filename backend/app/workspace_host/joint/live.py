@@ -2,13 +2,11 @@
 
 import ast
 import os
-import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from ..reflink import clone_tree
-from . import compose, rebase, trees
+from . import alignment, compose, disputes, languages, rebase, trees
 
 
 class Stale(ValueError):
@@ -25,30 +23,31 @@ def pin(node, state, members, vector):
         raise ValueError("Unsealed workspace changes")
     if state.get("pinned") == vector:
         return inventory
-    with tempfile.TemporaryDirectory(dir=store) as temp:
-        target = Path(temp) / "joint"
-        compose.build(node.root, members, state, target)
-        updated = trees.files(target)
-        if updated != inventory:
-            revision = trees.seal(store, target, None, state["id"], "joint:" + vector, updated)
-            # Keep the directory inode stable for OpenCode. No tool can run
-            # while this session's view is changing.
-            try:
-                for name in trees.changes(inventory, updated):
-                    trees.replace(work, name, trees.value(target, name))
-                trees.editable(work, node.uid)
-                if trees.files(work) != updated:
-                    raise Stale
-            except Exception:
-                trees.reset_view(current, work, node.uid)
-                raise
-            state["view"] = revision
+    layers = compose.layers(node.root, members, state)
+    alignment.check_view(state, layers)
+    edits = {key: layer.value for key, layer in layers.items()}
+    revision = trees.derive(store, state["base"], state["id"], "joint:" + vector, edits)
+    target, updated = trees.version(store, revision)
+    if updated != inventory:
+        try:
+            for name in trees.changes(inventory, updated):
+                trees.replace(work, name, trees.value(target, name))
+                if name in updated:
+                    os.chown(work / name, node.uid, -1, follow_symlinks=False)
+            if trees.files(work) != updated:
+                raise Stale
+        except Exception:
+            trees.reset_view(current, work, node.uid)
+            raise
+        state["view"] = revision
     state["pinned"] = vector
     node.save(state)
     return updated
 
 
-def _symbols(value):
+def _symbols(key, value):
+    if languages.grammar(key):
+        return languages.symbols(key, value)
     if not value:
         return set(), set()
     try:
@@ -73,16 +72,16 @@ def _dependencies(layers, own, candidate, paths):
         local = trees.value(own, key)
         if layer.value and layer.value != local and layer.value[0]:
             peer_blobs.add(layer.value[0])
-        if key.endswith(".py"):
-            peer_names |= _symbols(layer.value)[0] - _symbols(local)[0]
+        if languages.supported(key):
+            peer_names |= _symbols(key, layer.value)[0] - _symbols(key, local)[0]
     for key in paths:
-        value = trees.value(candidate, key)
+        value = candidate[key]
         if value and value[0] in peer_blobs:
             raise compose.Conflict("Copied joint content is not an independent change")
-        if not key.endswith(".py"):
+        if not languages.supported(key):
             continue
-        definitions, reads = _symbols(value)
-        if (reads - _symbols(trees.value(own, key))[1] - definitions) & peer_names:
+        definitions, reads = _symbols(key, value)
+        if (reads - _symbols(key, trees.value(own, key))[1] - definitions) & peer_names:
             raise compose.Conflict("New reference depends on a peer definition")
 
 
@@ -100,35 +99,35 @@ def _candidate(node, state, members, paths, work, vector):
         raise Stale
     projected = {}
     rebased = False
-    with tempfile.TemporaryDirectory(dir=store) as temp:
-        candidate = Path(temp) / "independent"
-        clone_tree(own, candidate)
-        for key in paths:
-            layer = layers.get(key) or compose.File(key, trees.value(base, key))
-            original = trees.value(previous, key)
-            output = trees.value(work, key)
-            if call["expected"] and (not output or trees.digest([output[0].hex(), output[1]]) != call["expected"]):
+    candidate = {}
+    for key in paths:
+        layer = layers.get(key) or compose.File(key, trees.value(base, key))
+        original = trees.value(previous, key)
+        output = trees.value(work, key)
+        if call["expected"] and (not output or trees.digest([output[0].hex(), output[1]]) != call["expected"]):
+            raise Stale
+        if call["previous"] and not call["expected"]:
+            original = trees.value(trees.version(store, call["previous"])[0], key)
+        if layer.value != original:
+            if call["tool"] != "edit":
                 raise Stale
-            if call["previous"] and not call["expected"]:
-                original = trees.value(store / "versions" / call["previous"], key)
-            if layer.value != original:
-                if call["tool"] != "edit":
-                    raise Stale
-                try:
-                    output = rebase.combine(key, original, layer.value, output)
-                except compose.Conflict:
-                    raise Stale from None
-                rebased = True
-            projected[key] = output
-            value, order = layer.extract(task, trees.value(own, key), positions.get(key), output)
-            trees.replace(candidate, key, value)
-            positions.pop(key, None)
-            if order is not None and value != layer.base:
-                positions[key] = order
-        _dependencies(layers, own, candidate, paths)
-        head = trees.seal(store, candidate, state["head"], task, state["call"]["id"])
+            try:
+                output = rebase.combine(key, original, layer.value, output)
+            except compose.Conflict:
+                raise Stale from None
+            rebased = True
+        projected[key] = output
+        value, order = layer.extract(task, trees.value(own, key), positions.get(key), output)
+        candidate[key] = value
+        positions.pop(key, None)
+        if order is not None and value != layer.base:
+            positions[key] = order
+    _dependencies(layers, own, candidate, paths)
+    head = trees.derive(store, state["head"], task, state["call"]["id"], candidate)
     proposed = dict(state, head=head, positions=positions)
+    alignment.validate(node, proposed)
     resulting = compose.layers(node.root, [proposed, *members[1:]], proposed, prove=set(paths))
+    alignment.check_view(state, resulting)
     for key in paths:
         value = resulting[key].value if key in resulting else trees.value(base, key)
         if value != projected[key]:
@@ -139,24 +138,27 @@ def _candidate(node, state, members, paths, work, vector):
 def _corrected_view(store, raw, task, key, value):
     # Keep the original tool output immutable. The next native Edit must
     # match the exact text we returned, even if no Read happens in between.
-    with tempfile.TemporaryDirectory(dir=store) as temp:
-        target = Path(temp) / "aligned"
-        clone_tree(store / "versions" / raw, target)
-        trees.replace(target, key, value)
-        return trees.seal(store, target, raw, task, "rebase")
+    return trees.derive(store, raw, task, "rebase", {key: value})
 
 
 def _wait_for_script(node, state):
     # A script cannot safely be replayed. Allow a running overlay a short
     # opportunity to finish before a competing Edit. No commit lock is held.
-    until = time.monotonic() + 0.45
-    while time.monotonic() < until:
-        peers = node.members(state)[1:]
-        if not any(
-            m["call"] and m["call"].get("executed") and time.time() - m["call"]["executed"] < 0.45 for m in peers
-        ):
-            break
-        time.sleep(0.015)
+    # Snapshot the contenders once. A stream of new scripts cannot extend
+    # the wait. Large checkouts need time for both inventory passes.
+    def active():
+        for peer in node.members(state)[1:]:
+            call = peer["call"] or peer.get("preparing_shell")
+            if not call or call.get("tool", "shell") != "shell":
+                continue
+            if time.time() - call.get("executed", call["started"]) < 8:
+                yield peer["id"], call["id"]
+
+    pending = set(active())
+    until = time.monotonic() + 8
+    while pending and time.monotonic() < until:
+        time.sleep(0.05)
+        pending.intersection_update(active())
 
 
 def _commit(node, state, paths, raw, after):
@@ -165,7 +167,7 @@ def _commit(node, state, paths, raw, after):
     output, _ = trees.version(node.root / task, raw)
     if call.get("exit"):
         raise compose.Conflict("Script failed; its write set was isolated")
-    if call["tool"] == "edit":
+    if call["tool"] in {"edit", "write"}:
         _wait_for_script(node, state)
     # Serialize publication only for overlapping repository paths, in a
     # stable order across workspaces with different local directory names.
@@ -194,6 +196,7 @@ def _commit(node, state, paths, raw, after):
                     view=view,
                     pinned=None,
                     disputed=outstanding,
+                    clashes={k: v for k, v in state["clashes"].items() if v["key"] not in paths},
                     failed_call=state.get("failed_call") if outstanding else None,
                     call=None,
                 )
@@ -221,6 +224,8 @@ def publish(node, state, after):
     if not paths:
         return []
     for name in paths:
+        if name in state["links"]:
+            raise ValueError("Tracked links are read-only")
         if not any(Path(name).is_relative_to(r["rel_path"]) for r in state["repositories"]):
             raise ValueError("File outside bound repositories")
     # Seal before attribution. Even a rejected multi-file script is recoverable
@@ -230,6 +235,8 @@ def publish(node, state, after):
     try:
         rebased, vector = _commit(node, state, paths, raw, after)
     except (Stale, compose.Conflict) as error:
+        if isinstance(error, compose.Conflict):
+            disputes.record(node, state, call, raw, paths)
         node.event(task, event="isolated", call=call["id"], draft=raw, paths=paths, reason=str(error))
         raise
     node.event(

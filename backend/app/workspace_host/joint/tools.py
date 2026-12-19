@@ -1,6 +1,7 @@
 """Restricted OpenCode-facing endpoint. This credential grants no workspace RPCs."""
 
 import hmac
+import os
 import time
 
 from fastapi import FastAPI, Header, HTTPException
@@ -10,7 +11,7 @@ from app.domains.task.services.git_worktree_service import GitWorktreeError
 
 from ..client import local_host
 from ..layout import inside, read_json, segment
-from . import compose, live, rebase, sandbox, trees
+from . import alignment, compose, languages, live, rebase, sandbox, trees
 from .coordinator import Coordinator
 
 api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -33,6 +34,8 @@ def _before(service, state, work, data):
     if tool not in {"read", "edit", "write", "glob", "grep", "shell"}:
         raise ValueError("Unmanaged tool")
     name = _relative(work, args.get("filePath") or args.get("path"))
+    if tool in {"edit", "write", "shell"} and alignment.reads(state) - set(state["observed"]):
+        raise ValueError("Read the approved joint files before continuing")
     if tool == "glob":
         trees.check_name(args["pattern"])
     base = state["head"]
@@ -78,7 +81,7 @@ def _before(service, state, work, data):
         "view": state["view"],
         "advanced": last_view != state["view"],
         "members": {item["id"]: item["head"] for item in members},
-        "snapshot": trees.digest(inventory),
+        "snapshot": state["view"],
         "source": inventory.get(name),
         "previous": previous,
         "expected": expected,
@@ -100,9 +103,24 @@ def _exec(service, state, work, data):
         raise ValueError("Command does not match the active tool")
     call["executed"] = time.time()
     service.save(state)
-    lower, inventory = trees.version(service.root / state["id"], call["view"])
+    # The first pin can take seconds on a cold checkout. At this point the
+    # reservation is visible to competing editors and no command has run.
+    with service.gate(state):
+        _, members, vector = service.plan(state["id"])
+    if vector != call["vector"]:
+        live.pin(service, state, members, vector)
+        call.update(
+            view=state["view"],
+            snapshot=state["view"],
+            vector=vector,
+            advanced=True,
+            members={item["id"]: item["head"] for item in members},
+        )
+        service.save(state)
+        service.event(state["id"], event="repin", **call)
+    _, inventory = trees.version(service.root / state["id"], call["view"])
     try:
-        code, out, changes = sandbox.run(lower, data["cmd"], directory=work, cwd=call["cwd"], collect=True)
+        code, out, changes = sandbox.run(work, data["cmd"], directory=work, cwd=call["cwd"], collect=True)
     except ValueError as error:
         call["rejected"] = str(error)[:180]
         service.save(state)
@@ -111,7 +129,8 @@ def _exec(service, state, work, data):
         raise ValueError("Concurrent write")
     for key, value in changes.items():
         trees.replace(work, key, value)
-    trees.editable(work, service.uid)
+        if value:
+            os.chown(work / key, service.uid, -1, follow_symlinks=False)
     call.update(exit=code, outputs=sorted(changes))
     service.save(state)
     return {"exit": code, "stdout": out}
@@ -128,7 +147,7 @@ def _end(service, state, work, data, abort):
     changed = []
     try:
         if abort:
-            trees.reset_view(lower, work, service.uid)
+            trees.restore_view(lower, inventory, work, service.uid)
             return []
         if tool == "shell" and "exit" not in call:
             raise ValueError(call.get("rejected", "Uncontained shell"))
@@ -139,12 +158,14 @@ def _end(service, state, work, data, abort):
             raise ValueError("Tool write set mismatch")
         if tool == "read" and key in inventory:
             state["seen"][key] = {"entry": inventory[key], "revision": call["view"]}
-            if key not in state["observed"] and len(state["observed"]) < 64:
+            if key in alignment.reads(state):
+                service.event(task, event="decision-read", key=key, view=call["view"], members=call["members"])
+            if key not in state["observed"] and (len(state["observed"]) < 64 or key in alignment.reads(state)):
                 state["observed"].append(key)
         return live.publish(service, state, after)
     except Exception as error:
         if state["call"] is not None:
-            trees.reset_view(lower, work, service.uid)
+            trees.restore_view(lower, inventory, work, service.uid)
             state["failed_call"] = call["id"]
             state["seen"].clear()
             state["disputed"] = sorted(set(state["disputed"]) | set(changed))
@@ -180,7 +201,17 @@ def invoke(service, action, data):
         if not state["open"] or state["session"] != sid:
             raise ValueError("Session revoked")
         if action == "begin":
-            return _before(service, state, work, data)
+            if data["tool"] != "shell" or state["call"]:
+                return _before(service, state, work, data)
+            # Publish the reservation before scanning the checkout. A peer
+            # already preparing an Edit can yield without holding a file lock.
+            state["preparing_shell"] = {"id": data["call"], "started": time.time()}
+            service.save(state)
+            try:
+                return _before(service, state, work, data)
+            finally:
+                state.pop("preparing_shell")
+                service.save(state)
         if action == "exec":
             return _exec(service, state, work, data)
         if action not in {"end", "abort"}:
@@ -196,13 +227,11 @@ def _receipt(service, current, call, paths):
     """Show the two actual projections once, next to a shared expression."""
     changed = call["advanced"] or call.get("merged") or call["expected"]
     key = paths[0] if len(paths) == 1 else call["key"]
-    if key.endswith(".py") and (paths or call["tool"] == "read" and call["source"]):
-        store = service.root / current["id"] / "versions"
-        if not (store / current["head"] / key).is_file() or not (store / current["view"] / key).is_file():
-            return ""
-        own = trees.value(store / current["head"], key)
-        shared = trees.value(store / current["view"], key)
-        pair = rebase.preview(own, shared)
+    if languages.supported(key) and (paths or call["tool"] == "read" and call["source"]):
+        store = service.root / current["id"]
+        own = trees.value(trees.version(store, current["head"])[0], key)
+        shared = trees.value(trees.version(store, current["view"])[0], key)
+        pair = rebase.preview(key, own, shared)
         if pair and (changed or current.get("preview") != trees.digest([key, pair])):
             current["preview"] = trees.digest([key, pair])
             seen = current["seen"].get(key)
@@ -248,6 +277,17 @@ def _feedback(service, task, bound, call, paths):
         # Report provenance at the relevant tool boundary only. Otherwise a
         # legitimate sync looks like a formatter or a stray background process.
         receipts = []
+        if call["tool"] == "read" and call["key"] in alignment.reads(current):
+            from difflib import unified_diff
+
+            store = service.root / task
+            original, own = [trees.value(trees.version(store, current[k])[0], call["key"])[0] for k in ("base", "head")]
+            delta = "".join(unified_diff(original.decode().splitlines(True), own.decode().splitlines(True), n=2))
+            receipts.append(
+                "Expert continuation. Your own diff against Git (other tasks excluded). "
+                "Revert your superseded comments or side effects to the original; keep your independent work.\n"
+                + (delta[:5000] or "(empty)")
+            )
         receipt = _receipt(service, current, call, paths)
         if receipt:
             receipts.append(receipt)

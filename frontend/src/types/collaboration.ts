@@ -49,7 +49,20 @@ export type CollaborationReviewDiff = {
   }>
   running: boolean
 }
+export type ReviewPhase = 'OPEN' | 'QUEUED' | 'RUNNING' | 'BLOCKED' | 'DONE' | 'EXPIRED'
+export type ReviewEntry = {
+  anchor: string; version: string; question: string; path: string; line: number
+  phase: ReviewPhase; tasks: Record<string, string>; mine: boolean
+}
+export type ExpertReview = {
+  anchor: string; question: string; phase: ReviewPhase; note?: string
+  progress?: Record<string, { phase: string; reason?: string }>
+  path: string; line: number; version: string; role: 'owner' | 'participant'
+  selected: string | null; can_review: boolean; waiting: boolean; stale: boolean
+  options: Array<{ task_id: string; name: string; preferred: boolean; isolated: boolean; source: string; requirement: string; impact: string; tradeoff: string }>
+}
 export type JointAssessment = {
+  expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
   accepted: boolean; allow: boolean; participants: number; paths: string[]
   checks: Array<{ label: string; status: string; count: number; changes?: number; differences?: string[][] }>

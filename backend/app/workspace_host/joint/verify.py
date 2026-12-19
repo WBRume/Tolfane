@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..reflink import clone_tree
 from . import checks as constraints
-from . import compose, probe, sandbox, trees
+from . import compose, languages, probe, sandbox, trees
 
 
 def changed(root, member):
@@ -55,6 +55,34 @@ def _unchanged(base, own, paths):
     return True
 
 
+def _structural(root, owner, members, paths, result):
+    """Prove syntax and order only. No project scripts or invented business verdicts."""
+    runs = result["runs"]
+    base, _ = trees.version(root / owner["id"], owner["base"])
+    active = [owner, *[m for m in members if m["id"] != owner["id"] and changed(root, m)]]
+    result["affected"] = [m["id"] for m in active[1:]]
+    reference = None
+    groups = [("owner", [owner]), ("joint", active), ("reverse", list(reversed(active)))]
+    if len(active) > 1:
+        groups.extend(("without-" + str(i), [m for m in active if m != item]) for i, item in enumerate(active))
+    for label, group in groups:
+        layers = compose.layers(root, group, owner)
+        current = {}
+        count = 0
+        for key in paths:
+            value = layers[key].value if key in layers else trees.value(base, key)
+            current[key] = value
+            if value and languages.supported(key):
+                languages.validate(key, value[0])
+                count += 1
+        if label == "joint":
+            reference = current
+        if label == "reverse" and current != reference:
+            return dict(result, status="order_conflict")
+        runs.append({"label": label, "status": "syntax_checked" if count else "unknown", "count": count})
+    return dict(result, status="review")
+
+
 def evaluate(root, owner, members):
     runs = []
     touched = changed(root, owner)
@@ -67,66 +95,84 @@ def evaluate(root, owner, members):
         peers = [m["id"] for m in members if m["id"] != owner["id"] and changed(root, m)]
         return dict(result, status="unfinished" if peers else "verified", affected=peers, independent="unchanged")
     try:
-        with tempfile.TemporaryDirectory(dir=root / owner["id"]) as temp:
-            tmp = Path(temp)
-            for name in touched:
-                if name.endswith(".py") and (own / name).is_file():
-                    compile((own / name).read_bytes(), name, "exec")
-            peers = [m for m in members if m["id"] != owner["id"] and changed(root, m)]
-            paths = set(touched)
-            active = [owner, *peers]
-            result["affected"] = [m["id"] for m in peers]
-            if not constraints.protected(root / owner["id"], owner):
+        for name in touched:
+            if compose.is_test(name) and not name.endswith(".py") and (base / name).exists():
                 return dict(result, status="weakened")
-            same = _unchanged(base, own, touched)
-            trusted = True
-            for index, repo in enumerate(owner["repositories"]):
-                scope = repo["rel_path"]
-                if not any(Path(p).is_relative_to(scope) for p in paths):
-                    continue
-                original = _record(runs, "base", base, scope)
-                independent = _record(runs, "owner", own, scope)
-                if independent["status"] == "failed":
-                    return dict(result, status="independent_failed", independent="failed")
-                frozen = tmp / f"frozen-{index}"
-                clone_tree(own, frozen)
-                compose.freeze_tests(base, frozen)
-                protected = _record(runs, "frozen", frozen, scope)
-                if (
-                    original["status"] == "failed"
-                    or protected["status"] == "failed"
-                    or original["count"] > min(protected["count"], independent["count"])
-                ):
-                    return dict(result, status="regression", independent="failed")
-                trusted &= all(x["status"] == "passed" for x in (original, independent, protected))
-                if not peers:
-                    probe.compare(runs, scope, touched, base, own)
-                    continue
-                forward = tmp / f"joint-{index}"
-                reverse = tmp / f"reverse-{index}"
-                compose.build(root, active, owner, forward)
-                compose.build(root, list(reversed(active)), owner, reverse)
-                if trees.files(forward) != trees.files(reverse):
-                    return dict(result, status="order_conflict")
-                _record(runs, "reverse", reverse, scope)
-                _record(runs, "joint", forward, scope)
-                for n, member in enumerate(active):
-                    without = tmp / f"without-{index}-{n}"
-                    compose.build(root, [m for m in active if m != member], owner, without)
-                    _record(runs, "without-" + str(n), without, scope)
-                    fixed = tmp / f"protected-{index}-{n}"
-                    clone_tree(forward, fixed)
-                    compose.freeze_tests(without, fixed)
-                    _record(runs, "protected-" + str(n), fixed, scope)
-                if any(r["status"] == "failed" for r in runs):
-                    return dict(result, status="semantic_conflict", independent=independent["status"])
-                probe.compare(runs, scope, touched, base, own, forward)
-            trusted &= all(r["status"] in {"passed", "equal"} for r in runs)
-            result["independent"] = "passed" if trusted else "unknown"
-            # Passing a finite suite does not certify an unknown behavior change.
-            result["status"] = "verified" if trusted and same else "review"
+            if (own / name).is_file() and languages.grammar(name):
+                languages.validate(name, (own / name).read_bytes())
+        has_python = any(name.endswith(".py") for name in touched)
+        if not has_python or any(languages.grammar(name) for name in touched):
+            structure = _structural(root, owner, members, touched, result)
+            if not has_python or structure["status"] != "review":
+                return structure
+        return _python(root, owner, members, touched, base, own, result)
     except compose.Conflict:
         result["status"] = "overlap"
-    except SyntaxError:
+    except (SyntaxError, UnicodeError):
         result["status"] = "syntax"
+    return result
+
+
+def _python(root, owner, members, touched, base, own, result):
+    runs = result["runs"]
+    with tempfile.TemporaryDirectory(dir=root / owner["id"]) as temp:
+        tmp = Path(temp)
+        trees.materialize(own, tmp / "own")
+        own = tmp / "own"
+        for name in touched:
+            if name.endswith(".py") and (own / name).is_file():
+                compile((own / name).read_bytes(), name, "exec")
+        peers = [m for m in members if m["id"] != owner["id"] and changed(root, m)]
+        paths = set(touched)
+        active = [owner, *peers]
+        result["affected"] = [m["id"] for m in peers]
+        if not constraints.protected(root / owner["id"], owner):
+            return dict(result, status="weakened")
+        same = _unchanged(base, own, touched)
+        trusted = True
+        for index, repo in enumerate(owner["repositories"]):
+            scope = repo["rel_path"]
+            if not any(Path(p).is_relative_to(scope) for p in paths):
+                continue
+            original = _record(runs, "base", base, scope)
+            independent = _record(runs, "owner", own, scope)
+            if independent["status"] == "failed":
+                return dict(result, status="independent_failed", independent="failed")
+            frozen = tmp / f"frozen-{index}"
+            clone_tree(own, frozen)
+            compose.freeze_tests(base, frozen)
+            protected = _record(runs, "frozen", frozen, scope)
+            if (
+                original["status"] == "failed"
+                or protected["status"] == "failed"
+                or original["count"] > min(protected["count"], independent["count"])
+            ):
+                return dict(result, status="regression", independent="failed")
+            trusted &= all(x["status"] == "passed" for x in (original, independent, protected))
+            if not peers:
+                probe.compare(runs, scope, touched, base, own)
+                continue
+            forward = tmp / f"joint-{index}"
+            reverse = tmp / f"reverse-{index}"
+            compose.build(root, active, owner, forward)
+            compose.build(root, list(reversed(active)), owner, reverse)
+            if trees.files(forward) != trees.files(reverse):
+                return dict(result, status="order_conflict")
+            _record(runs, "reverse", reverse, scope)
+            _record(runs, "joint", forward, scope)
+            for n, member in enumerate(active):
+                without = tmp / f"without-{index}-{n}"
+                compose.build(root, [m for m in active if m != member], owner, without)
+                _record(runs, "without-" + str(n), without, scope)
+                fixed = tmp / f"protected-{index}-{n}"
+                clone_tree(forward, fixed)
+                compose.freeze_tests(without, fixed)
+                _record(runs, "protected-" + str(n), fixed, scope)
+            if any(r["status"] == "failed" for r in runs):
+                return dict(result, status="semantic_conflict", independent=independent["status"])
+            probe.compare(runs, scope, touched, base, own, forward)
+        trusted &= all(r["status"] in {"passed", "equal"} for r in runs)
+        result["independent"] = "passed" if trusted else "unknown"
+        # Passing a finite suite does not certify an unknown behavior change.
+        result["status"] = "verified" if trusted and same else "review"
     return result

@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,19 +27,31 @@ def check_name(name):
     return name
 
 
+@lru_cache(maxsize=160000)
+def _fingerprint(path, stamp):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
 def files(root: Path):
     result = {}
-    for parent, dirs, names in os.walk(root):
-        for name in dirs + names:
-            path = Path(parent, name)
-            st = path.lstat()
-            key = check_name(path.relative_to(root).as_posix())
-            if stat.S_ISDIR(st.st_mode):
-                continue
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-                raise ValueError("Unsafe workspace entry")
-            with path.open("rb") as source:
-                result[key] = [hashlib.file_digest(source, "sha256").hexdigest(), bool(st.st_mode & 0o111)]
+    todo = [(root, "")]
+    while todo:
+        parent, prefix = todo.pop()
+        with os.scandir(parent) as entries:
+            for item in entries:
+                name = item.name
+                if name in {".opencode", ".git", ".sdd", "opencode.json", "opencode.jsonc"}:
+                    raise ValueError("Reserved workspace path")
+                key = prefix + name
+                st = item.stat(follow_symlinks=False)
+                if stat.S_ISDIR(st.st_mode):
+                    todo.append((item.path, key + "/"))
+                    continue
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ValueError("Unsafe workspace entry")
+                stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                result[key] = [_fingerprint(Path(item.path), stamp), bool(st.st_mode & 0o111)]
     return result
 
 
@@ -66,7 +79,7 @@ def replace(root, name, value):
 
 
 def value(root, key):
-    p = inside(root, root / check_name(key))
+    p = root / check_name(key) if isinstance(root, Snapshot) else inside(root, root / check_name(key))
     if not p.exists():
         return None
     if not p.is_file() or p.stat().st_nlink != 1:
@@ -108,11 +121,45 @@ def _copy_input(task, target, key):
             os.fchmod(copy.fileno(), 0o755 if st.st_mode & 0o111 else 0o644)
 
 
+def verify_installed(task, repositories, links, expected):
+    """A continuation reuses the sealed anchor only after verifying the complete checkout."""
+    actual = {}
+    for repo in repositories:
+        prefix = relative(repo["rel_path"])
+        root = inside(task, task / prefix, equal=True)
+        if git(root, "rev-parse", "HEAD").decode().strip() != repo["base_commit_sha"]:
+            raise ValueError("Reviewed Git baseline changed")
+        for path in git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split(b"\0"):
+            if not path:
+                continue
+            key = (Path(prefix) / path.decode()).as_posix()
+            if not _scope(key):
+                continue
+            file = task / check_name(key)
+            if key in links:
+                if not file.is_symlink() or file.parent.resolve() != file.parent:
+                    raise ValueError("Reviewed link changed")
+                actual[key] = [hashlib.sha256(os.fsencode(os.readlink(file))).hexdigest(), False]
+                continue
+            if file.resolve() != file:
+                raise ValueError("Untrusted continuation input")
+            if not file.exists():
+                continue
+            st = file.stat()
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise ValueError("Unsafe continuation input")
+            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            actual[key] = [_fingerprint(file, stamp), bool(st.st_mode & 0o111)]
+    if actual != expected:
+        raise ValueError("Task files changed since approval")
+
+
 def checkout(task, repo, base, target):
     root = inside(task, task / relative(repo["rel_path"]), equal=True)
     commit = repo["base_commit_sha"]
     raw = git(root, "ls-tree", "-r", "-z", commit)
     prefix = Path(repo["rel_path"])
+    links = set()
     blobs = []
     for entry in raw.split(b"\0"):
         if not entry:
@@ -122,7 +169,9 @@ def checkout(task, repo, base, target):
         if not _scope(key):
             continue
         mode, kind, oid = header.split()
-        if mode not in (b"100644", b"100755") or kind != b"blob":
+        if mode == b"120000":
+            links.add(key)
+        if mode not in (b"100644", b"100755", b"120000") or kind != b"blob":
             raise ValueError("Linked repositories or symbolic links require review")
         blobs.append((oid, key, mode == b"100755"))
     # Read the pinned Git blobs in one process. No checkout filters or archive attributes.
@@ -152,8 +201,14 @@ def checkout(task, repo, base, target):
             output.chmod(0o755 if executable else 0o644)
     for path in set(git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split(b"\0")) - {b""}:
         key = (prefix / path.decode()).as_posix()
-        if _scope(key):
+        if key in links:
+            source = task / key
+            if not source.is_symlink() or os.fsencode(os.readlink(source)) != (base / key).read_bytes():
+                raise ValueError("Changed link requires review")
+            replace(target, key, value(base, key))
+        elif _scope(key):
             _copy_input(task, target, key)
+    return links
 
 
 def editable(root, uid):
@@ -167,31 +222,90 @@ def editable(root, uid):
             path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
 
 
-def seal(store, tree, parent, author, origin, inventory=None):
-    if inventory is None:
-        inventory = files(tree)
-    record = {"author": author, "parent": parent, "origin": origin, "tree": digest(inventory)}
+class Snapshot:
+    """A flat delta over the immutable Git anchor. No replay chain on reads."""
+
+    def __init__(self, base, directory, delta, anchor):
+        self.base, self.directory, self.delta, self.anchor = base, directory, delta, anchor
+
+    def __truediv__(self, key):
+        return (self.directory if str(key) in self.delta else self.base) / key
+
+
+def materialize(source, destination):
+    if isinstance(source, Snapshot):
+        clone_tree(source.base, destination)
+        for name in source.delta:
+            replace(destination, name, value(source, name))
+    else:
+        clone_tree(source, destination)
+
+
+def _record(store, parent, author, origin, anchor, delta, tree):
+    record = {"author": author, "parent": parent, "origin": origin, "anchor": anchor, "tree": digest(delta)}
     rev = digest(record)
     dst = store / "versions" / rev
     if not dst.exists():
-        tmp = tree
-        if tree.parent != store:
-            tmp = store / ("stage-" + uuid4().hex)
-            clone_tree(tree, tmp)
-            if files(tmp) != inventory:
-                shutil.rmtree(tmp)
-                raise ValueError("Workspace changed during publication")
-        write_json(store / "records" / (rev + ".json"), {**record, "files": inventory})
-        tmp.rename(dst)
+        write_json(store / "records" / (rev + ".json"), dict(record, files=delta))
+        tree.rename(dst)
     return rev
 
 
-def version(store, rev):
-    record = read_json(store / "records" / (rev + ".json"))
+def seal(store, tree, parent, author, origin, inventory=None):
+    entries = files(tree) if inventory is None else inventory
+    if parent is None:
+        return _record(store, None, author, origin, None, entries, tree)
+    _, before = version(store, parent)
+    touched = changes(before, entries)
+    return derive(store, parent, author, origin, {key: value(tree, key) for key in touched}, entries)
+
+
+def derive(store, parent, author, origin, edits, expected=None):
+    previous, _ = version(store, parent)
+    anchor = previous.anchor if isinstance(previous, Snapshot) else parent
+    _, baseline = version(store, anchor)
+    delta = previous.delta.copy() if isinstance(previous, Snapshot) else {}
+    for name, item in edits.items():
+        entry = [hashlib.sha256(item[0]).hexdigest(), item[1]] if item else None
+        if expected is not None and expected.get(name) != entry:
+            raise ValueError("Workspace changed during publication")
+        if entry == baseline.get(name):
+            delta.pop(name, None)
+        else:
+            delta[name] = entry
+    with tempfile.TemporaryDirectory(dir=store) as tmp:
+        target = Path(tmp) / "delta"
+        target.mkdir()
+        for name, entry in delta.items():
+            if entry:
+                replace(target, name, edits[name] if name in edits else value(previous, name))
+        return _record(store, parent, author, origin, anchor, delta, target)
+
+
+@lru_cache(maxsize=48)
+def _read_record(path, rev, stamp):
+    record = read_json(path)
     entries = record.pop("files")
     if digest(record) != rev or digest(entries) != record["tree"]:
         raise ValueError("Corrupt owner revision")
-    return store / "versions" / rev, entries
+    return record["anchor"], entries
+
+
+def version(store, rev):
+    path = store / "records" / (rev + ".json")
+    st = path.stat()
+    anchor, delta = _read_record(path, rev, (st.st_ino, st.st_ctime_ns))
+    directory = store / "versions" / rev
+    if not anchor:
+        return directory, delta
+    base, baseline = version(store, anchor)
+    entries = baseline.copy()
+    for name, item in delta.items():
+        if item is not None:
+            entries[name] = item
+        else:
+            entries.pop(name, None)
+    return Snapshot(base, directory, delta, anchor), entries
 
 
 def install(store, task, previous, current):
@@ -217,9 +331,27 @@ def install(store, task, previous, current):
     return paths
 
 
+def restore_view(tree, inventory, work, uid):
+    """Revert a failed tool without recloning thousands of unchanged files."""
+    try:
+        current = files(work)
+        touched = changes(current, inventory)
+        if not touched:
+            return
+        for name in touched:
+            replace(work, name, value(tree, name))
+            if name in inventory:
+                os.chown(work / name, uid, -1, follow_symlinks=False)
+        if files(work) == inventory:
+            return
+    except (OSError, ValueError):
+        pass
+    reset_view(tree, work, uid)
+
+
 def reset_view(tree, work, uid):
     temp = work.parent / ("new-" + uuid4().hex)
-    clone_tree(tree, temp)
+    materialize(tree, temp)
     editable(temp, uid)
     if work.exists():
         shutil.rmtree(work)

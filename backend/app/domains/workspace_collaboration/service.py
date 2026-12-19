@@ -211,7 +211,7 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     result["repository_configured"] = configured
     result["capabilities"] = capabilities
     result["delivery_key"] = permit.public_key()
-    result["joint"] = joint.assessment(task, state)
+    result["joint"] = joint.assessment(db, task, state)
     result["repository_error"] = repository_error
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z"
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
@@ -614,6 +614,9 @@ def request_input(db: Session, task: SddTask, submission_id: str, user_id: str) 
         return get_state(db, task)
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
+    from . import followup
+
+    followup.fence_submission(db, task.id, submission_id)
     submission = db.get(TaskChatSubmission, submission_id)
     if submission and "collaboration" not in (submission.metadata_json or {}):
         from .session import request_cloud_input
@@ -1054,6 +1057,10 @@ def finish_execution(
     cut = joint.checkpoint(task, job_id, stop=True, cancel=cancelled)
     manifest = _capture(db, task, state, "AGENT_OUTPUT", stable=True)
     joint.publish(task, manifest, cut, stop=True)
+    if cut and not cancelled:
+        from . import expert
+
+        expert.notify(db, task, cut)
     _renew_reserved_lease(state, reserved_lease)
     state.final_progress_seq = state.progress_seq
     manifest["final_progress_seq"] = state.final_progress_seq
@@ -1081,7 +1088,7 @@ def receipt(db: Session, task: SddTask, user_id: str, request: DeliveryReceipt) 
         _fail("RECOVERY_REQUIRED", "Server workspace recovery must finish before local delivery can be acknowledged")
     if request.snapshot_id != state.snapshot_id:
         _fail("SNAPSHOT_CHANGED", "Receipt targets an old snapshot")
-    if (review := joint.assessment(task, state)) and not review["allow"]:
+    if (review := joint.assessment(db, task, state)) and not review["allow"]:
         _fail("DELIVERY_HELD", "Independent delivery needs verification")
     metadata = _check_repositories(db, state, task)
     if sorted(r.task_repository_id for r in request.repository_results) != sorted(
@@ -1353,25 +1360,31 @@ def recover_input(db: Session, task: SddTask, user_id: str, request: Fence, oper
     _validate_manifest(db, task, state, target)
     baseline = get_snapshot(db, task.id, state.snapshot_id)
     content.apply_manifest(Path(task.project_path), baseline, target, store, operation_id, recover=True)
-    captured = _capture(db, task, state, "HUMAN_HANDOFF", stable=True)
+    rework = target.get("joint_rework") is True
+    captured = _capture(db, task, state, "JOINT_REWORK" if rework else "HUMAN_HANDOFF", stable=True)
     if identity.repositories_digest(captured["repositories"]) != journal["target_digest"]:
         _fail("RECOVERY_REQUIRED", "Recovered server files differ from the fixed input")
     _complete_driver_operation(state, user_id, request)
     _publish(state, captured)
-    _record_handoff(
-        db, task, state, baseline, captured, operation_id, target.get("submission_id"), target.get("handoff_origin")
-    )
+    if rework:
+        joint.withdraw(task)
+        state.progress_snapshot_id = None
+    else:
+        _record_handoff(
+            db, task, state, baseline, captured, operation_id, target.get("submission_id"), target.get("handoff_origin")
+        )
     state.input_snapshot_id = captured["snapshot_id"]
     state.input_submission_id = target.get("submission_id")
     state.input_cut_seq = target.get("input_cut_seq")
-    state.reconciled_revision = state.workspace_revision
+    if not rework:
+        state.reconciled_revision = state.workspace_revision
     if state.pending_submission_id:
         from app.domains.task.models.chat_submission import TaskChatSubmission
 
         submission = db.get(TaskChatSubmission, state.pending_submission_id)
         if not submission or submission.status != "PREPARING":
             state.pending_submission_id = None
-    state.sync_phase = "PREPARING" if state.pending_submission_id else "READY"
+    state.sync_phase = "DELIVERY_PENDING" if rework else ("PREPARING" if state.pending_submission_id else "READY")
     state.recovery_kind = None
     state.recovery_message = None
     state.recovery_operation_id = None

@@ -72,7 +72,7 @@ def issue(db, task, user_id, request):
         handoff = request.snapshot_id == state.input_snapshot_id and target["source"] == "HUMAN_HANDOFF"
         if request.snapshot_id != latest and not handoff:
             service._fail("SNAPSHOT_CHANGED", "Snapshot changed")
-        review = joint.assessment(task, state)
+        review = joint.assessment(db, task, state)
         if joint.context(task) and joint.context(task)["running"] and not review and not handoff:
             service._fail("DELIVERY_HELD", "Awaiting the first sealed revision")
         if review and not handoff:

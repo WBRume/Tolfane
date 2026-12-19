@@ -287,6 +287,11 @@ const router = createRouter({
       meta: { requiresAuth: true },
       children: [
         {
+          path: 'reviews/:version?',
+          name: 'workspaceReviews',
+          component: () => import('../views/ExpertReviewView.vue'),
+        },
+        {
           path: 'dashboard',
           name: 'dashboard',
           component: () => import('../views/DashboardView.vue')

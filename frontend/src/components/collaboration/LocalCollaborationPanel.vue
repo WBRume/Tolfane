@@ -34,7 +34,9 @@ const emit = defineEmits<{ error: [message: string] }>()
 const { t } = useI18n()
 const c = computed(() => proxyRefs(props.controller))
 const joint = computed(() => c.value.state?.joint)
+const reworkVersion = shallowRef('')
 const jointLabels: Record<string, string> = {
+  expert_pending: '待专家验收', expert_aligning: '按验收标准继续开发', expert_blocked: '续跑待核查',
   weakened: '受保护断言已变化', pending: '正在验证', overlap: '修改重叠', syntax: '语法错误', regression: '原有检查未通过',
   order_conflict: '组合顺序影响结果', semantic_conflict: '联合检查未通过', independent_failed: '独立检查未通过',
   unfinished: '独立改动未完成', scope_mismatch: '需核对任务范围', unavailable: '验证不可用', source_changed: '来源已变化', cancelled: '已撤回', review: '业务待确认',
@@ -266,6 +268,9 @@ async function confirmRestore() {
           <button type="button" :class="{ active:diffScope === 'cumulative' }" :aria-pressed="diffScope === 'cumulative'" @click="selectDiffScope('cumulative')">累计差异</button>
           <button type="button" :class="{ active:diffScope === 'round' }" :aria-pressed="diffScope === 'round'" @click="selectDiffScope('round')">本轮差异</button>
         </nav>
+        <RouterLink v-if="joint?.expert" class="btn-secondary btn-xs" :to="{ name: 'workspaceReviews', params: { wsId: workspaceId, version: joint.expert.version } }">
+          {{ joint.expert.status === 'expert_pending' ? '专家验收' : '查看验收结论' }}
+        </RouterLink>
         <details v-if="joint && joint.status !== 'verified'" class="joint-check">
           <summary>{{ jointLabel }}</summary>
           <div class="joint-check-list">
@@ -273,12 +278,17 @@ async function confirmRestore() {
             <span v-for="name in joint.paths" :key="name">{{ name }}</span>
             <div v-for="(check, i) in joint.checks" :key="i" class="joint-check-row">
               <span>{{ ({ owner_probe: '独立行为对比', joint_probe: '联合行为对比', base: '基线', owner: '独立版本', frozen: '原有测试', joint: '联合版本', reverse: '反向组合' } as Record<string, string>)[check.label] || (check.label.startsWith('protected') ? '受保护检查' : '移除单个任务') }}</span>
-              <span>{{ check.changes !== undefined ? check.changes + ' / ' + check.count + ' 项变化' : check.status === 'passed' ? check.count + ' 项通过' : check.status === 'failed' ? '未通过' : '缺少判据' }}</span>
+              <span>{{ check.changes !== undefined ? check.changes + ' / ' + check.count + ' 项变化' : check.status === 'syntax_checked' ? check.count + ' 项语法通过' : check.status === 'passed' ? check.count + ' 项通过' : check.status === 'failed' ? '未通过' : '缺少判据' }}</span>
             </div>
           </div>
         </details>
         <button v-if="joint?.status === 'review' && !joint.accepted && c.driver && c.participating && c.phase === 'DELIVERY_PENDING'" type="button"
           class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">接收到本机审阅</button>
+        <button v-if="joint && ['unfinished', 'scope_mismatch'].includes(joint.status) && c.driver && c.participating && c.phase === 'DELIVERY_PENDING'"
+          class="btn-secondary btn-xs" type="button" :disabled="c.busy" @click="reworkVersion = joint.version">退回本轮输入</button>
+        <ConfirmActionModal :show="!!reworkVersion && reworkVersion === joint?.version" title="退回本轮输入？"
+          message="恢复本任务开工前的代码。本轮独立输出仍保留在历史记录中。" :cancel-text="t('common.cancel')" confirm-text="退回" :loading="c.busy"
+          @cancel="reworkVersion = ''" @confirm="async () => { if (reworkVersion === joint?.version) await c.receiveReviewed('rework'); reworkVersion = '' }" />
         <RepositoryUpdateEntry class="update-entry" :model="updates" @open="showRemoteChanges" />
       </div>
         <!-- 分段筛选条与搜索过滤 -->

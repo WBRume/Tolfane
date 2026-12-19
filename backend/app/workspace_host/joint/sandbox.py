@@ -19,7 +19,7 @@ def outputs(upper, lower):
     for path in upper.rglob("*"):
         name = relative(path.relative_to(upper).as_posix())
         st = path.lstat()
-        attrs = os.listxattr(path, follow_symlinks=False)
+        attrs = {x.replace("user.overlay.", "trusted.overlay.") for x in os.listxattr(path, follow_symlinks=False)}
         # A newly created directory may be marked opaque even with no lower
         # entry. Only a shadowed lower path could hide an unrecorded deletion.
         if "trusted.overlay.opaque" in attrs and (lower / name).exists():
@@ -42,8 +42,8 @@ def outputs(upper, lower):
 
 def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, collect=False):
     """Only the launcher sees host paths. No user code runs before privilege drop."""
-    if os.geteuid() or any(c in str(lower) for c in ",:\n "):
-        raise ValueError("Overlay execution needs a privileged Linux workspace host and a safe mount path")
+    if any(c in str(lower) for c in ",:\n "):
+        raise ValueError("Overlay execution needs a safe mount path")
     directory = Path(directory or "/work")
     if (
         not directory.is_absolute()
@@ -65,52 +65,60 @@ def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, colle
         for name in ("bin", "lib", "lib64", "sbin"):
             (root / name).symlink_to("usr/" + name)
         (root / "tmp").chmod(0o1777)
-        os.chown(upper, 65534, 65534)
-        # Overlay checks DAC on the lower inode even for copy-up. Never chown a sealed tree.
-        from ..reflink import clone_tree
-        from .trees import editable
+        if not os.geteuid():
+            os.chown(upper, 65534, 65534)
+            # Overlay checks DAC on the lower inode even for copy-up. Never chown a sealed tree.
+            from ..reflink import clone_tree
+            from .trees import editable
 
-        clone_tree(lower, box / "lower")
-        lower = box / "lower"
-        editable(lower, 65534)
+            clone_tree(lower, box / "lower")
+            lower = box / "lower"
+            editable(lower, 65534)
         opts = {"lower": str(lower), "command": command, "directory": str(directory), "cwd": relative(cwd)}
         (box / "options").write_text(json.dumps(opts))
         unit = "joint-" + uuid4().hex
-        args = ["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "--unit=" + unit]
-        for option in (
-            "PrivateMounts=yes",
-            "PrivateNetwork=yes",
-            "PrivateDevices=yes",
-            "NoNewPrivileges=yes",
-            "ProtectSystem=strict",
-            "ProtectControlGroups=yes",
-            "ProtectKernelTunables=yes",
-            "ProtectKernelModules=yes",
-            "ReadWritePaths=" + str(box),
-            "MemoryMax=256M",
-            "TasksMax=24",
-            "CPUQuota=100%",
-            "LimitCORE=0",
-            "LimitFSIZE=8388608",
-            "TimeoutStopSec=2",
-            "KillMode=control-group",
-            "RestrictSUIDSGID=yes",
-            "RuntimeMaxSec=" + str(timeout),
-            "UMask=0022",
-        ):
-            args += ["-p", option]
-        args += ["/usr/bin/python3", "-IB", str(Path(__file__).with_name("launcher.py")), str(box)]
         with tempfile.TemporaryFile(dir=box) as output:
-            try:
-                result = subprocess.run(
-                    args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, timeout=timeout + 10
-                )
-            except subprocess.TimeoutExpired as exc:
-                subprocess.run(["systemctl", "stop", unit], timeout=8, check=False)
-                raise ValueError("Sandbox timed out") from exc
-            events = Path("/sys/fs/cgroup/system.slice") / (unit + ".service") / "cgroup.events"
-            if events.exists() and "populated 1" in events.read_text():
-                raise ValueError("Command descendants still running")
+            if os.geteuid():
+                from . import userns
+
+                result = userns.run(box, unit, timeout, output)
+            else:
+                args = ["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "--unit=" + unit]
+                for option in (
+                    "PrivateMounts=yes",
+                    "PrivateNetwork=yes",
+                    "PrivateDevices=yes",
+                    "NoNewPrivileges=yes",
+                    "ProtectSystem=strict",
+                    "ProtectControlGroups=yes",
+                    "ProtectKernelTunables=yes",
+                    "ProtectKernelModules=yes",
+                    "ReadWritePaths=" + str(box),
+                    "MemoryMax=256M",
+                    "TasksMax=24",
+                    "CPUQuota=100%",
+                    "LimitCORE=0",
+                    "LimitFSIZE=8388608",
+                    "TimeoutStopSec=2",
+                    "KillMode=control-group",
+                    "RestrictSUIDSGID=yes",
+                    "RuntimeMaxSec=" + str(timeout),
+                    "UMask=0022",
+                ):
+                    args += ["-p", option]
+                args += ["/usr/bin/python3", "-IB", str(Path(__file__).with_name("launcher.py")), str(box)]
+
+                try:
+                    result = subprocess.run(
+                        args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, timeout=timeout + 10
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    subprocess.run(["systemctl", "stop", unit], timeout=8, check=False)
+                    raise ValueError("Sandbox timed out") from exc
+                events = Path("/sys/fs/cgroup/system.slice") / (unit + ".service") / "cgroup.events"
+                if events.exists() and "populated 1" in events.read_text():
+                    raise ValueError("Command descendants still running")
+
             if not (box / "ready").is_file() or result.returncode < 0 or result.returncode >= 128:
                 raise ValueError("Sandbox did not exit normally")
             output.seek(max(0, output.tell() - 48000))

@@ -1,21 +1,23 @@
-"""Bounded optimistic rebase of one previously read Python expression.
+"""Bounded optimistic rebase of one previously read source expression.
 
 A rebase must be invertible in both directions. Scripts and full-file Write
 never enter this path. The original tool output stays in the audit trail.
 """
 
-from . import compose, expression, trees
+from . import compose, expression, languages, trees
 
 
-def _operand(row):
+def _operand(key, row):
+    if languages.grammar(key):
+        return languages.check_line(key, row)
     line = expression.Line.parse(row)
     if not line:
         raise compose.Conflict("Not an expression")
     expression.validate(line.value)
-    return line
+    return line.prefix
 
 
-def _single(old, new):
+def _single(key, old, new):
     rows = new.splitlines(keepends=True)
     if len(old) != len(rows):
         raise compose.Conflict("Line count changed")
@@ -23,14 +25,14 @@ def _single(old, new):
     if len(changes) != 1:
         raise compose.Conflict("Expected one edited expression")
     i = changes[0]
-    if _operand(old[i]).prefix != _operand(rows[i]).prefix:
+    if _operand(key, old[i]) != _operand(key, rows[i]):
         raise compose.Conflict("Target changed")
     return i, rows[i]
 
 
 def _input(key, base, current):
     if (
-        not key.endswith(".py")
+        not languages.supported(key)
         or not base
         or not current
         or base[1] != current[1]
@@ -38,16 +40,16 @@ def _input(key, base, current):
     ):
         raise compose.Conflict("Not a bounded source edit")
     rows = base[0].splitlines(keepends=True)
-    i, peer = _single(rows, current[0])
+    i, peer = _single(key, rows, current[0])
     return rows, i, peer
 
 
-def preview(own, current):
+def preview(key, own, current):
     if not own or not current or own == current or max(len(own[0]), len(current[0])) > 1024**2:
         return None
     rows = own[0].splitlines(keepends=True)
     try:
-        i, peer = _single(rows, current[0])
+        i, peer = _single(key, rows, current[0])
         if max(len(rows[i]), len(peer)) <= 350:
             return rows[i].strip().decode(), peer.strip().decode()
     except (compose.Conflict, UnicodeError):
@@ -59,7 +61,7 @@ def combine(key, base, current, output):
     rows, i, peer = _input(key, base, current)
     if not output or output[1] != base[1]:
         raise compose.Conflict("Structural write")
-    j, own = _single(rows, output[0])
+    j, own = _single(key, rows, output[0])
     if i != j:
         raise compose.Conflict("Different contexts")
     original = rows[i]
@@ -74,7 +76,7 @@ def combine(key, base, current, output):
 
 
 def retarget(store, revision, work, key, args):
-    base = trees.value(store / "versions" / revision, key)
+    base = trees.value(trees.version(store, revision)[0], key)
     current = trees.value(work, key)
     _, i, latest = _input(key, base, current)
     old = args.get("oldString")

@@ -670,13 +670,14 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       binding_id: local.value?.binding_id || `receive-${options.task()?.id}`, directory_mode: 'MAPPED', repositories })
     check(token)
   }
-  async function receiveReviewed() {
+  async function receiveReviewed(action: 'receive' | 'rework' = 'receive') {
     const assessment = state.value?.joint
-    if (!assessment || !driver.value || busy.value || assessment.status !== 'review') return
+    if (!assessment || !driver.value || busy.value) return
+    if (action === 'receive' && assessment.status !== 'review') return
     busy.value = true
     const token = generation
     try {
-      const next = await remote().post('review/receive', { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
+      const next = await remote().post(`review/${action}`, { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
       check(token)
       state.value = next
       busy.value = false
@@ -806,7 +807,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
   return {
     participating: computed(() => active.value?.participating.value || false), leaving: computed(() => active.value?.leaving.value || false),
     receivedOnce: computed(() => active.value?.receivedOnce.value || false),
-    receiveReviewed: async () => { await active.value?.receiveReviewed() },
+    receiveReviewed: async (action?: 'receive' | 'rework') => { await active.value?.receiveReviewed(action) },
     leave: async () => active.value ? active.value.leave() : true, receiveOnce: async () => { await active.value?.receiveOnce() },
     supported: computed(() => Boolean(active.value)), available: Boolean(getSddDesktop()?.collaboration),
     state: computed(() => active.value?.state.value || null), local: computed(() => active.value?.local.value || null),

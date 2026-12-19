@@ -47,6 +47,14 @@ _DEFINITIONS = (
     EventDefinition("TASK_FAILED", "business"),
     _inbox(
         NotificationTypeInfo(
+            "joint_expert_review",
+            "collab",
+            "互斥变更专家验收与结论",
+            ("workspace_id", "task_id", "version"),
+        )
+    ),
+    _inbox(
+        NotificationTypeInfo(
             "pre_input_mention",
             "collab",
             "协作预输入 @提醒：邀请被 @ 成员参与会话预输入",

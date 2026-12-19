@@ -18,7 +18,7 @@ from app.domains.task.models.task import SddTask
 from app.domains.workspace.services import workspace_service
 from app.workspace_host import binary
 
-from . import content, export, history, joint, permit, service, session
+from . import content, expert, export, history, joint, permit, service, session
 from .parallel_review import ParallelReview, compare
 from .schemas import (
     DeliveryReceipt,
@@ -117,6 +117,53 @@ class ReceiveReview(Fence):
 class DeliveryTarget(BaseModel):
     binding_id: str = Field(min_length=1, max_length=128)
     snapshot_id: str = Field(min_length=1, max_length=128)
+
+
+reviews = APIRouter(prefix="/workspaces/{ws_id}/reviews", tags=["Workspace collaboration"])
+
+
+@reviews.get("")
+def review_queue(ws_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from . import followup
+
+    if not workspace_service.get_workspace_member(db, ws_id, user.id):
+        raise HTTPException(403, "No access to this workspace")
+    return followup.inbox(db, ws_id, user.id)
+
+
+class ExpertDecision(BaseModel):
+    note: str = Field(default="", max_length=600)
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    task_id: str = Field(min_length=1, max_length=36)
+
+
+@router.get("/review/expert")
+def expert_review(
+    ws_id: str,
+    task_id: str,
+    version: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _invoke(db, expert.view, _task(db, ws_id, task_id, user), user.id, version)
+
+
+@router.post("/review/expert")
+async def expert_decision(
+    ws_id: str,
+    task_id: str,
+    data: ExpertDecision,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await _locked(db, ws_id, task_id, user, expert.decide, data, write=False)
+
+
+@router.post("/review/rework")
+async def rework(
+    ws_id: str, task_id: str, data: ReceiveReview, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    return await _locked(db, ws_id, task_id, user, joint.rework, data)
 
 
 @router.post("/review/receive")

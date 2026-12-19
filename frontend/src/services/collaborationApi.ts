@@ -1,15 +1,20 @@
 import api from '@/utils/api'
-import type { ParallelFile, ParallelPreview } from '@/types/collaboration'
+import type { ExpertReview, ReviewEntry, ParallelFile, ParallelPreview } from '@/types/collaboration'
 import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
 // transfer time. Lease and state requests retain the short default timeout.
 const contentRequest = { timeout: 120_000 }
 
+export async function listExpertReviews(workspaceId: string): Promise<ReviewEntry[]> {
+  return (await api.get(`/workspaces/${encodeURIComponent(workspaceId)}/reviews`)).data
+}
+
 export function collaborationApi(workspaceId: string, taskId: string) {
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/collaboration`
   return {
     // Both review scopes are computed on the server; only changed files travel.
+    expertReviews: async (version?: string): Promise<ExpertReview[]> => (await api.get(`${path}/review/expert`, { params: { version } })).data,
     reviewDiff: async (scope: CollaborationReviewScope = 'cumulative', signal?: AbortSignal): Promise<CollaborationReviewDiff> =>
       (await api.get(`${path}/review/diff`, { ...contentRequest, params: { scope }, signal })).data,
     parallelFiles: async (snapshot_id: string, signal: AbortSignal, revision?: string): Promise<

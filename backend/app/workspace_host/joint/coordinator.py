@@ -8,7 +8,7 @@ from threading import Lock
 from app.config import settings
 
 from ..layout import read_json, segment, write_json
-from . import adapt, compose, trees, verify
+from . import adapt, alignment, compose, disputes, trees, verify
 
 _jobs = {}
 _mutex = Lock()
@@ -40,30 +40,33 @@ class Coordinator:
         with (self.root / task_id / "events.jsonl").open("a") as stream:
             stream.write(json.dumps({"time": time.time(), **event}, separators=(",", ":")) + "\n")
 
-    def prepare(self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory):
-        store = self.root / segment(task_id)
-        work = self.views / task_id
-        with self.layout.lock("author", task_id):
-            previous = self.state(task_id)
-            if previous and previous["job"] == job:
-                if epoch < previous["epoch"] or not previous["open"]:
-                    raise ValueError("Execution fenced")
-                if epoch > previous["epoch"]:
-                    previous.update(epoch=epoch, call=None, session=None, seen={})
-                    trees.reset_view(store / "versions" / previous["view"], work, self.uid)
-                    self.save(previous)
-                return str(work)
-            if previous and previous["open"]:
-                raise ValueError("Author still running")
-            for folder in ("versions", "records"):
-                (store / folder).mkdir(parents=True, exist_ok=True)
+    def _input(self, store, task_id, previous, workspace, generation, repositories, rules, inventory, input_id):
+        if rules:
+            if (
+                not previous
+                or previous["workspace"] != workspace
+                or previous["generation"] != generation
+                or previous["head"] != previous["installed"]
+                or [compose.identity(r) for r in previous["repositories"]]
+                != [compose.identity(r) for r in repositories]
+            ):
+                raise ValueError("Cannot resume a different repository or session")
+            anchor = previous["base"]
+            parent = head = previous["head"]
+            links = set(previous["links"])
+            _, inputs = trees.version(store, head)
+            if trees.digest(inputs) != inventory:
+                raise ValueError("Reviewed inventory changed")
+            trees.verify_installed(self.layout.task(task_id), repositories, links, inputs)
+        else:
             base, own = store / "baseline", store / "input"
             for p in (base, own):
                 if p.exists():
                     shutil.rmtree(p)
                 p.mkdir()
+            links = set()
             for repo in repositories:
-                trees.checkout(self.layout.task(task_id), repo, base, own)
+                links.update(trees.checkout(self.layout.task(task_id), repo, base, own))
             inputs = trees.files(own)
             if trees.digest(inputs) != inventory:
                 raise ValueError("Input is different from the authorized collaboration snapshot")
@@ -74,7 +77,30 @@ class Coordinator:
                 else anchor
             )
             head = trees.seal(store, own, parent, task_id, "input:" + input_id, inputs)
-            trees.reset_view(store / "versions" / head, work, self.uid)
+
+            shutil.rmtree(own)
+        return anchor, parent, head, links, inputs
+
+    def prepare(self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory, rules=None):
+        store = self.root / segment(task_id)
+        work = self.views / task_id
+        with self.layout.lock("author", task_id):
+            previous = self.state(task_id)
+            if previous and previous["job"] == job:
+                if epoch < previous["epoch"] or not previous["open"]:
+                    raise ValueError("Execution fenced")
+                if epoch > previous["epoch"]:
+                    previous.update(epoch=epoch, call=None, session=None, seen={})
+                    trees.reset_view(trees.version(store, previous["view"])[0], work, self.uid)
+                    self.save(previous)
+                return str(work)
+            if previous and previous["open"]:
+                raise ValueError("Author still running")
+            for folder in ("versions", "records"):
+                (store / folder).mkdir(parents=True, exist_ok=True)
+            anchor, parent, head, links, inputs = self._input(
+                store, task_id, previous, workspace, generation, repositories, rules, inventory, input_id
+            )
             _, baseline = trees.version(store, anchor)
             _, prior = trees.version(store, parent)
             # A local IDE input is authorized for this task only. Preserve
@@ -101,15 +127,35 @@ class Coordinator:
                 "input": head,
                 "disputed": [],
                 "observed": [],
+                "links": sorted(links),
                 "message": None,
                 "scope": None,
                 "conflicts": {},
+                "clashes": {},
                 "open": True,
                 "call": None,
                 "session": None,
                 "seen": {},
                 "participating": True,
             }
+            if rules:
+                if not previous or parent != previous["installed"] or local:
+                    raise ValueError("Approved input no longer matches the installed task")
+                projected = alignment.project(self, previous, rules)
+                state.update(
+                    head=projected["head"],
+                    positions=projected["positions"],
+                    rules=projected["rules"],
+                    view=projected["head"],
+                )
+                self.event(
+                    task_id,
+                    event="aligned",
+                    versions=[r["version"] for r in rules],
+                    revision=state["head"],
+                    parent=parent,
+                )
+            trees.reset_view(trees.version(store, state["view"])[0], work, self.uid)
             with self.gate(state):
                 self.save(state)
             self.event(task_id, event="input", revision=head, parent=parent, job=job)
@@ -146,7 +192,7 @@ class Coordinator:
                 and item["workspace"] == state["workspace"]
                 and targets & keys(item)
             ):
-                members.append(item)
+                members.append(alignment.project(self, item, state.get("rules", [])) if state["open"] else item)
         return members
 
     def plan(self, task_id):
@@ -159,6 +205,8 @@ class Coordinator:
                 m["generation"],
                 m["positions"],
                 m["private"],
+                m["clashes"],
+                m["open"],
                 [m.get("failed_call"), m["scope"], m["participating"]] if m["id"] == task_id else None,
             ]
             for m in members
@@ -197,6 +245,14 @@ class Coordinator:
                 result["status"] = "unfinished"
             if state["scope"] and state["participating"] and self.plan(task_id)[2] == key:
                 result["scope"] = self._scope(state)
+                if (
+                    not state.get("failed_call")
+                    and state.get("rules")
+                    and result["scope"]["decision"] == "consistent"
+                    and result.get("independent") == "unchanged"
+                    and all(r["winner"] != task_id for r in state["rules"])
+                ):
+                    result["status"] = "covered"
                 if result["scope"]["decision"] == "mismatch":
                     result["status"] = "scope_mismatch"
             if self.plan(task_id)[2] != key:
@@ -210,6 +266,35 @@ class Coordinator:
         return None
 
     def evidence(self, task_id, wait=0):
+        result = self._evidence(task_id, wait)
+        _, members, key = self.plan(task_id)
+        if key != result["key"]:
+            result = {
+                "status": "pending",
+                "key": key,
+                "revision": members[0]["head"],
+                "members": {m["id"]: m["head"] for m in members},
+                "runs": [],
+                "paths": [],
+            }
+        owner = members[0]
+        disputes_list = disputes.groups(task_id, members)
+        briefs = {}
+        if disputes_list:
+            for member in members:
+                if member["scope"] and not member["open"]:
+                    cache = read_json(self.root / member["id"] / "records" / ("scope-" + member["scope"] + ".json"))
+                    if cache and cache.get("brief"):
+                        briefs[member["id"]] = cache["brief"]
+        return dict(
+            result,
+            disputes=disputes_list,
+            briefs=briefs,
+            diagnostics=alignment.diagnostics(self, owner),
+            aligned=[r["version"] for r in owner.get("rules", []) if alignment.key_for(owner, r) in owner["observed"]],
+        )
+
+    def _evidence(self, task_id, wait=0):
         state, members, key = self.plan(task_id)
         cached = read_json(self.root / task_id / "evidence.json")
         if cached and cached["key"] == key:
@@ -249,7 +334,9 @@ class Coordinator:
                 if not cancel and state["session"] and not state["call"] and len(self.members(state)) > 1:
                     _, initial = trees.version(store, state["input"])
                     _, final = trees.version(store, state["head"])
-                    if initial == final:
+                    if alignment.reads(state) - set(state["observed"]):
+                        state["failed_call"] = "decision-not-read"
+                    elif initial == final and not state.get("rules"):
                         state["failed_call"] = "no-independent-change"
                     state["scope"] = trees.digest([job, epoch, state["session"], state["input"], state["head"]])
                 state.update(open=False, call=None, participating=state["participating"] and not cancel)

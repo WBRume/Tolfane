@@ -75,7 +75,7 @@ const formatTime = (iso: string | null): string => {
           v-for="item in items"
           :key="item.id"
           class="notification-item"
-          :class="{ 'is-unread': !item.read_at }"
+          :class="{ 'is-unread': !item.read_at, 'is-review': item.type === 'joint_expert_review' }"
         >
           <button type="button" class="item-open" @click="emit('consume', item)">
             <span class="item-dot" :class="{ 'is-unread': !item.read_at }"></span>
@@ -208,6 +208,14 @@ const formatTime = (iso: string | null): string => {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.notification-item.is-review {
+  box-shadow: inset 3px 0 #d97706;
+}
+.notification-item.is-review .item-main .item-title {
+  color: #b45309;
+  font-weight: 650;
 }
 
 .notification-item:hover {

@@ -12,7 +12,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from ..reflink import clone_tree
-from . import expression, trees
+from . import expression, languages, trees
 from .expression import Conflict as Conflict
 
 
@@ -22,6 +22,11 @@ def identity(repo):
 
 def is_test(name):
     path = Path(name)
+    if languages.grammar(name):
+        stem = path.stem.lower()
+        return bool({"test", "tests", "__tests__", "spec"}.intersection(path.parts)) or stem.endswith(
+            (".spec", ".test", "_test", "tests", "test")
+        )
     return (
         path.name == "tests.py"
         or path.name.startswith("test_")
@@ -51,8 +56,10 @@ def merge_row(name, base, left, right):
         return left
     if base == left:
         return right
-    if not name.endswith(".py") or None in (base, left, right):
+    if None in (base, left, right):
         raise Conflict("Overlapping line ownership")
+    if not name.endswith(".py"):
+        return languages.merge(name, base, left, right)
     return expression.merge(base, left, right, lambda: _lexical(base, left, right))
 
 

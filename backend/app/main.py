@@ -74,6 +74,7 @@ from app.domains.workspace.routers import invite_join, workspace
 from app.domains.workspace_asset.routers import requirement_documents, workspace_asset, workspace_asset_workload
 from app.domains.workspace_canvas.events import canvas_connections, publish_canvas_presence
 from app.domains.workspace_canvas.router import router as workspace_canvas_router
+from app.domains.workspace_collaboration.router import reviews as workspace_reviews
 from app.domains.workspace_collaboration.router import router as workspace_collaboration_router
 from app.engine.session import shutdown_active_engines
 from app.middleware.logging_middleware import LoggingMiddleware
@@ -217,6 +218,7 @@ app.include_router(workspace.router, prefix="/api")
 app.include_router(invite_join.router, prefix="/api")
 app.include_router(task.router, prefix="/api")
 app.include_router(workspace_collaboration_router, prefix="/api")
+app.include_router(workspace_reviews, prefix="/api")
 app.include_router(public_session_shares.router, prefix="/api")
 # 公开分享 WS 通道：与 /ws/task 同级（vite / nginx 的 /ws 代理直接转发）
 app.include_router(public_session_shares.ws_router)

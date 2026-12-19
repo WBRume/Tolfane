@@ -6,17 +6,14 @@ permission to publish. Drafts stay out of both active trees.
 """
 
 import json
-import tempfile
 import time
-from pathlib import Path
 
 import httpx
 
 from app.config import settings
 
 from ..layout import segment
-from ..reflink import clone_tree
-from . import compose, trees, verify
+from . import compose, languages, trees, verify
 
 
 def _ask(node, state, sources):
@@ -52,6 +49,10 @@ def _ask(node, state, sources):
             '{"decision":"consistent"}. If uncertain return {"decision":"unknown"}. '
             'For a definite scope violation or missing implementation return {"decision":"mismatch",'
             '"files":{"path":"full independently corrected content"}}. Do not change tests or unrelated files.\n'
+            "For an original request also include three short Chinese plain text fields in this same JSON: "
+            "question (the business decision in user terms, a neutral question), impact (what the user will see, "
+            "including a concrete example if supported), tradeoff (the downside). Only use stated facts, "
+            "no technical labels, instructions, or speculation. Leave unsupported fields blank.\n"
             + json.dumps({"request": request, "sources": sources}, ensure_ascii=False)
         )
         client.post(path + "/prompt", json={"text": prompt}).raise_for_status()
@@ -76,15 +77,13 @@ def _draft(node, state, sources, files):
     task = state["id"]
     store = node.root / task
     own, _ = trees.version(store, state["head"])
-    with tempfile.TemporaryDirectory(dir=store) as temp:
-        candidate = Path(temp) / "candidate"
-        clone_tree(own, candidate)
-        for name, text in files.items():
-            if not isinstance(text, str) or len(text.encode()) > 64000:
-                raise ValueError("Invalid response")
-            compile(text, name, "exec")
-            trees.replace(candidate, name, (text.encode(), trees.value(own, name)[1]))
-        revision = trees.seal(store, candidate, state["head"], task, "isolated-proposal")
+    edits = {}
+    for name, text in files.items():
+        if not isinstance(text, str) or len(text.encode()) > 64000:
+            raise ValueError("Invalid response")
+        languages.validate(name, text.encode())
+        edits[name] = (text.encode(), trees.value(own, name)[1])
+    revision = trees.derive(store, state["head"], task, "isolated-proposal", edits)
     proposal = dict(state, head=revision)
     outcome = verify.evaluate(node.root, proposal, [proposal])
     return {"revision": revision, "independent": outcome["status"]}
@@ -100,7 +99,7 @@ def assess(node, state):
         names = set(state["observed"])
     sources = {}
     for name in sorted(names):
-        if name.endswith(".py") and not compose.is_test(name) and name in old and name in current:
+        if languages.supported(name) and not compose.is_test(name) and name in old and name in current:
             if max((before / name).stat().st_size, (own / name).stat().st_size) > 32000:
                 return {"decision": "unknown"}
             sources[name] = {"input": (before / name).read_text(), "independent": (own / name).read_text()}
@@ -108,9 +107,12 @@ def assess(node, state):
         return {"decision": "unknown"}
     reply = _ask(node, state, sources)
     decision = reply["decision"]
+    brief = {
+        key: reply[key].strip()[:200] for key in ("question", "impact", "tradeoff") if isinstance(reply.get(key), str)
+    }
     if decision != "mismatch":
-        return {"decision": "consistent" if decision == "consistent" else "unknown"}
-    record = {"decision": "mismatch"}
+        return {"decision": "consistent" if decision == "consistent" else "unknown", "brief": brief}
+    record = {"decision": "mismatch", "brief": brief}
     try:
         record.update(_draft(node, state, sources, reply.get("files")))
     except Exception as exc:

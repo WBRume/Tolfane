@@ -403,6 +403,26 @@ def test_edit_shell_bidirectional_stale_script_and_withdrawal(store):
 
 
 @xfs
+def test_shell_repins_before_execution_but_does_not_replay(store):
+    node, repo = store
+    for task in "ab":
+        begin(node, task, repo)
+    edit(node, "a", "* 1", "* 2")
+    cmd = "cat shop/price.py; echo 'one' >> shop/runs"
+    shell = start(node, "b", "shell", command=cmd)
+    node.withdraw("a")
+    result = tools.invoke(node, "exec", dict(shell, cmd=cmd))
+    assert result["stdout"] == SOURCE
+    with pytest.raises(ValueError, match="does not match"):
+        tools.invoke(node, "exec", dict(shell, cmd=cmd))
+    tools.invoke(node, "end", shell)
+    node.checkpoint("b", "first", 1, stop=True)
+    shop = node.layout.task("b") / "shop"
+    assert (shop / "price.py").read_text() == SOURCE
+    assert (shop / "runs").read_text() == "one\n"
+
+
+@xfs
 def test_foreign_symbol_and_draft_isolation(store):
     node, repo = store
     for task in "ab":

@@ -49,3 +49,12 @@ registerNotificationType({
   type: 'task_message',
   resolveTarget: resolveTaskChatTarget,
 })
+
+registerNotificationType({
+  type: 'joint_expert_review',
+  resolveTarget(item) {
+    const workspace = String(item.payload?.workspace_id || '')
+    const version = String(item.payload?.version || '')
+    return workspace && /^[a-f0-9]{64}$/.test(version) ? `/workspaces/${encodeURIComponent(workspace)}/reviews/${version}` : null
+  },
+})

@@ -211,6 +211,9 @@ async def recover_deliveries() -> None:
 
     for job_id in await run_db_txn(pending):
         await settle_job(job_id)
+    from . import followup
+
+    await followup.recover()
 
 
 def begin_restore(db, task, operation_id: str) -> None:
