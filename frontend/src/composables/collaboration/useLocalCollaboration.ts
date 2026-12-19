@@ -37,7 +37,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const directories = shallowRef<{ mapped_repositories?: number; task_root: string; repositories: Array<{ task_repository_id: string; local_worktree_path: string }> } | null>(null)
   const activity = ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 })
   const progressive = shallowRef(localStorage.getItem(`collaboration.progressive:${options.task()?.id}`) === 'true')
-  const view = ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '' })
+  const view = ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' })
   const mappings = ref<Record<string, { local_path: string; configured_git_url: string }>>({})
   const available = Boolean(desktop?.collaboration)
   const identity = reactive({ client_id: clientId(), instance_id: INSTANCE_ID })
@@ -824,7 +824,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     label: computed(() => active.value?.label.value || ''), blocked: computed(() => active.value?.blocked.value || false),
     conflicts: computed(() => active.value?.conflicts.value || []), mappings: computed(() => active.value?.mappings.value || {}),
     directories: computed(() => active.value?.directories.value || null), activity: computed(() => active.value?.activity.value || { direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }),
-    view: computed(() => active.value?.view.value || { page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '' }),
+    view: computed(() => active.value?.view.value || { page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' }),
     progressive: computed(() => active.value?.progressive.value || false), setProgressive: (value: boolean) => active.value?.setProgressive(value),
     initializationIdentity: async () => active.value?.initializationIdentity(),
     resetForInitialization: async (command: Record<string, any>) => { if (!active.value) throw new Error('COLLABORATION_CONTEXT_CHANGED'); return active.value.resetForInitialization(command) },

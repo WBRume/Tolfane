@@ -46,7 +46,7 @@ function fixture() {
     participating: ref(true), leaving: ref(false), receivedOnce: ref(false), leave: vi.fn(), receiveOnce: vi.fn(), enable: vi.fn(), state, local, input: ref(input), cloud: ref<CollaborationManifest | null>(cloud), available: true, supported: ref(true), enabled: ref(true), driver: ref(true), remoteSender: ref(false), phase: computed(() => state.value.sync_phase),
     conflicts: computed(() => local.value.conflicts || []), error: ref(''), busy: ref(false), blocked: ref(false), loading: ref(false), preparationRequired: ref(false), mappingChecks: ref([]), mappings: ref({}),
     activity: ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }), progressive: ref(false), operationStage: ref(''), operationSeconds: ref(0),
-    view: ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '' }),
+    view: ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' }),
     restore: vi.fn(), recover: vi.fn(), cancelPreparation: vi.fn(), claimDriver: vi.fn(), listBackups: vi.fn().mockResolvedValue({ backups: [] }), checkMappings: vi.fn(), selectMapping: vi.fn(), readText: vi.fn().mockResolvedValue('text'), setProgressive: vi.fn(), refresh: vi.fn(), handoffLocalChanges: vi.fn(),
   }
   const controller = model as unknown as LocalCollaboration
@@ -94,6 +94,7 @@ describe('local collaboration presentation and review', () => {
     expect(actions.find('[role="switch"]').exists()).toBe(false)
     expect(actions.find('.session-button').exists()).toBe(false)
     expect(panel.text()).not.toContain('仓库与版本')
+    expect(panel.text()).not.toContain('全区验收')
     expect(panel.get('.file-row .file').attributes('title')).toBe('reports/result.md')
     expect(panel.get('.file-download').attributes('disabled')).toBeUndefined()
     expect(panel.text()).toContain('导出当前文件')
@@ -293,7 +294,8 @@ describe('local collaboration presentation and review', () => {
     await tabs().find(button => button.text() === '协作历史')!.trigger('click')
     expect(panel.findComponent(CollaborationHistory).props()).toMatchObject({ workspaceId: 'ws', taskId: 'task' })
     expect(panel.text()).toContain('历史记录内容')
-    expect(tabs()).toHaveLength(4)
+    expect(tabs()).toHaveLength(5)
+    expect(tabs().some(button => button.text().includes('全区验收'))).toBe(true)
     expect(tabs().find(button => button.classes().includes('active'))?.text()).toBe('协作历史')
     expect(panel.emitted('history')).toBeUndefined()
     await tabs().find(button => button.text() === '变更差异')!.trigger('click')
@@ -419,6 +421,24 @@ describe('local collaboration presentation and review', () => {
     expect(entry.emitted('open')).toHaveLength(1)
     expect(input.find('[role="status"]').exists()).toBe(false)
     entry.unmount(); input.unmount()
+  })
+  it('opens the task review tab directly when an expert conflict review is pending', () => {
+    const { controller, state } = fixture()
+    const version = 'a'.repeat(64)
+    state.value.joint = {
+      version: 'j1',
+      snapshot_id: 's1',
+      status: 'expert_pending',
+      allow: false,
+      accepted: false,
+      participants: 2,
+      paths: ['shared.txt'],
+      checks: [],
+      expert: { version, status: 'expert_pending' },
+    }
+    openCollaborationView(controller)
+    expect(controller.view.value.page).toBe('review')
+    expect(controller.view.value.reviewVersion).toBe(version)
   })
   it('selects and confirms only one repository, retains selection on cancel, and never restores a running preview', async () => {
     const { controller, reviewQuery, model, state, local, input, cloud } = fixture()

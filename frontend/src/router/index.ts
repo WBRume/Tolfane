@@ -289,7 +289,18 @@ const router = createRouter({
         {
           path: 'reviews/:version?',
           name: 'workspaceReviews',
-          component: () => import('../views/ExpertReviewView.vue'),
+          redirect: (to) => {
+            const version = String(to.params.version || '').trim()
+            return {
+              name: 'taskChat',
+              params: { wsId: to.params.wsId },
+              query: {
+                ...to.query,
+                ...(version ? { review: version } : {}),
+                reviewTab: 'workspace-reviews',
+              },
+            }
+          },
         },
         {
           path: 'dashboard',

@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useLocalAgentStore } from '@/stores/localAgent'
-import { LayoutDashboard, MessageSquare, Box, Users, Settings, DocumentCheckIcon } from '@/components/icons'
+import { LayoutDashboard, MessageSquare, Box, Users, Settings } from '@/components/icons'
 import AppSidebar from '@/components/AppSidebar.vue'
 import NotificationBell from '@/components/notification/NotificationBell.vue'
 import WorkspaceRepoSetupDialog from '@/components/local-agent/WorkspaceRepoSetupDialog.vue'
@@ -98,13 +98,6 @@ const sidebarNavItems = computed(() => {
       icon: MessageSquare,
       to: `/workspaces/${wsId}/chat`,
       active: routeName === 'chat' || routeName === 'taskChat' || routeName === 'taskSpec',
-    },
-    {
-      key: 'reviews',
-      label: '协同验收',
-      icon: DocumentCheckIcon,
-      to: `/workspaces/${wsId}/reviews`,
-      active: routeName === 'workspaceReviews',
     },
     {
       key: 'workload',

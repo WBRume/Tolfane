@@ -54,7 +54,12 @@ registerNotificationType({
   type: 'joint_expert_review',
   resolveTarget(item) {
     const workspace = String(item.payload?.workspace_id || '')
+    const taskId = String(item.payload?.task_id || '')
     const version = String(item.payload?.version || '')
-    return workspace && /^[a-f0-9]{64}$/.test(version) ? `/workspaces/${encodeURIComponent(workspace)}/reviews/${version}` : null
+    if (!workspace || !/^[a-f0-9]{64}$/.test(version)) return null
+    if (taskId) {
+      return `/workspaces/${encodeURIComponent(workspace)}/chat/${encodeURIComponent(taskId)}?review=${version}`
+    }
+    return `/workspaces/${encodeURIComponent(workspace)}/chat?review=${version}&reviewTab=workspace-reviews`
   },
 })

@@ -189,6 +189,8 @@ onBeforeUnmount(() => {
         />
       </template>
 
+      <slot name="after-messages" />
+
       <div v-if="props.vm.messages.length === 0" class="chat-empty-hint">
         <template v-if="props.vm.historyLoading">
           <Loader2 class="w-5 h-5 spin" />

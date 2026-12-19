@@ -7,14 +7,18 @@ import type { CollaborationInitialDelivery, CollaborationManifest, Collaboration
 const contentRequest = { timeout: 120_000 }
 
 export async function listExpertReviews(workspaceId: string): Promise<ReviewEntry[]> {
-  return (await api.get(`/workspaces/${encodeURIComponent(workspaceId)}/reviews`)).data
+  const data = (await api.get(`/workspaces/${encodeURIComponent(workspaceId)}/reviews`)).data
+  return Array.isArray(data) ? data : []
 }
 
 export function collaborationApi(workspaceId: string, taskId: string) {
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/collaboration`
   return {
     // Both review scopes are computed on the server; only changed files travel.
-    expertReviews: async (version?: string): Promise<ExpertReview[]> => (await api.get(`${path}/review/expert`, { params: { version } })).data,
+    expertReviews: async (version?: string): Promise<ExpertReview[]> => {
+      const data = (await api.get(`${path}/review/expert`, { params: { version } })).data
+      return Array.isArray(data) ? data : []
+    },
     reviewDiff: async (scope: CollaborationReviewScope = 'cumulative', signal?: AbortSignal): Promise<CollaborationReviewDiff> =>
       (await api.get(`${path}/review/diff`, { ...contentRequest, params: { scope }, signal })).data,
     parallelFiles: async (snapshot_id: string, signal: AbortSignal, revision?: string): Promise<

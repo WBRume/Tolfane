@@ -39,7 +39,26 @@ export function collaborationPresentation(c: CollaborationContext) {
   const setup = Boolean(c.participating && c.driver && (c.preparationRequired || !c.local?.baseline))
   const canRestore = localAvailable && !c.busy && !c.error && (c.receivedOnce && !c.participating || c.phase === 'CONFLICT_PENDING')
   const inputKey = !c.enabled || (!c.participating && !c.remoteSender) ? '' : c.blocked ? key : localCount && localAvailable ? 'local' : ''
-  return { key, action, tone, count, conflicts, localCount, localAvailable, setup, running, canRestore, inputKey }
+  const joint = c.state?.joint
+  const jointReviewStatus = joint?.expert?.status || joint?.status || ''
+  const jointNeedsAttention = Boolean(
+    joint && ['expert_pending', 'expert_blocked'].includes(jointReviewStatus),
+  )
+  return {
+    key,
+    action,
+    tone: jointNeedsAttention ? 'warning' : tone,
+    count,
+    conflicts,
+    localCount,
+    localAvailable,
+    setup,
+    running,
+    canRestore,
+    inputKey,
+    jointReviewStatus,
+    jointNeedsAttention,
+  }
 }
 
 export function useCollaborationPresentation(controller: () => LocalCollaboration | undefined) {
@@ -48,9 +67,15 @@ export function useCollaborationPresentation(controller: () => LocalCollaboratio
     const instance = controller()
     if (!instance) return null
     const c = proxyRefs(instance), model = collaborationPresentation(c), params = { count: model.count }
+    const jointShortMap: Record<string, string> = {
+      expert_pending: '待验收',
+      expert_aligning: '对齐中',
+      expert_blocked: '待核查',
+    }
+    const short = jointShortMap[model.jointReviewStatus] || t(`collaboration.ui.states.${model.key}.short`, params)
     return {
       ...model,
-      short: t(`collaboration.ui.states.${model.key}.short`, params),
+      short,
       title: t(`collaboration.ui.states.${model.key}.title`, params),
       description: t(`collaboration.ui.states.${model.key}.description`, params),
       inputText: model.inputKey ? t(`collaboration.ui.states.${model.inputKey}.input`, params) : '',
@@ -60,8 +85,13 @@ export function useCollaborationPresentation(controller: () => LocalCollaboratio
 }
 
 export function openCollaborationView(controller: LocalCollaboration, device = false) {
-  const model = collaborationPresentation(proxyRefs(controller))
-  controller.view.value.page = device ? 'settings' : 'files'
+  const c = proxyRefs(controller)
+  const model = collaborationPresentation(c)
+  const preferReview = !device && !model.conflicts && model.jointNeedsAttention
+  controller.view.value.page = device ? 'settings' : preferReview ? 'review' : 'files'
+  if (preferReview && c.state?.joint?.expert?.version) {
+    controller.view.value.reviewVersion = c.state.joint.expert.version
+  }
   controller.view.value.tab = model.conflicts ? 'conflicts' : model.localCount && model.localAvailable ? 'local' : 'all'
   controller.view.value.pair = 'auto'
 }

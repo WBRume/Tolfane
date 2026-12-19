@@ -59,13 +59,17 @@ const closePopover = () => {
   popoverOpen.value = false
 }
 
-const handleConsume = (item: AppNotificationItem) => {
+const handleConsume = async (item: AppNotificationItem) => {
   closePopover()
-  void store.removeItem(item.id)
   const target = resolveNotificationTarget(item)
-  if (target && route.path !== target) {
-    router.push(target)
+  if (target && route.fullPath !== target) {
+    try {
+      if (await router.push(target)) return
+    } catch {
+      return
+    }
   }
+  void store.removeItem(item.id)
 }
 
 const handleRemove = (id: string) => {

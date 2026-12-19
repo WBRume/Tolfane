@@ -11,7 +11,7 @@ function open() { openCollaborationView(props.controller); emit('open') }
 </script>
 
 <template>
-  <button class="collaboration-entry" :class="ui?.tone" type="button" @click="open">
+  <button class="collaboration-entry" :class="[ui?.tone, { 'is-aligning': ui?.jointReviewStatus === 'expert_aligning' }]" type="button" @click="open">
     <GitPullRequest :size="14" /><span>{{ t('collaboration.title') }}</span>
     <span v-if="controller.state.value?.repository_configured !== false" class="entry-state"><i />{{ ui?.short }}</span>
   </button>
@@ -53,7 +53,9 @@ function open() { openCollaborationView(props.controller); emit('open') }
   outline-offset: 1px;
 }
 .entry-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-left: 8px; border-left: 1px solid #e5eaf0; color: var(--color-text-muted); font-size: 11px; }
-.entry-state i { width: 5px; height: 5px; flex-shrink: 0; background: currentColor; border-radius: 50%; }.warning .entry-state { color: #a66a12; }
+.entry-state i { width: 5px; height: 5px; flex-shrink: 0; background: currentColor; border-radius: 50%; }
+.warning .entry-state { color: #a66a12; }
+.is-aligning .entry-state { color: #0284c7; }
 @media (prefers-reduced-motion: reduce) {
   .collaboration-entry { transition: none; }
   .collaboration-entry:hover,

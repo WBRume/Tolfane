@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, proxyRefs, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, RefreshCw, Search, Shield } from '@/components/icons'
+import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, Layers, RefreshCw, Scale, Search, Shield } from '@/components/icons'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import CodeComparison from './CodeComparison.vue'
@@ -10,6 +10,7 @@ import { useParallelReview } from '@/composables/collaboration/useParallelReview
 import CollaborationBackups from './CollaborationBackups.vue'
 import CollaborationFiles from './CollaborationFiles.vue'
 import CollaborationHistory from './CollaborationHistory.vue'
+import CollaborationReviewTab from './CollaborationReviewTab.vue'
 import RepositoryUpdatePanel from './RepositoryUpdatePanel.vue'
 import RepositoryUpdateChanges from './RepositoryUpdateChanges.vue'
 import RepositoryUpdateEntry from './RepositoryUpdateEntry.vue'
@@ -19,6 +20,7 @@ import TaskFilePreviewBar from './TaskFilePreviewBar.vue'
 import TaskPatchPreview from './TaskPatchPreview.vue'
 import ArtifactPreview from '@/components/file-preview/ArtifactPreview.vue'
 import { fileType } from '@/components/file-preview/fileTypes'
+import { listExpertReviews } from '@/services/collaborationApi'
 import { useTaskFileExport } from '@/composables/collaboration/useTaskFileExport'
 import { useRepositoryUpdates } from '@/composables/collaboration/useRepositoryUpdates'
 import { useOpenInIde } from '@/composables/collaboration/useOpenInIde'
@@ -27,10 +29,10 @@ import { collaborationReview } from '@/composables/collaboration/review'
 import { useCollaborationPresentation } from '@/composables/collaboration/useCollaborationPresentation'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
 import type { CollaborationReview } from '@/composables/collaboration/useCollaborationReview'
-import type { CollaborationBackup, CollaborationConflict, CollaborationReviewScope } from '@/types/collaboration'
+import type { CollaborationBackup, CollaborationConflict, CollaborationReviewScope, ReviewEntry } from '@/types/collaboration'
 
 const props = defineProps<{ controller: LocalCollaboration; reviewQuery: CollaborationReview; workspaceId: string; taskId: string }>()
-const emit = defineEmits<{ error: [message: string] }>()
+const emit = defineEmits<{ error: [message: string]; 'open-task': [taskId: string]; 'close-drawer': [] }>()
 const { t } = useI18n()
 const c = computed(() => proxyRefs(props.controller))
 const joint = computed(() => c.value.state?.joint)
@@ -48,6 +50,100 @@ const jointLabel = computed(() => {
   return jointLabels[a.status] || '待验证'
 })
 const repositoryFree = computed(() => c.value.state?.repository_configured === false)
+const reviewSummaryEntries = shallowRef<ReviewEntry[]>([])
+let reviewSummaryEpoch = 0
+
+async function refreshReviewSummary() {
+  const seq = ++reviewSummaryEpoch
+  if (repositoryFree.value || !props.workspaceId) {
+    reviewSummaryEntries.value = []
+    return
+  }
+  try {
+    const list = await listExpertReviews(props.workspaceId)
+    if (seq === reviewSummaryEpoch) reviewSummaryEntries.value = list
+  } catch {
+    // 摘要拉取失败不阻断抽屉其余功能
+  }
+}
+
+watch(
+  () => [
+    props.workspaceId,
+    props.taskId,
+    repositoryFree.value,
+    joint.value?.version,
+    joint.value?.status,
+    joint.value?.expert?.version,
+    joint.value?.expert?.status,
+  ] as const,
+  () => { void refreshReviewSummary() },
+  { immediate: true },
+)
+
+const taskReviewEntries = computed(() =>
+  reviewSummaryEntries.value.filter(row => row.anchor === props.taskId || props.taskId in row.tasks),
+)
+const taskOpenReviewCount = computed(() =>
+  taskReviewEntries.value.filter(row => row.phase === 'OPEN').length,
+)
+const workspaceOpenReviewCount = computed(() =>
+  reviewSummaryEntries.value.filter(row => row.phase === 'OPEN').length,
+)
+const workspaceMineOpenCount = computed(() =>
+  reviewSummaryEntries.value.filter(row => row.phase === 'OPEN' && row.mine).length,
+)
+const showTaskReviewTab = computed(() =>
+  !repositoryFree.value && Boolean(joint.value || taskReviewEntries.value.length > 0 || c.value.view.page === 'review'),
+)
+const reviewVersion = computed({
+  get: () => c.value.view.reviewVersion || '',
+  set: (value: string) => { c.value.view.reviewVersion = value },
+})
+const canReceiveReviewed = computed(() =>
+  Boolean(
+    joint.value?.status === 'review'
+    && !joint.value.accepted
+    && c.value.driver
+    && c.value.participating
+    && c.value.phase === 'DELIVERY_PENDING',
+  ),
+)
+const canRework = computed(() =>
+  Boolean(
+    joint.value
+    && ['unfinished', 'scope_mismatch'].includes(joint.value.status)
+    && c.value.driver
+    && c.value.participating
+    && c.value.phase === 'DELIVERY_PENDING',
+  ),
+)
+
+function openTaskReview(version?: string) {
+  if (version) c.value.view.reviewVersion = version
+  else if (!c.value.view.reviewVersion && joint.value?.expert?.version) c.value.view.reviewVersion = joint.value.expert.version
+  c.value.view.page = 'review'
+}
+
+function openWorkspaceReviews() {
+  c.value.view.page = 'workspace-reviews'
+}
+
+function openFileFromReview(targetPath: string) {
+  c.value.view.page = 'files'
+  searchQuery.value = ''
+  const normalized = targetPath.replace(/^\/+/, '')
+  const matched = review.value.files.find(
+    file => file.path === normalized || `${file.repo_slug}/${file.path}` === normalized || file.path.endsWith(`/${normalized}`),
+  )
+  if (matched) selected.value = matched.key
+}
+
+function handleReviewDecided() {
+  void c.value.refresh()
+  void refreshReviewSummary()
+}
+
 const updates = useRepositoryUpdates(() => props, () => !repositoryFree.value)
 const diffScope = shallowRef<CollaborationReviewScope>('cumulative')
 function showRemoteChanges() {
@@ -236,6 +332,18 @@ async function confirmRestore() {
         <FileText :size="13" />
         <span>变更差异</span>
       </button>
+      <button v-if="showTaskReviewTab" class="nav-tab-item" :class="{ active: c.view.page === 'review' }" type="button" @click="openTaskReview()">
+        <Scale :size="13" />
+        <span>冲突验收</span>
+        <small v-if="taskOpenReviewCount > 0" class="nav-tab-badge is-amber">{{ taskOpenReviewCount }}</small>
+        <i v-else-if="joint?.expert?.status === 'expert_pending' || joint?.status === 'expert_pending'" class="nav-tab-dot is-amber" aria-hidden="true" />
+      </button>
+      <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'workspace-reviews' }" type="button" @click="openWorkspaceReviews">
+        <Layers :size="13" />
+        <span>全区验收</span>
+        <small v-if="workspaceMineOpenCount > 0" class="nav-tab-badge is-amber">{{ workspaceMineOpenCount }}</small>
+        <small v-else-if="workspaceOpenReviewCount > 0" class="nav-tab-badge">{{ workspaceOpenReviewCount }}</small>
+      </button>
       <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'settings' }" type="button" @click="c.view.page = 'settings'">
         <GitBranch :size="13" />
         <span>仓库与版本</span>
@@ -251,7 +359,26 @@ async function confirmRestore() {
     </nav>
 
     <ConfirmActionModal :show="c.view.page === 'disconnect'" tone="primary" :title="t('collaboration.session.disconnect')" :message="t('collaboration.session.leaveHint')" :cancel-text="t('common.cancel')" :confirm-text="t('collaboration.session.disconnect')" :loading="c.busy || c.leaving" @cancel="c.view.page = 'files'" @confirm="async () => { if (await c.leave()) c.view.page = 'files' }" />
-    <template v-if="c.view.page === 'settings'">
+    <CollaborationReviewTab
+      v-if="c.view.page === 'review' || c.view.page === 'workspace-reviews'"
+      :mode="c.view.page === 'workspace-reviews' ? 'workspace' : 'task'"
+      :workspace-id="workspaceId"
+      :task-id="taskId"
+      :active-version="reviewVersion"
+      :joint="joint"
+      :joint-label="jointLabel"
+      :can-receive-reviewed="canReceiveReviewed"
+      :can-rework="canRework"
+      :busy="c.busy"
+      @update:active-version="reviewVersion = $event"
+      @open-file="openFileFromReview"
+      @open-task="id => { emit('open-task', id); emit('close-drawer') }"
+      @switch-workspace-tab="openWorkspaceReviews"
+      @receive-reviewed="c.receiveReviewed()"
+      @rework="joint && (reworkVersion = joint.version)"
+      @decided="handleReviewDecided"
+    />
+    <template v-else-if="c.view.page === 'settings'">
       <div class="repository-version-settings">
         <RepositoryUpdatePanel :model="updates" :controller="controller" :setup="!c.participating || ui.setup" @device="deviceConfirmation = true" />
       </div>
@@ -268,27 +395,26 @@ async function confirmRestore() {
           <button type="button" :class="{ active:diffScope === 'cumulative' }" :aria-pressed="diffScope === 'cumulative'" @click="selectDiffScope('cumulative')">累计差异</button>
           <button type="button" :class="{ active:diffScope === 'round' }" :aria-pressed="diffScope === 'round'" @click="selectDiffScope('round')">本轮差异</button>
         </nav>
-        <RouterLink v-if="joint?.expert" class="btn-secondary btn-xs" :to="{ name: 'workspaceReviews', params: { wsId: workspaceId, version: joint.expert.version } }">
-          {{ joint.expert.status === 'expert_pending' ? '专家验收' : '查看验收结论' }}
-        </RouterLink>
-        <details v-if="joint && joint.status !== 'verified'" class="joint-check">
-          <summary>{{ jointLabel }}</summary>
-          <div class="joint-check-list">
-            <strong>本任务 · {{ joint.paths.length }} 个文件</strong>
-            <span v-for="name in joint.paths" :key="name">{{ name }}</span>
-            <div v-for="(check, i) in joint.checks" :key="i" class="joint-check-row">
-              <span>{{ ({ owner_probe: '独立行为对比', joint_probe: '联合行为对比', base: '基线', owner: '独立版本', frozen: '原有测试', joint: '联合版本', reverse: '反向组合' } as Record<string, string>)[check.label] || (check.label.startsWith('protected') ? '受保护检查' : '移除单个任务') }}</span>
-              <span>{{ check.changes !== undefined ? check.changes + ' / ' + check.count + ' 项变化' : check.status === 'syntax_checked' ? check.count + ' 项语法通过' : check.status === 'passed' ? check.count + ' 项通过' : check.status === 'failed' ? '未通过' : '缺少判据' }}</span>
-            </div>
-          </div>
-        </details>
-        <button v-if="joint?.status === 'review' && !joint.accepted && c.driver && c.participating && c.phase === 'DELIVERY_PENDING'" type="button"
-          class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">接收到本机审阅</button>
-        <button v-if="joint && ['unfinished', 'scope_mismatch'].includes(joint.status) && c.driver && c.participating && c.phase === 'DELIVERY_PENDING'"
-          class="btn-secondary btn-xs" type="button" :disabled="c.busy" @click="reworkVersion = joint.version">退回本轮输入</button>
-        <ConfirmActionModal :show="!!reworkVersion && reworkVersion === joint?.version" title="退回本轮输入？"
-          message="恢复本任务开工前的代码。本轮独立输出仍保留在历史记录中。" :cancel-text="t('common.cancel')" confirm-text="退回" :loading="c.busy"
-          @cancel="reworkVersion = ''" @confirm="async () => { if (reworkVersion === joint?.version) await c.receiveReviewed('rework'); reworkVersion = '' }" />
+        <button
+          v-if="joint?.expert"
+          class="joint-pill-trigger"
+          :class="{ 'is-pending': joint.expert.status === 'expert_pending' }"
+          type="button"
+          @click="openTaskReview(joint.expert.version)"
+        >
+          <Scale :size="12" />
+          <span>{{ joint.expert.status === 'expert_pending' ? '冲突验收' : '查看验收结论' }}</span>
+        </button>
+        <button
+          v-else-if="joint && joint.status !== 'verified'"
+          class="joint-pill-trigger"
+          type="button"
+          @click="openTaskReview()"
+        >
+          <span>{{ jointLabel }}</span>
+        </button>
+        <button v-if="canReceiveReviewed" type="button" class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">接收到本机审阅</button>
+        <button v-if="canRework && joint" class="btn-secondary btn-xs" type="button" :disabled="c.busy" @click="reworkVersion = joint.version">退回本轮输入</button>
         <RepositoryUpdateEntry class="update-entry" :model="updates" @open="showRemoteChanges" />
       </div>
         <!-- 分段筛选条与搜索过滤 -->
@@ -426,6 +552,7 @@ async function confirmRestore() {
           </div>
         </footer>
     </template>
+    <ConfirmActionModal :show="!!reworkVersion && reworkVersion === joint?.version" title="退回本轮输入？" message="恢复本任务开工前的代码。本轮独立输出仍保留在历史记录中。" :cancel-text="t('common.cancel')" confirm-text="退回" :loading="c.busy" @cancel="reworkVersion = ''" @confirm="async () => { if (reworkVersion === joint?.version) await c.receiveReviewed('rework'); reworkVersion = '' }" />
     <ConfirmActionModal :show="Boolean(pendingRestore)" :title="t('collaboration.restoreTitle', { count: pendingRestore?.conflicts.length || 0 })" :message="t('collaboration.backupFirst')" :cancel-text="t('common.cancel')" :confirm-text="t('collaboration.confirmRestore')" :loading="c.busy" @cancel="pendingRestore = null" @confirm="confirmRestore"><template #content><pre class="restore-paths">{{ restoreDescription }}</pre></template></ConfirmActionModal>
     <ConfirmActionModal :show="deviceConfirmation" tone="primary" :title="t('collaboration.ui.device')" :message="t(`collaboration.ui.${deviceHint}`)" :cancel-text="t('common.cancel')" :confirm-text="t(canReconnect ? 'collaboration.ui.actions.reconnect' : 'common.confirm')" :loading="c.busy" @cancel="deviceConfirmation = false" @confirm="async () => { if (canReconnect) await c.claimDriver(); deviceConfirmation = false; c.view.page = 'files' }" />
   </section>
@@ -433,10 +560,60 @@ async function confirmRestore() {
 
 <style scoped>
 .parallel-warning { font-size:12px; color:#92400e; }
-.joint-check { position:relative; font-size:12px; color:#975109; }
-.joint-check summary { cursor:pointer; padding:4px 8px; background:#fff7e8; border-radius:6px; }
-.joint-check-list { position:absolute; top:calc(100% + 6px); left:0; z-index:15; display:grid; gap:7px; width:min(300px,60vw); max-height:45vh; overflow:auto; overflow-wrap:anywhere; padding:14px; border:1px solid #e2e8f0; border-radius:8px; background:white; color:#475569; box-shadow:0 10px 28px #0f172a16; }
-.joint-check-row { display:flex; justify-content:space-between; gap:8px; }
+.joint-pill-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.joint-pill-trigger:hover {
+  border-color: #cbd5e1;
+  color: #0f172a;
+  background: #f8fafc;
+}
+.joint-pill-trigger.is-pending {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  font-weight: 600;
+}
+.joint-pill-trigger.is-pending:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+}
+.nav-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #475569;
+  line-height: 1;
+}
+.nav-tab-badge.is-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+.nav-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d97706;
+  flex-shrink: 0;
+}
 .diff-scope-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid #e2e8f0; }
 .diff-purpose-tabs { display:flex; gap:2px; padding:3px; border-radius:9999px; background:#f1f5f9; }
 .diff-purpose-tabs button { border:0; border-radius:9999px; padding:5px 14px; color:#64748b; font-size:12px; background:transparent; cursor:pointer; transition:all 0.15s ease; }

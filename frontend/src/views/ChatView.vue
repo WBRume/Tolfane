@@ -9,7 +9,9 @@ import ChatExecutionInput from '@/components/chat/ChatExecutionInput.vue'
 import PreInputPanel from '@/components/chat/PreInputPanel.vue'
 import ApplyPatchDrawer from '@/components/local-agent/ApplyPatchDrawer.vue'
 import CollaborationInputStatus from '@/components/collaboration/CollaborationInputStatus.vue'
+import CollaborationJointCard from '@/components/collaboration/CollaborationJointCard.vue'
 import CollaborationLeaveDialog from '@/components/collaboration/CollaborationLeaveDialog.vue'
+import { useReviewDeepLink } from '@/composables/collaboration/useReviewDeepLink'
 import TaskSessionShareDialog from '@/components/chat/TaskSessionShareDialog.vue'
 import TaskDetailDialog from '@/components/task-detail/TaskDetailDialog.vue'
 import ShareSuggestionPanel from '@/components/chat/ShareSuggestionPanel.vue'
@@ -119,6 +121,15 @@ watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.
   if (vm.currentTask?.execution_location !== 'SERVER' || vm.isTaskProvisioning || !repositories?.length || repositories.some(repo => !repo.base_commit_sha)) return
   if (consumeCollaborationIntent(String(vm.route.params.wsId || ''), vm.currentTask.id)) showApplyPatchDrawer.value = true
 })
+
+const openCollaborationReviewDrawer = (target: 'review' | 'workspace-reviews' | 'files', version?: string) => {
+  if (!vm.collaboration) return
+  if (version !== undefined) vm.collaboration.view.value.reviewVersion = version
+  vm.collaboration.view.value.page = target
+  showApplyPatchDrawer.value = true
+}
+
+useReviewDeepLink(vm, openCollaborationReviewDrawer)
 const showTaskDetails = ref(false)
 watch(() => vm.currentTask?.id, () => { showTaskDetails.value = false })
 const showRequirementLinkDrawer = ref(false)
@@ -308,7 +319,19 @@ watch(
             || vm.showTaskSkillsDrawer || vm.contextWindowDrawerOpen || Boolean(vm.closeoutMode)
             || vm.showTaskModal"
           @undo-request="handleUndoRequest"
-        />
+        >
+          <template #after-messages>
+            <CollaborationJointCard
+              v-if="vm.collaboration?.supported.value && vm.currentTask && !vm.hidePatchWorkflows"
+              :controller="vm.collaboration"
+              :workspace-id="String(vm.route.params.wsId || '')"
+              :task-id="String(vm.currentTask.id)"
+              @open-review="version => openCollaborationReviewDrawer('review', version)"
+              @open-workspace-reviews="openCollaborationReviewDrawer('workspace-reviews')"
+              @open-diff="openCollaborationReviewDrawer('files')"
+            />
+          </template>
+        </ChatHistoryPanel>
 
         <!-- 快捷操作行 -->
         <VerificationActions :vm="vm">

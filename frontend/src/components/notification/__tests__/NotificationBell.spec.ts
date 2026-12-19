@@ -151,6 +151,32 @@ describe('NotificationBell', () => {
     wrapper.unmount()
   })
 
+  it('keeps a review notification when switching to the requested task is cancelled', async () => {
+    const version = 'b'.repeat(64)
+    const item = makeItem({ type: 'joint_expert_review', payload: { workspace_id: 'ws-1', task_id: 'task-9', version } })
+    vi.mocked(api.get).mockResolvedValue({ data: { items: [item], total: 1 } })
+    routerPush.mockResolvedValueOnce({ type: 4 })
+    const wrapper = await mountBell()
+    await openPopover(wrapper)
+    document.body.querySelector<HTMLButtonElement>('.item-open')!.click()
+    await flushAsync()
+    expect(routerPush).toHaveBeenCalledWith(`/workspaces/ws-1/chat/task-9?review=${version}`)
+    expect(api.delete).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('displays the same age for UTC database times, UTC ISO and offset timestamps', async () => {
+    const dates = ['2026-12-19T12:30:53.123456', '2026-12-19T12:30:53Z', '2026-12-19T20:30:53+08:00', 'invalid']
+    const items = dates.map((created_at, i) => makeItem({ id: String(i), created_at }))
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 19, 12, 35, 0))
+    vi.mocked(api.get).mockResolvedValue({ data: { items, total: items.length } })
+    const wrapper = await mountBell()
+    await openPopover(wrapper)
+    expect(Array.from(document.querySelectorAll('.item-time'), node => node.textContent))
+      .toEqual(['4 分钟前', '4 分钟前', '4 分钟前', ''])
+    wrapper.unmount()
+  })
+
   it('removes a single item via the X button without navigating', async () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url.includes('unread-count')) return { data: { count: 1 } }

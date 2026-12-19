@@ -60,6 +60,21 @@ const generationError = ref('')
 const drawerLevel = ref(1)
 const collaborationError = ref('')
 watch(() => [props.task?.id, props.show], () => { collaborationError.value = '' })
+watch(
+  () => [props.show, props.collaboration?.view.value.page] as const,
+  ([visible, page]) => {
+    if (visible && page === 'workspace-reviews' && drawerLevel.value < 2) {
+      drawerLevel.value = 2
+    }
+  },
+  { immediate: true },
+)
+
+const openPeerTask = (targetTaskId: string) => {
+  if (!workspaceId.value || !targetTaskId) return
+  void router.push({ name: 'taskChat', params: { wsId: workspaceId.value, taskId: targetTaskId } })
+  emit('close')
+}
 const selectedFilePath = ref<string | null>(null)
 
 const agentTask = computed<AgentTask | null>(() => {
@@ -303,7 +318,16 @@ watch(
       </button>
     </template>
 
-    <LocalCollaborationPanel v-if="isCollaboration && collaboration && collaborationReview && task" :controller="collaboration" :review-query="collaborationReview" :workspace-id="workspaceId" :task-id="String(task.id)" @error="collaborationError = $event" />
+    <LocalCollaborationPanel
+      v-if="isCollaboration && collaboration && collaborationReview && task"
+      :controller="collaboration"
+      :review-query="collaborationReview"
+      :workspace-id="workspaceId"
+      :task-id="String(task.id)"
+      @error="collaborationError = $event"
+      @open-task="openPeerTask"
+      @close-drawer="emit('close')"
+    />
     <section v-else class="apply-patch-drawer">
       <OwnResourceApply v-if="proposal && !isCollaboration" :workspace-id="workspaceId" :proposal-id="proposal.id" />
       <!-- Top Bar: Task & Status Context -->

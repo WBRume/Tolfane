@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CheckCheck, X } from '@/components/icons'
 import type { AppNotificationItem } from '@/stores/notification'
@@ -21,11 +21,16 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const hasUnread = computed(() => props.items.some((item) => !item.read_at))
+const now = ref(Date.now())
+const timer = window.setInterval(() => { now.value = Date.now() }, 60_000)
+onUnmounted(() => window.clearInterval(timer))
 
 const formatTime = (iso: string | null): string => {
   if (!iso) return ''
-  const date = new Date(iso)
-  const diffMin = Math.floor((Date.now() - date.getTime()) / 60000)
+  // Notification timestamps without an offset are stored in UTC.
+  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`)
+  if (!Number.isFinite(date.getTime())) return ''
+  const diffMin = Math.floor((now.value - date.getTime()) / 60000)
   if (diffMin < 1) return t('notification.just_now')
   if (diffMin < 60) return t('notification.minutes_ago', { n: diffMin })
   const diffHour = Math.floor(diffMin / 60)
