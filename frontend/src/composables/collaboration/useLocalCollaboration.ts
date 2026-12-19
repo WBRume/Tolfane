@@ -37,7 +37,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const directories = shallowRef<{ mapped_repositories?: number; task_root: string; repositories: Array<{ task_repository_id: string; local_worktree_path: string }> } | null>(null)
   const activity = ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 })
   const progressive = shallowRef(localStorage.getItem(`collaboration.progressive:${options.task()?.id}`) === 'true')
-  const view = ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' })
+  const view = ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '', reviewScope: 'task' as 'all' | 'task' })
   const mappings = ref<Record<string, { local_path: string; configured_git_url: string }>>({})
   const available = Boolean(desktop?.collaboration)
   const identity = reactive({ client_id: clientId(), instance_id: INSTANCE_ID })
@@ -411,13 +411,16 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         const scanned = await native<LocalCollaborationStatus>('status', { task_id: String(options.task()?.id), background: true }); check(token); local.value = scanned
       } catch (reason) {
         if (!bindingPrepared(local.value)) {
-          preparationRequired.value = true
+          await releaseUnpreparedSession()
           // Older desktop hosts return the filesystem error instead of a domain code.
           if (/COLLABORATION_BINDING_MISSING|ENOENT[^\n]*[\\/]collaboration[\\/]bindings[\\/]/i.test(String(reason))) throw new Error(t('collaboration.preparationRequired'))
         }
         throw reason
       }
-      if (!bindingPrepared(local.value)) { preparationRequired.value = true; throw new Error(t('collaboration.preparationRequired')) }
+      if (!bindingPrepared(local.value)) {
+        await releaseUnpreparedSession()
+        throw new Error(t('collaboration.preparationRequired'))
+      }
       if (next.input_snapshot_id) {
         // Compare the accepted handoff against the native baseline before applying output.
         const accepted = input.value?.snapshot_id === next.input_snapshot_id ? input.value : await snapshot(next.input_snapshot_id); check(token)
@@ -473,12 +476,25 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   watch(busy, value => { if (!value) { operationStage.value = ''; if (!disposed && !leaving.value && (refreshQueued || localRefreshQueued || eventVersion)) void drainUpdates() } })
 
+  async function releaseUnpreparedSession(leaseEpoch?: number) {
+    try { await suspendLocal() } catch { /* 清理期忽略本地挂起次生错误 */ }
+    const epoch = leaseEpoch ?? state.value?.lease_epoch
+    if (epoch && driver.value && enabled.value) {
+      try {
+        state.value = await remote().post('release-driver', { ...identity, lease_epoch: epoch, operation_id: crypto.randomUUID() })
+      } catch { /* 保留原始失败提示，不覆盖 error */ }
+    }
+    participating.value = false
+    preparationRequired.value = false
+  }
+
   async function enable() {
     if (busy.value || !available || !state.value || state.value.repository_configured === false) return
     if (state.value.enabled) { if (!participating.value) await claimDriver(); else await recover(); return }
     establishing.value = true
     busy.value = true; error.value = ''
     const token = generation, taskId = String(options.task()?.id), started = performance.now()
+    let acquiredLeaseEpoch: number | undefined
     try {
       if (state.value.capabilities?.checkout_delivery !== 1) throw new Error(t('collaboration.checkoutServerRequired'))
       await loadMappings(); check(token)
@@ -496,8 +512,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const { initial_delivery: delivery, ...accepted } = await remote().enable({ ...identity, operation_id: operationId,
         checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) })
       check(token); state.value = accepted
+      acquiredLeaseEpoch = accepted.lease_epoch
       const enabledAt = performance.now()
-      participating.value = true; receivedOnce.value = false
       preparationRequired.value = true
       let prepared: number
       if (inspected) prepared = await receiveCheckout(delivery, token, inspected, previousBindingId)
@@ -506,13 +522,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         prepared = performance.now()
         if (accepted.snapshot_id) await reconcile(await snapshot(accepted.snapshot_id), token)
       }
+      participating.value = true; receivedOnce.value = false
       localStorage.removeItem(operationKey)
       performance.measure('collaboration.first-connect.mapping', { start: started, end: checked })
       performance.measure('collaboration.first-connect.server', { start: checked, end: enabledAt })
       performance.measure('collaboration.first-connect.local-wait', { start: enabledAt, end: prepared })
       performance.measure('collaboration.first-connect.delivery', { start: prepared, end: performance.now() })
       performance.measure('collaboration.first-connect.total', { start: started, end: performance.now() })
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) {
+      if (token === generation) {
+        const message = formatApiError(reason, t('collaboration.failed'))
+        if (acquiredLeaseEpoch !== undefined) await releaseUnpreparedSession(acquiredLeaseEpoch)
+        else { participating.value = false; preparationRequired.value = false }
+        error.value = message
+      }
+    }
     finally {
       void native('cancel_checkout', {task_id: taskId}).catch(() => {})
       if (token === generation) { establishing.value = false; busy.value = false }
@@ -595,18 +619,34 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     establishing.value = true
     busy.value = true
     const token = generation
+    let acquiredLeaseEpoch: number | undefined
+    let ready = false
     try {
       await loadMappings(); check(token)
-      const claimed = await remote().post('claim-driver', { ...identity, operation_id: crypto.randomUUID() }); check(token); state.value = claimed; participating.value = true; receivedOnce.value = false
+      const claimed = await remote().post('claim-driver', { ...identity, operation_id: crypto.randomUUID() }); check(token); state.value = claimed
+      acquiredLeaseEpoch = claimed.lease_epoch
       local.value = await readBinding()
       lastTarget = ''; lastProgress = ''; lastLease = 0; leaseRetryAt = 0; deliveryRetryRequired.value = false; error.value = ''
       check(token)
+      if (state.value.recovery_kind === 'SERVER_INPUT') {
+        state.value = await remote().post('recover-input', { ...fence(), operation_id: state.value.recovery_operation_id || `handoff:${state.value.pending_submission_id}` }); check(token)
+      } else if (state.value.recovery_kind === 'SERVER_OUTPUT' || phase.value === 'STOPPING') {
+        state.value = await remote().post('recover-output', { ...fence(), operation_id: crypto.randomUUID() }); check(token)
+      }
       if (claimed.checkout_delivery_pending && claimed.snapshot_id) {
         await receiveCheckout(await remote().initialDelivery(claimed.snapshot_id), token)
       } else await prepareCurrentBinding(token)
-    } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')) }
+      participating.value = true; receivedOnce.value = false; ready = true
+    } catch (reason) {
+      if (token === generation) {
+        const message = formatApiError(reason, t('collaboration.failed'))
+        if (acquiredLeaseEpoch !== undefined) await releaseUnpreparedSession(acquiredLeaseEpoch)
+        else { participating.value = false; preparationRequired.value = false }
+        error.value = message
+      }
+    }
     finally { establishing.value = false; busy.value = false }
-    await refresh()
+    if (ready) await refresh()
   }
   async function recover() {
     if (busy.value || !driver.value || !state.value || state.value.driver_connected === false) return
@@ -824,7 +864,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     label: computed(() => active.value?.label.value || ''), blocked: computed(() => active.value?.blocked.value || false),
     conflicts: computed(() => active.value?.conflicts.value || []), mappings: computed(() => active.value?.mappings.value || {}),
     directories: computed(() => active.value?.directories.value || null), activity: computed(() => active.value?.activity.value || { direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }),
-    view: computed(() => active.value?.view.value || { page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' }),
+    view: computed(() => active.value?.view.value || { page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '', reviewScope: 'task' as 'all' | 'task' }),
     progressive: computed(() => active.value?.progressive.value || false), setProgressive: (value: boolean) => active.value?.setProgressive(value),
     initializationIdentity: async () => active.value?.initializationIdentity(),
     resetForInitialization: async (command: Record<string, any>) => { if (!active.value) throw new Error('COLLABORATION_CONTEXT_CHANGED'); return active.value.resetForInitialization(command) },

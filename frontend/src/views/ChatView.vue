@@ -124,8 +124,14 @@ watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.
 
 const openCollaborationReviewDrawer = (target: 'review' | 'workspace-reviews' | 'files', version?: string) => {
   if (!vm.collaboration) return
-  if (version !== undefined) vm.collaboration.view.value.reviewVersion = version
-  vm.collaboration.view.value.page = target
+  if (target === 'files') {
+    vm.collaboration.view.value.page = 'files'
+  } else {
+    vm.collaboration.view.value.page = 'review'
+    vm.collaboration.view.value.reviewScope = target === 'workspace-reviews' ? 'all' : 'task'
+    if (version !== undefined) vm.collaboration.view.value.reviewVersion = version
+    else if (target === 'workspace-reviews') vm.collaboration.view.value.reviewVersion = ''
+  }
   showApplyPatchDrawer.value = true
 }
 

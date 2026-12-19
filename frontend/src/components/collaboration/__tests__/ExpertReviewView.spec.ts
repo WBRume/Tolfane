@@ -68,12 +68,12 @@ const otherReview: ExpertReview = {
   })),
 }
 
-function mountQueue(mode: 'task' | 'workspace' = 'workspace') {
+function mountQueue(scope: 'all' | 'task' = 'all') {
   const wrapper = mount(CollaborationReviewTab, {
     props: {
-      mode, workspaceId: 'w', taskId: 'a', activeVersion: version,
+      scope, workspaceId: 'w', taskId: 'a', activeVersion: version,
       'onUpdate:activeVersion': (activeVersion: string) => { void wrapper.setProps({ activeVersion }) },
-      onSwitchWorkspaceTab: () => { void wrapper.setProps({ mode: 'workspace' }) },
+      'onUpdate:scope': (nextScope: 'all' | 'task') => { void wrapper.setProps({ scope: nextScope }) },
     },
   })
   return wrapper
@@ -114,29 +114,20 @@ describe('collaboration review notification deep link and drawer workflow', () =
     expect(resolveNotificationTarget(invalidVersion)).toBeNull()
   })
 
-  it('keeps code and original requirements collapsed by default and submits an explicit versioned choice', async () => {
-    const wrapper = mount(CollaborationReviewTab, {
-      props: {
-        mode: 'task',
-        workspaceId: 'w',
-        taskId: 'a',
-        activeVersion: version,
-      },
-    })
+  it('highlights inline code differences directly, keeps long requirements collapsed, and submits an explicit versioned choice', async () => {
+    const wrapper = mountQueue('task')
     await flushPromises()
 
     expect(wrapper.get('.question-title').text()).toBe(entry.question)
-    expect(wrapper.get('.reference-toggle').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.find('.reference-drawer').exists()).toBe(false)
+    expect(wrapper.findAll('.code-diff-hl').map(el => el.text())).toEqual(['a', 'b'])
+    expect(wrapper.find('.req-drawer').exists()).toBe(false)
     expect(wrapper.text()).toContain('新人少付一成')
     expect(wrapper.get('.confirm-primary-btn').attributes('disabled')).toBeDefined()
 
-    // 展开按需核对区，验证代码与原始需求可切换查看
-    await wrapper.get('.reference-toggle').trigger('click')
-    expect(wrapper.find('.code-compare-pre').exists()).toBe(true)
-    expect(wrapper.text()).toContain('return b;')
-    await wrapper.findAll('.reference-tab-btn')[1]!.trigger('click')
-    expect(wrapper.text()).toContain('新人九折')
+    // 展开按需原始需求（不误触发选卡）
+    await wrapper.findAll('.req-toggle-btn')[1]!.trigger('click')
+    expect(wrapper.find('.req-drawer').text()).toContain('新人九折')
+    expect(wrapper.get('.confirm-primary-btn').attributes('disabled')).toBeDefined()
 
     // 选择方案并填写单行备注后显式提交
     await wrapper.findAll('.option-card')[1]!.trigger('click')
@@ -150,8 +141,8 @@ describe('collaboration review notification deep link and drawer workflow', () =
     await flushPromises()
 
     expect(post).toHaveBeenCalledWith('review/expert', { task_id: 'b', version, note: '新客活动' })
-    expect(wrapper.get('.decision-summary').text()).toContain('折扣')
-    expect(wrapper.get('.progress-list').text()).toContain('正在开发')
+    expect(wrapper.get('.decision-card').text()).toContain('折扣')
+    expect(wrapper.get('.track-list').text()).toContain('正在开发')
     expect(wrapper.find('.sticky-confirm-bar').exists()).toBe(false)
     expect(wrapper.emitted('decided')).toHaveLength(1)
     wrapper.unmount()
@@ -159,20 +150,13 @@ describe('collaboration review notification deep link and drawer workflow', () =
 
   it('filters workspace queue, enforces read-only detail, and jumps to next pending item', async () => {
     expertReviews.mockResolvedValue([{ ...review, can_review: false }])
-    const wrapper = mount(CollaborationReviewTab, {
-      props: {
-        mode: 'workspace',
-        workspaceId: 'w',
-        taskId: 'a',
-        activeVersion: version,
-      },
-    })
+    const wrapper = mountQueue('all')
     await flushPromises()
 
     await wrapper.get('.sidebar-search-input').setValue('起步价')
     expect(wrapper.findAll('.queue-row')).toHaveLength(1)
     expect(wrapper.find('.sticky-confirm-bar').exists()).toBe(false)
-    expect(wrapper.findAll('.option-card').every(btn => btn.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.findAll('.option-card').every(card => card.attributes('aria-disabled') === 'true')).toBe(true)
 
     await wrapper.get('.next-link-btn').trigger('click')
     expect(wrapper.emitted('update:activeVersion')?.at(-1)).toEqual([otherVersion])
@@ -241,7 +225,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     await wrapper.get('.note-input').setValue('待确认草稿')
     await wrapper.findAll('.group-tab-btn')[2]!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('该分类下暂无记录')
+    expect(wrapper.text()).toContain('暂无记录')
     expect(wrapper.find('.sticky-confirm-bar').exists()).toBe(false)
     await wrapper.findAll('.group-tab-btn')[0]!.trigger('click')
     await flushPromises()
@@ -255,15 +239,17 @@ describe('collaboration review notification deep link and drawer workflow', () =
     wrapper.unmount()
   })
 
-  it('opens the workspace queue when the next review belongs to another task', async () => {
+  it('switches scope to all when the next review belongs to another task', async () => {
     expertReviews.mockImplementation(async requested => [requested === otherVersion ? otherReview : review])
     const wrapper = mountQueue('task')
     await flushPromises()
     await wrapper.get('.next-link-btn').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.workspace-review-layout').exists()).toBe(true)
+    expect(wrapper.find('.unified-review-layout').exists()).toBe(true)
+    expect(wrapper.get('.scope-btn.is-active').text()).toContain('全部')
     expect(wrapper.get('.question-title').text()).toBe(otherEntry.question)
     expect(wrapper.get('.queue-row.is-active').text()).toContain(otherEntry.question)
+    expect(wrapper.find('.joint-action-strip').exists()).toBe(false)
     expect(wrapper.emitted('update:activeVersion')).toEqual([[otherVersion]])
     await wrapper.findAll('.option-card')[0]!.trigger('click')
     await wrapper.get('.confirm-primary-btn').trigger('click')
@@ -305,7 +291,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     const controller = { state: ref({ joint }) } as unknown as LocalCollaboration
     const card = mount(CollaborationJointCard, { props: { controller, workspaceId: 'w', taskId: 'a' } })
     const panel = mount(CollaborationReviewTab, { props: {
-      mode: 'task', workspaceId: 'w', taskId: 'a', activeVersion: version, canReceiveReviewed: true, joint,
+      scope: 'task', workspaceId: 'w', taskId: 'a', activeVersion: version, canReceiveReviewed: true, joint,
     } })
     await flushPromises()
     expect(card.text()).toContain('业务行为待确认')

@@ -63,7 +63,7 @@ watch(() => [props.task?.id, props.show], () => { collaborationError.value = '' 
 watch(
   () => [props.show, props.collaboration?.view.value.page] as const,
   ([visible, page]) => {
-    if (visible && page === 'workspace-reviews' && drawerLevel.value < 2) {
+    if (visible && (page === 'review' || page === 'workspace-reviews') && drawerLevel.value < 2) {
       drawerLevel.value = 2
     }
   },

@@ -76,13 +76,14 @@ const canRework = computed(() =>
 const presentation = computed(() => {
   const j = joint.value
   if (!j) return null
+  const hasEntries = relevantEntries.value.length > 0
   if (j.expert?.status === 'expert_pending' || j.status === 'expert_pending') {
     const openCount = relevantEntries.value.filter(row => row.phase === 'OPEN').length
     return {
       tone: 'is-amber',
       icon: 'scale',
-      title: openCount > 1 ? `本轮发现 ${openCount} 处互斥修改，待专家确认` : '本轮发现互斥修改，待专家确认',
-      desc: '在右侧协作抽屉中对比方案并确认标准，其余并行任务将自动对齐。',
+      title: openCount > 1 ? `存在 ${openCount} 处互斥修改，待确认方案` : '存在互斥修改，待确认方案',
+      desc: hasEntries ? '' : '确认采用方案后，其余任务自动对齐',
       cta: '去对比裁决',
       action: 'review' as const,
     }
@@ -91,8 +92,8 @@ const presentation = computed(() => {
     return {
       tone: 'is-blue',
       icon: 'loading',
-      title: '正在按验收标准自动对齐并行任务',
-      desc: '获选方案保留获批实现，其余任务正在受约束续跑并核对独立改动。',
+      title: '正在按已选方案对齐并行任务',
+      desc: hasEntries ? '' : '对齐完成后即可审阅独立改动',
       cta: '查看进展',
       action: 'review' as const,
     }
@@ -101,8 +102,8 @@ const presentation = computed(() => {
     return {
       tone: 'is-rose',
       icon: 'alert',
-      title: '受约束续跑需要核查',
-      desc: '部分参与任务在对齐或补修检查时受阻，请打开抽屉查看诊断详情。',
+      title: '并行任务对齐受阻，需核查',
+      desc: hasEntries ? '' : '请打开冲突验收查看受阻原因',
       cta: '查看诊断',
       action: 'review' as const,
     }
@@ -112,8 +113,8 @@ const presentation = computed(() => {
       return {
         tone: 'is-emerald',
         icon: 'check',
-        title: j.expert?.status === 'expert_aligned' ? '互斥验收已对齐，独立改动已接收至本机' : '独立改动已接收至本机',
-        desc: '可在变更差异中复核本任务独立补丁，或随时查看验收结论。',
+        title: j.expert?.status === 'expert_aligned' ? '已对齐并接收至本机' : '独立改动已接收至本机',
+        desc: '',
         cta: '查看结论',
         action: 'review' as const,
       }
@@ -121,8 +122,8 @@ const presentation = computed(() => {
     return {
       tone: 'is-amber',
       icon: 'shield',
-      title: j.expert?.status === 'expert_aligned' ? '已按验收结论对齐，待审阅独立改动' : '业务行为待确认',
-      desc: `${jointCheckSummary(j.checks)}。接收前请核对业务行为。`,
+      title: j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '业务行为待确认',
+      desc: jointCheckSummary(j.checks),
       cta: canReceiveReviewed.value ? '接收到本机审阅' : '查看验收',
       action: canReceiveReviewed.value ? ('receive' as const) : ('review' as const),
     }
@@ -131,26 +132,26 @@ const presentation = computed(() => {
     return {
       tone: 'is-rose',
       icon: 'alert',
-      title: j.status === 'scope_mismatch' ? '检测到改动超出任务范围' : '本轮独立改动尚未完成',
-      desc: '可打开冲突验收查看校验明细，或确认退回至本轮开工前快照（历史输出保留）。',
-      cta: canRework.value ? '去处理 / 退回输入' : '查看校验',
+      title: j.status === 'scope_mismatch' ? '改动超出任务范围' : '本轮独立改动未完成',
+      desc: '可查看校验明细或退回至本轮开工前快照',
+      cta: canRework.value ? '查看 / 退回' : '查看校验',
       action: 'review' as const,
     }
   }
   const fallbackLabels: Record<string, string> = {
     weakened: '受保护断言已变化',
-    overlap: '检测到并行修改重叠',
+    overlap: '并行修改重叠',
     syntax: '联合语法校验未通过',
     regression: '原有测试未通过',
-    order_conflict: '组合顺序影响验证结果',
-    semantic_conflict: '联合行为检查未通过',
-    independent_failed: '独立版本检查未通过',
+    order_conflict: '组合顺序影响结果',
+    semantic_conflict: '联合检查未通过',
+    independent_failed: '独立检查未通过',
   }
   return {
     tone: 'is-amber',
     icon: 'alert',
     title: fallbackLabels[j.status] || '联合校验待确认',
-    desc: `涉及 ${j.paths.length} 个文件，请在协作抽屉查看详细校验项。`,
+    desc: `涉及 ${j.paths.length} 个文件`,
     cta: '查看详情',
     action: 'review' as const,
   }
@@ -208,7 +209,7 @@ watch(
 
       <div class="card-copy">
         <strong class="card-title">{{ presentation.title }}</strong>
-        <p class="card-desc">{{ presentation.desc }}</p>
+        <p v-if="presentation.desc" class="card-desc">{{ presentation.desc }}</p>
       </div>
 
       <div class="card-actions">
@@ -248,7 +249,7 @@ watch(
     <div v-if="otherWorkspaceOpenCount > 0" class="card-ws-footer">
       <span>工作区其他任务另有 {{ otherWorkspaceOpenCount }} 项待你确认</span>
       <button type="button" class="ws-link-btn" @click="emit('open-workspace-reviews')">
-        打开全区验收
+        查看全部
         <ArrowRightIcon :size="12" />
       </button>
     </div>
@@ -261,24 +262,18 @@ watch(
   max-width: 780px;
   margin: 12px auto 4px;
   flex-shrink: 0;
-  border-radius: 16px;
+  border-radius: 14px;
   border: 1px solid #e2e8f0;
-  border-left: 3px solid #cbd5e1;
   background: #ffffff;
-  box-shadow: 0 4px 16px -10px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.03);
   overflow: hidden;
 }
-
-.joint-timeline-card.is-amber { border-left-color: #f59e0b; }
-.joint-timeline-card.is-blue { border-left-color: #0284c7; }
-.joint-timeline-card.is-emerald { border-left-color: #10b981; }
-.joint-timeline-card.is-rose { border-left-color: #f43f5e; }
 
 .card-main-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 13px 16px;
+  padding: 12px 16px;
   flex-wrap: wrap;
 }
 

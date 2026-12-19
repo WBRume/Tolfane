@@ -24,7 +24,7 @@ watch([() => props.controller, pending, needsAttention], ([, transient, attentio
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
-function open() { openCollaborationView(props.controller, ui.value?.action === 'device'); emit('open') }
+function open() { openCollaborationView(props.controller); emit('open') }
 </script>
 
 <template>

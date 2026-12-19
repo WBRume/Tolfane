@@ -46,7 +46,7 @@ function fixture() {
     participating: ref(true), leaving: ref(false), receivedOnce: ref(false), leave: vi.fn(), receiveOnce: vi.fn(), enable: vi.fn(), state, local, input: ref(input), cloud: ref<CollaborationManifest | null>(cloud), available: true, supported: ref(true), enabled: ref(true), driver: ref(true), remoteSender: ref(false), phase: computed(() => state.value.sync_phase),
     conflicts: computed(() => local.value.conflicts || []), error: ref(''), busy: ref(false), blocked: ref(false), loading: ref(false), preparationRequired: ref(false), mappingChecks: ref([]), mappings: ref({}),
     activity: ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 }), progressive: ref(false), operationStage: ref(''), operationSeconds: ref(0),
-    view: ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '' }),
+    view: ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '', reviewVersion: '', reviewScope: 'task' as 'all' | 'task' }),
     restore: vi.fn(), recover: vi.fn(), cancelPreparation: vi.fn(), claimDriver: vi.fn(), listBackups: vi.fn().mockResolvedValue({ backups: [] }), checkMappings: vi.fn(), selectMapping: vi.fn(), readText: vi.fn().mockResolvedValue('text'), setProgressive: vi.fn(), refresh: vi.fn(), handoffLocalChanges: vi.fn(),
   }
   const controller = model as unknown as LocalCollaboration
@@ -94,7 +94,7 @@ describe('local collaboration presentation and review', () => {
     expect(actions.find('[role="switch"]').exists()).toBe(false)
     expect(actions.find('.session-button').exists()).toBe(false)
     expect(panel.text()).not.toContain('仓库与版本')
-    expect(panel.text()).not.toContain('全区验收')
+    expect(panel.text()).not.toContain('冲突验收')
     expect(panel.get('.file-row .file').attributes('title')).toBe('reports/result.md')
     expect(panel.get('.file-download').attributes('disabled')).toBeUndefined()
     expect(panel.text()).toContain('导出当前文件')
@@ -257,15 +257,38 @@ describe('local collaboration presentation and review', () => {
     expect(header.get('[role="status"]').text()).toContain('无法启动 IDE')
     header.unmount(); panel.unmount()
   })
-  it('recovers a participating session from the header without creating another binding', async () => {
-    const { controller, model } = fixture()
+  it('recovers a participating session via the warning recovery icon button without text button clutter', async () => {
+    const { controller, model, state } = fixture()
     model.error.value = 'delivery failed'
     model.mappings.value = { dsh: { local_path: 'G:/dsh' }, repo: { local_path: 'G:/repo' } }
     const actions = mount(CollaborationActions, { props: { controller }, global: global() })
-    await actions.get('.session-button').trigger('click')
+    const recoveryBtn = actions.get('.recovery-icon-btn')
+    expect(recoveryBtn.attributes('aria-label')).toBe('重试接收')
+    expect(recoveryBtn.text()).toBe('')
+    expect(actions.find('.session-button.primary').exists()).toBe(false)
+    await recoveryBtn.trigger('click')
     expect(model.recover).toHaveBeenCalledOnce()
     expect(model.enable).not.toHaveBeenCalled()
+    // 断连时直接表现为开关关闭，不再出现「重新连接」按钮
+    state.value.driver_connected = false; await nextTick()
+    expect((actions.get('input[role="switch"][aria-label="本地协同"]').element as HTMLInputElement).checked).toBe(false)
+    expect(actions.find('.recovery-icon-btn').exists()).toBe(false)
     actions.unmount()
+  })
+  it('displays the active host user below the header title instead of rendering a device button', async () => {
+    const { controller, model, state } = fixture()
+    model.participating.value = false
+    model.driver.value = false
+    state.value.enabled = true
+    state.value.driver_connected = true
+    state.value.driver_profile = { display_name: '林夏', avatar_url: null, avatar_svg: null }
+    const header = mount(CollaborationHeader, { props: { controller }, global: global() })
+    const actions = mount(CollaborationActions, { props: { controller }, global: global() })
+    expect(header.get('[role="status"]').text()).toContain('主机：林夏')
+    expect(actions.find('.session-button.primary').exists()).toBe(false)
+    expect(actions.text()).not.toContain('查看同步设备')
+    expect(actions.text()).not.toContain('连接本地')
+    header.unmount(); actions.unmount()
   })
   it('keeps auto-receive beside refresh as an accessible switch only on the participating desktop', async () => {
     const { controller, model } = fixture()
@@ -295,7 +318,8 @@ describe('local collaboration presentation and review', () => {
     expect(panel.findComponent(CollaborationHistory).props()).toMatchObject({ workspaceId: 'ws', taskId: 'task' })
     expect(panel.text()).toContain('历史记录内容')
     expect(tabs()).toHaveLength(5)
-    expect(tabs().some(button => button.text().includes('全区验收'))).toBe(true)
+    expect(tabs().some(button => button.text().includes('冲突验收'))).toBe(true)
+    expect(tabs().some(button => button.text().includes('全区验收'))).toBe(false)
     expect(tabs().find(button => button.classes().includes('active'))?.text()).toBe('协作历史')
     expect(panel.emitted('history')).toBeUndefined()
     await tabs().find(button => button.text() === '变更差异')!.trigger('click')
@@ -438,6 +462,7 @@ describe('local collaboration presentation and review', () => {
     }
     openCollaborationView(controller)
     expect(controller.view.value.page).toBe('review')
+    expect(controller.view.value.reviewScope).toBe('task')
     expect(controller.view.value.reviewVersion).toBe(version)
   })
   it('selects and confirms only one repository, retains selection on cancel, and never restores a running preview', async () => {

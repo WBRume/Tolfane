@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, proxyRefs, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, Layers, RefreshCw, Scale, Search, Shield } from '@/components/icons'
+import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, RefreshCw, Scale, Search, Shield } from '@/components/icons'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import CodeComparison from './CodeComparison.vue'
@@ -84,29 +84,33 @@ watch(
 const taskReviewEntries = computed(() =>
   reviewSummaryEntries.value.filter(row => row.anchor === props.taskId || props.taskId in row.tasks),
 )
-const taskOpenReviewCount = computed(() =>
-  taskReviewEntries.value.filter(row => row.phase === 'OPEN').length,
-)
 const workspaceOpenReviewCount = computed(() =>
   reviewSummaryEntries.value.filter(row => row.phase === 'OPEN').length,
 )
 const workspaceMineOpenCount = computed(() =>
   reviewSummaryEntries.value.filter(row => row.phase === 'OPEN' && row.mine).length,
 )
-const showTaskReviewTab = computed(() =>
-  !repositoryFree.value && Boolean(joint.value || taskReviewEntries.value.length > 0 || c.value.view.page === 'review'),
+const reviewTabOpenCount = computed(() =>
+  workspaceMineOpenCount.value || workspaceOpenReviewCount.value,
 )
 const reviewVersion = computed({
   get: () => c.value.view.reviewVersion || '',
   set: (value: string) => { c.value.view.reviewVersion = value },
 })
+const reviewScope = computed<'all' | 'task'>({
+  get: () => c.value.view.reviewScope || 'task',
+  set: (value: 'all' | 'task') => { c.value.view.reviewScope = value },
+})
+const ui = useCollaborationPresentation(() => props.controller)
 const canReceiveReviewed = computed(() =>
   Boolean(
     joint.value?.status === 'review'
     && !joint.value.accepted
     && c.value.driver
     && c.value.participating
-    && c.value.phase === 'DELIVERY_PENDING',
+    && c.value.phase === 'DELIVERY_PENDING'
+    && !ui.value?.setup
+    && ui.value?.action === 'none',
   ),
 )
 const canRework = computed(() =>
@@ -115,18 +119,19 @@ const canRework = computed(() =>
     && ['unfinished', 'scope_mismatch'].includes(joint.value.status)
     && c.value.driver
     && c.value.participating
-    && c.value.phase === 'DELIVERY_PENDING',
+    && c.value.phase === 'DELIVERY_PENDING'
+    && !ui.value?.setup
+    && ui.value?.action === 'none',
   ),
 )
 
-function openTaskReview(version?: string) {
-  if (version) c.value.view.reviewVersion = version
+function openReview(version?: string, scope?: 'all' | 'task') {
+  const defaultScope: 'all' | 'task' =
+    joint.value || taskReviewEntries.value.length > 0 || !reviewSummaryEntries.value.length ? 'task' : 'all'
+  c.value.view.reviewScope = scope || defaultScope
+  if (version !== undefined) c.value.view.reviewVersion = version
   else if (!c.value.view.reviewVersion && joint.value?.expert?.version) c.value.view.reviewVersion = joint.value.expert.version
   c.value.view.page = 'review'
-}
-
-function openWorkspaceReviews() {
-  c.value.view.page = 'workspace-reviews'
 }
 
 function openFileFromReview(targetPath: string) {
@@ -154,7 +159,6 @@ function showRemoteChanges() {
 watch(() => props.taskId, () => { diffScope.value = 'cumulative' })
 const ide = useOpenInIde(() => c.value, () => props.workspaceId)
 watch(ide.error, message => emit('error', message))
-const ui = useCollaborationPresentation(() => props.controller)
 const downloadOnly = computed(() => c.value.receivedOnce && !c.value.participating)
 const tab = computed({ get: () => c.value.view.tab, set: value => { c.value.view.tab = value } })
 const pair = computed({ get: () => c.value.view.pair, set: value => { c.value.view.pair = value } })
@@ -332,17 +336,11 @@ async function confirmRestore() {
         <FileText :size="13" />
         <span>变更差异</span>
       </button>
-      <button v-if="showTaskReviewTab" class="nav-tab-item" :class="{ active: c.view.page === 'review' }" type="button" @click="openTaskReview()">
+      <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'review' || c.view.page === 'workspace-reviews' }" type="button" @click="openReview()">
         <Scale :size="13" />
         <span>冲突验收</span>
-        <small v-if="taskOpenReviewCount > 0" class="nav-tab-badge is-amber">{{ taskOpenReviewCount }}</small>
+        <small v-if="reviewTabOpenCount > 0" class="nav-tab-badge" :class="{ 'is-amber': workspaceMineOpenCount > 0 }">{{ reviewTabOpenCount }}</small>
         <i v-else-if="joint?.expert?.status === 'expert_pending' || joint?.status === 'expert_pending'" class="nav-tab-dot is-amber" aria-hidden="true" />
-      </button>
-      <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'workspace-reviews' }" type="button" @click="openWorkspaceReviews">
-        <Layers :size="13" />
-        <span>全区验收</span>
-        <small v-if="workspaceMineOpenCount > 0" class="nav-tab-badge is-amber">{{ workspaceMineOpenCount }}</small>
-        <small v-else-if="workspaceOpenReviewCount > 0" class="nav-tab-badge">{{ workspaceOpenReviewCount }}</small>
       </button>
       <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'settings' }" type="button" @click="c.view.page = 'settings'">
         <GitBranch :size="13" />
@@ -361,7 +359,7 @@ async function confirmRestore() {
     <ConfirmActionModal :show="c.view.page === 'disconnect'" tone="primary" :title="t('collaboration.session.disconnect')" :message="t('collaboration.session.leaveHint')" :cancel-text="t('common.cancel')" :confirm-text="t('collaboration.session.disconnect')" :loading="c.busy || c.leaving" @cancel="c.view.page = 'files'" @confirm="async () => { if (await c.leave()) c.view.page = 'files' }" />
     <CollaborationReviewTab
       v-if="c.view.page === 'review' || c.view.page === 'workspace-reviews'"
-      :mode="c.view.page === 'workspace-reviews' ? 'workspace' : 'task'"
+      :scope="c.view.page === 'workspace-reviews' ? 'all' : reviewScope"
       :workspace-id="workspaceId"
       :task-id="taskId"
       :active-version="reviewVersion"
@@ -370,10 +368,10 @@ async function confirmRestore() {
       :can-receive-reviewed="canReceiveReviewed"
       :can-rework="canRework"
       :busy="c.busy"
+      @update:scope="reviewScope = $event"
       @update:active-version="reviewVersion = $event"
       @open-file="openFileFromReview"
       @open-task="id => { emit('open-task', id); emit('close-drawer') }"
-      @switch-workspace-tab="openWorkspaceReviews"
       @receive-reviewed="c.receiveReviewed()"
       @rework="joint && (reworkVersion = joint.version)"
       @decided="handleReviewDecided"
@@ -400,16 +398,16 @@ async function confirmRestore() {
           class="joint-pill-trigger"
           :class="{ 'is-pending': joint.expert.status === 'expert_pending' }"
           type="button"
-          @click="openTaskReview(joint.expert.version)"
+          @click="openReview(joint.expert.version, 'task')"
         >
           <Scale :size="12" />
-          <span>{{ joint.expert.status === 'expert_pending' ? '冲突验收' : '查看验收结论' }}</span>
+          <span>{{ joint.expert.status === 'expert_pending' ? '去冲突验收' : '查看验收结论' }}</span>
         </button>
         <button
           v-else-if="joint && joint.status !== 'verified'"
           class="joint-pill-trigger"
           type="button"
-          @click="openTaskReview()"
+          @click="openReview('', 'task')"
         >
           <span>{{ jointLabel }}</span>
         </button>

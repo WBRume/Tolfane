@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, proxyRefs, ref } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
-import { CircleHelp, GitPullRequest } from '@/components/icons'
+import { CircleHelp, GitPullRequest, User } from '@/components/icons'
 import { ElPopover, ElTooltip } from 'element-plus'
 import { useCollaborationPresentation } from '@/composables/collaboration/useCollaborationPresentation'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
@@ -21,9 +21,13 @@ const repositoryCount = computed(() => proxyRefs(props.controller).state?.reposi
 const active = computed(() => ['loading', 'connecting', 'preparing', 'running', 'transferring', 'leaving'].includes(ui.value?.key || ''))
 const tone = computed(() => errors.value.length || ui.value?.tone === 'warning' ? 'warning' : active.value ? 'working'
   : ['ready', 'received', 'local'].includes(ui.value?.key || '') ? 'success' : 'neutral')
+const hostDriverName = computed(() =>
+  ui.value?.otherDriverActive ? (c.value.state?.driver_profile?.display_name?.trim() || '') : '',
+)
 const status = computed(() => props.reviewRunning && !c.value.participating ? t('task_deliverables.running')
   : c.value.state?.repository_configured === false ? t('task_deliverables.workspace_results')
-    : ['browse', 'connect'].includes(ui.value?.key || '') ? t('collaboration.phases.OFF') : ui.value?.title)
+    : ui.value?.otherDriverActive ? (hostDriverName.value ? `主机：${hostDriverName.value}` : ui.value.title)
+      : ['browse', 'connect'].includes(ui.value?.key || '') ? t('collaboration.phases.OFF') : ui.value?.title)
 </script>
 
 <template>
@@ -53,6 +57,10 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
           <template #reference><button class="error-trigger" type="button" :aria-label="t('collaboration.ui.errorDetails')" :title="errors.join('\n')"><span>{{ errors[0] }}</span><span class="error-more">详情</span></button></template>
           <div class="header-errors"><strong>{{ t('collaboration.ui.errorDetails') }}</strong><p v-for="problem in errors" :key="problem">{{ problem }}</p></div>
         </ElPopover>
+        <span v-else-if="ui?.otherDriverActive && hostDriverName" class="host-user-status">
+          <User :size="12" aria-hidden="true" />
+          <span>{{ status }}</span>
+        </span>
         <span v-else>{{ status }}</span>
       </div>
     </div>
@@ -93,6 +101,7 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
 }
 .repo-count-pill { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 9999px; background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
 .collaboration-status { font-size: 11px; color: #64748b; display: flex; align-items: center; gap: 6px; margin-top: 1px; }
+.host-user-status { display: inline-flex; align-items: center; gap: 4px; color: #334155; font-weight: 500; }
 .error-trigger { display: flex; gap: 6px; align-items: center; min-width: 0; padding: 0; border: 0; background: none; color: #b45309; font: inherit; cursor: pointer; text-align: left; }
 .error-trigger > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .error-more { flex: none; text-decoration: underline; text-underline-offset: 2px; }
