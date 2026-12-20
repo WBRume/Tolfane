@@ -56,7 +56,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 | Agent | 准备工作 | 环境配置 |
 | --- | --- | --- |
 | Claude Code | 在运行 Tolfane 后端的机器安装并完成登录或 API 授权，确认运行账号能执行 CLI | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
-| OpenCode | 启动可访问的 OpenCode 服务，配置可用模型 | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
+| OpenCode | 启动可访问的 OpenCode 服务，配置可用模型；启用多人并行开发协同时还需部署 `workspace-joint` 插件，见[并行开发协同与 OpenCode 插件部署](#并行开发协同与-opencode-插件部署) | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
 | DSH | 准备可访问的 DSH 服务与可用模型 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
 
 模板中的 OpenCode / DSH 地址分别为 `http://127.0.0.1:4097`、`http://127.0.0.1:3080`，需改成实际地址。地址必须能从后端进程访问；容器内的 `127.0.0.1` 指向容器自身。
@@ -183,6 +183,84 @@ python -m benchmarks.workspace_reflink --root /path/on/xfs
 - **计划文档**：在“设置 → 工作区设置 → 计划文档目录”配置相对任务根目录的路径。未配置时不扫描；历史任务缺少初始快照时会提示，不展示全部存量文档。
 - **可选能力**：[搜索与向量检索](../deploy/search/README.md)、[语音输入](../frontend/README.md#语音输入构建时选择-api--离线--关闭)、[Agent 诊断规程](app/domains/diagnosis_playbook/README.md)分别配置。
 
+### 并行开发协同与 OpenCode 插件部署
+
+当同一工作区、同一仓库与分支上的多个服务端研发任务开启**本地协同**，且使用 `remote + xfs_reflink` 节点与 OpenCode 后端时，平台会自动启用并行开发联合执行与独立交付隔离。该能力**必须部署并启用内置的 `workspace-joint` 插件**（无需修改 OpenCode 源码）。
+
+#### 1. 节点与拓扑前提
+
+- **仅支持独立 `workspace-agent`（`remote + xfs_reflink`）**：插件回调的 `/joint-tools` 路由挂载在独立代理（`app.workspace_host.api:app`），`inproc` 模式的 API 进程未挂载该接口。
+- **OpenCode 与 `workspace-agent` 同机部署**：需运行在同一台支持 **Linux、XFS Reflink、OverlayFS 与 systemd** 的主机上，且以相同绝对路径访问 `WORKSPACE_DATA_ROOT`。未授权挂载的普通容器无法直接运行该沙箱。
+- **强制插件门禁**：进入 `/joint-work/<task_id>` 联合工作目录前，后端会通过 `GET /api/plugin?location[directory]=...` 检查 `workspace-joint` 状态是否为 `active`；未就绪将直接报错 `OpenCode workspace isolation plugin is unavailable` 并拒绝执行。非 `/joint-work/` 的普通目录会被插件自动跳过，不影响单任务或日常使用。
+
+#### 2. 安装并登记 OpenCode 插件
+
+将仓库中的 [`app/workspace_host/joint/plugin`](app/workspace_host/joint/plugin) 复制到任务目录之外的只读目录（例如 `/opt/opencode-plugins/workspace-joint`），赋予专用 shell 包装器执行权限：
+
+```bash
+cp -r backend/app/workspace_host/joint/plugin /opt/opencode-plugins/workspace-joint
+chmod 0755 /opt/opencode-plugins/workspace-joint/bash
+```
+
+- `bash` 包装器依赖系统 `/usr/bin/python3`；建议本机预装 `rg`（ripgrep），避免首次搜索等待下载。
+- 在 OpenCode（2.4.2+）配置（`opencode.json` / `opencode.jsonc`）的 `plugins` 数组中登记插件目录：
+
+```json
+{
+  "plugins": [
+    "/opt/opencode-plugins/workspace-joint"
+  ]
+}
+```
+
+#### 3. 配置独立工具凭据与 OpenCode 环境变量
+
+OpenCode 插件只持有独立工具凭据，**不得复用管理令牌 `WORKSPACE_AGENT_TOKEN`**。将工具令牌写入只读文件（权限 `0400`，属主为 OpenCode 运行用户），并为 OpenCode 服务进程配置环境变量：
+
+```dotenv
+WORKSPACE_JOINT_URL=http://127.0.0.1:8097/joint-tools
+WORKSPACE_JOINT_CREDENTIAL=/etc/opencode/joint-token
+```
+
+OpenCode 建议以非特权用户运行（UID 与节点 `WORKSPACE_JOINT_UID` 一致），仅授予 `WORKSPACE_DATA_ROOT` 目录穿越权限（`x`）和 `joint-work/<task_id>` 工作目录写权限；节点状态目录 `state/joint` 保持 `0700` 私有。
+
+#### 4. 配置 `workspace-agent` 与沙箱权限
+
+在执行节点的 `.env` 中补充以下配置（完整字段见 [`.env.example`](.env.example)）：
+
+```dotenv
+WORKSPACE_STORAGE_STRATEGY=xfs_reflink
+WORKSPACE_DATA_ROOT=/data/traceforge
+WORKSPACE_NODE_ID=xfs-node-1
+WORKSPACE_AGENT_TOKEN=<管理令牌>
+WORKSPACE_JOINT_TOKEN=<独立工具令牌，与 /etc/opencode/joint-token 内容一致>
+WORKSPACE_JOINT_UID=<OpenCode 运行用户 UID，默认 65534>
+# 可选：沙箱只读工具链根目录（如 Node / TypeScript / rg），需 root 属主、无组/其他写权限且含 bin/
+WORKSPACE_JOINT_TOOLCHAIN=
+# 供独立范围复核回连原 OpenCode 服务
+OPENCODE_SERVER_URL=http://127.0.0.1:4097
+OPENCODE_SERVER_USERNAME=opencode
+OPENCODE_SERVER_PASSWORD=
+```
+
+OverlayFS 沙箱支持两种 `workspace-agent` 运行权限（二选一）：
+
+- **root 运行**：允许通过 `systemd-run` 启动带 `PrivateMounts=yes` / `PrivateNetwork=yes` 的瞬态隔离单元（执行用户命令前会自动降权至 UID/GID `65534`）。
+- **非 root 运行**：在 `workspace-agent` 的 systemd unit 中配置 cgroup v2 委派 `Delegate=cpu memory pids` 与 `DelegateSubgroup=host`，且内核允许非特权 user namespace 与 OverlayFS `userxattr`；`WORKSPACE_JOINT_UID` 对齐实际运行账号。缺少委派时沙箱拒绝执行。
+
+Tolfane API 侧保持 `AGENT_BACKEND=opencode`、`WORKSPACE_HOST_MODE=remote`、`WORKSPACE_STORAGE_STRATEGY=xfs_reflink`，并填写与执行节点一致的 `WORKSPACE_NODE_ID`、`WORKSPACE_AGENT_URL`、`WORKSPACE_AGENT_TOKEN` 及 `OPENCODE_SERVER_URL`。
+
+#### 5. 验证插件激活状态
+
+启动 `workspace-agent` 与 OpenCode 后，请求 `/joint-work/` 路径确认插件已处于 `active` 状态：
+
+```bash
+curl -G "http://127.0.0.1:4097/api/plugin" \
+  --data-urlencode "location[directory]=/data/traceforge/joint-work/smoke-check"
+```
+
+返回 `data` 中包含 `{"id": "workspace-joint", "state": {"status": "active"}}` 即表示部署就绪。无需修改 OpenCode 源码，也无需逐仓配置 Webhook 或变更原有 Git / MR 审批流程。
+
 ## 数据库迁移
 
 ```powershell
@@ -264,5 +342,6 @@ Celery 与计划调度尚未实现，也未安装相应依赖。接入时需要�
 | 跨域请求被拒绝 | `CORS_ORIGINS` 是否包含实际前端来源 |
 | 新的环境配置没有生效 | 是否重启服务；Docker 是否重新创建容器；系统配置是否已有覆盖值 |
 | 搜索没有结果 | 搜索是否开启、回填状态、Redis；使用 ES 时再检查索引和向量配置 |
+| 联合开发报插件不可用或节点未配置 | 检查 OpenCode `plugins` 配置与 `WORKSPACE_JOINT_URL` / `WORKSPACE_JOINT_CREDENTIAL`、`bash` 执行权限，以及节点 `xfs_reflink` + `WORKSPACE_JOINT_TOKEN` 配置 |
 
 默认日志在 `backend/logs/sdd_app.log`，Agent 会话日志在 `backend/logs/ai_sessions/`；可通过 `LOG_DIR` / `AI_SESSION_LOG_DIR` 调整。
