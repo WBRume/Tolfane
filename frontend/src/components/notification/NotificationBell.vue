@@ -28,7 +28,7 @@ const unreadBadgeText = computed(() => (store.unreadCount > 99 ? '99+' : String(
 const updatePosition = () => {
   const rect = bellButtonRef.value?.getBoundingClientRect()
   if (!rect) return
-  const width = Math.min(320, window.innerWidth - 16)
+  const width = Math.min(360, window.innerWidth - 16)
   const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - width - 8))
   const bottom = Math.max(window.innerHeight - rect.top + 6, 8)
   popoverStyle.value = {
