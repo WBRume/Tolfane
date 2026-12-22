@@ -42,6 +42,13 @@ Compose 将 `/root/.claude` 挂载到本地 `volumes/claude/`。需要其他凭�
 
 OpenCode 与 DSH 服务需另外准备；在系统配置或 `.env` 中填写地址与认证信息。工作区克隆私有仓库还需要为 API 容器提供相应 Git 凭据，SSH 挂载示例见 [Compose 文件](docker-compose.yml)。
 
+## Git SSH 主机密钥
+
+使用 SSH 仓库前，从 Git 服务的可信渠道核对主机指纹，并将对应的公钥登记到实际执行 Git 的账号的 `known_hosts`。仓库可访问性校验、分支和标签查询以及工作区克隆、更新都会使用该账号的 SSH 配置。
+
+- Compose 的 API 容器使用 `/root/.ssh/known_hosts`。启用上述 SSH 目录挂载时，将可信记录放到宿主机的 `volumes/ssh/known_hosts`。
+- 远程工作区执行节点和桌面同机资源服务分别使用运行账号的 SSH 配置。它们连接同一 Git 服务器时，应在各自的执行环境登记公钥。
+
 ## 配置与数据
 
 - `.env` 保存部署环境配置；修改后用 `docker compose up -d --force-recreate api` 重新创建 API 容器，单纯 `restart` 不会更新环境变量。

@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile, spawnSync } from 'node:child_process'
+import { gitSshEnvironment } from '../git-environment'
 
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 export const fail = (message: string): never => { throw new Error(message) }
@@ -33,7 +34,7 @@ export function atomic(file: string, data: string | Uint8Array) {
 export const readJson = <T = any>(file: string): T => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
 export const writeJson = (file: string, data: unknown) => atomic(file, JSON.stringify(data))
 export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const env = { ...process.env }
+  const env = gitSshEnvironment()
   for (const key of Object.keys(env)) if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX'].includes(key.toUpperCase())) delete env[key]
   return { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never', ...overrides }

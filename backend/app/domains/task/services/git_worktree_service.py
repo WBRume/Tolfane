@@ -101,15 +101,16 @@ def _command_output(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _run_git_checked(args: list[str], *, cwd: str | None = None, status_code: int = 409) -> str:
-    from app.core.git_failures import failure_code, redact
+    from app.core.git_failures import SSH_HOST_KEY_MESSAGES, failure_code, redact
 
     result = _run_git_raw(args, cwd=cwd)
     if result.returncode != 0:
         output = _command_output(result)
+        code = failure_code(output)
         raise GitWorktreeError(
-            f"Git command failed: git {args[0]} | {redact(output)}",
+            SSH_HOST_KEY_MESSAGES.get(code) or f"Git command failed: git {args[0]} | {redact(output)}",
             status_code=status_code,
-            code=failure_code(output),
+            code=code,
         )
     return (result.stdout or "").strip()
 

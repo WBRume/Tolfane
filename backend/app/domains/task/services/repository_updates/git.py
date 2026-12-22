@@ -13,6 +13,7 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
+from app.core.git_failures import SSH_HOST_KEY_MESSAGES, ssh_host_key_failure
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
 
 
@@ -44,6 +45,8 @@ def command(root: Path, *args: str, data: bytes | None = None, env=None, allowed
         unset_env=GIT_REPOSITORY_ENV_VARS,
     )
     if result.returncode not in allowed:
+        if code := ssh_host_key_failure(result.stderr.decode("utf-8", "replace")):
+            raise UpdateError(SSH_HOST_KEY_MESSAGES[code], code)
         # Git output can include credential-bearing remote URLs. Keep API errors
         # actionable without reflecting them or the entire local command line.
         raise UpdateError(f"Git {args[0]} 执行失败（退出码 {result.returncode}），请检查远端访问权限和仓库状态。")

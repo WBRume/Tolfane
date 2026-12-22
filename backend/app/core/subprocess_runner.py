@@ -106,7 +106,10 @@ def _git_safe_env(extra: Mapping[str, str] | None = None, *, unset: Iterable[str
             "GIT_TERMINAL_PROMPT": "0",
             "GCM_INTERACTIVE": "Never",
             "GIT_ASKPASS": "echo",
-            "SSH_ASKPASS": "echo",
+            # Git's terminal setting does not apply to OpenSSH. Decline its
+            # prompts even when the caller has a console (for example start.bat).
+            "SSH_ASKPASS": "false",
+            "SSH_ASKPASS_REQUIRE": "force",
         }
     )
     if extra:

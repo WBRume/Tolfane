@@ -34,7 +34,8 @@ class SubprocessRunnerTest(unittest.TestCase):
         env = _git_safe_env()
         self.assertEqual(env.get("GIT_TERMINAL_PROMPT"), "0")
         self.assertEqual(env.get("GIT_ASKPASS"), "echo")
-        self.assertEqual(env.get("SSH_ASKPASS"), "echo")
+        self.assertEqual(env.get("SSH_ASKPASS"), "false")
+        self.assertEqual(env.get("SSH_ASKPASS_REQUIRE"), "force")
         self.assertEqual(env.get("GCM_INTERACTIVE"), "Never")
         # extra 覆盖生效
         merged = _git_safe_env({"GIT_INDEX_FILE": "idx"})

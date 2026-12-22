@@ -3,6 +3,7 @@ Git ref validation tests: validate_ref_exists for branches and tags.
 """
 
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -19,6 +20,7 @@ from app.domains.management.services.git_ref_service import (  # noqa: E402
     validate_ref_exists,
     validate_repository_accessible,
 )
+from app.domains.task.services.git_worktree_service import GitWorktreeError  # noqa: E402
 
 LS_REMOTE_OUTPUT = (
     "abc123\tHEAD\n"
@@ -54,6 +56,33 @@ class ParseRemoteRefsTest(unittest.TestCase):
             with self.assertRaises(GitRefAccessError) as ctx:
                 fetch_remote_refs("https://git.example.com/missing.git")
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_host_key_failure_gives_a_known_hosts_hint(self):
+        url = "ssh://git@git.example.com:2222/repo.git"
+        for stderr, hint in (
+            ("Host key verification failed.", "校验失败"),
+            ("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.", "密钥已变化"),
+        ):
+            with self.subTest(stderr=stderr), mock.patch("app.workspace_host.client.enabled", return_value=False):
+                result = subprocess.CompletedProcess(["git", "ls-remote", url], 128, "", stderr)
+                with mock.patch("app.domains.management.services.git_ref_service._run_ls_remote", return_value=result):
+                    with self.assertRaises(GitRefAccessError) as ctx:
+                        fetch_remote_refs(url)
+                self.assertEqual(ctx.exception.status_code, 409)
+                self.assertIn(hint, str(ctx.exception))
+                self.assertIn("known_hosts", str(ctx.exception))
+
+    def test_remote_workspace_host_uses_the_same_hint(self):
+        error = GitWorktreeError("Git operation failed", code="GIT_SSH_HOST_KEY_CHANGED")
+        with (
+            mock.patch("app.workspace_host.client.enabled", return_value=True),
+            mock.patch("app.workspace_host.client.call", side_effect=error),
+            self.assertRaises(GitRefAccessError) as ctx,
+        ):
+            fetch_remote_refs("git@git.example.com:repo.git")
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("密钥已变化", str(ctx.exception))
+        self.assertIn("known_hosts", str(ctx.exception))
 
 
 class ValidateRefExistsTest(unittest.TestCase):

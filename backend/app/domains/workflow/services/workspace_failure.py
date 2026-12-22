@@ -4,13 +4,21 @@ import re
 
 from pydantic import ValidationError
 
-from app.core.git_failures import failure_code, redact, storage_failure_code, timeout_code
+from app.core.git_failures import (
+    SSH_HOST_KEY_MESSAGES,
+    failure_code,
+    redact,
+    ssh_host_key_failure,
+    storage_failure_code,
+    timeout_code,
+)
 from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
 
 UNCONFIRMED = {"WORKSPACE_AGENT_REPLY_TIMEOUT", "WORKSPACE_OPERATION_UNCONFIRMED"}
 _LEGACY_RECEIPT = re.compile(r"工作区操作结果待确认.+[（(]([a-f0-9-]{36})[）)]", re.IGNORECASE)
 _GIT_TIMEOUT = re.compile(r"Git command timed out after ([\d.]+)s(?:\s*:\s*git (\w+))?", re.IGNORECASE)
 _MESSAGES = {
+    **SSH_HOST_KEY_MESSAGES,
     "WORKSPACE_QUEUE_TIMEOUT": "等待工作区创建队列超时，请稍后重试。",
     "WORKSPACE_REPO_LOCK_TIMEOUT": "等待仓库锁超时，仓库可能正在被其他任务使用。",
     "WORKSPACE_RESOURCE_BUSY": "工作区执行节点上的资源正忙。",
@@ -66,6 +74,8 @@ def describe(error, *, stage=None, repository=None, branch=None) -> WorkspacePro
             code, operation_id = "WORKSPACE_OPERATION_UNCONFIRMED", legacy[1]
         elif git_timeout:
             code, timeout = timeout_code(git_timeout[2] or ""), float(git_timeout[1])
+        elif host_key_code := ssh_host_key_failure(text):
+            code = host_key_code
         elif text.startswith(("Git command failed:", "Git 操作失败 (")):
             code = failure_code(text)
         elif isinstance(error, OSError):

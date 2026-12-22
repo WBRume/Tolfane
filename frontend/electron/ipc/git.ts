@@ -1,9 +1,11 @@
 import { app, dialog, ipcMain } from '../../desktop/native'
+import { gitSshEnvironment } from '../../desktop/git-environment'
 import { rejectManagedWrite } from '../../desktop/local-resource/collaboration-guard'
 import { execFile } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { remoteUrlsMatch } from '../../src/composables/local-agent/localAgentUtils'
+import { gitHostKeyReason } from '../../src/utils/gitHostKey'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -95,7 +97,7 @@ export const runGit = async (
       timeout: options?.timeoutMs ?? GIT_TIMEOUT_MS,
       maxBuffer: GIT_MAX_BUFFER,
       env: {
-        ...process.env,
+        ...gitSshEnvironment(),
         GIT_TERMINAL_PROMPT: '0',
       },
     })
@@ -188,11 +190,13 @@ export const registerGitIpc = () => {
       const remotes = await getFetchRemotes(repoPath)
       const preferred = remotes.filter(item => remoteUrlsMatch(item.fetchUrl, payload.remoteUrl))
       const names = [...new Set([...preferred, ...remotes].map(item => item.name))]
+      let hostKeyFailure = ''
       for (const name of names) {
-        await runGit(repoPath, ['fetch', '--no-tags', '--', name], { allowFailure: true, timeoutMs: 300_000 })
+        const result = await runGit(repoPath, ['fetch', '--no-tags', '--', name], { allowFailure: true, timeoutMs: 300_000 })
+        if (!result.ok && gitHostKeyReason(result.stderr)) hostKeyFailure ||= result.stderr
         if (await hasBase()) break
       }
-      if (!await hasBase()) throw new Error(`本地仓库缺少补丁基准 commit ${payload.baseSha}，请同步包含该提交的主仓或 fork 后重试；尚未创建 worktree`)
+      if (!await hasBase()) throw new Error(hostKeyFailure || `本地仓库缺少补丁基准 commit ${payload.baseSha}，请同步包含该提交的主仓或 fork 后重试；尚未创建 worktree`)
     }
     const parent = resolve(dirname(repoPath), '.workspace-patch-worktrees')
     const target = join(parent, payload.branch.replaceAll('/', '-'))

@@ -1836,6 +1836,14 @@
             "title": "Git authentication failed",
             "message": "Check the repository credentials and the workspace node’s read access."
           },
+          "git_ssh_host_key": {
+            "title": "SSH host key verification failed",
+            "message": "Verify the SSH host fingerprint with the Git server administrator. Add the verified public key to the Git execution account’s known_hosts and retry."
+          },
+          "git_ssh_host_key_changed": {
+            "title": "SSH host key changed",
+            "message": "The Git server’s SSH host key changed. Confirm the key rotation with its administrator before updating the Git execution account’s known_hosts."
+          },
           "git_repository": {
             "title": "Git repository not found",
             "message": "Check the repository URL and access. A private repository may also be hidden when access is denied."

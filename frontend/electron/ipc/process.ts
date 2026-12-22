@@ -1,4 +1,5 @@
 import { ipcMain } from '../../desktop/native'
+import { gitSshEnvironment } from '../../desktop/git-environment'
 import spawn from 'cross-spawn'
 import { randomUUID } from 'node:crypto'
 
@@ -71,9 +72,7 @@ export const registerProcessIpc = () => {
       cwd,
       shell: false,
       windowsHide: true,
-      env: {
-        ...process.env,
-      },
+      env: /(?:^|[\\/])git(?:\.exe)?$/i.test(file) ? gitSshEnvironment() : { ...process.env },
     })
 
     runningCommands.set(runId, { child, startedAt })

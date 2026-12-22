@@ -1836,6 +1836,14 @@
             "title": "Git 仓库认证失败",
             "message": "请检查仓库凭证，以及执行节点是否有读取仓库的权限。"
           },
+          "git_ssh_host_key": {
+            "title": "SSH 主机密钥校验失败",
+            "message": "请向 Git 服务管理员核对 SSH 主机指纹，将核验后的公钥加入执行 Git 的账号的 known_hosts，再重试。"
+          },
+          "git_ssh_host_key_changed": {
+            "title": "SSH 主机密钥已变化",
+            "message": "Git 服务器的 SSH 主机密钥已变化。请向服务管理员核实密钥轮换，再更新执行 Git 的账号的 known_hosts。"
+          },
           "git_repository": {
             "title": "找不到远端仓库",
             "message": "请检查仓库地址和访问权限，私有仓库在无权限时也可能返回不存在。"

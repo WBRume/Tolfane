@@ -29,6 +29,8 @@ const failureKeys: Record<string, string> = {
   GIT_CHECKOUT_IDLE_TIMEOUT: 'checkout_idle',
   GIT_OPERATION_IDLE_TIMEOUT: 'git_idle',
   GIT_AUTH_FAILED: 'git_auth',
+  GIT_SSH_HOST_KEY_UNVERIFIED: 'git_ssh_host_key',
+  GIT_SSH_HOST_KEY_CHANGED: 'git_ssh_host_key_changed',
   GIT_REPOSITORY_NOT_FOUND: 'git_repository',
   GIT_REF_NOT_FOUND: 'git_ref',
   GIT_REMOTE_UNREACHABLE: 'git_network',

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import subprocess
 
+from app.core.git_failures import SSH_HOST_KEY_MESSAGES, redact, ssh_host_key_failure
+
 _GIT_TIMEOUT_SECONDS = 60
 
 
@@ -74,12 +76,18 @@ def fetch_remote_refs(
         try:
             return [tuple(item) for item in workspace_host.call("workspace.refs", url=url)]
         except ValueError as exc:
-            raise GitRefAccessError(str(exc), status_code=getattr(exc, "status_code", 400)) from exc
+            message = str(exc)
+            host_key_code = getattr(exc, "code", None) or ssh_host_key_failure(message)
+            raise GitRefAccessError(
+                SSH_HOST_KEY_MESSAGES.get(host_key_code, message), status_code=getattr(exc, "status_code", 400)
+            ) from exc
     result = _run_ls_remote(url, patterns=["--heads", "--tags"], timeout=timeout)
     if result.returncode != 0:
         message = (result.stderr or "").strip() or (result.stdout or "").strip()
+        if code := ssh_host_key_failure(message):
+            raise GitRefAccessError(SSH_HOST_KEY_MESSAGES[code], status_code=409)
         raise GitRefAccessError(
-            f"Repository is not accessible: {message or f'exit code {result.returncode}'}",
+            f"Repository is not accessible: {redact(message) or f'exit code {result.returncode}'}",
             status_code=400,
         )
     return parse_ls_remote_output(result.stdout or "")

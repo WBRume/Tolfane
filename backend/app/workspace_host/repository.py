@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from app.config import settings
 from app.core.filesystem import remove_owned_directory
-from app.core.git_failures import failure_code, redact, timeout_code
+from app.core.git_failures import SSH_HOST_KEY_MESSAGES, failure_code, redact, timeout_code
 from app.core.subprocess_runner import ProcessTimeoutError, run_git
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
@@ -51,8 +51,10 @@ def git_result(root: Path | str, *args: str, data: bytes | None = None, env=None
 def git_bytes(root: Path | str, *args: str, data: bytes | None = None, env=None) -> bytes:
     result = git_result(root, *args, data=data, env=env)
     if result.returncode:
-        detail = result.stderr.decode("utf-8", "replace").strip()[-900:]
-        raise GitWorktreeError(f"Git 操作失败 ({args[0]})：{redact(detail)}", code=failure_code(detail))
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        code = failure_code(detail)
+        message = SSH_HOST_KEY_MESSAGES.get(code) or f"Git 操作失败 ({args[0]})：{redact(detail)[-900:]}"
+        raise GitWorktreeError(message, code=code)
     return result.stdout
 
 

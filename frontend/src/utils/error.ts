@@ -1,4 +1,5 @@
 import type { AxiosError } from 'axios'
+import { gitHostKeyReason } from './gitHostKey'
 
 type ApiErrorBody = {
   detail?: unknown
@@ -145,12 +146,17 @@ const localizeSkillRawMessage = (message: string, t: Translator): string | null 
   return null
 }
 
+const localizeHostKeyMessage = (message: string, t: Translator): string | null => {
+  const hostKeyReason = gitHostKeyReason(message)
+  return hostKeyReason ? t(`workspaces.queue.workspace_failure.reasons.${hostKeyReason}.message`) : null
+}
+
 const localizeRawMessage = (message: string, t?: Translator): string | null => {
   if (!t) {
     return null
   }
 
-  const workspaceMessage = localizeWorkspaceRawMessage(message, t)
+  const workspaceMessage = localizeHostKeyMessage(message, t) ?? localizeWorkspaceRawMessage(message, t)
   if (workspaceMessage) {
     return workspaceMessage
   }
@@ -279,7 +285,7 @@ const formatDetail = (detail: unknown, t?: Translator): string | null => {
   if (isRecord(detail)) {
     const message = detail.message
     if (typeof message === 'string' && message.trim().length > 0) {
-      return message
+      return (t && localizeHostKeyMessage(message, t)) ?? message
     }
   }
 

@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { gitSshEnvironment } from '../git-environment'
 import { child, decodeFile, fail, git, gitRaw, hash, inside, inspectRepo, type Receipt } from './filesystem'
 
 export function generatePatches(receipt: Receipt, state: string) {
@@ -57,7 +58,9 @@ export function applyPatches(taskId: string, operationId: string, payload: any, 
     const patch = path.join(state, 'patch-' + operationId + '.diff')
     fs.writeFileSync(patch, data, { flag: 'wx' })
     try {
-      const result = spawnSync('git', ['apply', '--3way', '--whitespace=nowarn', patch], { cwd: target, timeout: 180_000, windowsHide: true, encoding: 'utf8' })
+      const result = spawnSync('git', ['apply', '--3way', '--whitespace=nowarn', patch], {
+        cwd: target, timeout: 180_000, windowsHide: true, encoding: 'utf8', env: gitSshEnvironment(),
+      })
       if (result.error) throw result.error
       repositories.push({ repository_id: repo.repository_id, path: target, branch, status: result.status === 0 ? 'applied' : 'conflict', message: result.stderr.slice(-2000) })
     } finally { fs.rmSync(patch, { force: true }) }

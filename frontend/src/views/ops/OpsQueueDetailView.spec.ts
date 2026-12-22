@@ -10,6 +10,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { source: 'provision', jobId: 'create-job' } }),
   useRouter: () => ({}),
 }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('@/stores/provisioning', () => ({ useProvisioningStore: () => ({}) }))
 vi.mock('@/stores/workspace', () => ({
   useWorkspaceStore: () => ({ workspaces: [], fetchWorkspaces: async () => undefined }),
@@ -52,6 +53,8 @@ describe('workspace creation diagnostics', () => {
     ['WORKSPACE_AGENT_REPLY_TIMEOUT', '等待执行节点回执超时', '结果待确认', '继续此操作', 285, 'status'],
     ['GIT_CLONE_TIMEOUT', 'Git 克隆超时', '已失败', '重试', 900, 'alert'],
     ['GIT_AUTH_FAILED', 'Git 仓库认证失败', '已失败', '重试', null, 'alert'],
+    ['GIT_SSH_HOST_KEY_UNVERIFIED', 'SSH 主机密钥校验失败', '已失败', '重试', null, 'alert'],
+    ['GIT_SSH_HOST_KEY_CHANGED', 'SSH 主机密钥已变化', '已失败', '重试', null, 'alert'],
     ['GIT_REF_NOT_FOUND', '找不到所选分支或标签', '已失败', '重试', null, 'alert'],
   ])('presents %s in the original preparation stage', async (code, title, status, action, seconds, role) => {
     fetchQueueJob.mockResolvedValue({
