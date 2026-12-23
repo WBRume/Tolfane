@@ -244,7 +244,7 @@ def document_review(
             raise HTTPException(409, "合稿状态已变化，请重新预览")
         return Response(
             result["text"],
-            media_type="text/markdown",
+            media_type="text/markdown; charset=utf-8",
             headers={"Cache-Control": "no-store", "Content-Disposition": "attachment"},
         )
     return JSONResponse(result, headers={"Cache-Control": "no-store"})

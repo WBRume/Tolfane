@@ -12,6 +12,7 @@ import {
   FileText,
 } from '@/components/icons'
 import { REVIEW_PHASE_LABELS, REVIEW_STEP_LABELS } from '@/composables/collaboration/useExpertReviewCenter'
+import EditorialDecision from './EditorialDecision.vue'
 import SemanticDecision from './SemanticDecision.vue'
 import type { AcceptanceDraft, ExpertReview, ReviewEntry } from '@/types/collaboration'
 
@@ -51,6 +52,15 @@ const winnerIndex = computed(() => props.item.options.findIndex(opt => opt.task_
 const winner = computed(() => (winnerIndex.value >= 0 ? props.item.options[winnerIndex.value] : undefined))
 const progressMap = computed(() => props.item.progress || {})
 const shortFile = computed(() => props.item.path.split('/').pop() || props.item.path)
+const isMarkdownFile = computed(() => /\.(md|markdown)$/i.test(props.item.path))
+const editorialKindBadge = computed(() => {
+  switch (props.item.editorial?.kind) {
+    case 'sentence': return '同段分歧'
+    case 'mixed': return '代码与文档'
+    case 'chapters': return '跨章节核对'
+    default: return ''
+  }
+})
 const belongsToCurrentTask = computed(() =>
   !props.currentTaskId || props.item.options.some(opt => opt.task_id === props.currentTaskId),
 )
@@ -197,13 +207,17 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             :title="`在变更差异中查看 ${item.path}`"
             @click="emit('open-file', item.path)"
           >
-            <Code :size="12" />
+            <FileText v-if="isMarkdownFile" :size="12" />
+            <Code v-else :size="12" />
             <span>{{ shortFile }}{{ item.line == null ? '' : ':' + item.line }}</span>
           </button>
           <span v-else class="file-loc-chip" :title="item.path">
-            <Code :size="12" />
+            <FileText v-if="isMarkdownFile" :size="12" />
+            <Code v-else :size="12" />
             <span>{{ shortFile }}{{ item.line == null ? '' : ':' + item.line }}</span>
           </span>
+
+          <span v-if="editorialKindBadge" class="kind-chip">{{ editorialKindBadge }}</span>
 
           <button
             v-if="!belongsToCurrentTask"
@@ -260,23 +274,18 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         @open-task="emit('open-task', $event)"
       />
 
-      <!-- ═══ 状态 A：已裁决（结论代码卡 + 可视化任务对齐轨道） ═══ -->
-      <section v-if="item.editorial && !item.selected" class="passages">
-        <article v-for="option in item.options" :key="option.task_id">
-          <strong>{{ option.name }}</strong>
-          <p v-if="option.source">{{ option.source }}</p>
-          <p v-else>参与复核</p>
-          <button v-if="option.source && item.can_review && item.editorial.kind === 'sentence'"
-            type="button" @click="emit('update:note', option.source.slice(0, 600))">用这句修改</button>
-        </article>
-        <label v-if="item.can_review">最终验收结论
-          <textarea :value="note" maxlength="600" :disabled="sending" rows="3"
-            placeholder="写下最终规则，相关任务会按此继续"
-            @input="emit('update:note', ($event.target as HTMLTextAreaElement).value)" />
-        </label>
-        <p v-else>等待工作区专家确认</p>
-      </section>
+      <EditorialDecision
+        v-if="item.editorial && !item.selected"
+        :item="item"
+        :editorial="item.editorial"
+        :current-task-id="currentTaskId"
+        :note="note"
+        :sending="sending"
+        @update:note="emit('update:note', $event)"
+        @open-task="emit('open-task', $event)"
+      />
 
+      <!-- ═══ 状态 A：已裁决（结论代码卡 + 可视化任务对齐轨道） ═══ -->
       <template v-if="item.selected">
         <section class="decision-card" :class="phaseTone">
           <div class="decision-head">
@@ -307,10 +316,15 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
           </div>
 
           <p v-if="item.note && (item.contract || item.editorial)" class="contract-note">{{ item.note }}</p>
-          <div v-if="item.proof?.length" class="passages">
-            <article v-for="(part, index) in item.proof" :key="index">
-              <strong>{{ part.path }}</strong><p>{{ part.quote }}</p>
-            </article>
+          <div v-if="item.proof?.length" class="proof-list">
+            <div v-for="(part, index) in item.proof" :key="index" class="proof-card">
+              <div class="proof-path-row">
+                <FileText v-if="/\.(md|markdown)$/i.test(part.path)" :size="12" />
+                <Code v-else :size="12" />
+                <span class="proof-path">{{ part.path }}</span>
+              </div>
+              <p class="proof-quote">{{ part.quote }}</p>
+            </div>
           </div>
           <div v-if="winner?.source && !item.editorial" class="winner-code-strip">
             <span class="code-line-tag">L{{ item.line }}</span>
@@ -464,8 +478,12 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 
     <!-- 极简吸底单行操作舱（零多余解释句） -->
     <footer v-if="item.can_review && !item.selected" class="sticky-confirm-bar">
+      <div v-if="item.editorial" class="sticky-editorial-status" :class="{ 'is-ready': canConfirm }">
+        <span class="status-dot" aria-hidden="true" />
+        <span>{{ canConfirm ? '已填写结论，可发起自动续写与复核' : '请先在上方填写最终验收结论' }}</span>
+      </div>
       <input
-        v-if="!item.editorial"
+        v-else
         type="text"
         class="note-input"
         :value="note"
@@ -492,14 +510,69 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 </template>
 
 <style scoped>
-.passages { display: grid; gap: 12px; font-size: 14px; color: #334155; overflow-wrap: anywhere; }
-.passages article { border-left: 3px solid #94b9d2; background: #f8fafc; border-radius: 2px 8px 8px 2px; padding: 12px 16px; }
-.passages strong { font-size: 12px; color: #475569; }
-.passages p { white-space: pre-wrap; line-height: 1.65; margin: 4px 0 0; }
-.passages button { background: none; border: none; padding: 6px 0 0; color: #0369a1; font-size: 12px; cursor: pointer; }
-.passages label { display: grid; gap: 6px; font-weight: 600; }
-.passages textarea { font: inherit; font-weight: 400; padding: 10px; resize: vertical; border: 1px solid #94a3b8; border-radius: 8px; width: 100%; box-sizing: border-box; }
-.passages textarea:focus { outline: 2px solid #0284c7; }
+.kind-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-size: 11px;
+  font-weight: 500;
+}
+.proof-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+.proof-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.proof-path-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #64748b;
+}
+.proof-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+}
+.proof-quote {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1e293b;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sticky-editorial-status {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #64748b;
+}
+.sticky-editorial-status .status-dot {
+  background: #cbd5e1;
+}
+.sticky-editorial-status.is-ready {
+  color: #047857;
+}
+.sticky-editorial-status.is-ready .status-dot {
+  background: #10b981;
+}
 .past-decisions-card {
   border: 1px solid #e2e8f0;
   border-radius: 10px;

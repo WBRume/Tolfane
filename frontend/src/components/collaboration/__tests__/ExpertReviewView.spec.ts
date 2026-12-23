@@ -87,13 +87,17 @@ beforeEach(() => {
 
 describe('collaboration review notification deep link and drawer workflow', () => {
   it('requires an explicit editorial verdict without transferring ownership to another author', async () => {
-    const editorial = { kind: 'sentence', leaders: ['a'], reads: { a: ['x.md'], b: ['x.md'] }, writes: { a: ['x.md'], b: [] } }
-    expertReviews.mockResolvedValue([{ ...review, editorial }])
+    const editorial = { kind: 'sentence', leaders: ['a'], reads: { a: ['规则.md'], b: ['规则.md'] }, writes: { a: ['规则.md'], b: [] } }
+    expertReviews.mockResolvedValue([{ ...review, path: '规则.md', editorial }])
     const wrapper = mountQueue('task')
     await flushPromises()
     const confirm = wrapper.get('.confirm-primary-btn')
     expect(confirm.attributes('disabled')).toBeDefined()
     expect(wrapper.find('.decision-matrix').exists()).toBe(false)
+    // 点击「用这句修改」可一键填入候选表述并激活确认按钮
+    await wrapper.get('.use-passage-btn').trigger('click')
+    expect(wrapper.get('textarea').element.value).toBe(review.options[0]!.source)
+    expect(confirm.attributes('disabled')).toBeUndefined()
     await wrapper.get('textarea').setValue('  同城五小时送达  ')
     await confirm.trigger('click')
     await flushPromises()
