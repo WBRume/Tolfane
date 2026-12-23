@@ -38,6 +38,14 @@ afterEach(() => {
 })
 
 describe('review notification navigation', () => {
+  it('opens the file drawer for document conflicts', async () => {
+    const { open, router } = await setup()
+    await router.push('/workspaces/ws/chat/old?reviewTab=files')
+    await flushPromises()
+    expect(open).toHaveBeenCalledWith('files', '')
+    expect(router.currentRoute.value.query.reviewTab).toBeUndefined()
+  })
+
   it('waits for the right workspace, active task and controller before consuming the link', async () => {
     const { vm, open, supported, router } = await setup()
     await router.push(`/workspaces/other/chat/target?review=${version}&source=chat#focus`)

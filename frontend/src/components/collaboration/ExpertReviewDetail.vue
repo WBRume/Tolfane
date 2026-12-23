@@ -261,13 +261,30 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
       />
 
       <!-- ═══ 状态 A：已裁决（结论代码卡 + 可视化任务对齐轨道） ═══ -->
+      <section v-if="item.editorial && !item.selected" class="passages">
+        <article v-for="option in item.options" :key="option.task_id">
+          <strong>{{ option.name }}</strong>
+          <p v-if="option.source">{{ option.source }}</p>
+          <p v-else>参与复核</p>
+          <button v-if="option.source && item.can_review && item.editorial.kind === 'sentence'"
+            type="button" @click="emit('update:note', option.source.slice(0, 600))">用这句修改</button>
+        </article>
+        <label v-if="item.can_review">最终验收结论
+          <textarea :value="note" maxlength="600" :disabled="sending" rows="3"
+            placeholder="写下最终规则，相关任务会按此继续"
+            @input="emit('update:note', ($event.target as HTMLTextAreaElement).value)" />
+        </label>
+        <p v-else>等待工作区专家确认</p>
+      </section>
+
       <template v-if="item.selected">
         <section class="decision-card" :class="phaseTone">
           <div class="decision-head">
             <div class="decision-title-wrap">
               <CheckCircleIcon :size="16" class="decision-icon" />
-              <strong class="decision-winner">{{ item.contract ? '负责调整' : '已采用' }}「{{ winner?.name }}」</strong>
-              <span v-if="item.note && !item.contract" class="decision-note-pill" :title="item.note">“{{ item.note }}”</span>
+              <strong v-if="item.editorial" class="decision-winner">最终验收结论</strong>
+              <strong v-else class="decision-winner">{{ item.contract ? '负责调整' : '已采用' }}「{{ winner?.name }}」</strong>
+              <span v-if="item.note && !item.contract && !item.editorial" class="decision-note-pill" :title="item.note">“{{ item.note }}”</span>
             </div>
             <button
               v-if="item.phase === 'QUEUED' && relatedOpen"
@@ -289,8 +306,13 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             </button>
           </div>
 
-          <p v-if="item.note && item.contract" class="contract-note">{{ item.note }}</p>
-          <div v-if="winner?.source" class="winner-code-strip">
+          <p v-if="item.note && (item.contract || item.editorial)" class="contract-note">{{ item.note }}</p>
+          <div v-if="item.proof?.length" class="passages">
+            <article v-for="(part, index) in item.proof" :key="index">
+              <strong>{{ part.path }}</strong><p>{{ part.quote }}</p>
+            </article>
+          </div>
+          <div v-if="winner?.source && !item.editorial" class="winner-code-strip">
             <span class="code-line-tag">L{{ item.line }}</span>
             <code class="code-text">{{ winner.source.trim() }}</code>
           </div>
@@ -302,7 +324,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
             <li v-for="(option, index) in item.options" :key="option.task_id" class="track-item">
               <div class="track-row">
                 <div class="track-task">
-                  <span v-if="!item.contract" class="letter-badge is-sm" :class="{ 'is-picked': item.selected === option.task_id }">
+                  <span v-if="!item.contract && !item.editorial" class="letter-badge is-sm" :class="{ 'is-picked': item.selected === option.task_id }">
                     {{ optionLetter(index) }}
                   </span>
                   <div class="track-task-copy">
@@ -313,7 +335,10 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
                     >
                       {{ option.name }}
                     </button>
-                    <span class="track-role">
+                    <span v-if="item.editorial" class="track-role">
+                      {{ item.editorial.leaders.includes(option.task_id) ? '先行调整' : item.editorial.writes[option.task_id]?.length ? '按结论续写' : '只读复核' }}
+                    </span>
+                    <span v-else class="track-role">
                       {{ item.selected === option.task_id ? (item.contract ? '负责调整' : '基准方案') : (item.contract ? '联合复核' : '自动对齐') }}
                     </span>
                   </div>
@@ -353,7 +378,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
       </template>
 
       <!-- ═══ 状态 B：待裁决（并排直视决策矩阵：高亮差异代码 + 结果/代价 + 按需原需求） ═══ -->
-      <section v-else-if="!item.contract" class="decision-matrix">
+      <section v-else-if="!item.contract && !item.editorial" class="decision-matrix">
         <div class="option-grid" :class="{ 'is-multi': item.options.length >= 3 }">
           <article
             v-for="(option, index) in item.options"
@@ -440,6 +465,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
     <!-- 极简吸底单行操作舱（零多余解释句） -->
     <footer v-if="item.can_review && !item.selected" class="sticky-confirm-bar">
       <input
+        v-if="!item.editorial"
         type="text"
         class="note-input"
         :value="note"
@@ -452,10 +478,11 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         type="button"
         class="confirm-primary-btn"
         :disabled="!canConfirm || sending"
-        :title="!item.contract && winner ? `采用「${winner.name}」并继续对齐` : ''"
+        :title="!item.contract && !item.editorial && winner ? `采用「${winner.name}」并继续对齐` : ''"
         @click="emit('confirm')"
       >
         <template v-if="sending">正在确认…</template>
+        <template v-else-if="item.editorial">确认并自动续写</template>
         <template v-else-if="item.contract">确认并继续开发</template>
         <template v-else-if="winner">采用方案 {{ optionLetter(winnerIndex) }} · 确认继续</template>
         <template v-else>请选择上方方案</template>
@@ -465,6 +492,14 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 </template>
 
 <style scoped>
+.passages { display: grid; gap: 12px; font-size: 14px; color: #334155; overflow-wrap: anywhere; }
+.passages article { border-left: 3px solid #94b9d2; background: #f8fafc; border-radius: 2px 8px 8px 2px; padding: 12px 16px; }
+.passages strong { font-size: 12px; color: #475569; }
+.passages p { white-space: pre-wrap; line-height: 1.65; margin: 4px 0 0; }
+.passages button { background: none; border: none; padding: 6px 0 0; color: #0369a1; font-size: 12px; cursor: pointer; }
+.passages label { display: grid; gap: 6px; font-weight: 600; }
+.passages textarea { font: inherit; font-weight: 400; padding: 10px; resize: vertical; border: 1px solid #94a3b8; border-radius: 8px; width: 100%; box-sizing: border-box; }
+.passages textarea:focus { outline: 2px solid #0284c7; }
 .past-decisions-card {
   border: 1px solid #e2e8f0;
   border-radius: 10px;

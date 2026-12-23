@@ -12,7 +12,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from ..reflink import clone_tree
-from . import expression, languages, trees
+from . import expression, languages, markdown, trees
 from .expression import Conflict as Conflict
 
 
@@ -189,6 +189,12 @@ class File:
         return independent, [str(k) for k in sorted(result)]
 
 
+def file_layer(name, base):
+    if base is None and markdown.supported(name):
+        return markdown.Chapters(name)
+    return File(name, base)
+
+
 def _check_orders(layer, edits):
     """Exercise the real owner-first and reverse orders before exposing a head."""
     if len(edits) < 2:
@@ -196,7 +202,7 @@ def _check_orders(layer, edits):
     for author in sorted(edits):
         order = [author, *sorted(edits.keys() - {author})]
         for keys in (order, reversed(order)):
-            replay = File(layer.name, layer.base)
+            replay = file_layer(layer.name, layer.base)
             for key in keys:
                 replay.apply(key, *edits[key])
             if replay.value != layer.value:
@@ -213,6 +219,15 @@ def layers(root, members, owner, *, prove=()):
         store = root / member["id"]
         head, inv = trees.version(store, member["head"])
         _, old = trees.version(store, member["base"])
+        if key := owner.get("document"):
+            if member.get("document") != key or member["workspace"] != owner["workspace"]:
+                raise Conflict("Document membership changed")
+            if key in inv:
+                edit = trees.value(head, key), member["positions"].get(key)
+                files.setdefault(key, markdown.Chapters(key)).apply(member["id"], *edit)
+                if key in prove:
+                    proof.setdefault(key, {})[member["id"]] = edit
+            continue
         for repo in member["repositories"]:
             target = targets.get(identity(repo))
             if target is None:
@@ -225,7 +240,7 @@ def layers(root, members, owner, *, prove=()):
                 if member["id"] != owner["id"] and (name in member["private"] or key in owner["private"]):
                     continue
                 if key not in files:
-                    files[key] = File(key, trees.value(base, key))
+                    files[key] = file_layer(key, trees.value(base, key))
                 edit = trees.value(head, name), member["positions"].get(name)
                 files[key].apply(member["id"], *edit)
                 if key in prove:

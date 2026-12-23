@@ -86,6 +86,21 @@ beforeEach(() => {
 })
 
 describe('collaboration review notification deep link and drawer workflow', () => {
+  it('requires an explicit editorial verdict without transferring ownership to another author', async () => {
+    const editorial = { kind: 'sentence', leaders: ['a'], reads: { a: ['x.md'], b: ['x.md'] }, writes: { a: ['x.md'], b: [] } }
+    expertReviews.mockResolvedValue([{ ...review, editorial }])
+    const wrapper = mountQueue('task')
+    await flushPromises()
+    const confirm = wrapper.get('.confirm-primary-btn')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.decision-matrix').exists()).toBe(false)
+    await wrapper.get('textarea').setValue('  同城五小时送达  ')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('review/expert', { task_id: 'a', version, note: '同城五小时送达' })
+    wrapper.unmount()
+  })
+
   it('only submits the chosen owner and explicit numeric boundary for a cross-file observation', async () => {
     const contract = {
       origin: 'observation', authors: ['b'], impact: '合计发生变化', failed_tests: [],

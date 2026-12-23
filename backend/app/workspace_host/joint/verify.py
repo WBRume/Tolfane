@@ -127,6 +127,8 @@ def evaluate(root, owner, members, *, fresh=lambda: True):
         runs.append(dict(label="replay", **replay))
         if replay["status"] != "passed":
             return dict(result, status="independent_failed", independent="failed")
+        if has_python and _overlay_possible(root, members):
+            return _overlay_python(root, owner, members, result, verification, touched)
         if not has_python or any(languages.grammar(name) for name in touched):
             structure = _structural(root, owner, members, result, verification)
             if not has_python or structure["status"] != "review":
@@ -136,6 +138,40 @@ def evaluate(root, owner, members, *, fresh=lambda: True):
         result["status"] = "overlap"
     except (SyntaxError, UnicodeError):
         result["status"] = "syntax"
+    return result
+
+
+def _overlay_possible(root, members):
+    # Keep the frozen-suite path for every repository with discoverable tests
+    # or deletions. Overlay lower layers cannot represent absent files.
+    for member in members:
+        store = root / member["id"]
+        _, old = trees.version(store, member["base"])
+        _, head = trees.version(store, member["head"])
+        if old.keys() - head.keys() or any(
+            name.endswith(".py")
+            and (name.rsplit("/", 1)[-1].startswith("test_") or name.rsplit("/", 1)[-1] == "tests.py")
+            for name in head
+        ):
+            return False
+    return True
+
+
+def _overlay_python(root, owner, members, result, verification, touched):
+    """Compare both orders and all subsets as immutable deltas. Keep real execution probes."""
+    result = _structural(root, owner, members, result, verification)
+    if result["status"] != "review":
+        return result
+    with tempfile.TemporaryDirectory(dir=root / owner["id"]) as temp:
+        own, combined = Path(temp) / "own", Path(temp) / "joint"
+        for directory, group in [(own, [owner]), (combined, members)]:
+            directory.mkdir()
+            for name, layer in compose.layers(root, group, owner).items():
+                trees.replace(directory, name, layer.value)
+        for repo in owner["repositories"]:
+            if not verification.fresh():
+                raise behavior.Superseded
+            probe.compare(result["runs"], repo["rel_path"], touched, verification.base, own, combined, overlay=True)
     return result
 
 

@@ -6,7 +6,7 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import alignment, compose, disputes, languages, rebase, trees
+from . import alignment, compose, disputes, languages, markdown, rebase, trees
 
 
 class Stale(ValueError):
@@ -107,10 +107,11 @@ def _candidate(node, state, members, paths, work, vector):
     if call["tool"] == "shell" and call["vector"] != vector:
         raise Stale
     projected = {}
-    rebased = False
+    corrections = {}
+    proposals = dict(state.get("proposals", {}))
     candidate = {}
     for key in paths:
-        layer = layers.get(key) or compose.File(key, trees.value(base, key))
+        layer = layers.get(key) or compose.file_layer(key, trees.value(base, key))
         original = trees.value(previous, key)
         output = trees.value(work, key)
         if call["expected"] and (not output or trees.digest([output[0].hex(), output[1]]) != call["expected"]):
@@ -124,16 +125,31 @@ def _candidate(node, state, members, paths, work, vector):
                 output = rebase.combine(key, original, layer.value, output)
             except compose.Conflict:
                 raise Stale from None
-            rebased = True
+            corrections[key] = output
+        if isinstance(layer, markdown.Chapters) and not state.get("rules"):
+            clean, rewrites = layer.separate(task, output)
+            if clean != output:
+                corrections[key] = output = clean
+            proposals.update(
+                {
+                    trees.digest([key, rewrite["section"]]): dict(rewrite, key=key, call=call["id"])
+                    for rewrite in rewrites
+                }
+            )
+            call["proposed"] = bool(rewrites) or call.get("proposed", False)
         projected[key] = output
+        if state.get("document"):
+            markdown.parse(output)
         value, order = layer.extract(task, trees.value(own, key), positions.get(key), output)
+        if isinstance(layer, markdown.Chapters):
+            layer.validate_continuation(state, trees.value(own, key), value)
         candidate[key] = value
         positions.pop(key, None)
         if order is not None and value != layer.base:
             positions[key] = order
     _dependencies(layers, own, candidate, paths)
     head = trees.derive(store, state["head"], task, state["call"]["id"], candidate)
-    proposed = dict(state, head=head, positions=positions)
+    proposed = dict(state, head=head, positions=positions, proposals=proposals)
     alignment.validate(node, proposed)
     resulting = compose.layers(node.root, [proposed, *members[1:]], proposed, prove=set(paths))
     alignment.check_view(state, resulting)
@@ -141,13 +157,13 @@ def _candidate(node, state, members, paths, work, vector):
         value = resulting[key].value if key in resulting else trees.value(base, key)
         if value != projected[key]:
             raise compose.Conflict("Projection cannot reproduce the joint edit")
-    return proposed, projected[call["key"]] if rebased else None
+    return proposed, corrections
 
 
-def _corrected_view(store, raw, task, key, value):
+def _corrected_view(store, raw, task, edits):
     # Keep the original tool output immutable. The next native Edit must
     # match the exact text we returned, even if no Read happens in between.
-    return trees.derive(store, raw, task, "rebase", {key: value})
+    return trees.derive(store, raw, task, "rebase", edits)
 
 
 def _wait_for_script(node, state):
@@ -182,6 +198,9 @@ def _commit(node, state, paths, raw, after):
     # stable order across workspaces with different local directory names.
     locks = set()
     for key in paths:
+        if state.get("document"):
+            locks.add(trees.digest(["document", state["workspace"], key]))
+            continue
         for repo in state["repositories"]:
             if Path(key).is_relative_to(repo["rel_path"]):
                 locks.add(trees.digest([compose.identity(repo), Path(key).relative_to(repo["rel_path"]).as_posix()]))
@@ -193,9 +212,9 @@ def _commit(node, state, paths, raw, after):
             candidate, corrected = _candidate(node, state, members, paths, output, vector)
             view = raw
             inventory = after
-            if corrected is not None:
+            if corrected:
                 store = node.root / task
-                view = _corrected_view(store, raw, task, call["key"], corrected)
+                view = _corrected_view(store, raw, task, corrected)
                 _, inventory = trees.version(store, view)
             with node.gate(state):
                 if node.plan(task)[2] != vector:
@@ -211,16 +230,17 @@ def _commit(node, state, paths, raw, after):
                 )
                 if call["tool"] in ("edit", "write"):
                     candidate["seen"][call["key"]] = {"entry": inventory.get(call["key"]), "revision": view}
-                if corrected is not None:
+                for key, value in corrected.items():
                     work = node.views / task
-                    trees.replace(work, call["key"], corrected)
-                    os.chown(work / call["key"], node.uid, -1, follow_symlinks=False)
-                    if trees.value(work, call["key"]) != corrected:
+                    trees.replace(work, key, value)
+                    if value:
+                        os.chown(work / key, node.uid, -1, follow_symlinks=False)
+                    if trees.value(work, key) != value:
                         raise Stale
                     call["merged"] = True
                 node.save(candidate)
                 state.update(candidate)
-                return corrected is not None, vector
+                return bool(corrected), vector
     raise Stale
 
 
@@ -232,6 +252,9 @@ def publish(node, state, after):
     paths = trees.changes(before, after)
     if not paths:
         return []
+    from . import editorial
+
+    editorial.check_writes(state, paths)
     contracts = [r for r in state.get("rules", []) if "contract" in r]
     if contracts:
         from .contracts import location
@@ -240,6 +263,8 @@ def publish(node, state, after):
         if not set(paths) <= writable:
             raise ValueError("Expert continuation cannot change another task or its acceptance evidence")
     for name in paths:
+        if name == state.get("document"):
+            continue
         if name in state["links"]:
             raise ValueError("Tracked links are read-only")
         if not any(Path(name).is_relative_to(r["rel_path"]) for r in state["repositories"]):

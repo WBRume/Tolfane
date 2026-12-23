@@ -10,7 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { micromark } from 'micromark'
 import { gfmHtml } from 'micromark-extension-gfm'
 
-const props = defineProps<{ source: string }>()
+const props = defineProps<{ source: string; disableImages?: boolean }>()
 const { t } = useI18n()
 const footnotePrefix = `chat-footnote-${useId()}-`
 const footnoteLabelId = `${footnotePrefix}label`
@@ -47,6 +47,10 @@ const html = computed(() => {
     }
   }
   for (const image of template.content.querySelectorAll('img')) {
+    if (props.disableImages) {
+      image.replaceWith(document.createTextNode(image.alt || '[图片]'))
+      continue
+    }
     if (!image.getAttribute('src')) image.removeAttribute('src')
     image.loading = 'lazy'
     image.referrerPolicy = 'no-referrer'

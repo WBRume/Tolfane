@@ -17,6 +17,7 @@ import RepositoryUpdateEntry from './RepositoryUpdateEntry.vue'
 import TaskFileFilters from './TaskFileFilters.vue'
 import TaskFileExportBar from './TaskFileExportBar.vue'
 import TaskFilePreviewBar from './TaskFilePreviewBar.vue'
+import MarkdownDelivery from './MarkdownDelivery.vue'
 import TaskPatchPreview from './TaskPatchPreview.vue'
 import ArtifactPreview from '@/components/file-preview/ArtifactPreview.vue'
 import { fileType } from '@/components/file-preview/fileTypes'
@@ -55,7 +56,7 @@ let reviewSummaryEpoch = 0
 
 async function refreshReviewSummary() {
   const seq = ++reviewSummaryEpoch
-  if (repositoryFree.value || !props.workspaceId) {
+  if (!props.workspaceId) {
     reviewSummaryEntries.value = []
     return
   }
@@ -256,7 +257,7 @@ const resolveHtmlAsset = computed(() => {
 watch(() => props.taskId, () => { category.value = 'all'; searchQuery.value = '' })
 watch(repositoryFree, value => {
   if (!value) return
-  c.value.view.page = 'files'
+  if (!['review', 'workspace-reviews'].includes(c.value.view.page)) c.value.view.page = 'files'
   selectDiffScope('cumulative')
 })
 const filters = computed(() => ['all', 'cloud', 'local', ...(ui.value?.conflicts ? ['conflicts'] : [])].map(value => ({
@@ -336,7 +337,7 @@ async function confirmRestore() {
         <FileText :size="13" />
         <span>变更差异</span>
       </button>
-      <button v-if="!repositoryFree" class="nav-tab-item" :class="{ active: c.view.page === 'review' || c.view.page === 'workspace-reviews' }" type="button" @click="openReview()">
+      <button v-if="!repositoryFree || reviewSummaryEntries.length" class="nav-tab-item" :class="{ active: c.view.page === 'review' || c.view.page === 'workspace-reviews' }" type="button" @click="openReview()">
         <Scale :size="13" />
         <span>冲突验收</span>
         <small v-if="reviewTabOpenCount > 0" class="nav-tab-badge" :class="{ 'is-amber': workspaceMineOpenCount > 0 }">{{ reviewTabOpenCount }}</small>
@@ -474,6 +475,11 @@ async function confirmRestore() {
               :workspace-id="workspaceId" :task-id="taskId" :path="activePath" :snapshot="parallel.snapshot"
               :peers="parallel.peers" @close="parallel.opened = false" @refresh="reviewQuery.refresh()" />
             <template v-else>
+              <MarkdownDelivery
+                :key="taskId + active.key + activeExport?.sha256" :workspace-id="workspaceId" :task-id="taskId"
+                :path="active.path" :repository="active.task_repository_id"
+                :enabled="!!activeExport && !!(repositoryFree || joint) && !running && diffScope === 'cumulative'"
+              >
               <TaskFilePreviewBar :path="activePath" :size="activeExport?.size" :pending="exports.pending" :removed="active.kind === 'cloud' && !active.right" @download="exports.single(active.key)">
                 <button v-if="parallel.peers.length" type="button" class="btn-secondary btn-xs" @click="parallel.opened = true">
                   <GitBranch :size="13" />并行改动 · {{ parallel.peers.length }}
@@ -509,6 +515,7 @@ async function confirmRestore() {
                   <button type="button" class="btn-primary btn-xs" :disabled="c.busy" @click="resolveActiveSingle('accept')">采纳 Agent 版本</button>
                 </div>
               </div>
+              </MarkdownDelivery>
             </template>
           </div>
         </div>
@@ -522,6 +529,7 @@ async function confirmRestore() {
             </div>
             <strong>{{ reviewError || (diffScope === 'cumulative' && review.cloudKnown && tab !== 'local' ? '暂无累计修改' : t(tab === 'local' ? 'collaboration.ui.noLocalChanges' : downloadOnly ? 'collaboration.session.noChanges' : 'collaboration.ui.noAgentChanges')) }}</strong>
             <p>{{ reviewError ? t('task_deliverables.retry') : repositoryFree ? t(running ? 'task_deliverables.running' : 'task_deliverables.no_results') : diffScope === 'cumulative' && review.cloudKnown && tab !== 'local' ? '任务相对当前远端基线没有文件差异。' : t(tab === 'local' ? 'collaboration.ui.noLocalHint' : downloadOnly ? 'collaboration.session.noChangesHint' : 'collaboration.ui.noAgentHint') }}</p>
+            <p v-if="repositoryFree && !running && !reviewError">多人共写时，在各任务的需求开头写「共写《方案.md》」。</p>
             <div v-if="!repositoryFree && !review.files.length && !reviewError" class="empty-actions">
               <button class="btn-secondary btn-sm" type="button" @click="c.view.page = 'settings'">查看仓库映射</button>
               <button class="btn-secondary btn-sm" type="button" @click="c.view.page = 'backups'">查看历史快照</button>

@@ -257,7 +257,8 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
 
     recovery = dict(job.provider_execution_json or {})
     moved = joint.prepare(db, task, job, task_backend, run_token)
-    if run_token and (job.context_json or {}).get("collaboration"):
+    document = (joint.context(task) or {}).get("document")
+    if run_token and ((job.context_json or {}).get("collaboration") or document):
         # Materializing a large repository can outlive the original lease.
         # Keep the prepared handle for settlement, but fence a cancelled dispatch.
         db.refresh(job)
@@ -271,6 +272,7 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
         or bool((job.context_json if isinstance(job.context_json, dict) else {}).get("fresh_session")),
         "task_backend": task_backend,
         "project_path": joint.directory(task),
+        "document": document,
         "job_session_id": job.session_id,
         "session_turn_id": getattr(job, "session_turn_id", None),
         "session_revision": getattr(job, "session_revision", None),
@@ -363,6 +365,11 @@ async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool =
     if state_row is None:
         return None
     recovery = state_row["recovery"]
+    if name := state_row.get("document"):
+        prompt += (
+            f"\n\n本轮共写文件为《{name}》。使用一个 # 文档标题，正文均放到 ## 章节下。"
+            "先读取已有内容，文件不存在时可创建。只改写自己负责的章节，保留其余原文和顺序。"
+        )
     fresh_session = state_row["fresh_session"] and not recovery
     binding = attempt.agent_service_binding if attempt else None
     if binding and binding.get("verify_session") and not recovery:

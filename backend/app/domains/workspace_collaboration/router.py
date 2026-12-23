@@ -221,6 +221,48 @@ async def review_diff(
     )
 
 
+class DocumentRequest(BaseModel):
+    repository: str = Field(min_length=1, max_length=160)
+    path: str = Field(min_length=1, max_length=1024)
+    version: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+@router.post("/review/document")
+def document_review(
+    ws_id: str,
+    task_id: str,
+    data: DocumentRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from . import documents
+
+    task = _task(db, ws_id, task_id, user)
+    result = _invoke(db, documents.preview, task, user.id, data)
+    if data.version:
+        if not result or result["version"] != data.version or result["status"] not in {"clear", "single"}:
+            raise HTTPException(409, "合稿状态已变化，请重新预览")
+        return Response(
+            result["text"],
+            media_type="text/markdown",
+            headers={"Cache-Control": "no-store", "Content-Disposition": "attachment"},
+        )
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/review/document/leave")
+async def leave_document(
+    ws_id: str,
+    task_id: str,
+    data: DocumentRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from . import documents
+
+    return await _locked(db, ws_id, task_id, user, documents.leave, data.path)
+
+
 @router.post("/review/parallel")
 def parallel_review(
     ws_id: str,

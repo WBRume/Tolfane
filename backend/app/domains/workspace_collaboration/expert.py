@@ -82,6 +82,15 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
         if task.id not in choices or not choices.keys() <= facts["members"].keys():
             service._fail("JOINT_CHANGED", "Cannot verify conflict participants")
         tasks, role, eligible = _assign(db, task.workspace_id, choices)
+        if not eligible and item.get("editorial"):
+            invited = {
+                uid
+                for (uid,) in db.query(WorkspaceMember.user_id).filter_by(
+                    workspace_id=task.workspace_id, is_expert=True
+                )
+            }
+            if invited:
+                eligible = {min(choices): invited}
         if not eligible:
             continue
         actors = set.union(*eligible.values())
@@ -127,6 +136,8 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 for k in sorted(choices, key=lambda k: (k not in eligible, k))
             ],
         }
+        if editorial := item.get("editorial"):
+            row.update(question=editorial["question"], editorial=editorial)
         if contract := item.get("contract"):
             row.update(question=contract["question"], contract=contract)
         if notify and not selected and not frozen:
@@ -136,6 +147,12 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 title = "待验收 · 你的任务存在互斥修改" if role == "owner" else "请参与验收 · 你参与的任务存在互斥修改"
                 if "contract" in item:
                     title = "待验收 · 并行任务存在业务取舍" if role == "owner" else "请参与验收 · 并行任务存在业务取舍"
+                if "editorial" in item:
+                    title = {
+                        "sentence": "待验收 · 同一段正文有不同写法",
+                        "mixed": "待验收 · 代码与文档不一致",
+                        "chapters": "待验收 · 章节内容不一致",
+                    }[item["editorial"]["kind"]]
                 _notify(db, [uid], tasks[source], row, version, title, "expert-" + uid)
         yield row
 
@@ -212,6 +229,11 @@ def decide(db, task, user_id, request):
         "jobs": {k: c["job"] for k, c in item["choices"].items()},
     }
     note = request.note.strip()
+    if "editorial" in row:
+        editorial = row["editorial"]
+        if not note or selected != editorial["leaders"][0]:
+            service._fail("INVALID_DECISION", "请明确填写最终验收结论，任务归属不能更改")
+        rule["editorial"] = {**editorial, "instruction": note}
     if "contract" in row:
         try:
             rule["contract"] = contracts.bind(row, selected, request.comparison, request.target, note)
@@ -256,7 +278,7 @@ def decide(db, task, user_id, request):
         primary,
         row,
         request.version,
-        ("专家已确认调整 · " if "contract" in row else "专家已确认 · ") + primary.name,
+        "专家已确认验收结论 · " + row["path"] if "editorial" in row else "专家已确认 · " + primary.name,
         "decision",
         user_id,
     )

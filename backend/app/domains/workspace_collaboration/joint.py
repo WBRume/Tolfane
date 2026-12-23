@@ -10,7 +10,7 @@ def context(task):
     return (getattr(task, "task_meta_json", None) or {}).get("joint")
 
 
-def _save(task, value):
+def save(task, value):
     meta = dict(task.task_meta_json or {})
     if value:
         meta["joint"] = value
@@ -31,13 +31,19 @@ def call(task, action, **data):
 
 
 def prepare(db, task, job, backend, token):
-    from . import followup, service
+    from . import documents, followup, service
 
     profile = client.task_profile(task)
     current = context(task)
     collaboration = (job.context_json or {}).get("collaboration")
     submission = (job.context_json or {}).get("submission_id") or (collaboration or {}).get("submission_id")
     rules = followup.rules(db, task, submission) if submission else []
+    if not collaboration and profile:
+        document = documents.requested(db, task, job, submission, current)
+        if document:
+            if profile["strategy"] != "xfs_reflink" or backend != "opencode":
+                raise ValueError("文档共写需要 XFS 节点和 OpenCode")
+            return documents.prepare(db, task, job, document, current, rules)
     if not profile or profile["strategy"] != "xfs_reflink" or backend != "opencode" or not collaboration:
         if rules:
             raise ValueError("An approved continuation requires its original joint workspace")
@@ -68,7 +74,7 @@ def prepare(db, task, job, backend, token):
         rules=rules,
         intent=intent[:1200],
     )
-    _save(task, dict(**execution, directory=path, running=True, inventory=inventory))
+    save(task, dict(**execution, directory=path, running=True, inventory=inventory))
     return bool(job.session_id and (not current or current["directory"] != path))
 
 
@@ -83,7 +89,7 @@ def bind(task, job, session):
 def withdraw(task):
     if context(task):
         call(task, "withdraw")
-        _save(task, None)
+        save(task, None)
 
 
 def checkpoint(task, job, stop=False, cancel=False):
@@ -110,7 +116,7 @@ def publish(task, manifest, cut, *, stop):
     if not current or current["job"] != manifest["run_id"]:
         raise ValueError("Author changed")
     inventory = identity(manifest["repositories"])
-    _save(
+    save(
         task,
         dict(
             **{k: current[k] for k in ("job", "epoch", "directory")},
@@ -195,7 +201,7 @@ def accept(db, task, user_id, request):
         or (state.snapshot_id, review["version"]) != (request.snapshot_id, request.version)
     ):
         service._fail("JOINT_CHANGED", "Reopen the current independent changes before receiving")
-    _save(task, {**context(task), "accepted": [request.version, user_id, state.binding_id, state.lease_epoch]})
+    save(task, {**context(task), "accepted": [request.version, user_id, state.binding_id, state.lease_epoch]})
     service._bump(state)
     db.flush()
     return service.get_state(db, task)

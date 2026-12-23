@@ -44,7 +44,7 @@ def files(root: Path):
                 if name in {".opencode", ".git", ".sdd", "opencode.json", "opencode.jsonc"}:
                     raise ValueError("Reserved workspace path")
                 key = prefix + name
-                st = item.stat(follow_symlinks=False)
+                st = os.stat(item.path, follow_symlinks=False)
                 if stat.S_ISDIR(st.st_mode):
                     todo.append((item.path, key + "/"))
                     continue

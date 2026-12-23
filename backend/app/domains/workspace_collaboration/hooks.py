@@ -20,6 +20,10 @@ def request_input(db, task, submission) -> None:
     from app.domains.workspace_collaboration import service
 
     try:
+        from . import followup, joint
+
+        if (joint.context(task) or {}).get("document"):
+            followup.fence_submission(db, task.id, submission.id)
         service.request_input(db, task, submission.id, submission.creator_id)
     except service.CollaborationError as exc:
         raise SubmissionError(str(exc), exc.code, exc.status_code) from exc
@@ -139,7 +143,7 @@ async def execution(job_id: str):
 
 
 def _settle_job(db, job_id: str) -> None:
-    from app.domains.workspace_collaboration import service
+    from app.domains.workspace_collaboration import documents, joint, service
     from app.domains.workspace_collaboration.models import CollaborationState
 
     job = db.get(SddAiJob, job_id)
@@ -147,10 +151,17 @@ def _settle_job(db, job_id: str) -> None:
         return
     if job.status not in {*STOPPED_STATUSES, AiJobStatus.ORPHANED}:
         return
+    task = db.get(SddTask, job.task_id)
+    current = joint.context(task) or {}
+    if current.get("document") and current["job"] == job.id:
+        if job.status in STOPPED_STATUSES:
+            documents.settle(db, task, job, current)
+        return
     state = db.get(CollaborationState, job.task_id)
     if not state or not state.enabled or state.run_id != job.id:
+        if row := documents.operation(db, job.task_id, job.id):
+            row.status = "COMPLETED"
         return
-    task = db.get(SddTask, job.task_id)
     if task is not None:
         service.finish_execution(
             db,
@@ -199,8 +210,10 @@ async def recover_deliveries() -> None:
     """Reconcile convergence committed before a process lost its broadcast."""
     from app.domains.workspace_collaboration.models import CollaborationState
 
+    from . import documents
+
     def pending(db):
-        return [
+        return documents.pending(db) + [
             row[0]
             for row in db.query(SddAiJob.id)
             .join(CollaborationState, CollaborationState.run_id == SddAiJob.id)
@@ -222,9 +235,12 @@ async def recover_deliveries() -> None:
 
 def begin_restore(db, task, operation_id: str) -> None:
     from app.domains.task.services.task_session_service import TaskSessionUndoError
-    from app.domains.workspace_collaboration import service
+    from app.domains.workspace_collaboration import joint, service
 
     try:
+        if (joint.context(task) or {}).get("document"):
+            service._assert_no_writer(db, task.id)
+            joint.withdraw(task)
         service.begin_restore(db, task, operation_id=operation_id)
     except service.CollaborationError as exc:
         raise TaskSessionUndoError(str(exc), code=exc.code, status_code=exc.status_code) from exc

@@ -79,6 +79,14 @@ export type SemanticContract = {
 }
 export type ExpertReview = {
   references?: Array<{ source: string; summary: string }>
+  editorial?: {
+    kind: 'sentence' | 'chapters' | 'mixed'
+    leaders: string[]
+    reads: Record<string, string[]>
+    writes: Record<string, string[]>
+    passages: Array<{ title: string; quote: string; line: number }>
+  }
+  proof?: Array<{ path: string; quote: string }>
   contract?: SemanticContract
   observations?: Array<{ version: string; actual: number | boolean | null; comparison: string; target?: number | boolean }>
   anchor: string; question: string; phase: ReviewPhase; note?: string

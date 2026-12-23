@@ -81,6 +81,7 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
   })
 
   const acceptance = computed(() => {
+    if (item.value?.editorial) return note.value.trim() ? {} : null
     const contract = item.value?.contract
     if (!contract) return {}
     if (!contract.authors.includes(choice.value)) return null
@@ -171,6 +172,7 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
         return
       }
       loaded.value = detail
+      if (detail.editorial) choice.value = detail.editorial.leaders[0] || ''
       if (detail.selected) drafts.delete(entry.version)
     } catch {
       if (seq === detailEpoch) {

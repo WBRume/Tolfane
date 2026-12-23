@@ -112,7 +112,7 @@ def conflict(environment, monkeypatch):
             )
         db.flush()
         enabled = service.enable(db, other, uid, shared.enable_request(db, other))
-        joint._save(
+        joint.save(
             other,
             {
                 "job": "job",
@@ -245,7 +245,7 @@ def test_unfinished_rework_retains_the_output(conflict):
     row = db.get(CollaborationState, task.id)
     output = service._capture(db, task, row, "AGENT_OUTPUT", stable=True)
     service._publish(row, output)
-    joint._save(task, {**joint.context(task), "snapshot": output["snapshot_id"]})
+    joint.save(task, {**joint.context(task), "snapshot": output["snapshot_id"]})
     state = service.get_state(db, task)
     req = SimpleNamespace(version=state["joint"]["version"], snapshot_id=state["snapshot_id"], **shared.fence(state))
     updated = joint.rework(db, task, "u", req)

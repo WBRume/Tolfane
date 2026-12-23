@@ -51,7 +51,7 @@ def project(node, state, rules):
             or state["job"] != rule["jobs"][state["id"]]
         ):
             raise compose.Conflict("The reviewed input has advanced")
-        if "contract" in rule:
+        if "contract" in rule or "editorial" in rule:
             continue
         name, lines, mode, expected = _rows(store, state, rule, edits)
         lines[rule["line"]] = expected
@@ -66,7 +66,7 @@ def project(node, state, rules):
 
 def validate(node, state):
     for rule in state.get("rules", []):
-        if "contract" in rule:
+        if "contract" in rule or "editorial" in rule:
             continue
         _, lines, _, expected = _rows(node.root / state["id"], state, rule, {})
         if lines[rule["line"]] != expected:
@@ -74,6 +74,8 @@ def validate(node, state):
 
 
 def required(state, rule):
+    if "editorial" in rule:
+        return set(rule["editorial"]["reads"][state["id"]])
     if "contract" in rule:
         return contracts.reads(state, rule)
     return {key_for(state, rule)}
@@ -85,7 +87,7 @@ def reads(state):
 
 def check_view(state, layers):
     for rule in state.get("rules", []):
-        if "contract" in rule:
+        if "contract" in rule or "editorial" in rule:
             continue
         layer = layers.get(key_for(state, rule))
         if not layer or layer.rows.get(rule["line"], b"").rstrip(b"\r\n") != rule["source"].encode():
@@ -101,7 +103,11 @@ def diagnostics(node, state):
     store = node.root / state["id"]
     findings = []
     for key in sorted(
-        {key_for(state, r) for r in state.get("rules", []) if "contract" not in r and r["winner"] == state["id"]}
+        {
+            key_for(state, r)
+            for r in state.get("rules", [])
+            if "contract" not in r and "editorial" not in r and r["winner"] == state["id"]
+        }
     ):
         if languages.grammar(key) not in {"typescript", "tsx"}:
             continue

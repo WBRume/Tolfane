@@ -9,7 +9,19 @@ from threading import Lock
 from app.config import settings
 
 from ..layout import read_json, segment, write_json
-from . import adapt, alignment, behavior, compose, disputes, semantic, trees, verify
+from . import (
+    adapt,
+    alignment,
+    behavior,
+    compose,
+    disputes,
+    document_review,
+    editorial,
+    markdown,
+    semantic,
+    trees,
+    verify,
+)
 
 _jobs = {}
 _mutex = Lock()
@@ -81,8 +93,36 @@ class Coordinator:
             head = trees.seal(store, task, parent, task_id, "input:" + input_id, inputs)
         return anchor, parent, head, links, inputs
 
+    def _document_input(self, store, task_id, previous, workspace, document, generation):
+        if not markdown.supported(trees.check_name(document)) or "/" in document or document.startswith("."):
+            raise ValueError("请选择任务根目录下的 Markdown 文件")
+        path = self.layout.task(task_id)
+        current = trees.value(path, document)
+        if previous and previous.get("document") == document and previous["workspace"] == workspace:
+            installed = previous["installed"]
+            tree, inputs = trees.version(store, installed)
+            if previous["generation"] == generation and current == trees.value(tree, document):
+                return previous["base"], installed, installed, set(), inputs
+        if current:
+            raise ValueError("同名文件已有独立内容，请另选共写文件名")
+        base = store / "blank"
+        base.mkdir(exist_ok=True)
+        anchor = trees.seal(store, base, None, task_id, "document:" + document)
+        return anchor, anchor, anchor, set(), {}
+
     def prepare(
-        self, task_id, job, epoch, workspace, repositories, input_id, generation, inventory, rules=None, intent=None
+        self,
+        task_id,
+        job,
+        epoch,
+        workspace,
+        repositories,
+        input_id,
+        generation,
+        inventory,
+        rules=None,
+        intent=None,
+        document=None,
     ):
         store = self.root / segment(task_id)
         work = self.views / task_id
@@ -100,9 +140,16 @@ class Coordinator:
                 raise ValueError("Author still running")
             for folder in ("versions", "records"):
                 (store / folder).mkdir(parents=True, exist_ok=True)
-            anchor, parent, head, links, inputs = self._input(
-                store, task_id, previous, workspace, generation, repositories, rules, inventory, input_id
-            )
+            if document:
+                if repositories:
+                    raise ValueError("Document workspaces cannot include repository inputs")
+                anchor, parent, head, links, inputs = self._document_input(
+                    store, task_id, previous, workspace, document, generation
+                )
+            else:
+                anchor, parent, head, links, inputs = self._input(
+                    store, task_id, previous, workspace, generation, repositories, rules, inventory, input_id
+                )
             _, baseline = trees.version(store, anchor)
             _, prior = trees.version(store, parent)
             # A local IDE input is authorized for this task only. Preserve
@@ -121,6 +168,7 @@ class Coordinator:
                 "intent": previous.get("intent") if rules else intent,
                 "generation": generation,
                 "repositories": repositories,
+                "document": document,
                 "base": anchor,
                 "head": head,
                 "installed": head,
@@ -135,6 +183,7 @@ class Coordinator:
                 "scope": None,
                 "conflicts": {},
                 "clashes": {},
+                "proposals": {},
                 "open": True,
                 "call": None,
                 "session": None,
@@ -182,6 +231,8 @@ class Coordinator:
 
     def members(self, state):
         def keys(item):
+            if item.get("document"):
+                return {("document", item["document"])}
             return {compose.identity(r) for r in item["repositories"] if r["repository_id"]}
 
         targets = keys(state)
@@ -195,7 +246,7 @@ class Coordinator:
                 and item["workspace"] == state["workspace"]
                 and targets & keys(item)
             ):
-                row_rules = [r for r in state.get("rules", []) if "contract" not in r]
+                row_rules = [r for r in state.get("rules", []) if "contract" not in r and "editorial" not in r]
                 members.append(alignment.project(self, item, row_rules) if state["open"] and row_rules else item)
         return members
 
@@ -208,14 +259,19 @@ class Coordinator:
                 m["head"],
                 m["generation"],
                 m["job"],
+                m.get("document"),
                 m.get("intent"),
+                document_review.POLICY,
+                m.get("proposals"),
+                m["installed"],
+                m.get("failed_call"),
                 m["positions"],
                 m["private"],
                 m["clashes"],
                 m["open"],
                 m.get("rules", []),
                 [compose.identity(r) for r in m["repositories"]],
-                [m.get("failed_call"), m["scope"], m["participating"]] if m["id"] == task_id else None,
+                [m["scope"], m["participating"]] if m["id"] == task_id else None,
             ]
             for m in members
         }
@@ -253,8 +309,12 @@ class Coordinator:
                 def current(key=key):
                     return self.plan(task_id)[2] == key
 
-                result = verify.evaluate(self.root, state, members, fresh=current)
-                semantic.assess(self, state, members, result, current)
+                if state.get("document"):
+                    result = {"status": "review", "paths": [state["document"]], "runs": []}
+                else:
+                    result = verify.evaluate(self.root, state, members, fresh=current)
+                    semantic.assess(self, state, members, result, current)
+                editorial.assess(self, state, members, result)
             except behavior.Superseded:
                 self.event(task_id, event="superseded", key=key)
                 continue
@@ -266,7 +326,7 @@ class Coordinator:
             needs_scope = result["status"] in {"verified", "review", "unfinished"} or bool(state["clashes"])
             if (
                 needs_scope
-                and not any("contract" in r for r in state.get("rules", []))
+                and not any("contract" in r or "editorial" in r for r in state.get("rules", []))
                 and state["scope"]
                 and state["participating"]
                 and self.plan(task_id)[2] == key
@@ -410,7 +470,15 @@ class Coordinator:
             if (stop and state["open"]) or cancel:
                 if state["call"] or trees.files(self.views / task_id) != trees.version(store, state["view"])[1]:
                     state["failed_call"] = "unsealed"
-                if not cancel and state["session"] and not state["call"] and len(self.members(state)) > 1:
+                if state.get("rules") and alignment.reads(state) - set(state["observed"]):
+                    state["failed_call"] = "decision-not-read"
+                if (
+                    not state.get("document")
+                    and not cancel
+                    and state["session"]
+                    and not state["call"]
+                    and len(self.members(state)) > 1
+                ):
                     _, initial = trees.version(store, state["input"])
                     _, final = trees.version(store, state["head"])
                     if alignment.reads(state) - set(state["observed"]):
@@ -437,6 +505,7 @@ class Coordinator:
                 state["installed"] = state["head"]
                 self.save(state)
                 (store / "install.json").unlink(missing_ok=True)
+                self.invalidate_peers(state)
             result = self.evidence(task_id, wait=2 if stop else 0)
             return dict(
                 result,

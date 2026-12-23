@@ -225,6 +225,15 @@ def invoke(service, action, data):
 
 def _receipt(service, current, call, paths):
     """Show the two actual projections once, next to a shared expression."""
+    if call["tool"] == "read" and not current.get("rules"):
+        saved = [p["proposal"][:300] for p in current.get("proposals", {}).values() if p["key"] == call["key"]]
+        if saved:
+            return (
+                "以下改写已保存在待验收方案中，Read 显示的是未裁决的联合原文。无需再次写入。"
+                "若没有其他独立内容，立即结束本轮并说明等待专家确认。已保存改写：" + " / ".join(saved)
+            )
+    if call.get("proposed"):
+        return "正文改写已单独保留，等待专家确认。联合稿暂时保留原文，请勿重复改写。可继续完成你自己的其他章节。"
     changed = call["advanced"] or call.get("merged") or call["expected"]
     key = paths[0] if len(paths) == 1 else call["key"]
     if languages.supported(key) and (paths or call["tool"] == "read" and call["source"]):
@@ -242,6 +251,8 @@ def _receipt(service, current, call, paths):
                 f"\nCombined: {pair[1]}\nThis task alone: {pair[0]}"
             )
     if changed:
+        if current.get("document"):
+            return "共写文档有更新。其他任务的章节不会进入你的独立稿，改写他人正文将作为待确认方案保存。"
         return "Shared development snapshot updated by parallel tasks before this tool."
     return ""
 
@@ -288,7 +299,7 @@ def _feedback(service, task, bound, call, paths):
             ]
             delta = "".join(unified_diff(original.decode().splitlines(True), own.decode().splitlines(True), n=2))
             receipts.append(
-                "Expert continuation. Your own diff against Git (other tasks excluded). "
+                "Expert continuation. Your own changes (other tasks excluded). "
                 "Follow the approved scope only. Keep your independent work.\n" + (delta[:5000] or "(empty)")
             )
         receipt = _receipt(service, current, call, paths)

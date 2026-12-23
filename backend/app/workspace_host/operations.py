@@ -48,11 +48,14 @@ class DiskOperations:
         return execute(self, task_id, action, data)
 
     def joint(self, task_id: str, action: str, data: dict):
+        from .joint import document_review
         from .joint.coordinator import Coordinator
 
         if self.host.strategy != "xfs_reflink" or not settings.WORKSPACE_JOINT_TOKEN.get_secret_value():
             raise ValueError("Joint execution requires a configured XFS node")
         node = Coordinator(self.layout)
+        if action == "document":
+            return document_review.preview(node, task_id, **data)
         operations = {
             "prepare": node.prepare,
             "bind": node.bind,

@@ -6,7 +6,7 @@ type ReviewHost = Pick<ChatViewVm, 'route' | 'router' | 'currentWorkspace' | 'cu
 
 export function useReviewDeepLink(
   vm: ReviewHost,
-  open: (page: 'review' | 'workspace-reviews', version: string) => void,
+  open: (page: 'review' | 'workspace-reviews' | 'files', version: string) => void,
 ) {
   // Resolve workspace links before touching the current task's drawer.
   watch(
@@ -46,7 +46,8 @@ export function useReviewDeepLink(
         || (vm.currentTask.workspace_id && vm.currentTask.workspace_id !== params.wsId)
         || vm.isTaskProvisioning || !vm.collaboration?.supported.value) return
       const { review, reviewTab, ...rest } = query
-      open(reviewTab === 'workspace-reviews' ? 'workspace-reviews' : 'review', String(review || ''))
+      const page = reviewTab === 'files' ? 'files' : reviewTab === 'workspace-reviews' ? 'workspace-reviews' : 'review'
+      open(page, String(review || ''))
       void vm.router.replace({ path, query: rest, hash })
     },
     { immediate: true, flush: 'post' },

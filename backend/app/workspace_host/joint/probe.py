@@ -59,9 +59,9 @@ def plan(tree, scope, paths):
     return cases
 
 
-def observe(tree, scope, cases):
+def observe(tree, scope, cases, anchor=None):
     script = "samples=" + repr(cases) + _SCRIPT
-    code, output, _ = sandbox.run(tree, "python3 -B -c " + shlex.quote(script), cwd=scope, timeout=6)
+    code, output, _ = sandbox.run(tree, "python3 -B -c " + shlex.quote(script), cwd=scope, timeout=6, anchor=anchor)
     if code or "observations " not in output:
         return []
     try:
@@ -73,7 +73,7 @@ def observe(tree, scope, cases):
     return []
 
 
-def compare(runs, scope, paths, base, own, combined=None):
+def compare(runs, scope, paths, base, own, combined=None, *, overlay=False):
     cases = plan(own, scope, paths)
     if not cases:
         return
@@ -81,7 +81,7 @@ def compare(runs, scope, paths, base, own, combined=None):
     for label, tree in (("owner_probe", own), ("joint_probe", combined)):
         if tree is None:
             continue
-        values = observe(tree, scope, cases)
+        values = observe(tree, scope, cases, base if overlay else None)
         if not values or len(values) != len(baseline):
             runs.append({"label": label, "status": "unknown", "count": 0})
             continue

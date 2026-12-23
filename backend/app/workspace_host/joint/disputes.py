@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from . import compose, trees
+from . import compose, markdown, trees
 
 
 def record(node, state, call, draft, paths):
@@ -26,7 +26,7 @@ def record(node, state, call, draft, paths):
         if len(old) != len(new):
             continue
         layer = layers.get(key)
-        if not layer or layer.value != prior or len(layer.rows) != len(old):
+        if not layer or isinstance(layer, markdown.Chapters) or layer.value != prior or len(layer.rows) != len(old):
             continue
         for pos, a, b in zip(sorted(layer.rows), old, new, strict=True):
             if a != b and pos.denominator == 1 and len(b) <= 8192:
