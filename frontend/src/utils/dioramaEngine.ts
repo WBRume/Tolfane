@@ -13,8 +13,11 @@ import type {
   DioramaWindowMode,
 } from '@/types/dashboardDiorama'
 import {
+  drawConflictFocusCallout,
+  drawConflictRoofFrame,
   drawConflictSkyBridge,
-  drawConflictSurveyPins,
+  drawStackedMemberPins,
+  groupActiveConflictsByModule,
   type ConflictPinHit,
 } from './dioramaConflictLayer'
 import {
@@ -1015,6 +1018,10 @@ export class ArchitecturalDioramaEngine {
       .sort((a, b) => a.depth - b.depth)
 
     const roofCoords = new Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>()
+    const activeConflictsByMod = !activeConflict && this.conflicts.length
+      ? groupActiveConflictsByModule(this.conflicts)
+      : null
+    const roofFrameHits: ConflictPinHit[] = []
 
     for (const { b } of sortedBuildings) {
       const g = clamp(b.curGlow, 0, 1)
@@ -1046,6 +1053,18 @@ export class ArchitecturalDioramaEngine {
       const geom = drawIsoPrism(ctx, projector, this.pitch, this.cam.scale, b.x, b.y, b.w, b.h, liftZ, b.curH, style)
       ctx.restore()
 
+      // 方案 B · 地层：在屋面表面绘制精密等轴测测绘线框与前角微标，与空中成员叠层彻底分层
+      const modConflicts = activeConflictsByMod?.get(b.id)
+      if (modConflicts?.length) {
+        const hit = drawConflictRoofFrame(
+          ctx,
+          projector,
+          { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, topZ: liftZ + b.curH, dimmed: dimmed && !isHov && !isSel },
+          modConflicts,
+        )
+        if (hit) roofFrameHits.push(hit)
+      }
+
       roofCoords.set(b.id, { ...geom.roofCenter, h: b.curH, glow: g, b })
       this.projectedHitList.push({
         node: b,
@@ -1067,34 +1086,25 @@ export class ArchitecturalDioramaEngine {
     } else if (!activeConflict && impact.strict && impact.modSet.size > 1) {
       this.drawSkyBridges(ctx, impact, roofCoords)
     }
-    const conflictPinModules = new Set<string>()
-    if (!activeConflict) {
-      for (const item of this.conflicts) {
-        if (item.primaryModuleId && item.phase !== 'DONE' && item.phase !== 'EXPIRED') {
-          conflictPinModules.add(item.primaryModuleId)
-        }
-      }
-    }
 
     const memberPins = this.showAvatars && !activeConflict ? this.collectMemberPins(roofCoords) : undefined
     if (this.showLabels && !activeConflict) {
-      this.drawLandmarkLabels(ctx, impact, roofCoords, conflictPinModules, memberPins)
+      this.drawLandmarkLabels(ctx, impact, roofCoords, memberPins)
     }
-    let avatarPinCounts: Map<string, number> | undefined
     if (memberPins && memberPins.size) {
-      avatarPinCounts = this.drawMemberPins(ctx, roofCoords, memberPins, conflictPinModules)
+      drawStackedMemberPins(ctx, roofCoords, memberPins)
     }
-    if (this.conflicts.length) {
-      this.conflictPinHits = drawConflictSurveyPins(
+    if (activeConflict) {
+      this.conflictPinHits = drawConflictFocusCallout(
         ctx,
-        this.conflicts,
-        roofCoords,
         activeConflict,
+        roofCoords,
         this.width,
         this.height,
         this.plaqueBoxes,
-        avatarPinCounts,
       )
+    } else {
+      this.conflictPinHits = roofFrameHits
     }
 
     ctx.restore()
@@ -1280,84 +1290,22 @@ export class ArchitecturalDioramaEngine {
       const primary = (task.primary_modules.length ? task.primary_modules : task.modules)[0]
       if (!primary || !roofCoords.has(primary)) continue
       const list = pinsByMod.get(primary) ?? []
-      if (!list.some(x => x.member.id === member.id)) {
+      const existingIdx = list.findIndex(x => x.member.id === member.id)
+      if (existingIdx < 0) {
         list.push({ member, task })
         pinsByMod.set(primary, list)
+      } else if (task.status === 'RUNNING' && list[existingIdx].task.status !== 'RUNNING') {
+        // 同成员同楼存在多任务时优先展示 RUNNING 状态，确保运行绿点准确可见
+        list[existingIdx] = { member, task }
       }
     }
     return pinsByMod
-  }
-
-  private drawMemberPins(
-    ctx: CanvasRenderingContext2D,
-    roofCoords: Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>,
-    pinsByMod: Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>>,
-    conflictPinModules?: Set<string>,
-  ): Map<string, number> {
-    const counts = new Map<string, number>()
-
-    ctx.save()
-    for (const [mid, list] of pinsByMod.entries()) {
-      const rc = roofCoords.get(mid)
-      if (!rc) continue
-      const visible = list.slice(0, 2)
-      counts.set(mid, visible.length)
-      const totalSlots = visible.length + (conflictPinModules?.has(mid) ? 1 : 0)
-      visible.forEach((entry, idx) => {
-        const px = rc.x + (idx - (totalSlots - 1) / 2) * 26
-        const py = rc.y - 24
-
-        ctx.beginPath()
-        ctx.moveTo(px, rc.y - 2)
-        ctx.lineTo(px, py + 10)
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)'
-        ctx.lineWidth = 1
-        ctx.stroke()
-
-        ctx.beginPath()
-        ctx.arc(px, py, 11.5, 0, Math.PI * 2)
-        ctx.fillStyle = '#ffffff'
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.16)'
-        ctx.shadowBlur = 8
-        ctx.shadowOffsetY = 2
-        ctx.fill()
-        ctx.shadowColor = 'transparent'
-
-        ctx.beginPath()
-        ctx.arc(px, py, 9.5, 0, Math.PI * 2)
-        ctx.fillStyle = '#f0f9ff'
-        ctx.fill()
-        ctx.lineWidth = 1.4
-        ctx.strokeStyle = entry.member.color
-        ctx.stroke()
-
-        const initial = (entry.member.display_name || '?').trim().slice(0, 1).toLocaleUpperCase()
-        ctx.font = '700 9.5px "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
-        ctx.fillStyle = entry.member.color
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(initial, px, py + 0.5)
-
-        if (entry.task.status === 'RUNNING') {
-          ctx.beginPath()
-          ctx.arc(px + 8, py - 8, 3, 0, Math.PI * 2)
-          ctx.fillStyle = '#10b981'
-          ctx.fill()
-          ctx.lineWidth = 1.2
-          ctx.strokeStyle = '#ffffff'
-          ctx.stroke()
-        }
-      })
-    }
-    ctx.restore()
-    return counts
   }
 
   private drawLandmarkLabels(
     ctx: CanvasRenderingContext2D,
     impact: ImpactInfo,
     roofCoords: Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>,
-    conflictPinModules?: Set<string>,
     memberPins?: Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>>,
   ): void {
     const zoomBoost = this.cam.scale / (this.baseFitScale || 0.8)
@@ -1402,11 +1350,8 @@ export class ArchitecturalDioramaEngine {
       const text = metricTag ? `${c.rc.b.module.name}  ${metricTag}` : c.rc.b.module.name
       const tw = ctx.measureText(text).width + 14
       const th = 20
-      const memberCount = Math.min(2, memberPins?.get(c.rc.b.id)?.length ?? 0)
-      const conflictCount = conflictPinModules?.has(c.rc.b.id) ? 1 : 0
-      const roofPinCount = memberCount + conflictCount
-      const hasRoofPin = roofPinCount > 0
-      const hasPinOffset = hasRoofPin ? 44 : 20
+      const hasMemberPin = Boolean(memberPins?.get(c.rc.b.id)?.length)
+      const hasPinOffset = hasMemberPin ? 42 : 20
       const lx = c.rc.x - tw / 2
       const ly = c.rc.y - hasPinOffset - th
 
@@ -1416,15 +1361,12 @@ export class ArchitecturalDioramaEngine {
       if (collides && !c.isHov && !c.isSel) continue
       placed.push(box)
 
-      // 楼顶已成对并排立起双标杆时省略多余的第三根中轴引线，保持屋面视觉极致纯净
-      if (roofPinCount < 2) {
-        ctx.beginPath()
-        ctx.moveTo(c.rc.x, c.rc.y - 3)
-        ctx.lineTo(c.rc.x, ly + th)
-        ctx.strokeStyle = c.isSel || c.isHov ? '#0284c7' : 'rgba(15, 23, 42, 0.18)'
-        ctx.lineWidth = 1
-        ctx.stroke()
-      }
+      ctx.beginPath()
+      ctx.moveTo(c.rc.x, c.rc.y - 3)
+      ctx.lineTo(c.rc.x, ly + th)
+      ctx.strokeStyle = c.isSel || c.isHov ? '#0284c7' : 'rgba(15, 23, 42, 0.18)'
+      ctx.lineWidth = 1
+      ctx.stroke()
 
       roundRectPath(ctx, lx, ly, tw, th, 7)
       ctx.fillStyle = c.isSel || c.isHov ? '#0c4a6e' : 'rgba(255, 255, 255, 0.92)'
