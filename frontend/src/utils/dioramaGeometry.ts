@@ -214,6 +214,7 @@ export function resolveBuildingMaterial(
   isSelected: boolean,
   isHovered: boolean,
   isImpactFocus: boolean,
+  conflictTone: 'open' | 'blocked' | 'running' | 'done' | null = null,
 ): PrismStyle {
   if (dimmed && !isHovered && !isSelected) {
     return {
@@ -222,6 +223,48 @@ export function resolveBuildingMaterial(
       right: '#e2e8f0',
       stroke: 'rgba(148, 163, 184, 0.35)',
       lineWidth: 0.75,
+    }
+  }
+  if (conflictTone === 'open') {
+    return {
+      top: isSelected ? '#fef3c7' : '#fffbeb',
+      sideGradient: true,
+      leftGrad: ['#fde68a', '#fef3c7'],
+      rightGrad: ['#f59e0b', '#fbbf24'],
+      stroke: isSelected ? '#b45309' : '#d97706',
+      topStroke: isSelected ? '#b45309' : '#d97706',
+      lineWidth: isSelected ? 1.8 : 1.25,
+      topLineWidth: isSelected ? 2 : 1.4,
+      floorLines: 'rgba(255, 255, 255, 0.42)',
+      shadowColor: 'rgba(180, 83, 9, 0.13)',
+    }
+  }
+  if (conflictTone === 'blocked') {
+    return {
+      top: isSelected ? '#ffe4e6' : '#fff1f2',
+      sideGradient: true,
+      leftGrad: ['#fecdd3', '#ffe4e6'],
+      rightGrad: ['#e11d48', '#fb7185'],
+      stroke: isSelected ? '#9f1239' : '#e11d48',
+      topStroke: isSelected ? '#9f1239' : '#e11d48',
+      lineWidth: isSelected ? 1.8 : 1.25,
+      topLineWidth: isSelected ? 2 : 1.4,
+      floorLines: 'rgba(255, 255, 255, 0.4)',
+      shadowColor: 'rgba(190, 18, 60, 0.13)',
+    }
+  }
+  if (conflictTone === 'done') {
+    return {
+      top: '#ecfdf5',
+      sideGradient: true,
+      leftGrad: ['#a7f3d0', '#d1fae5'],
+      rightGrad: ['#10b981', '#34d399'],
+      stroke: '#059669',
+      topStroke: '#059669',
+      lineWidth: 1.15,
+      topLineWidth: 1.3,
+      floorLines: 'rgba(255, 255, 255, 0.38)',
+      shadowColor: 'rgba(4, 120, 87, 0.1)',
     }
   }
   const t = isImpactFocus ? Math.max(0.58, glow) : glow

@@ -10,14 +10,34 @@ import type { DioramaAccess } from '@/composables/useDashboardDioramaData'
 import DioramaTimelineBar from '../DioramaTimelineBar.vue'
 import DioramaWorkbench from '../DioramaWorkbench.vue'
 
-const { apiGetMock, pushMock, engineConstructMock, engineDestroyMock, engineDataMock, engineEnableReposMock, engineSearchMock } = vi.hoisted(() => ({
+const {
+  apiGetMock,
+  pushMock,
+  listReviewsMock,
+  expertReviewsMock,
+  postDecisionMock,
+  engineConstructMock,
+  engineDestroyMock,
+  engineDataMock,
+  engineEnableReposMock,
+  engineSearchMock,
+  engineConflictsMock,
+  engineConflictFocusMock,
+  engineFocusModulesMock,
+} = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   pushMock: vi.fn(),
+  listReviewsMock: vi.fn(),
+  expertReviewsMock: vi.fn(),
+  postDecisionMock: vi.fn(),
   engineConstructMock: vi.fn(),
   engineDestroyMock: vi.fn(),
   engineDataMock: vi.fn(),
   engineEnableReposMock: vi.fn(),
   engineSearchMock: vi.fn(),
+  engineConflictsMock: vi.fn(),
+  engineConflictFocusMock: vi.fn(),
+  engineFocusModulesMock: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -31,6 +51,14 @@ vi.mock('@/stores/auth', () => ({
 vi.mock('@/utils/api', () => ({
   default: { get: apiGetMock },
   getApiServerUrl: () => 'http://localhost:8000',
+}))
+
+vi.mock('@/services/collaborationApi', () => ({
+  listExpertReviews: listReviewsMock,
+  collaborationApi: () => ({
+    expertReviews: expertReviewsMock,
+    post: postDecisionMock,
+  }),
 }))
 
 vi.mock('@/utils/dioramaEngine', () => ({
@@ -48,6 +76,9 @@ vi.mock('@/utils/dioramaEngine', () => ({
     setHighlight = vi.fn()
     setPendingRepoLabel = vi.fn()
     setSearchMatches = engineSearchMock
+    setConflicts = engineConflictsMock
+    setConflictFocus = engineConflictFocusMock
+    focusModules = engineFocusModulesMock
     focusEntity = vi.fn()
     resetView = vi.fn()
     rotateView = vi.fn()
@@ -233,9 +264,17 @@ describe('DioramaWorkbench 3D spatial glass theater', () => {
     vi.useFakeTimers()
     apiGetMock.mockReset()
     pushMock.mockReset()
+    listReviewsMock.mockReset()
+    listReviewsMock.mockResolvedValue([])
+    expertReviewsMock.mockReset()
+    expertReviewsMock.mockResolvedValue([])
+    postDecisionMock.mockReset()
     engineConstructMock.mockReset()
     engineDestroyMock.mockReset()
     engineDataMock.mockReset()
+    engineConflictsMock.mockReset()
+    engineConflictFocusMock.mockReset()
+    engineFocusModulesMock.mockReset()
   })
 
   afterEach(() => {
@@ -463,6 +502,156 @@ describe('DioramaWorkbench 3D spatial glass theater', () => {
     await nextTick()
     expect(shortcut.defaultPrevented).toBe(true)
     expect(toggle.attributes('aria-pressed')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('4D 冲突验收双轨异步加载零重排、切时间窗零重拉，且支持检查器巡检与居中建筑', async () => {
+    const response = makeResponse(true)
+    response.workspace_id = 'ws-4d-repo'
+    response.repos[0].modules[0].files = [
+      {
+        path: 'src/views/PriceView.vue',
+        name: 'PriceView.vue',
+        loc: 280,
+        lang: 'vue',
+        commits: 3,
+        added: 45,
+        deleted: 10,
+        last_date: '2026-11-26',
+        is_aggregate: false,
+        file_count: 1,
+      },
+    ]
+    apiGetMock
+      .mockResolvedValueOnce({ data: response })
+      .mockResolvedValueOnce({ data: { ...response, days: 14 } })
+    listReviewsMock.mockResolvedValue([
+      {
+        version: 'rev-1',
+        anchor: 'task-mid',
+        question: '首单能否叠加满减与九折？',
+        path: 'src/views/PriceView.vue',
+        line: 42,
+        phase: 'OPEN',
+        mine: true,
+        category: 'line',
+        tasks: { 'task-mid': '自检验收-健康回执', 'task-newest': 'OpenCode-资产同步验证' },
+      },
+      {
+        version: 'rev-2',
+        anchor: 'task-interrupted',
+        question: '是否保留超时降级重试？',
+        path: 'src/views/RetryPanel.vue',
+        line: 18,
+        phase: 'DONE',
+        mine: false,
+        category: 'line',
+        tasks: { 'task-interrupted': '实战路径查看' },
+      },
+    ])
+
+    const wrapper = mountWorkbench('ws-4d-repo')
+    await flushPromises()
+    await nextTick()
+
+    expect(listReviewsMock).toHaveBeenCalledTimes(1)
+    expect(engineDataMock).not.toHaveBeenCalled()
+    expect(engineConflictsMock).toHaveBeenCalled()
+    const injected = engineConflictsMock.mock.lastCall?.[0]
+    expect(injected).toHaveLength(2)
+    expect(injected[0]).toMatchObject({
+      version: 'rev-1',
+      primaryModuleId: 'repo-1::src/views',
+      shortFile: 'PriceView.vue',
+    })
+
+    // 切换 14 天窗口绝不重拉 /reviews
+    const shortWindow = wrapper.findAll('.toolbar-row-top .seg-btn').find(btn => btn.text() === '14天')
+    await shortWindow!.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(listReviewsMock).toHaveBeenCalledTimes(1)
+
+    const dioramaCallsBeforeConflict = apiGetMock.mock.calls.length
+    const setDataCallsBeforeConflict = engineDataMock.mock.calls.length
+
+    // 切换到「冲突验收」4D 页签，验证 3 格仪表卡、焦点巡检卡与居中建筑
+    const conflictTab = wrapper.findAll('.inspector-tab').find(tab => tab.text().includes('冲突验收'))
+    expect(conflictTab?.text()).toContain('1')
+    await conflictTab!.trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.conflict-panel-4d').exists()).toBe(true)
+    expect(wrapper.find('.spotlight-question').text()).toContain('首单能否叠加满减与九折？')
+    await wrapper.get('.locate-link-btn').trigger('click')
+    await nextTick()
+    expect(engineFocusModulesMock).toHaveBeenCalledWith(['repo-1::src/views'])
+    expect(wrapper.find('.hud-focus-banner.is-conflict-banner').text()).toContain('PriceView.vue:42')
+
+    // 冲突巡检与居中定位绝不触发 /repo-diorama 重载或 Treemap 几何重排
+    expect(apiGetMock).toHaveBeenCalledTimes(dioramaCallsBeforeConflict)
+    expect(engineDataMock).toHaveBeenCalledTimes(setDataCallsBeforeConflict)
+
+    // 点击「打开裁决抽屉」懒加载抽屉，并验证仅拉取单条详情
+    expertReviewsMock.mockResolvedValueOnce([
+      {
+        version: 'rev-1',
+        anchor: 'task-mid',
+        question: '首单能否叠加满减与九折？',
+        path: 'src/views/PriceView.vue',
+        line: 42,
+        phase: 'OPEN',
+        can_review: true,
+        options: [],
+      },
+    ])
+    await wrapper.get('.spotlight-primary-btn').trigger('click')
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    await nextTick()
+    expect(expertReviewsMock).toHaveBeenCalledWith('rev-1')
+    expect(apiGetMock).toHaveBeenCalledTimes(dioramaCallsBeforeConflict)
+    expect(engineDataMock).toHaveBeenCalledTimes(setDataCallsBeforeConflict)
+
+    wrapper.unmount()
+  })
+
+  it('无仓库 3D 剧场展示冲突验收页签，聚焦冲突同步拉起关联任务卡并高亮', async () => {
+    const response = makeResponse(false)
+    response.workspace_id = 'ws-4d-theater'
+    apiGetMock.mockResolvedValue({ data: response })
+    listReviewsMock.mockResolvedValue([
+      {
+        version: 'rev-md-1',
+        anchor: 'task-interrupted',
+        question: '「送达承诺」有多种写法，最终应如何表述？',
+        path: '履约承诺.md',
+        line: 3,
+        phase: 'OPEN',
+        mine: true,
+        category: 'sentence',
+        tasks: { 'task-interrupted': '实战路径查看' },
+      },
+    ])
+
+    const wrapper = mountWorkbench('ws-4d-theater')
+    await flushPromises()
+    await nextTick()
+
+    const conflictTab = wrapper.findAll('.inspector-tab').find(tab => tab.text().includes('冲突验收'))
+    expect(conflictTab).toBeDefined()
+    await conflictTab!.trigger('click')
+    await nextTick()
+
+    // 悬停队列条目时，3D 剧场自动将 task-interrupted 拉至前景并挂冲突高亮
+    const indexRow = wrapper.get('.index-row')
+    await indexRow.trigger('mouseenter')
+    await nextTick()
+    const frontCard = wrapper.get('.spatial-card.is-front')
+    expect(frontCard.text()).toContain('实战路径查看')
+    expect(frontCard.classes()).toContain('is-conflict-highlighted')
+    expect(frontCard.find('.conflict-card-pill').text()).toContain('待验收')
 
     wrapper.unmount()
   })

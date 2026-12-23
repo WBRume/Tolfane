@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ArchitecturalDioramaEngine, squarifyBlocks } from '../dioramaEngine'
 import { convexHull, pointInPoly, resolveBuildingMaterial } from '../dioramaGeometry'
-import type { DashboardDioramaPayload, DioramaRepoItem } from '@/types/dashboardDiorama'
+import type { DashboardDioramaPayload, DioramaConflictOverlayItem, DioramaRepoItem } from '@/types/dashboardDiorama'
 
 function createMockContext(): CanvasRenderingContext2D {
   const grad = { addColorStop: vi.fn() }
@@ -231,10 +231,12 @@ describe('ArchitecturalDioramaEngine', () => {
 
     const onSelect = vi.fn()
     const onDrillChange = vi.fn()
+    const onConflictClick = vi.fn()
     const engine = new ArchitecturalDioramaEngine(canvas, viewport, payload, {
       pendingRepoLabel: 'Pending sync',
       onSelect,
       onDrillChange,
+      onConflictClick,
     })
 
     const flushFrame = (ts = 16) => {
@@ -243,7 +245,7 @@ describe('ArchitecturalDioramaEngine', () => {
       if (cb) cb(ts)
     }
 
-    return { engine, ctx, canvas, viewport, rafSpy, cancelSpy, onSelect, onDrillChange, flushFrame }
+    return { engine, ctx, canvas, viewport, rafSpy, cancelSpy, onSelect, onDrillChange, onConflictClick, flushFrame }
   }
 
   it('adapts layout dynamically across 1, 2, and 4 repositories including pending repos', () => {
@@ -343,6 +345,66 @@ describe('ArchitecturalDioramaEngine', () => {
     flushFrame(32)
     expect([canvas.width, canvas.height]).toEqual([840, 490])
     expect(paint).toHaveBeenCalledWith(0, 0, 840, 490)
+    engine.destroy()
+  })
+
+  it('keeps zero idle RAF loop with static 4D conflict survey pins and animates sky bridge only on cross-module focus', () => {
+    const payload = makePayload([makeRepo('r1', 'api', 3), makeRepo('r2', 'web', 2)])
+    const { engine, rafSpy, flushFrame } = mountEngine(payload)
+    flushFrame(16)
+    rafSpy.mockClear()
+
+    const singleModConflict: DioramaConflictOverlayItem = {
+      version: 'v-single',
+      anchor: 't1',
+      question: 'Single module conflict',
+      path: 'mod-0/index.ts',
+      shortFile: 'index.ts',
+      line: 12,
+      phase: 'OPEN',
+      mine: true,
+      category: 'line',
+      categoryLabel: '行级互斥',
+      tasks: { t1: 'Build diorama' },
+      taskIds: ['t1'],
+      primaryModuleId: 'r1/mod-0',
+      moduleIds: ['r1/mod-0'],
+      repoIds: ['r1'],
+      repoName: 'api',
+      moduleName: 'mod-0',
+    }
+
+    const crossModConflict: DioramaConflictOverlayItem = {
+      ...singleModConflict,
+      version: 'v-cross',
+      question: 'Cross module conflict',
+      moduleIds: ['r1/mod-0', 'r2/mod-0'],
+      repoIds: ['r1', 'r2'],
+      moduleName: 'mod-0 ↔ mod-0',
+    }
+
+    // 注入冲突只做单帧叠加，零重建几何，静止态零空转 RAF
+    engine.setConflicts([singleModConflict, crossModConflict])
+    expect(engine.getPlinthCount()).toBe(2)
+    expect(engine.getBuildingCount()).toBe(5)
+    expect(rafSpy).toHaveBeenCalledTimes(1)
+    flushFrame(32)
+    expect(rafSpy).toHaveBeenCalledTimes(1)
+
+    // 聚焦跨模块冲突时，仅此阶段按需驱动弧形天桥虚线动画
+    rafSpy.mockClear()
+    engine.setConflictFocus('v-cross', null)
+    expect(rafSpy).toHaveBeenCalledTimes(1)
+    flushFrame(48)
+    expect(rafSpy).toHaveBeenCalledTimes(2)
+
+    // 取消聚焦并让楼高缓动收敛后，RAF 立即停止回到 0% CPU 空转
+    engine.setConflictFocus(null, null)
+    for (let t = 64; t <= 1600; t += 16) flushFrame(t)
+    const callsAfterSettle = rafSpy.mock.calls.length
+    flushFrame(1616)
+    expect(rafSpy).toHaveBeenCalledTimes(callsAfterSettle)
+
     engine.destroy()
   })
 })

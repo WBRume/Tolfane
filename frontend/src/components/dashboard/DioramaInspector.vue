@@ -13,12 +13,15 @@ import {
   GitCommitHorizontal,
   MessageSquare,
   Pin,
+  Scale,
   Target,
   Users,
   X,
 } from '@/components/icons'
+import DioramaConflictPanel from './DioramaConflictPanel.vue'
 import { isActiveTaskStatus, taskDisplayStatus, taskStatusKey } from '@/utils/taskStatus'
 import type {
+  DioramaConflictOverlayItem,
   DioramaHit,
   DioramaMemberItem,
   DioramaModuleHeatStats,
@@ -29,7 +32,7 @@ import type {
   DioramaWindowMode,
 } from '@/types/dashboardDiorama'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   workspaceId: string
   hasRepos: boolean
   isTheaterMode: boolean
@@ -45,7 +48,20 @@ const props = defineProps<{
   hoveredTaskId: string | null
   activeMemberId: string | null
   collapsed: boolean
-}>()
+  conflicts?: DioramaConflictOverlayItem[]
+  conflictAttentionCount?: number
+  conflictsByTask?: Map<string, DioramaConflictOverlayItem[]>
+  conflictsByModule?: Map<string, DioramaConflictOverlayItem[]>
+  focusedConflictVersion?: string | null
+  conflictsLoading?: boolean
+}>(), {
+  conflicts: () => [],
+  conflictAttentionCount: 0,
+  conflictsByTask: () => new Map(),
+  conflictsByModule: () => new Map(),
+  focusedConflictVersion: null,
+  conflictsLoading: false,
+})
 
 const emit = defineEmits<{
   'toggle-collapse': []
@@ -55,19 +71,35 @@ const emit = defineEmits<{
   'focus-entity': [kind: 'repo' | 'module', id: string]
   'select-module': [repo: DioramaRepoItem, mod: DioramaModuleItem]
   'clear-focus': []
+  'focus-conflict': [item: DioramaConflictOverlayItem, moveCamera: boolean]
+  'hover-conflict': [version: string | null]
+  'open-conflict-drawer': [item: DioramaConflictOverlayItem]
+  'open-conflict-task-chat': [taskId: string, version: string]
+  'refresh-conflicts': []
 }>()
 
 const { t } = useI18n()
 const router = useRouter()
 
-const activeTab = shallowRef<'collab' | 'detail'>('collab')
+type InspectorTab = 'collab' | 'conflicts' | 'detail'
+const activeTab = shallowRef<InspectorTab>('collab')
+
+function setActiveTab(tab: InspectorTab) {
+  if (tab === 'detail' && (!props.hasRepos || props.isTheaterMode)) {
+    activeTab.value = 'collab'
+    return
+  }
+  activeTab.value = tab
+}
+
+defineExpose({ setActiveTab })
 
 watch(() => props.selectedHit, (hit) => {
   if (hit && props.hasRepos && !props.isTheaterMode) activeTab.value = 'detail'
 })
 
 watch([() => props.hasRepos, () => props.isTheaterMode], ([hasRepos, isTheater]) => {
-  if (!hasRepos || isTheater) activeTab.value = 'collab'
+  if ((!hasRepos || isTheater) && activeTab.value === 'detail') activeTab.value = 'collab'
 })
 
 const memberTaskCounts = computed(() => {
@@ -151,6 +183,15 @@ const sortedRepoModules = computed(() => {
     .slice(0, 14)
 })
 
+const selectedModuleConflicts = computed<DioramaConflictOverlayItem[]>(() => {
+  const mod = selectedModule.value
+  return mod ? (props.conflictsByModule.get(mod.id) ?? []) : []
+})
+
+function taskPrimaryConflict(taskId: string): DioramaConflictOverlayItem | null {
+  return props.conflictsByTask.get(taskId)?.[0] ?? null
+}
+
 function statusClass(task: DioramaTaskItem): string {
   const st = taskDisplayStatus(task.status, task.interrupt_kind)
   if (st === 'RUNNING' || st === 'AWAITING_INPUT') return 'is-running'
@@ -214,6 +255,26 @@ function openRequirement(reqId: string) {
           <Users class="tab-icon" />
           <span>{{ t('dashboard.diorama.tab_collab') }}</span>
           <span class="tab-count">{{ tasks.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="inspector-tab"
+          :class="{ 'is-active': activeTab === 'conflicts' }"
+          :aria-selected="activeTab === 'conflicts'"
+          @click="activeTab = 'conflicts'"
+        >
+          <Scale class="tab-icon" />
+          <span>{{ t('dashboard.diorama.tab_conflicts') }}</span>
+          <span
+            v-if="conflictAttentionCount > 0"
+            class="tab-count is-conflict"
+          >
+            {{ conflictAttentionCount }}
+          </span>
+          <span v-else-if="conflicts.length > 0" class="tab-count">
+            {{ conflicts.length }}
+          </span>
         </button>
         <button
           v-if="hasRepos && !isTheaterMode"
@@ -306,6 +367,22 @@ function openRequirement(reqId: string) {
                   <span class="status-pill" :class="statusClass(task)">
                     {{ t(taskStatusKey(taskDisplayStatus(task.status, task.interrupt_kind))) }}
                   </span>
+                  <button
+                    v-if="taskPrimaryConflict(task.id)"
+                    type="button"
+                    class="conflict-inline-pill"
+                    :class="{ 'is-blocked': taskPrimaryConflict(task.id)?.phase === 'BLOCKED' }"
+                    @click.stop="emit('open-conflict-drawer', taskPrimaryConflict(task.id)!)"
+                  >
+                    <Scale class="mini-icon" />
+                    <span>
+                      {{
+                        taskPrimaryConflict(task.id)?.phase === 'BLOCKED'
+                          ? t('dashboard.diorama.conflict_badge_blocked')
+                          : t('dashboard.diorama.conflict_badge_open')
+                      }}
+                    </span>
+                  </button>
                   <span v-if="task.creator_name" class="task-author">{{ task.creator_name }}</span>
                   <span v-if="hasRepos" class="task-scope">
                     {{ t('dashboard.diorama.task_scope', { repos: task.repos.length, modules: task.modules.length }) }}
@@ -359,7 +436,25 @@ function openRequirement(reqId: string) {
           </section>
         </template>
 
-        <!-- Tab 2: Selected Building / Repo Plinth Detail -->
+        <!-- Tab 2: 4D Collaboration Conflict Inspection -->
+        <template v-else-if="activeTab === 'conflicts'">
+          <DioramaConflictPanel
+            :conflicts="conflicts"
+            :members="members"
+            :tasks="tasks"
+            :focused-version="focusedConflictVersion"
+            :has-repos="hasRepos"
+            :is-theater-mode="isTheaterMode"
+            :loading="conflictsLoading"
+            @focus-conflict="(item, move) => emit('focus-conflict', item, move)"
+            @hover-conflict="emit('hover-conflict', $event)"
+            @open-drawer="emit('open-conflict-drawer', $event)"
+            @open-task-chat="(tid, ver) => emit('open-conflict-task-chat', tid, ver)"
+            @refresh="emit('refresh-conflicts')"
+          />
+        </template>
+
+        <!-- Tab 3: Selected Building / Repo Plinth Detail -->
         <template v-else>
           <template v-if="selectedHit && selectedModule && selectedRepo">
             <section class="panel-section">
@@ -424,6 +519,28 @@ function openRequirement(reqId: string) {
                     :style="{ height: `${bar.heightPct}%` }"
                   />
                 </div>
+              </div>
+            </section>
+
+            <section v-if="selectedModuleConflicts.length" class="panel-section">
+              <div class="section-head">
+                <h4 class="section-title">{{ t('dashboard.diorama.conflict_module_section') }}</h4>
+                <span class="tab-count is-conflict">{{ selectedModuleConflicts.length }}</span>
+              </div>
+              <div class="compact-list">
+                <button
+                  v-for="item in selectedModuleConflicts"
+                  :key="item.version"
+                  type="button"
+                  class="compact-row is-clickable is-conflict-row"
+                  @mouseenter="emit('hover-conflict', item.version)"
+                  @mouseleave="emit('hover-conflict', null)"
+                  @click="emit('open-conflict-drawer', item)"
+                >
+                  <span class="conflict-row-dot" :class="{ 'is-blocked': item.phase === 'BLOCKED' }" />
+                  <span class="compact-main" :title="item.question">{{ item.shortFile }} · {{ item.question }}</span>
+                  <span class="conflict-row-cta">{{ t('dashboard.diorama.open_review_short') }}</span>
+                </button>
               </div>
             </section>
 
@@ -623,25 +740,27 @@ function openRequirement(reqId: string) {
 
 .inspector-tabs {
   display: flex;
-  padding: 8px 12px 0;
-  gap: 6px;
+  padding: 8px 8px 0;
+  gap: 2px;
   border-bottom: 1px solid #e2e8f0;
   background: #f8fafc;
 }
 
 .inspector-tab {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 8px 5px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: #64748b;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   transition: all var(--transition-fast);
 }
 
@@ -673,6 +792,67 @@ function openRequirement(reqId: string) {
 .inspector-tab.is-active .tab-count {
   background: var(--color-primary-100);
   color: var(--color-primary-700);
+}
+
+.tab-count.is-conflict,
+.inspector-tab.is-active .tab-count.is-conflict {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.conflict-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.conflict-inline-pill:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+}
+
+.conflict-inline-pill.is-blocked {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+}
+
+.is-conflict-row {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.is-conflict-row:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.conflict-row-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.conflict-row-dot.is-blocked {
+  background: #e11d48;
+}
+
+.conflict-row-cta {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0369a1;
+  flex-shrink: 0;
 }
 
 .inspector-body {

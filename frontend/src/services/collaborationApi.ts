@@ -16,8 +16,8 @@ export type DocumentReview = {
 
 type DocumentTarget = { repository: string; path: string }
 
-export async function listExpertReviews(workspaceId: string): Promise<ReviewEntry[]> {
-  const data = (await api.get(`/workspaces/${encodeURIComponent(workspaceId)}/reviews`)).data
+export async function listExpertReviews(workspaceId: string, signal?: AbortSignal): Promise<ReviewEntry[]> {
+  const data = (await api.get(`/workspaces/${encodeURIComponent(workspaceId)}/reviews`, signal ? { signal } : undefined)).data
   return Array.isArray(data) ? data : []
 }
 

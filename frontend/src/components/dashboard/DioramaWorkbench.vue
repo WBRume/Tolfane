@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { MessageSquare, RefreshCw, TrendingUp, X } from '@/components/icons'
+import { MessageSquare, RefreshCw, Scale, TrendingUp, X } from '@/components/icons'
 import { useDashboardDiorama } from '@/composables/useDashboardDiorama'
+import { useDashboardDioramaConflicts } from '@/composables/useDashboardDioramaConflicts'
 import type { DioramaAccess } from '@/composables/useDashboardDioramaData'
 import { ArchitecturalDioramaEngine } from '@/utils/dioramaEngine'
-import type { DioramaHit, DioramaModuleItem, DioramaRepoItem } from '@/types/dashboardDiorama'
+import type {
+  DioramaConflictOverlayItem,
+  DioramaHit,
+  DioramaModuleItem,
+  DioramaRepoItem,
+} from '@/types/dashboardDiorama'
 import DioramaToolbar from './DioramaToolbar.vue'
 import DioramaTimelineBar from './DioramaTimelineBar.vue'
 import DioramaInspector from './DioramaInspector.vue'
 import DioramaSpatialTheater from './DioramaSpatialTheater.vue'
+
+const DioramaConflictDrawer = defineAsyncComponent(() => import('./DioramaConflictDrawer.vue'))
 
 const props = defineProps<{
   workspaceId: string
@@ -63,7 +71,27 @@ const canvasRef = shallowRef<HTMLCanvasElement | null>(null)
 const viewportRef = shallowRef<HTMLDivElement | null>(null)
 const engineRef = shallowRef<ArchitecturalDioramaEngine | null>(null)
 const theaterRef = useTemplateRef<InstanceType<typeof DioramaSpatialTheater>>('theaterRef')
+const inspectorRef = useTemplateRef<InstanceType<typeof DioramaInspector>>('inspectorRef')
 const inspectorCollapsed = shallowRef(false)
+
+const {
+  conflicts,
+  loading: conflictsLoading,
+  attentionCount: conflictAttentionCount,
+  conflictsByModule,
+  conflictsByTask,
+  focusedVersion: focusedConflictVersion,
+  hoveredVersion: hoveredConflictVersion,
+  drawerVersion: drawerConflictVersion,
+  activeConflict,
+  focusedConflict,
+  refresh: refreshConflicts,
+  clearConflictFocus,
+} = useDashboardDioramaConflicts({
+  workspaceId: () => props.workspaceId,
+  access: () => props.access,
+  payload: () => payload.value,
+})
 
 const hoverState = shallowRef<{ hit: DioramaHit; x: number; y: number } | null>(null)
 let searchMatches = new Set<string>()
@@ -109,6 +137,30 @@ const hoveredHeat = computed(() => {
   return moduleHeatMap.value.get(hit.module.id)
 })
 
+const hoveredModuleConflicts = computed<DioramaConflictOverlayItem[]>(() => {
+  const hit = hoverState.value?.hit
+  if (!hit || hit.kind !== 'module' || !hit.module) return []
+  return conflictsByModule.value.get(hit.module.id) ?? []
+})
+
+const theaterConflictTaskIds = computed(() => new Set(conflictsByTask.value.keys()))
+
+const theaterBlockedConflictTaskIds = computed(() => {
+  const ids = new Set<string>()
+  for (const [taskId, items] of conflictsByTask.value.entries()) {
+    if (items.some(item => item.phase === 'BLOCKED')) ids.add(taskId)
+  }
+  return ids
+})
+
+const theaterHighlightedConflictTaskIds = computed(() => new Set(activeConflict.value?.taskIds ?? []))
+
+const drawerConflict = computed<DioramaConflictOverlayItem | null>(() => {
+  const ver = drawerConflictVersion.value
+  if (!ver) return null
+  return conflicts.value.find(item => item.version === ver) ?? null
+})
+
 function formatLoc(loc: number): string {
   return loc >= 1000 ? `${(loc / 1000).toFixed(1)}k` : String(loc)
 }
@@ -141,6 +193,9 @@ function ensureEngine() {
         selectedHit.value = hit
         if (inspectorCollapsed.value) inspectorCollapsed.value = false
       },
+      onConflictClick: version => {
+        handleCanvasConflictClick(version)
+      },
     })
     if (enabledRepoIds.value.size !== data.repos.length) {
       engineRef.value.setEnabledRepos(enabledRepoIds.value)
@@ -156,6 +211,8 @@ function ensureEngine() {
   eng.setLayers({ avatars: showAvatars.value, labels: showLabels.value })
   eng.setTimeline(dayIndex.value, windowMode.value, false)
   eng.setHighlight(activeTaskId.value, effectiveMemberId.value)
+  eng.setConflicts?.(conflicts.value)
+  eng.setConflictFocus?.(focusedConflictVersion.value, hoveredConflictVersion.value)
 }
 
 watch([showDioramaCanvas, payload, enabledRepoIds], ([visible, data, ids], [wasVisible, previous]) => {
@@ -193,6 +250,12 @@ watch([dayIndex, windowMode], ([idx, mode]) => {
 })
 watch([activeTaskId, effectiveMemberId], ([taskId, memberId]) => {
   engineRef.value?.setHighlight(taskId, memberId)
+})
+watch(conflicts, list => {
+  engineRef.value?.setConflicts?.(list)
+})
+watch([focusedConflictVersion, hoveredConflictVersion], ([focused, hovered]) => {
+  engineRef.value?.setConflictFocus?.(focused, hovered)
 })
 
 function handleFocusRepo(repoId: string) {
@@ -245,6 +308,79 @@ function clearTaskFocus() {
   hoveredTaskId.value = null
 }
 
+function handleToggleMember(memberId: string) {
+  clearConflictFocus()
+  toggleMember(memberId)
+}
+
+function handleTogglePinTask(taskId: string) {
+  clearConflictFocus()
+  togglePinTask(taskId)
+}
+
+function handleClearAllFocus() {
+  clearFocus()
+  clearConflictFocus()
+}
+
+function handleFocusConflict(item: DioramaConflictOverlayItem, moveCamera: boolean) {
+  pinnedTaskId.value = null
+  hoveredTaskId.value = null
+  activeMemberId.value = null
+  focusedConflictVersion.value = item.version
+  if (moveCamera && showDioramaCanvas.value && item.moduleIds.length) {
+    for (const repoId of item.repoIds) ensureRepoEnabled(repoId)
+    nextTick(() => {
+      engineRef.value?.focusModules?.(item.moduleIds)
+    })
+  }
+}
+
+function handleCanvasConflictClick(version: string) {
+  const item = conflicts.value.find(c => c.version === version)
+  if (!item) return
+  if (inspectorCollapsed.value) inspectorCollapsed.value = false
+  nextTick(() => {
+    inspectorRef.value?.setActiveTab('conflicts')
+  })
+  handleFocusConflict(item, true)
+}
+
+function openConflictDrawer(item: DioramaConflictOverlayItem) {
+  focusedConflictVersion.value = item.version
+  drawerConflictVersion.value = item.version
+}
+
+function handleOpenTaskConflict(taskId: string) {
+  const first = conflictsByTask.value.get(taskId)?.[0]
+  if (first) openConflictDrawer(first)
+}
+
+function handleSelectDrawerVersion(version: string) {
+  drawerConflictVersion.value = version
+  const hit = conflicts.value.find(item => item.version === version)
+  if (hit) handleFocusConflict(hit, true)
+}
+
+function handleConflictDecided() {
+  // 仅增量刷新 /reviews，绝不重载 /repo-diorama 或重建 Treemap 几何
+  void refreshConflicts()
+}
+
+function handleManualRefresh() {
+  void load({ refresh: true })
+  void refreshConflicts()
+}
+
+function openConflictTaskChat(taskId: string, version?: string) {
+  drawerConflictVersion.value = null
+  void router.push({
+    name: 'taskChat',
+    params: { wsId: props.workspaceId, taskId },
+    query: version ? { review: version } : undefined,
+  })
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return
   const target = e.target
@@ -259,7 +395,7 @@ function handleKeydown(e: KeyboardEvent) {
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       if (theaterRef.value?.step(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault()
     } else if (e.key === 'Escape') {
-      clearFocus()
+      handleClearAllFocus()
     }
     return
   }
@@ -281,7 +417,9 @@ function handleKeydown(e: KeyboardEvent) {
   } else if (e.key === 'ArrowRight') {
     setDay(dayIndex.value + 1)
   } else if (e.key === 'Escape') {
-    if (pinnedTaskId.value || activeMemberId.value) {
+    if (focusedConflictVersion.value || hoveredConflictVersion.value) {
+      clearConflictFocus()
+    } else if (pinnedTaskId.value || activeMemberId.value) {
       clearFocus()
     } else {
       handleResetView()
@@ -328,7 +466,7 @@ onBeforeUnmount(() => {
       @rotate="engineRef?.rotateView($event)"
       @zoom="engineRef?.zoomBy($event)"
       @reset-view="handleResetView"
-      @refresh="load({ refresh: true })"
+      @refresh="handleManualRefresh"
       @search-change="handleSearchChange"
       @select-search-module="handleSelectSearchModule"
     />
@@ -386,8 +524,33 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Top-center Focus Banner -->
-          <div v-if="hasRepos && (pinnedTask || focusedMember)" class="hud-focus-banner">
-            <template v-if="pinnedTask">
+          <div
+            v-if="hasRepos && (focusedConflict || pinnedTask || focusedMember)"
+            class="hud-focus-banner"
+            :class="{
+              'is-conflict-banner': Boolean(focusedConflict),
+              'is-blocked-banner': focusedConflict?.phase === 'BLOCKED',
+            }"
+          >
+            <template v-if="focusedConflict">
+              <span class="focus-dot is-conflict-dot" :class="{ 'is-blocked': focusedConflict.phase === 'BLOCKED' }" />
+              <span class="focus-text">
+                {{
+                  t('dashboard.diorama.focusing_conflict', {
+                    file: focusedConflict.line == null ? focusedConflict.shortFile : `${focusedConflict.shortFile}:${focusedConflict.line}`,
+                  })
+                }}
+              </span>
+              <button
+                type="button"
+                class="focus-action-btn"
+                @click="openConflictDrawer(focusedConflict)"
+              >
+                <Scale class="mini-icon" />
+                <span>{{ t('dashboard.diorama.open_review_short') }}</span>
+              </button>
+            </template>
+            <template v-else-if="pinnedTask">
               <span class="focus-dot" />
               <span class="focus-text">
                 {{ t('dashboard.diorama.focusing_task', { name: pinnedTask.name }) }}
@@ -411,7 +574,7 @@ onBeforeUnmount(() => {
               type="button"
               class="focus-close-btn"
               :title="t('dashboard.diorama.clear_focus')"
-              @click="clearFocus"
+              @click="handleClearAllFocus"
             >
               <X class="mini-icon" />
             </button>
@@ -462,6 +625,17 @@ onBeforeUnmount(() => {
               <span>{{ t('dashboard.diorama.stat_modules') }}</span>
               <strong>{{ hoverState.hit.repo.module_count }}</strong>
             </div>
+
+            <div v-if="hoveredModuleConflicts.length" class="tip-conflict-foot">
+              <span
+                class="tip-conflict-dot"
+                :class="{ 'is-blocked': hoveredModuleConflicts.some(c => c.phase === 'BLOCKED') }"
+              />
+              <span class="tip-conflict-text">
+                {{ t('dashboard.diorama.conflict_tooltip_count', { count: hoveredModuleConflicts.length }) }}
+              </span>
+              <span class="tip-conflict-file">{{ hoveredModuleConflicts[0].shortFile }}</span>
+            </div>
           </div>
         </div>
 
@@ -476,8 +650,12 @@ onBeforeUnmount(() => {
           :hovered-task-id="hoveredTaskId"
           :autoplay="theaterAutoplay"
           :has-repos="hasRepos"
-          @toggle-pin-task="togglePinTask"
+          :conflict-task-ids="theaterConflictTaskIds"
+          :blocked-conflict-task-ids="theaterBlockedConflictTaskIds"
+          :highlighted-conflict-task-ids="theaterHighlightedConflictTaskIds"
+          @toggle-pin-task="handleTogglePinTask"
           @clear-task-focus="clearTaskFocus"
+          @open-task-conflict="handleOpenTaskConflict"
         />
 
         <div v-else v-loading="loading && !payload" class="diorama-stage is-shell">
@@ -507,6 +685,7 @@ onBeforeUnmount(() => {
       </div>
 
       <DioramaInspector
+        ref="inspectorRef"
         :workspace-id="workspaceId"
         :has-repos="hasRepos"
         :is-theater-mode="showTheater"
@@ -522,15 +701,37 @@ onBeforeUnmount(() => {
         :hovered-task-id="hoveredTaskId"
         :active-member-id="activeMemberId"
         :collapsed="inspectorCollapsed"
+        :conflicts="conflicts"
+        :conflict-attention-count="conflictAttentionCount"
+        :conflicts-by-task="conflictsByTask"
+        :conflicts-by-module="conflictsByModule"
+        :focused-conflict-version="focusedConflictVersion"
+        :conflicts-loading="conflictsLoading"
         @toggle-collapse="inspectorCollapsed = !inspectorCollapsed"
-        @toggle-member="toggleMember"
-        @toggle-pin-task="togglePinTask"
+        @toggle-member="handleToggleMember"
+        @toggle-pin-task="handleTogglePinTask"
         @hover-task="hoveredTaskId = $event"
         @focus-entity="handleFocusEntity"
         @select-module="handleSelectModule"
-        @clear-focus="clearFocus"
+        @clear-focus="handleClearAllFocus"
+        @focus-conflict="handleFocusConflict"
+        @hover-conflict="hoveredConflictVersion = $event"
+        @open-conflict-drawer="openConflictDrawer"
+        @open-conflict-task-chat="openConflictTaskChat"
+        @refresh-conflicts="refreshConflicts"
       />
     </div>
+
+    <DioramaConflictDrawer
+      v-if="drawerConflict"
+      :workspace-id="workspaceId"
+      :version="drawerConflict.version"
+      :anchor-task-id="drawerConflict.taskIds[0] || ''"
+      @close="drawerConflictVersion = null"
+      @decided="handleConflictDecided"
+      @select-version="handleSelectDrawerVersion"
+      @open-task="openConflictTaskChat"
+    />
   </section>
 </template>
 
@@ -731,6 +932,26 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
+.hud-focus-banner.is-conflict-banner {
+  border-color: #fcd34d;
+  background: rgba(255, 251, 235, 0.96);
+  color: #92400e;
+}
+
+.hud-focus-banner.is-blocked-banner {
+  border-color: #fda4af;
+  background: rgba(255, 241, 242, 0.96);
+  color: #9f1239;
+}
+
+.focus-dot.is-conflict-dot {
+  background: #d97706;
+}
+
+.focus-dot.is-conflict-dot.is-blocked {
+  background: #e11d48;
+}
+
 .focus-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -882,6 +1103,44 @@ onBeforeUnmount(() => {
 
 .num-del {
   color: #e11d48;
+}
+
+.tip-conflict-foot {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #b45309;
+}
+
+.tip-conflict-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.tip-conflict-dot.is-blocked {
+  background: #e11d48;
+}
+
+.tip-conflict-text {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tip-conflict-file {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 1024px) {

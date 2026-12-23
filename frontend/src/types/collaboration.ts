@@ -50,9 +50,10 @@ export type CollaborationReviewDiff = {
   running: boolean
 }
 export type ReviewPhase = 'OPEN' | 'QUEUED' | 'RUNNING' | 'BLOCKED' | 'DONE' | 'EXPIRED'
+export type ReviewCategory = 'line' | 'behavior' | 'sentence' | 'chapters' | 'mixed'
 export type ReviewEntry = {
   anchor: string; version: string; question: string; path: string; line: number | null
-  phase: ReviewPhase; tasks: Record<string, string>; mine: boolean
+  phase: ReviewPhase; tasks: Record<string, string>; mine: boolean; category?: ReviewCategory
 }
 export type AcceptanceDraft = {
   comparison: 'lte' | 'gte' | 'eq'

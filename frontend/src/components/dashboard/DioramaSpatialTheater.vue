@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import UserAvatar from '@/components/user/UserAvatar.vue'
-import { ChevronLeft, ChevronRight, MessageSquare } from '@/components/icons'
+import { ChevronLeft, ChevronRight, MessageSquare, Scale } from '@/components/icons'
 import { isActiveTaskStatus, taskDisplayStatus, taskStatusKey } from '@/utils/taskStatus'
 import { computeSpatialTheaterLayouts } from '@/utils/spatialTheaterLayout'
 import type { DioramaMemberItem, DioramaTaskItem } from '@/types/dashboardDiorama'
@@ -20,11 +20,15 @@ const props = defineProps<{
   hoveredTaskId: string | null
   autoplay: boolean
   hasRepos: boolean
+  conflictTaskIds?: Set<string>
+  blockedConflictTaskIds?: Set<string>
+  highlightedConflictTaskIds?: Set<string>
 }>()
 
 const emit = defineEmits<{
   'toggle-pin-task': [taskId: string]
   'clear-task-focus': []
+  'open-task-conflict': [taskId: string]
 }>()
 
 const { t, locale } = useI18n()
@@ -46,7 +50,12 @@ const memberTasks = computed(() => props.activeMemberId
   : props.tasks)
 const pinnedTask = computed(() => props.tasks.find(task => task.id === props.pinnedTaskId))
 const hoveredTask = computed(() => props.tasks.find(task => task.id === props.hoveredTaskId))
-const focusedTask = computed(() => hoveredTask.value ?? pinnedTask.value)
+const conflictFocusedTask = computed(() => {
+  const ids = props.highlightedConflictTaskIds
+  if (!ids?.size) return undefined
+  return props.tasks.find(task => ids.has(task.id))
+})
+const focusedTask = computed(() => hoveredTask.value ?? pinnedTask.value ?? conflictFocusedTask.value)
 
 const theaterTasks = computed(() => {
   const base = memberTasks.value.slice(0, MAX_THEATER_CARDS)
@@ -67,7 +76,7 @@ const isPaused = computed(() => (
 ))
 
 const pauseReasonLabel = computed(() => {
-  if (hoveredTask.value) return t('dashboard.diorama.theater_paused_preview')
+  if (hoveredTask.value || conflictFocusedTask.value) return t('dashboard.diorama.theater_paused_preview')
   if (pinnedTask.value) return t('dashboard.diorama.theater_paused_pinned')
   if (stageHovered.value) return t('dashboard.diorama.theater_paused_preview')
   if (!props.autoplay) return t('dashboard.diorama.theater_paused_manual')
@@ -312,6 +321,7 @@ defineExpose({ step })
             {
               'is-front': index === activeIndex,
               'is-pinned': pinnedTaskId === task.id,
+              'is-conflict-highlighted': Boolean(highlightedConflictTaskIds?.has(task.id)),
             },
           ]"
           :style="cardStyles[index]"
@@ -320,16 +330,34 @@ defineExpose({ step })
           <div class="card-sheen" aria-hidden="true" />
           <div class="card-inner">
             <header class="card-head">
-              <span class="status-badge" :class="`tone-${statusTone(task)}`">
-                <span
-                  class="status-dot"
-                  :class="{
-                    'is-live': isActiveTaskStatus(task.status),
-                    'is-blocked': statusTone(task) === 'blocked',
-                  }"
-                />
-                <span>{{ t(taskStatusKey(taskDisplayStatus(task.status, task.interrupt_kind))) }}</span>
-              </span>
+              <div class="card-head-badges">
+                <span class="status-badge" :class="`tone-${statusTone(task)}`">
+                  <span
+                    class="status-dot"
+                    :class="{
+                      'is-live': isActiveTaskStatus(task.status),
+                      'is-blocked': statusTone(task) === 'blocked',
+                    }"
+                  />
+                  <span>{{ t(taskStatusKey(taskDisplayStatus(task.status, task.interrupt_kind))) }}</span>
+                </span>
+                <button
+                  v-if="conflictTaskIds?.has(task.id)"
+                  type="button"
+                  class="conflict-card-pill"
+                  :class="{ 'is-blocked': Boolean(blockedConflictTaskIds?.has(task.id)) }"
+                  @click.stop="emit('open-task-conflict', task.id)"
+                >
+                  <Scale class="btn-mini-icon" />
+                  <span>
+                    {{
+                      blockedConflictTaskIds?.has(task.id)
+                        ? t('dashboard.diorama.conflict_badge_blocked')
+                        : t('dashboard.diorama.conflict_badge_open')
+                    }}
+                  </span>
+                </button>
+              </div>
               <time
                 v-if="taskDateLabels.get(task.id)"
                 class="card-time"
@@ -620,6 +648,44 @@ defineExpose({ step })
 .spatial-card.is-pinned {
   border-color: rgba(125, 211, 252, 0.95);
   box-shadow: 0 28px 60px rgba(2, 132, 199, 0.15);
+}
+
+.spatial-card.is-conflict-highlighted {
+  border-color: rgba(245, 158, 11, 0.9);
+  box-shadow: 0 26px 56px rgba(217, 119, 6, 0.18);
+}
+
+.card-head-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.conflict-card-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.conflict-card-pill:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+}
+
+.conflict-card-pill.is-blocked {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
 }
 
 .card-sheen {

@@ -144,6 +144,8 @@ export interface DioramaModuleHeatStats {
   score: number
 }
 
+import type { ReviewCategory, ReviewPhase } from '@/types/collaboration'
+
 export interface DioramaSearchEntry {
   kind: 'module' | 'file'
   moduleId: string
@@ -151,4 +153,24 @@ export interface DioramaSearchEntry {
   path: string
   loc: number
   commits: number
+}
+
+export interface DioramaConflictOverlayItem {
+  version: string
+  anchor: string
+  question: string
+  path: string
+  shortFile: string
+  line: number | null
+  phase: ReviewPhase
+  mine: boolean
+  category: ReviewCategory
+  categoryLabel: string
+  tasks: Record<string, string>
+  taskIds: string[]
+  primaryModuleId: string | null
+  moduleIds: string[]
+  repoIds: string[]
+  repoName: string
+  moduleName: string
 }

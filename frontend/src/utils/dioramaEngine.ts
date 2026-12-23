@@ -1,5 +1,6 @@
 import type {
   DashboardDioramaPayload,
+  DioramaConflictOverlayItem,
   DioramaDrillState,
   DioramaHit,
   DioramaIsoMode,
@@ -11,6 +12,11 @@ import type {
   DioramaTaskItem,
   DioramaWindowMode,
 } from '@/types/dashboardDiorama'
+import {
+  drawConflictSkyBridge,
+  drawConflictSurveyPins,
+  type ConflictPinHit,
+} from './dioramaConflictLayer'
 import {
   clamp,
   drawIsoPrism,
@@ -86,6 +92,7 @@ export interface DioramaEngineCallbacks {
   onDrillChange?: (drill: DioramaDrillState | null) => void
   onHover?: (hit: DioramaHit | null, sx: number, sy: number) => void
   onSelect?: (hit: DioramaHit) => void
+  onConflictClick?: (version: string) => void
   pendingRepoLabel?: string
 }
 
@@ -127,6 +134,11 @@ export class ArchitecturalDioramaEngine {
   private highlightTaskId: string | null = null
   private highlightMemberId: string | null = null
   private searchMatchIds = new Set<string>()
+  private conflicts: DioramaConflictOverlayItem[] = []
+  private conflictByVersion = new Map<string, DioramaConflictOverlayItem>()
+  private focusedConflictVersion: string | null = null
+  private hoveredConflictVersion: string | null = null
+  private conflictPinHits: ConflictPinHit[] = []
 
   private plinths: PlinthNode[] = []
   private buildings: BuildingNode[] = []
@@ -340,6 +352,71 @@ export class ArchitecturalDioramaEngine {
   public setSearchMatches(ids: Set<string>): void {
     this.searchMatchIds = new Set(ids)
     this.scheduleRender()
+  }
+
+  /**
+   * 零重排冲突叠加层注入：仅更新内存冲突索引并触发单次按需重绘，
+   * 绝不重建 Treemap 几何、不重置镜头、不清空当前选中态。
+   */
+  public setConflicts(items: DioramaConflictOverlayItem[]): void {
+    if (!this.conflicts.length && !items.length) return
+    const hadActive = Boolean(this.getActiveConflict())
+    this.conflicts = items.slice()
+    this.conflictByVersion = new Map(items.map(item => [item.version, item]))
+    if (this.focusedConflictVersion && !this.conflictByVersion.has(this.focusedConflictVersion)) {
+      this.focusedConflictVersion = null
+    }
+    if (this.hoveredConflictVersion && !this.conflictByVersion.has(this.hoveredConflictVersion)) {
+      this.hoveredConflictVersion = null
+    }
+    if (hadActive || this.getActiveConflict()) this.updateBuildingTargets()
+    this.scheduleRender()
+  }
+
+  public setConflictFocus(focusedVersion: string | null, hoveredVersion: string | null): void {
+    if (this.focusedConflictVersion === focusedVersion && this.hoveredConflictVersion === hoveredVersion) return
+    this.focusedConflictVersion = focusedVersion
+    this.hoveredConflictVersion = hoveredVersion
+    this.updateBuildingTargets()
+    this.scheduleRender()
+  }
+
+  public focusModules(moduleIds: string[]): void {
+    const nodes = moduleIds
+      .map(id => this.buildingById.get(id))
+      .filter((node): node is BuildingNode => Boolean(node))
+    if (!nodes.length) return
+    if (nodes.length === 1) {
+      const b = nodes[0]
+      const center = this.project(b.cx, b.cy, b.targetH * 0.35)
+      const nextScale = clamp(this.baseFitScale * 1.85, 1.05, 2.4)
+      const ratio = nextScale / this.cam.scale
+      this.targetCam.scale = nextScale
+      this.targetCam.x = this.width / 2 - (center.x - this.cam.x) * ratio
+      this.targetCam.y = this.height * 0.54 - (center.y - this.cam.y) * ratio
+      this.scheduleRender()
+      return
+    }
+    let cx = 0
+    let cy = 0
+    for (const node of nodes) {
+      cx += node.cx
+      cy += node.cy
+    }
+    cx /= nodes.length
+    cy /= nodes.length
+    const center = this.project(cx, cy, 32)
+    const nextScale = clamp(this.baseFitScale * 1.45, 0.9, 2.1)
+    const ratio = nextScale / this.cam.scale
+    this.targetCam.scale = nextScale
+    this.targetCam.x = this.width / 2 - (center.x - this.cam.x) * ratio
+    this.targetCam.y = this.height * 0.54 - (center.y - this.cam.y) * ratio
+    this.scheduleRender()
+  }
+
+  private getActiveConflict(): DioramaConflictOverlayItem | null {
+    const version = this.hoveredConflictVersion || this.focusedConflictVersion
+    return version ? (this.conflictByVersion.get(version) ?? null) : null
   }
 
   public setTimeline(dayIndex: number, windowMode: DioramaWindowMode, emitRipples: boolean): void {
@@ -574,6 +651,7 @@ export class ArchitecturalDioramaEngine {
   }
 
   private updateBuildingTargets(): void {
+    const activeConflict = this.getActiveConflict()
     const impact = this.getImpactInfo()
     const flatMode = this.isoMode === 'top'
     const maxTowerH = flatMode ? 4 : 128
@@ -583,6 +661,18 @@ export class ArchitecturalDioramaEngine {
       const mh = this.modHeat.get(b.id)
       const normHeat = mh ? Math.pow(clamp(mh.score / this.maxModScore, 0, 1), 0.78) : 0
       const normLoc = Math.pow(clamp(b.module.loc / this.maxModLoc, 0, 1), 0.65)
+      if (activeConflict) {
+        const inConflict = activeConflict.moduleIds.includes(b.id)
+          || (activeConflict.moduleIds.length === 0 && activeConflict.repoIds.includes(b.repoId))
+        if (inConflict) {
+          b.targetH = flatMode ? 3 : Math.max(58, 40 + normHeat * (maxTowerH - 52))
+          b.targetGlow = 0.85
+        } else {
+          b.targetH = 2.5
+          b.targetGlow = 0
+        }
+        continue
+      }
       const inImpact = impact.modSet.has(b.id) || (impact.modSet.size === 0 && impact.repoSet.has(b.repoId))
 
       if (impact.active) {
@@ -627,6 +717,14 @@ export class ArchitecturalDioramaEngine {
     const c = Math.cos(-this.angle)
     const s = Math.sin(-this.angle)
     return { x: rx * c - ry * s, y: rx * s + ry * c }
+  }
+
+  private hitConflictPin(sx: number, sy: number): ConflictPinHit | null {
+    for (let i = this.conflictPinHits.length - 1; i >= 0; i--) {
+      const pin = this.conflictPinHits[i]
+      if (sx >= pin.x1 && sx <= pin.x2 && sy >= pin.y1 && sy <= pin.y2) return pin
+    }
+    return null
   }
 
   private hitTest(sx: number, sy: number): DioramaHit | null {
@@ -689,6 +787,21 @@ export class ArchitecturalDioramaEngine {
     }
     if (sx < 0 || sy < 0 || sx > this.width || sy > this.height) return
 
+    const pinHit = this.hitConflictPin(sx, sy)
+    if (pinHit) {
+      const node = this.buildingById.get(pinHit.moduleId)
+      const hit: DioramaHit | null = node
+        ? { kind: 'module', id: node.id, repo: node.repo, module: node.module }
+        : null
+      const prevK = this.hovered ? `${this.hovered.kind}:${this.hovered.id}` : ''
+      const nextK = hit ? `${hit.kind}:${hit.id}` : ''
+      this.hovered = hit
+      this.viewportEl.classList.add('is-pointer')
+      if (prevK !== nextK) this.scheduleRender()
+      this.cb.onHover?.(hit, sx, sy)
+      return
+    }
+
     const hit = this.hitTest(sx, sy)
     const prevK = this.hovered ? `${this.hovered.kind}:${this.hovered.id}` : ''
     const nextK = hit ? `${hit.kind}:${hit.id}` : ''
@@ -710,6 +823,11 @@ export class ArchitecturalDioramaEngine {
     const sx = e.clientX - rect.left
     const sy = e.clientY - rect.top
     if (sx < 0 || sy < 0 || sx > this.width || sy > this.height) return
+    const pinHit = this.hitConflictPin(sx, sy)
+    if (pinHit) {
+      this.cb.onConflictClick?.(pinHit.version)
+      return
+    }
     const hit = this.hitTest(sx, sy)
     if (hit) {
       this.selected = { kind: hit.kind, id: hit.id }
@@ -792,8 +910,12 @@ export class ArchitecturalDioramaEngine {
       }
     }
 
+    const activeConflict = this.getActiveConflict()
     const impact = this.getImpactInfo()
-    const hasArcs = impact.strict && impact.modSet.size > 1
+    const hasArcs = Boolean(
+      (activeConflict && activeConflict.moduleIds.length > 1)
+      || (!activeConflict && impact.strict && impact.modSet.size > 1),
+    )
     if (hasArcs) {
       this.arcPhase = (this.arcPhase + Math.min(40, dt) * 0.025) % 1000
       moving = true
@@ -817,7 +939,9 @@ export class ArchitecturalDioramaEngine {
 
     const ctx = this.ctx
     const projector = (wx: number, wy: number, wz: number) => this.project(wx, wy, wz)
+    const activeConflict = this.getActiveConflict()
     this.projectedHitList = []
+    this.conflictPinHits = []
 
     ctx.save()
     ctx.scale(pixelWidth / this.width, pixelHeight / this.height)
@@ -894,14 +1018,28 @@ export class ArchitecturalDioramaEngine {
 
     for (const { b } of sortedBuildings) {
       const g = clamp(b.curGlow, 0, 1)
-      const inImpact = impact.modSet.has(b.id) || (impact.modSet.size === 0 && impact.repoSet.has(b.repoId))
-      const dimmed = impact.active && !inImpact
       const isSel = this.selected?.kind === 'module' && this.selected.id === b.id
       const isHov = this.hovered?.kind === 'module' && this.hovered.id === b.id
       const isSearch = this.searchMatchIds.has(b.id)
+      const inConflict = Boolean(
+        activeConflict
+        && (activeConflict.moduleIds.includes(b.id)
+          || (activeConflict.moduleIds.length === 0 && activeConflict.repoIds.includes(b.repoId))),
+      )
+      const inImpact = !activeConflict && (impact.modSet.has(b.id) || (impact.modSet.size === 0 && impact.repoSet.has(b.repoId)))
+      const dimmed = activeConflict ? !inConflict : (impact.active && !inImpact)
+      const conflictTone = inConflict && activeConflict
+        ? (activeConflict.phase === 'BLOCKED'
+            ? 'blocked'
+            : activeConflict.phase === 'DONE'
+              ? 'done'
+              : activeConflict.phase === 'RUNNING' || activeConflict.phase === 'QUEUED'
+                ? 'running'
+                : 'open')
+        : null
 
       const liftZ = 10 + (isSel ? 5 : isHov ? 3 : 0)
-      const style = resolveBuildingMaterial(g, dimmed, isSel || isSearch, isHov, inImpact && impact.strict)
+      const style = resolveBuildingMaterial(g, dimmed, isSel || isSearch, isHov, inImpact && impact.strict, conflictTone)
 
       ctx.save()
       if (dimmed && !isHov && !isSel) ctx.globalAlpha = 0.48
@@ -924,14 +1062,39 @@ export class ArchitecturalDioramaEngine {
       this.drawPlinthLabel(ctx, p)
     }
 
-    if (impact.strict && impact.modSet.size > 1) {
+    if (activeConflict && activeConflict.moduleIds.length > 1) {
+      drawConflictSkyBridge(ctx, activeConflict, roofCoords, this.arcPhase)
+    } else if (!activeConflict && impact.strict && impact.modSet.size > 1) {
       this.drawSkyBridges(ctx, impact, roofCoords)
     }
-    if (this.showAvatars) {
-      this.drawMemberPins(ctx, roofCoords)
+    const conflictPinModules = new Set<string>()
+    if (!activeConflict) {
+      for (const item of this.conflicts) {
+        if (item.primaryModuleId && item.phase !== 'DONE' && item.phase !== 'EXPIRED') {
+          conflictPinModules.add(item.primaryModuleId)
+        }
+      }
     }
-    if (this.showLabels) {
-      this.drawLandmarkLabels(ctx, impact, roofCoords)
+
+    const memberPins = this.showAvatars && !activeConflict ? this.collectMemberPins(roofCoords) : undefined
+    if (this.showLabels && !activeConflict) {
+      this.drawLandmarkLabels(ctx, impact, roofCoords, conflictPinModules, memberPins)
+    }
+    let avatarPinCounts: Map<string, number> | undefined
+    if (memberPins && memberPins.size) {
+      avatarPinCounts = this.drawMemberPins(ctx, roofCoords, memberPins, conflictPinModules)
+    }
+    if (this.conflicts.length) {
+      this.conflictPinHits = drawConflictSurveyPins(
+        ctx,
+        this.conflicts,
+        roofCoords,
+        activeConflict,
+        this.width,
+        this.height,
+        this.plaqueBoxes,
+        avatarPinCounts,
+      )
     }
 
     ctx.restore()
@@ -979,7 +1142,7 @@ export class ArchitecturalDioramaEngine {
     ctx.save()
     const locTag = plinth.repo.loc >= 1000 ? `${(plinth.repo.loc / 1000).toFixed(1)}k` : String(plinth.repo.loc)
     const label = `${plinth.repo.name}  ·  ${locTag}`
-    ctx.font = '600 10.5px "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace'
+    ctx.font = '600 10.5px "JetBrains Mono Variable", "JetBrains Mono", Consolas, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", monospace'
     const tw = ctx.measureText(label).width + 20
     const th = 21
 
@@ -1105,10 +1268,9 @@ export class ArchitecturalDioramaEngine {
     ctx.restore()
   }
 
-  private drawMemberPins(
-    ctx: CanvasRenderingContext2D,
+  private collectMemberPins(
     roofCoords: Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>,
-  ): void {
+  ): Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>> {
     const pinsByMod = new Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>>()
     for (const task of this.data.tasks) {
       if (this.highlightTaskId && task.id !== this.highlightTaskId) continue
@@ -1123,13 +1285,26 @@ export class ArchitecturalDioramaEngine {
         pinsByMod.set(primary, list)
       }
     }
+    return pinsByMod
+  }
+
+  private drawMemberPins(
+    ctx: CanvasRenderingContext2D,
+    roofCoords: Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>,
+    pinsByMod: Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>>,
+    conflictPinModules?: Set<string>,
+  ): Map<string, number> {
+    const counts = new Map<string, number>()
 
     ctx.save()
     for (const [mid, list] of pinsByMod.entries()) {
       const rc = roofCoords.get(mid)
       if (!rc) continue
-      list.slice(0, 2).forEach((entry, idx) => {
-        const px = rc.x + idx * 25 - (list.length > 1 ? 12.5 : 0)
+      const visible = list.slice(0, 2)
+      counts.set(mid, visible.length)
+      const totalSlots = visible.length + (conflictPinModules?.has(mid) ? 1 : 0)
+      visible.forEach((entry, idx) => {
+        const px = rc.x + (idx - (totalSlots - 1) / 2) * 26
         const py = rc.y - 24
 
         ctx.beginPath()
@@ -1175,12 +1350,15 @@ export class ArchitecturalDioramaEngine {
       })
     }
     ctx.restore()
+    return counts
   }
 
   private drawLandmarkLabels(
     ctx: CanvasRenderingContext2D,
     impact: ImpactInfo,
     roofCoords: Map<string, { x: number; y: number; h: number; glow: number; b: BuildingNode }>,
+    conflictPinModules?: Set<string>,
+    memberPins?: Map<string, Array<{ member: DioramaMemberItem; task: DioramaTaskItem }>>,
   ): void {
     const zoomBoost = this.cam.scale / (this.baseFitScale || 0.8)
     const maxLabels = zoomBoost > 1.7 ? 16 : (zoomBoost > 1.2 ? 10 : 7)
@@ -1213,7 +1391,7 @@ export class ArchitecturalDioramaEngine {
 
     const placed: RectBox[] = this.plaqueBoxes.slice()
     ctx.save()
-    ctx.font = '600 11px "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace'
+    ctx.font = '600 11px "JetBrains Mono Variable", "JetBrains Mono", Consolas, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", monospace'
 
     for (const c of candidates) {
       if (placed.length - this.plaqueBoxes.length >= maxLabels && !c.isSel && !c.isHov && !c.isSearch) break
@@ -1224,7 +1402,11 @@ export class ArchitecturalDioramaEngine {
       const text = metricTag ? `${c.rc.b.module.name}  ${metricTag}` : c.rc.b.module.name
       const tw = ctx.measureText(text).width + 14
       const th = 20
-      const hasPinOffset = this.showAvatars && c.rc.h > 14 ? 42 : 20
+      const memberCount = Math.min(2, memberPins?.get(c.rc.b.id)?.length ?? 0)
+      const conflictCount = conflictPinModules?.has(c.rc.b.id) ? 1 : 0
+      const roofPinCount = memberCount + conflictCount
+      const hasRoofPin = roofPinCount > 0
+      const hasPinOffset = hasRoofPin ? 44 : 20
       const lx = c.rc.x - tw / 2
       const ly = c.rc.y - hasPinOffset - th
 
@@ -1234,12 +1416,15 @@ export class ArchitecturalDioramaEngine {
       if (collides && !c.isHov && !c.isSel) continue
       placed.push(box)
 
-      ctx.beginPath()
-      ctx.moveTo(c.rc.x, c.rc.y - 3)
-      ctx.lineTo(c.rc.x, ly + th)
-      ctx.strokeStyle = c.isSel || c.isHov ? '#0284c7' : 'rgba(15, 23, 42, 0.18)'
-      ctx.lineWidth = 1
-      ctx.stroke()
+      // 楼顶已成对并排立起双标杆时省略多余的第三根中轴引线，保持屋面视觉极致纯净
+      if (roofPinCount < 2) {
+        ctx.beginPath()
+        ctx.moveTo(c.rc.x, c.rc.y - 3)
+        ctx.lineTo(c.rc.x, ly + th)
+        ctx.strokeStyle = c.isSel || c.isHov ? '#0284c7' : 'rgba(15, 23, 42, 0.18)'
+        ctx.lineWidth = 1
+        ctx.stroke()
+      }
 
       roundRectPath(ctx, lx, ly, tw, th, 7)
       ctx.fillStyle = c.isSel || c.isHov ? '#0c4a6e' : 'rgba(255, 255, 255, 0.92)'
