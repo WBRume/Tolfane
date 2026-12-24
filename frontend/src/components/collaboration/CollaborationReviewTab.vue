@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeliveryOrder from './DeliveryOrder.vue'
 import { computed, shallowRef, watch } from 'vue'
 import {
   CheckCircleIcon,
@@ -321,6 +322,7 @@ watch(
 
     <!-- 右栏：极简决策工作台 -->
     <div class="review-main">
+      <DeliveryOrder v-if="joint?.delivery && scope === 'task'" :plan="joint.delivery" />
       <!-- 本任务联合门禁可执行动作轻条（仅在可接收或可退回时出现） -->
       <div v-if="showJointActionStrip && joint" class="joint-action-strip">
         <div class="joint-action-info">
@@ -376,7 +378,7 @@ watch(
         <div class="standalone-joint-head">
           <ShieldCheck :size="18" />
           <div>
-            <strong>{{ jointLabel || '联合校验待核对' }}</strong>
+            <strong>{{ joint.delivery ? '验证明细' : jointLabel || '联合校验待核对' }}</strong>
             <span>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
           </div>
         </div>

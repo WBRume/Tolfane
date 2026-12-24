@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliveryTitle } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, RefreshCw, Scale, Search, Shield } from '@/components/icons'
@@ -47,6 +48,7 @@ const jointLabels: Record<string, string> = {
 const jointLabel = computed(() => {
   const a = joint.value
   if (!a) return ''
+  if (a.delivery && a.delivery.status !== 'ready') return deliveryTitle(a.delivery)
   if (a.accepted && c.value.phase === 'READY') return '已接收，业务待确认'
   return jointLabels[a.status] || '待验证'
 })
@@ -109,7 +111,7 @@ const canReceiveReviewed = computed(() =>
     && !joint.value.accepted
     && c.value.driver
     && c.value.participating
-    && c.value.phase === 'DELIVERY_PENDING'
+    && ['DELIVERY_PENDING', 'READY'].includes(c.value.phase)
     && !ui.value?.setup
     && ui.value?.action === 'none',
   ),

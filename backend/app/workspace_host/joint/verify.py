@@ -17,18 +17,27 @@ def changed(root, member):
     return trees.changes(old, head)
 
 
-def checks(tree, scope):
+def checks(tree, scope, *, anchor=None, timeout=25):
     directory = tree / scope
     tests = sorted(
         path.relative_to(directory).as_posix()
         for path in directory.rglob("test*.py")
         if path.name.startswith("test_") or path.name == "tests.py"
     )
+    if anchor:
+        tests = sorted(
+            set(tests)
+            | {
+                p.relative_to(anchor / scope).as_posix()
+                for p in (anchor / scope).rglob("test*.py")
+                if p.name.startswith("test_") or p.name == "tests.py"
+            }
+        )
     if not tests:
         return {"status": "unknown", "count": 0}
     # No shell fragment comes from the model. Tests run without host secrets, network or shared writable paths.
     names = shlex.join(tests)
-    code, output, _ = sandbox.run(tree, "python3 -B -m unittest -v " + names, cwd=scope, timeout=25)
+    code, output, _ = sandbox.run(tree, "python3 -B -m unittest -v " + names, cwd=scope, timeout=timeout, anchor=anchor)
     counts = re.findall(r"^Ran (\d+) tests? in ", output, re.M)
     count = int(counts[-1]) if counts else 0
     status = "failed" if code else "passed" if count else "unknown"
@@ -63,7 +72,7 @@ def _structural(root, owner, members, result, verification):
     reference = None
     failures = set()
     groups = [("owner", [owner]), ("joint", active), ("reverse", list(reversed(active)))]
-    if len(active) > 1:
+    if 1 < len(active) <= 6:
         groups.extend(("without-" + str(i), [m for m in active if m != item]) for i, item in enumerate(active))
     for label, group in groups:
         if not verification.fresh():
@@ -81,8 +90,6 @@ def _structural(root, owner, members, result, verification):
             return dict(result, status="order_conflict")
         runs.append({"label": label, "status": "syntax_checked" if count else "unknown", "count": count})
         if label == "reverse" or label == "joint" and len(active) == 1:
-            continue
-        if label.startswith("without-") and len(active) > 6:
             continue
         performed = verification.execute(label, current, compile_sources=label in {"owner", "joint"})
         runs.extend(performed)
@@ -142,17 +149,13 @@ def evaluate(root, owner, members, *, fresh=lambda: True):
 
 
 def _overlay_possible(root, members):
-    # Keep the frozen-suite path for every repository with discoverable tests
-    # or deletions. Overlay lower layers cannot represent absent files.
+    # A stable suite can run on the sealed lower layer. Modified tests still
+    # require freezing and deletions must never reappear through the lower.
     for member in members:
         store = root / member["id"]
         _, old = trees.version(store, member["base"])
         _, head = trees.version(store, member["head"])
-        if old.keys() - head.keys() or any(
-            name.endswith(".py")
-            and (name.rsplit("/", 1)[-1].startswith("test_") or name.rsplit("/", 1)[-1] == "tests.py")
-            for name in head
-        ):
+        if old.keys() - head.keys() or any(compose.is_test(p) for p in trees.changes(old, head)):
             return False
     return True
 
@@ -171,7 +174,31 @@ def _overlay_python(root, owner, members, result, verification, touched):
         for repo in owner["repositories"]:
             if not verification.fresh():
                 raise behavior.Superseded
-            probe.compare(result["runs"], repo["rel_path"], touched, verification.base, own, combined, overlay=True)
+            scope = repo["rel_path"]
+            if not any(Path(p).is_relative_to(scope) for p in touched):
+                continue
+            empty = Path(temp) / "base"
+            empty.mkdir(exist_ok=True)
+            groups = [("base", empty), ("owner", own), ("joint", combined)]
+            if 1 < len(members) <= 6:
+                for n, omitted in enumerate(members):
+                    other = Path(temp) / f"without-{n}"
+                    other.mkdir(exist_ok=True)
+                    for name, layer in compose.layers(root, [m for m in members if m != omitted], owner).items():
+                        trees.replace(other, name, layer.value)
+                    groups.append((f"without-{n}", other))
+            for label, directory in groups:
+                if not verification.fresh():
+                    raise behavior.Superseded
+                run = checks(directory, scope, anchor=verification.base)
+                if run["count"] or run["status"] == "failed":
+                    result["runs"].append(dict(label=label, **run))
+                if run["status"] == "failed":
+                    status = {"base": "regression", "owner": "independent_failed"}.get(label, "semantic_conflict")
+                    return dict(result, status=status)
+                if label == "owner":
+                    result["independent"] = run["status"]
+            probe.compare(result["runs"], scope, touched, verification.base, own, combined, overlay=True)
     return result
 
 

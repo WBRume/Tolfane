@@ -28,6 +28,7 @@ export interface SyncConflict {
 }
 export interface SyncBinding {
   delivery_key: string
+  deliveries?: Record<string, { target: string; tree: string; branch: string; path: string; snapshot: string }>
   large_manifest?: boolean
   task_id: string; binding_id: string; task_root: string; repositories: LocalRepository[];
   expected_repository_ids: string[];

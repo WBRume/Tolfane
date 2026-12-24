@@ -96,7 +96,21 @@ export type ExpertReview = {
   selected: string | null; can_review: boolean; waiting: boolean; stale: boolean
   options: Array<{ task_id: string; name: string; preferred: boolean; isolated: boolean; source: string; requirement: string; impact: string; tradeoff: string }>
 }
+export type DeliveryTrial = {
+  order: string[]; status: 'clean' | 'conflict' | 'different' | 'failed'
+  at?: string; tests: string; files?: string[]
+}
+export type DeliveryPlan = {
+  status: string; version: string; names: Record<string, string>; task: string
+  repositories: Array<{
+    repository: string; branch: string; base: string; target: string; tree?: string
+    status: string; order: string[]; waiting: string[]; merged: string[]; files: string[]
+    weights: Record<string, number>; edges: [string, string, string][]; trials: DeliveryTrial[]
+    tests: string; limited: boolean
+  }>
+}
 export type JointAssessment = {
+  delivery?: DeliveryPlan | null
   expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
   accepted: boolean; allow: boolean; participants: number; paths: string[]
@@ -124,6 +138,7 @@ export type CollaborationState = {
   progress_seq?: number; progress_epoch?: string; final_progress_seq?: number
 }
 export type LocalCollaborationStatus = {
+  deliveries?: Record<string, { target: string; tree: string; path: string; branch: string; snapshot: string }>
   released?: boolean; suspended?: boolean
   directory_mode?: 'MAPPED'
   transport?: { token: string; base_token?: string; bases?: Record<string, string> }

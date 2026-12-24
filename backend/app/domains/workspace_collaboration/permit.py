@@ -51,6 +51,7 @@ def message(target, grant):
         target["workspace_revision"],
         target["repository_set_digest"],
         repos,
+        grant["projections"],
     ]
     return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
 
@@ -61,6 +62,7 @@ def issue(db, task, user_id, request):
     state = service._state(db, task.id)
     target = service.get_snapshot(db, task.id, request.snapshot_id)
     version = ""
+    projections = []
     if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
         service._fail("SESSION_CHANGED", "Session changed")
     if state and state.enabled:
@@ -72,7 +74,7 @@ def issue(db, task, user_id, request):
         handoff = request.snapshot_id == state.input_snapshot_id and target["source"] == "HUMAN_HANDOFF"
         if request.snapshot_id != latest and not handoff:
             service._fail("SNAPSHOT_CHANGED", "Snapshot changed")
-        review = joint.assessment(db, task, state)
+        review = joint.assessment(db, task, state, issue=not handoff)
         if joint.context(task) and joint.context(task)["running"] and not review and not handoff:
             service._fail("DELIVERY_HELD", "Awaiting the first sealed revision")
         if review and not handoff:
@@ -85,10 +87,15 @@ def issue(db, task, user_id, request):
             ):
                 service._fail("DRIVER_REQUIRED", "Manual receipt belongs to the active driver")
             version = review["version"]
+            if review.get("delivery"):
+                projections = [
+                    [r["repository"], r["target"], r["tree"], r["patch"]] for r in review["delivery"]["repositories"]
+                ]
     elif target["source"] != "DOWNLOAD" or target["repository_set_digest"] != service.content.digest(
         service.repository_metadata(db, task)
     ):
         service._fail("DELIVERY_HELD", "Not a current download")
     grant = {"binding_id": request.binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
+    grant["projections"] = projections
     grant["signature"] = base64.b64encode(_key().sign(message(target, grant))).decode()
     return grant

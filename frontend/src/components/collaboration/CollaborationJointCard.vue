@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DeliveryOrder from './DeliveryOrder.vue'
+import { deliveryTitle } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, ref, watch } from 'vue'
 import {
   AlertTriangle,
@@ -48,7 +50,7 @@ const otherWorkspaceOpenCount = computed(() =>
 const visible = computed(() => {
   const j = joint.value
   if (!j) return false
-  if (j.expert) return true
+  if (j.expert || j.delivery) return true
   if (j.status === 'verified' || j.status === 'pending') return false
   return true
 })
@@ -59,7 +61,7 @@ const canReceiveReviewed = computed(() =>
     && !joint.value.accepted
     && c.value.driver
     && c.value.participating
-    && c.value.phase === 'DELIVERY_PENDING',
+    && ['DELIVERY_PENDING', 'READY'].includes(c.value.phase),
   ),
 )
 
@@ -108,6 +110,16 @@ const presentation = computed(() => {
       action: 'review' as const,
     }
   }
+  if (j.delivery && j.delivery.status !== 'ready') {
+    return {
+      tone: ['checking', 'merged'].includes(j.delivery.status) ? 'is-blue' : 'is-amber',
+      icon: j.delivery.status === 'checking' ? 'loading' : 'shield',
+      title: deliveryTitle(j.delivery), desc: '', cta: '查看详情', action: 'review' as const,
+    }
+  }
+  if (j.status === 'verified' && j.delivery) {
+    return { tone: 'is-emerald', icon: 'check', title: deliveryTitle(j.delivery), desc: '', cta: '查看详情', action: 'review' as const }
+  }
   if (j.status === 'review') {
     if (j.accepted && c.value.phase === 'READY') {
       return {
@@ -122,7 +134,7 @@ const presentation = computed(() => {
     return {
       tone: 'is-amber',
       icon: 'shield',
-      title: j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '业务行为待确认',
+      title: j.delivery ? deliveryTitle(j.delivery) : j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '业务行为待确认',
       desc: jointCheckSummary(j.checks),
       cta: canReceiveReviewed.value ? '接收到本机审阅' : '查看验收',
       action: canReceiveReviewed.value ? ('receive' as const) : ('review' as const),
@@ -228,6 +240,13 @@ watch(
       </div>
     </div>
 
+    <DeliveryOrder v-if="joint?.delivery?.repositories.length" :plan="joint.delivery" compact />
+    <template v-if="joint?.allow && c.phase === 'READY'">
+      <template v-for="repo in joint.delivery?.repositories" :key="repo.repository">
+        <button v-if="c.local?.deliveries?.[repo.repository]?.tree === repo.tree && repo.tree" type="button"
+          class="card-ghost-btn pr-folder" @click="c.openDirectory(repo.repository)">打开 PR 目录 · {{ c.local?.deliveries?.[repo.repository]?.branch }}</button>
+      </template>
+    </template>
     <div v-if="relevantEntries.length" class="card-conflict-list">
       <button
         v-for="row in relevantEntries.slice(0, 3)"
@@ -333,6 +352,8 @@ watch(
   cursor: pointer;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
+
+.pr-folder { margin: 0 16px 12px; color: #0369a1; max-width: calc(100% - 32px); overflow-wrap: anywhere; }
 
 .card-ghost-btn:hover {
   background: #f0f9ff;

@@ -130,7 +130,7 @@ def publish(task, manifest, cut, *, stop):
     )
 
 
-def assessment(db, task, state):
+def assessment(db, task, state, *, issue=False):
     from . import expert, followup
 
     if active := followup.hold(db, task, state):
@@ -157,6 +157,30 @@ def assessment(db, task, state):
         authority = {"status": "expert_aligned", "version": result["aligned"][0]}
         if status == "covered":
             status = "review"
+    plan = None
+    if status in {"verified", "review"} and not current["running"] and not current.get("document") and result["paths"]:
+        from app.domains.task.models.task import SddTask
+
+        plan = call(task, "delivery", vector=result["key"], issue=issue)
+        version = digest([version, plan["version"]])
+        peers = {p for repo in plan["repositories"] for p in repo["order"]}
+        plan["names"] = (
+            dict(
+                db.query(SddTask.id, SddTask.name)
+                .filter(SddTask.workspace_id == task.workspace_id, SddTask.id.in_(peers))
+                .all()
+            )
+            if peers
+            else {}
+        )
+        plan["task"] = task.id
+        if plan["status"] != "ready":
+            status = "delivery_" + plan["status"]
+        elif any(
+            repo["tests"] != "passed" or repo["limited"] or repo["base"] != repo["target"]
+            for repo in plan["repositories"]
+        ):
+            status = "review"
     accepted = status == "review" and current.get("accepted") == [
         version,
         state.driver_user_id,
@@ -167,6 +191,7 @@ def assessment(db, task, state):
         "status": status,
         "version": version,
         "expert": authority,
+        "delivery": plan,
         "snapshot_id": current["snapshot"],
         "accepted": accepted,
         "allow": status == "verified" or accepted,
@@ -197,7 +222,7 @@ def accept(db, task, user_id, request):
     if (
         not review
         or review["status"] != "review"
-        or state.sync_phase != "DELIVERY_PENDING"
+        or state.sync_phase not in {"DELIVERY_PENDING", "READY"}
         or (state.snapshot_id, review["version"]) != (request.snapshot_id, request.version)
     ):
         service._fail("JOINT_CHANGED", "Reopen the current independent changes before receiving")

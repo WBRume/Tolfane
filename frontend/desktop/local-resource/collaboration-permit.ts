@@ -2,7 +2,8 @@ import { createPublicKey, verify } from 'node:crypto'
 import { checkoutFilesDigest } from './collaboration-clean'
 import type { SyncManifest, SyncBinding } from './collaboration-store'
 
-type Grant = { binding_id: string; expires: number; version: string; signature: string }
+export type Projection = [repository: string, target: string, tree: string, patch: string]
+export type Grant = { projections: Projection[]; binding_id: string; expires: number; version: string; signature: string }
 
 export function deliveryMessage(target: SyncManifest, grant: Omit<Grant, 'signature'>) {
   const repositories = [...target.repositories]
@@ -11,7 +12,7 @@ export function deliveryMessage(target: SyncManifest, grant: Omit<Grant, 'signat
       repo.base_commit_sha, checkoutFilesDigest(repo.files)])
   return Buffer.from(JSON.stringify(['delivery', grant.binding_id, grant.expires, grant.version,
     target.task_id, target.snapshot_id, target.source, target.session_generation,
-    target.session_revision, target.workspace_revision, target.repository_set_digest, repositories]))
+    target.session_revision, target.workspace_revision, target.repository_set_digest, repositories, grant.projections]))
 }
 
 export function authorizeDelivery(binding: SyncBinding, target: SyncManifest, grant: Grant) {

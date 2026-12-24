@@ -105,7 +105,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const heartbeat = setInterval(() => {
     const current = state.value
     if (current?.joint && !busy.value && (current.joint.status === 'pending' ||
-      (current.sync_phase === 'DELIVERY_PENDING' && document.visibilityState === 'visible'))) void refresh()
+      ((current.sync_phase === 'DELIVERY_PENDING' || (current.sync_phase === 'READY' && current.joint.delivery
+        && current.joint.delivery.status !== 'merged')) && document.visibilityState === 'visible'))) void refresh()
     if (available && !participating.value && !busy.value && current?.enabled && current.driver_connected
       && current.driver_user_id === auth.user?.id && current.lease_expires_at
       && Date.parse(current.lease_expires_at) <= Date.now()) {
@@ -437,6 +438,13 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       if (next.sync_phase === 'PREPARING') await prepareInput(token)
       else if (next.snapshot_id && next.snapshot_id !== lastTarget && ['DELIVERY_PENDING', 'CONFLICT_PENDING'].includes(next.sync_phase)) {
         await reconcile(await snapshot(next.snapshot_id), token)
+      } else if (next.sync_phase === 'READY' && next.snapshot_id && next.joint?.accepted &&
+        next.joint.delivery?.repositories.some(repo => repo.base !== repo.target && local.value?.deliveries?.[repo.repository]?.tree !== repo.tree)) {
+        const manifest = await snapshot(next.snapshot_id)
+        check(token)
+        local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id,
+          operation_id: 'pr-' + next.joint.version, target: manifest, preview: false })
+        check(token)
       } else if (next.sync_phase === 'READY' && next.snapshot_id && !cloud.value) {
         const final = await snapshot(next.snapshot_id); check(token); cloud.value = final; lastTarget = next.snapshot_id
       } else if (['RUNNING', 'WAITING_HITL'].includes(next.sync_phase) && next.progress_snapshot_id && next.progress_snapshot_id !== lastProgress) {
@@ -765,6 +773,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     void drainUpdates()
   })
   const openDirectory = (repositoryId?: string) => {
+    const delivery = repositoryId && local.value?.deliveries?.[repositoryId]
+    if (delivery && state.value?.joint?.allow && state.value.joint.delivery?.repositories.some(r =>
+      r.repository === repositoryId && r.tree === delivery.tree && r.target === delivery.target)) return desktop?.system.openPath(delivery.path)
     const path = repositoryId ? local.value?.repositories?.find(repo => repo.task_repository_id === repositoryId)?.local_worktree_path : local.value?.repositories?.[0]?.local_worktree_path
     return path ? desktop?.system.openPath(path) : undefined
   }

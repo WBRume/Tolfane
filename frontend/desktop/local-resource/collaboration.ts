@@ -11,6 +11,7 @@ import { observeFile, updateObservation } from './collaboration-observation'
 import { prepareTaskWorktree } from './collaboration-prepare'
 import { inspectMappedRepositories } from './collaboration-mapped'
 import { authorizeDelivery } from './collaboration-permit'
+import { prepareDeliveries } from './collaboration-delivery'
 import { checkoutFilesDigest } from './collaboration-clean'
 import { initializeMapped } from './collaboration-initialize'
 import {
@@ -584,6 +585,10 @@ export class CollaborationRuntime {
       }
     }
     // One revision is a single delivery group, including script outputs in different repositories.
+    if (!payload.preview && !conflicts.length && payload.permit.projections.length) {
+      prepareDeliveries(binding, target, payload.permit)
+      this.save(binding)
+    }
     if (!conflicts.length && writes.length) {
       authorizeDelivery(binding, target, payload.permit)
       for (const write of writes) {

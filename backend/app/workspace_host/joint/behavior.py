@@ -15,7 +15,7 @@ from . import compose, sandbox, trees
 
 NODE = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
 TYPES = (".ts", ".mts", ".cts")
-POLICY = "semantic-contracts-5"
+POLICY = "delivery-suites-6"
 
 
 def environment():
