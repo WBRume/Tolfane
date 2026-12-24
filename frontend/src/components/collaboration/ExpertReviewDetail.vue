@@ -38,6 +38,7 @@ const emit = defineEmits<{
 }>()
 
 const expandedReqIds = shallowRef<Record<string, boolean>>({})
+const hasExpandedReq = computed(() => Object.values(expandedReqIds.value).some(Boolean))
 const pastOpen = shallowRef(false)
 
 watch(() => props.item.version, () => {
@@ -370,7 +371,10 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 
       <!-- ═══ 状态 B：待裁决（并排直视决策矩阵：高亮差异代码 + 结果/代价 + 按需原需求） ═══ -->
       <section v-else-if="!item.editorial" class="decision-matrix">
-        <div class="option-grid" :class="{ 'is-multi': item.options.length >= 3 }">
+        <div
+          class="option-grid"
+          :class="{ 'is-multi': item.options.length >= 3, 'has-expanded-req': hasExpandedReq }"
+        >
           <article
             v-for="(option, index) in item.options"
             :key="option.task_id"
@@ -485,8 +489,8 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 .kind-chip {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 9999px;
+  padding: 2px 7px;
+  border-radius: 5px;
   background: #f0f9ff;
   color: #0369a1;
   font-size: 11px;
@@ -597,7 +601,9 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 .review-detail-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 24px 28px;
   display: flex;
   flex-direction: column;
@@ -640,8 +646,8 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 9px;
-  border-radius: 9999px;
+  padding: 2px 8px;
+  border-radius: 5px;
   font-size: 11.5px;
   font-weight: 600;
   background: #f1f5f9;
@@ -665,13 +671,15 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px;
-  border-radius: 9999px;
+  padding: 2px 8px;
+  border-radius: 5px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
   color: #475569;
   font-family: var(--font-mono);
   font-size: 11.5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .file-loc-chip.is-clickable {
@@ -717,6 +725,8 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   line-height: 1.45;
   color: var(--color-text-title, #0f172a);
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ─── 方案字母圆标 ─── */
@@ -751,22 +761,28 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .option-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  align-items: stretch;
   gap: 14px;
+  min-width: 0;
+}
+
+.option-grid.has-expanded-req {
+  align-items: start;
 }
 
 .option-grid.is-multi {
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
 }
 
 @media (max-width: 680px) {
   .option-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -774,8 +790,10 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  overflow: hidden;
   padding: 16px;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1.5px solid #e2e8f0;
   background: #ffffff;
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
@@ -837,7 +855,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 
 .current-tag {
   padding: 1px 6px;
-  border-radius: 9999px;
+  border-radius: 5px;
   background: #f0f9ff;
   color: #0369a1;
   font-size: 10.5px;
@@ -868,8 +886,10 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   padding: 9px 11px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
 }
@@ -898,8 +918,9 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   line-height: 1.55;
   color: #334155;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
-  max-height: 96px;
+  max-height: 132px;
   overflow-y: auto;
 }
 
@@ -917,14 +938,16 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   flex-direction: column;
   gap: 7px;
   flex: 1;
+  min-width: 0;
 }
 
 .fact-row {
   display: flex;
   align-items: flex-start;
   gap: 7px;
+  min-width: 0;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .fact-mark {
@@ -937,6 +960,17 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   font-weight: 700;
   margin-top: 2px;
   flex-shrink: 0;
+}
+
+.fact-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .fact-row.is-gain .fact-mark {
@@ -955,6 +989,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .req-toggle-btn {
@@ -986,9 +1021,11 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
-  max-height: 150px;
+  max-height: 180px;
   overflow-y: auto;
+  min-width: 0;
 }
 
 .readonly-hint {
@@ -1063,6 +1100,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
@@ -1070,11 +1108,14 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 }
 
 .code-text {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   color: #1e293b;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
@@ -1227,8 +1268,8 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0 13px;
-  border-radius: 9999px;
+  padding: 0 12px;
+  border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
   font-size: 12.5px;
@@ -1249,9 +1290,9 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 
 .confirm-primary-btn {
   height: 36px;
-  padding: 0 20px;
+  padding: 0 18px;
   border: 0;
-  border-radius: 9999px;
+  border-radius: 8px;
   background: var(--color-primary-600, #0284c7);
   color: #ffffff;
   font-size: 13px;
