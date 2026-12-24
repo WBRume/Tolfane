@@ -1,6 +1,7 @@
 """Read-only, version-fenced Markdown preview and cross-section review."""
 
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,7 @@ import httpx
 from app.config import settings
 
 from ..layout import segment
-from . import adapt, compose, markdown, trees
+from . import compose, markdown, trees
 
 POLICY = "joint-content-3"
 MAX_REVIEW = 48000
@@ -34,8 +35,36 @@ def sections(text: str) -> list[dict]:
     return result
 
 
+def _tool_less(client, node, source, prompt, *, timeout):
+    empty = node.views / ".audit"
+    empty.mkdir(exist_ok=True, mode=0o755)
+    empty.chmod(0o755)
+    body = {
+        "model": source["model"],
+        "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+        "location": {"directory": str(empty)},
+    }
+    review = client.post("session", json=body).raise_for_status().json()["data"]["id"]
+    path = "session/" + segment(review)
+    node.event(Path(source["location"]["directory"]).name, event="audit", session=review)
+    client.post(path + "/prompt", json={"text": prompt}).raise_for_status()
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        time.sleep(0.5)
+        messages = client.get(path + "/message?limit=25&order=asc").raise_for_status().json()["data"]
+        if not messages or messages[-1]["type"] != "idle":
+            continue
+        content = [c for m in messages if m["type"] == "assistant" for c in m.get("content", [])]
+        if messages[-1].get("outcome") != "succeeded" or any(c["type"] == "tool" for c in content):
+            raise ValueError("Unexpected adaptation execution")
+        text = next(c["text"] for c in reversed(content) if c["type"] == "text")
+        return json.loads(text.strip().removeprefix("```json").removesuffix("```").strip())
+    client.post(path + "/interrupt?resume=false")
+    raise TimeoutError
+
+
 def ask(node, state, prompt):
-    """Use the same isolated no-tool reviewer as code, with no chat or credentials in the input."""
+    """Review only the selected Markdown passages and related code."""
     auth = settings.OPENCODE_SERVER_USERNAME, settings.OPENCODE_SERVER_PASSWORD
     url = settings.OPENCODE_SERVER_URL.rstrip("/") + "/api/"
     with httpx.Client(base_url=url, auth=auth if auth[1] else None, trust_env=False, timeout=6) as client:
@@ -46,7 +75,7 @@ def ask(node, state, prompt):
         if not source.get("model"):
             history = client.get(path + "/message?limit=40&order=desc").raise_for_status().json()["data"]
             source["model"] = next(m["model"] for m in history if m["type"] == "assistant" and m.get("model"))
-        return adapt.tool_less(client, node, source, prompt, timeout=50)
+        return _tool_less(client, node, source, prompt, timeout=50)
 
 
 def _opinion(node, state, parts):

@@ -13,14 +13,11 @@ export function shortReviewFileName(path: string): string {
 export function resolveReviewCategory(entry: ReviewEntry): ReviewCategory {
   if (entry.category) return entry.category
   if (/\.(md|markdown)$/i.test(entry.path)) return 'sentence'
-  if (entry.line == null) return 'behavior'
   return 'line'
 }
 
 export function reviewCategoryLabel(category: ReviewCategory): string {
   switch (category) {
-    case 'behavior':
-      return '跨模块观测'
     case 'sentence':
       return '文档口径'
     case 'chapters':

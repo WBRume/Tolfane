@@ -1,13 +1,12 @@
-"""Cross-task failures must not be turned into delivery permissions."""
+"""Only collaboration integrity belongs in the automatic checks."""
 
 import asyncio
-import os
 import threading
 from types import SimpleNamespace
 
 import pytest
 
-from app.workspace_host.joint import behavior, compose, live, trees, verify
+from app.workspace_host.joint import compose, live, trees, verify
 
 
 @pytest.mark.asyncio
@@ -78,7 +77,7 @@ def test_git_replay_checks_bytes_modes_and_removals(tmp_path):
     for folder, values in [(base, before), (own, after)]:
         for name, value in values.items():
             trees.replace(folder, name, value)
-    assert behavior.replay(base, own, set(before) | set(after), tmp)
+    assert verify.replay(base, own, set(before) | set(after), tmp)
 
 
 def project(root, name, edits):
@@ -102,48 +101,66 @@ def project(root, name, edits):
 
 def test_superseded_verification_never_executes(tmp_path):
     member = project(tmp_path, "A", {"start": "export const start=2\n"})
-    with pytest.raises(behavior.Superseded):
+    with pytest.raises(verify.Superseded):
         verify.evaluate(tmp_path, member, [member], fresh=lambda: False)
 
 
 @pytest.mark.parametrize("replacement", [None, "assert.ok(true)"])
-def test_task_cannot_drop_or_relax_its_previously_sealed_node_assertion(tmp_path, replacement):
+def test_changes_to_test_files_use_the_same_ownership_rules(tmp_path, replacement):
     prefix = "import test from 'node:test';import assert from 'node:assert/strict';"
     member = project(tmp_path, "A", {"window.test": prefix + "assert.ok(count >= 3)"})
     edit = ((prefix + replacement).encode(), False) if replacement else None
     member["head"] = trees.derive(tmp_path / "A", member["head"], "A", "retry", {"repo/window.test.ts": edit})
-    assert verify.evaluate(tmp_path, member, [member])["status"] == "weakened"
+    assert verify.evaluate(tmp_path, member, [member])["status"] == "verified"
 
 
 def test_failed_replay_blocks_even_when_syntax_passes(tmp_path, monkeypatch):
     member = project(tmp_path, "A", {"start": "export const start=2\n"})
-    monkeypatch.setattr(behavior, "replay", lambda *_: False)
+    monkeypatch.setattr(verify, "replay", lambda *_: False)
     result = verify.evaluate(tmp_path, member, [member])
     assert result["status"] == "independent_failed"
     assert result["runs"][0]["status"] == "failed"
 
 
-@pytest.mark.skipif(
-    os.environ.get("RUN_JOINT_XFS") != "1" or not os.environ.get("WORKSPACE_JOINT_TOOLCHAIN"),
-    reason="requires an isolated XFS node with a Node toolchain",
-)
-def test_real_typescript_cross_module_failure_then_recovery(tmp_path):
-    contract = (
-        "import test from 'node:test'\nimport assert from 'node:assert/strict'\n"
-        "import {start} from './start.ts'\nimport {factor} from './factor.ts'\n"
-        "test('total budget', () => assert.ok(start*factor <= 4))\n"
-    )
+def test_project_checks_are_owned_by_the_agent_not_the_merge_worker(tmp_path, monkeypatch):
+    from app.workspace_host.joint import sandbox
+
+    monkeypatch.setattr(sandbox, "run", lambda *a, **kw: pytest.fail("executed project code"))
     a = project(tmp_path, "A", {"start": "export const start=2\n"})
     b = project(tmp_path, "B", {"factor": "export const factor=3\n"})
-    c = project(tmp_path, "C", {"budget.test": contract})
-    result = verify.evaluate(tmp_path, c, [c, a, b])
-    statuses = {r["label"]: r["status"] for r in result["runs"]}
-    assert result["status"] == "semantic_conflict", result
-    assert result["independent"] == "passed"
-    assert statuses["joint_tests"] == "failed"
-    assert statuses["without-1_tests"] == statuses["without-2_tests"] == "passed"
-    cached = verify.evaluate(tmp_path, c, [c, a, b])
-    assert all(r.get("cached") for r in cached["runs"] if r["status"] in {"passed", "failed"})
-    for owner in (a, b):
-        assert verify.evaluate(tmp_path, owner, [a, b, c])["status"] == "semantic_conflict"
-    assert verify.evaluate(tmp_path, c, [a, c])["status"] == "review"
+    c = project(tmp_path, "C", {"budget.test": "import test from 'node:test'; throw Error('business failure')"})
+    for task in (a, b, c):
+        result = verify.evaluate(tmp_path, task, [a, b, c])
+        assert result["status"] == "verified"
+        assert result["independent"] == "passed"
+        assert [r["label"] for r in result["runs"]] == ["replay"]
+
+
+def test_competing_edits_still_block_before_delivery(tmp_path):
+    a = project(tmp_path, "A", {"start": "export const start = 3\n"})
+    b = project(tmp_path, "B", {"start": "export const start = 4\n"})
+    assert verify.evaluate(tmp_path, a, [a, b])["status"] == "overlap"
+
+
+def test_irreversible_composition_fails_even_if_all_orders_agree(monkeypatch):
+    original = (b"return a + b\n", False)
+    edits = {"a": ((b"return x + b\n", False), ["1"]), "b": ((b"return a + y\n", False), ["1"])}
+    layer = compose.File("x.py", original)
+    for author, edit in edits.items():
+        layer.apply(author, *edit)
+    monkeypatch.setattr(compose.File, "extract", lambda *_: (original, None))
+    with pytest.raises(compose.Conflict, match="attributed"):
+        compose._check_orders(layer, edits)
+
+
+def test_reuse_owner_replay_but_recheck_shared_files(tmp_path, monkeypatch):
+    a = project(tmp_path, "A", {"start": "export const start = 2\n"})
+    assert verify.evaluate(tmp_path, a, [a])["status"] == "verified"
+    monkeypatch.setattr(verify, "replay", lambda *_: pytest.fail("replayed an unchanged patch"))
+    b = project(tmp_path, "B", {"factor": "export const factor = 3\n"})
+    c = project(tmp_path, "C", {"factor": "export const factor = 4\n"})
+    assert verify.evaluate(tmp_path, a, [a, b, c])["status"] == "verified"
+    d = project(tmp_path, "D", {"start": "export const start = 5\n"})
+    result = verify.evaluate(tmp_path, a, [a, b, c, d])
+    assert result["status"] == "overlap"
+    assert result["runs"][-1] == {"label": "composition", "status": "failed", "count": 1}

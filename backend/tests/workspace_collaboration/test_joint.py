@@ -13,24 +13,9 @@ from workspace_collaboration import test_service as shared
 
 from app.domains.workspace_collaboration import joint, permit, service
 from app.domains.workspace_collaboration.models import CollaborationState
-from app.workspace_host.joint import adapt, checks, compose, live, rebase, sandbox, tools, trees
+from app.workspace_host.joint import compose, live, rebase, sandbox, tools, trees
 from app.workspace_host.joint.coordinator import Coordinator
 from app.workspace_host.layout import Layout
-
-
-@pytest.mark.parametrize(
-    ("a", "b", "ok"),
-    [
-        ("# ordinary comment", "# revised note", True),
-        ("# ordinary comment", "# noqa", False),
-        ("a='abc'", 'a="abc"', True),
-        ('"doc"', '"new"', False),
-        ("x=1", "x=2", False),
-        ("a=1", "\na=1", False),
-    ],
-)
-def test_trusted_edits(a, b, ok):
-    assert checks.non_behavior((a + "\n").encode(), (b + "\n").encode()) is ok
 
 
 def test_independent_tokens_and_exclusive_changes():
@@ -135,8 +120,7 @@ def begin(node, task, source, job="first"):
 
 
 @pytest.fixture
-def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(adapt, "_ask", lambda *args: {"decision": "unknown"})
+def store(tmp_path):
     node = Coordinator(Layout(str(tmp_path / "host")))
     repo = tmp_path / "src"
     repo.mkdir()
@@ -151,7 +135,7 @@ def store(tmp_path, monkeypatch):
 
 
 def start(node, task, tool, **args):
-    data = {"sid": node.state(task)["session"], "mid": "turn", "call": uuid4().hex, "tool": tool, "input": args}
+    data = {"sid": node.state(task)["session"], "call": uuid4().hex, "tool": tool, "input": args}
     tools.invoke(node, "begin", data)
     return data
 
@@ -187,7 +171,7 @@ def test_stale_edit_is_retargeted_but_full_write_is_never_replayed(store):
     with pytest.raises(live.Stale):
         start(node, "c", "write", path="shop/price.py", content=SOURCE)
     args = {"path": "shop/price.py", "oldString": "    return x * 1 + 0", "newString": "    return x * 1 + 3"}
-    data = {"sid": "bfirst", "mid": "turn", "call": uuid4().hex, "tool": "edit", "input": args}
+    data = {"sid": "bfirst", "call": uuid4().hex, "tool": "edit", "input": args}
     change = tools.invoke(node, "begin", data)["replacement"]
     assert change == {"oldString": "    return x * 2 + 0", "newString": "    return x * 2 + 3"}
     path = node.views / "b/shop/price.py"
@@ -261,12 +245,13 @@ def test_joint_retraction_partial_landing_and_new_base(store):
     assert evidence(node, "c")["status"] == "unfinished"
     node.checkpoint("c", "first", 1, stop=True, cancel=True)
     edit(node, "b", "+ 7", "+ -7")
-    failed = evidence(node, "a")
-    assert failed["status"] == "semantic_conflict"
-    assert any(r["label"] == "joint" and r["status"] == "failed" for r in failed["runs"])
+    # The change intentionally breaks a project assertion, not the composition.
+    result = evidence(node, "a")
+    assert result["status"] == "verified"
+    assert [r["label"] for r in result["runs"]] == ["replay", "composition"]
     assert "* 0.5 + -7" in read(node, "a")
     edit(node, "b", "+ -7", "+ -2")
-    assert evidence(node, "a")["status"] == "review"
+    assert evidence(node, "a")["status"] == "verified"
     for task in "ab":
         node.checkpoint(task, "first", 1, stop=True)
         checkout = node.layout.task(task) / "shop"
@@ -285,19 +270,19 @@ def test_joint_retraction_partial_landing_and_new_base(store):
     begin(node, "b", repo, "next")
     fresh = evidence(node, "b")
     assert list(fresh["members"]) == ["b"]
-    assert fresh["status"] == "review"
+    assert fresh["status"] == "verified"
     assert git(owner, "diff").endswith("+    return x * 0.5 + -2")
     with pytest.raises(ValueError, match="fenced"):
         node.checkpoint("b", "first", 1)
 
 
 @xfs
-def test_weakened_assertion_and_late_install_conflict(store):
+def test_test_file_is_an_owned_edit_and_late_install_is_still_fenced(store):
     node, repo = store
     begin(node, "q", repo)
     edit(node, "q", "price(10)", "0", "test_price.py")
     edit(node, "q", "* 1", "* 2")
-    assert evidence(node, "q")["status"] == "weakened"
+    assert evidence(node, "q")["status"] == "verified"
     live = node.layout.task("q") / "shop"
     (live / "test_price.py").write_text("# human\n")
     with pytest.raises(ValueError, match="changed outside"):
@@ -310,21 +295,21 @@ def test_overlay_reports_new_changed_deleted_and_rejects_links(store):
     node, repo = store
     tree = begin(node, "p", repo)
     cmd = 'python3 -c \'open("new","w").write("yes")\'; echo extra >>price.py; rm test_price.py'
-    code, _, delta = sandbox.run(tree, cmd, collect=True)
+    code, _, delta = sandbox.run(tree, cmd)
     assert code == 0 and delta["new"][0] == b"yes"
     assert delta["price.py"][0].endswith(b"extra\n") and delta["test_price.py"] is None
     assert (tree / "price.py").read_text() == SOURCE
     assert not (tree / "new").exists()
     with pytest.raises(ValueError):
-        sandbox.run(tree, "ln -s /etc/passwd outside", collect=True)
-    code, _, delta = sandbox.run(tree, "python -m py_compile price.py", collect=True)
+        sandbox.run(tree, "ln -s /etc/passwd outside")
+    code, _, delta = sandbox.run(tree, "python -m py_compile price.py")
     assert code == 0 and not delta
-    code, _, delta = sandbox.run(tree, "mkdir pkg; echo hello > pkg/new", collect=True)
+    code, _, delta = sandbox.run(tree, "mkdir pkg; echo hello > pkg/new")
     assert code == 0 and delta == {"pkg/new": (b"hello\n", False)}
     (tree / "pkg").mkdir()
     (tree / "pkg/original").write_text("keep")
     with pytest.raises(ValueError):
-        sandbox.run(tree, "rm -r pkg; mkdir pkg; echo replaced > pkg/new", collect=True)
+        sandbox.run(tree, "rm -r pkg; mkdir pkg; echo replaced > pkg/new")
     assert (tree / "pkg/original").read_text() == "keep"
 
 
@@ -469,23 +454,72 @@ def test_private_input_never_reaches_peer_and_empty_task_cannot_ship(store):
 
 
 @xfs
-def test_independent_reimplementation_is_only_a_draft(store, monkeypatch):
+def test_empty_peer_cannot_be_replaced_by_a_model_draft(store, monkeypatch):
     node, repo = store
     for task in "ab":
         begin(node, task, repo)
     edit(node, "a", "return", "peer = 42\n    return")
     assert "peer" in read(node, "b")
-
-    def independent(node, state, sources):
-        assert set(sources) == {"shop/price.py"}
-        assert all("peer" not in text for text in sources["shop/price.py"].values())
-        return {"decision": "mismatch", "files": {"shop/price.py": SOURCE.replace("+ 0", "+ 3")}}
-
-    monkeypatch.setattr(adapt, "_ask", independent)
+    monkeypatch.setattr("httpx.Client.request", lambda *_a, **_kw: pytest.fail("unexpected model call"))
     node.checkpoint("b", "first", 1, stop=True)
-    result = evidence(node, "b")
-    assert result["status"] == "scope_mismatch"
-    draft = result["scope"]["revision"]
-    assert "+ 3" in (node.root / "b/versions" / draft / "shop/price.py").read_text()
+    assert evidence(node, "b")["status"] == "unfinished"
     assert not git(node.layout.task("b") / "shop", "diff")
-    assert "+ 3" not in read(node, "a")
+
+
+def test_clean_delivery_requires_no_business_verdict_and_approval_expires_on_new_tip(environment, monkeypatch):
+    db, task, _ = environment
+    state = shared.enabled(environment)
+    snapshot = state["snapshot_id"]
+    joint.save(
+        task,
+        {
+            "job": "job",
+            "epoch": 1,
+            "running": False,
+            "snapshot": snapshot,
+            "revision": "revision",
+            "matches": True,
+            "cancelled": False,
+        },
+    )
+    facts = {
+        "key": "a" * 64,
+        "revision": "revision",
+        "status": "verified",
+        "members": {task.id: "revision"},
+        "runs": [{"label": "replay", "status": "passed", "count": 1}],
+        "paths": ["repo/x.ts"],
+    }
+    repo = {
+        "repository": "r",
+        "base": "base",
+        "target": "base",
+        "tree": "tree",
+        "patch": "patch",
+        "limited": False,
+        "order": [task.id],
+    }
+    plan = {"status": "ready", "version": "1" * 64, "repositories": [repo]}
+
+    def call(task, action, **kwargs):
+        assert action in {"evidence", "delivery"}
+        return facts if action == "evidence" else plan
+
+    monkeypatch.setattr(joint, "call", call)
+    request = SimpleNamespace(snapshot_id=snapshot, binding_id=state["binding_id"])
+    assert permit.issue(db, task, "u", request)["projections"] == [["r", "base", "tree", "patch"]]
+    repo.update(target="next", tree="rebased")
+    plan.update(version="2" * 64)
+    with pytest.raises(service.CollaborationError, match="review"):
+        permit.issue(db, task, "u", request)
+    review = joint.assessment(db, task, db.get(CollaborationState, task.id))
+    decision = SimpleNamespace(snapshot_id=snapshot, version=review["version"], **shared.fence(state))
+    assert joint.accept(db, task, "u", decision)["joint"]["accepted"]
+    assert permit.issue(db, task, "u", request)["projections"] == [["r", "next", "rebased", "patch"]]
+    repo.update(target="later")
+    plan.update(version="3" * 64)
+    with pytest.raises(service.CollaborationError, match="review"):
+        permit.issue(db, task, "u", request)
+    facts.update(status="independent_failed")
+    with pytest.raises(service.CollaborationError, match="review"):
+        permit.issue(db, task, "u", request)

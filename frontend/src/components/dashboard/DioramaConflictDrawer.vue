@@ -82,7 +82,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
             v-if="detail"
             :item="detail"
             :current-task-id="anchorTaskId"
-            v-model:bounds="center.bounds.value"
             :choice="center.choice.value"
             :note="center.note.value"
             :sending="center.sending.value"

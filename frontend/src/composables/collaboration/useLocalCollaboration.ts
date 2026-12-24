@@ -10,6 +10,7 @@ import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } f
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { expandManifest, expandStatus, manifestDelta } from '../../../shared/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
+import { deliveryHasRebased, hasJointReceipt } from './delivery'
 
 const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
@@ -439,7 +440,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       else if (next.snapshot_id && next.snapshot_id !== lastTarget && ['DELIVERY_PENDING', 'CONFLICT_PENDING'].includes(next.sync_phase)) {
         await reconcile(await snapshot(next.snapshot_id), token)
       } else if (next.sync_phase === 'READY' && next.snapshot_id && next.joint?.accepted &&
-        next.joint.delivery?.repositories.some(repo => repo.base !== repo.target && local.value?.deliveries?.[repo.repository]?.tree !== repo.tree)) {
+        next.joint.delivery && deliveryHasRebased(next.joint.delivery) && !hasJointReceipt(next.joint, next.sync_phase, local.value)) {
         const manifest = await snapshot(next.snapshot_id)
         check(token)
         local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id,

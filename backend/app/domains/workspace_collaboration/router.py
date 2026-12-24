@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gzip
-from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -132,11 +131,7 @@ def review_queue(ws_id: str, user: User = Depends(get_current_user), db: Session
     return followup.inbox(db, ws_id, user.id)
 
 
-class ExpertDecision(BaseModel):
-    comparison: str = Field(default="recheck", pattern=r"^(lte|gte|eq|recheck)$")
-    target: Annotated[float, Field(allow_inf_nan=False, strict=True)] | Annotated[bool, Field(strict=True)] | None = (
-        None
-    )
+class ExpertDecision(BaseModel, extra="forbid"):
     note: str = Field(default="", max_length=600)
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     task_id: str = Field(min_length=1, max_length=36)

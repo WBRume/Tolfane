@@ -204,12 +204,18 @@ def _check_orders(layer, edits):
         for keys in (order, reversed(order)):
             replay = file_layer(layer.name, layer.base)
             for key in keys:
+                if key == author and replay.owners and isinstance(replay, File):
+                    # The other contributors alone plus this owner's original patch
+                    # must account for the entire row, even for nested expressions.
+                    independent, _ = replay.extract(author, replay.base, None, layer.value)
+                    if independent != edits[author][0]:
+                        raise Conflict("Joint change cannot be attributed to its author")
                 replay.apply(key, *edits[key])
             if replay.value != layer.value:
                 raise Conflict("Owner views disagree on composition")
 
 
-def layers(root, members, owner, *, prove=()):
+def layers(root, members, owner, *, prove=(), only=None):
     """Translate repository-relative names only within the same pinned commit."""
     targets = {identity(r): Path(r["rel_path"]) for r in owner["repositories"]}
     base, _ = trees.version(root / owner["id"], owner["base"])
@@ -237,6 +243,8 @@ def layers(root, members, owner, *, prove=()):
                 if not Path(name).is_relative_to(prefix):
                     continue
                 key = (target / Path(name).relative_to(prefix)).as_posix()
+                if only is not None and key not in only:
+                    continue
                 if member["id"] != owner["id"] and (name in member["private"] or key in owner["private"]):
                     continue
                 if key not in files:
@@ -255,9 +263,3 @@ def build(root, members, owner, destination):
     clone_tree(base, destination)
     for key, layer in layers(root, members, owner).items():
         trees.replace(destination, key, layer.value)
-
-
-def freeze_tests(source, destination):
-    for key in trees.files(source):
-        if is_test(key):
-            trees.replace(destination, key, trees.value(source, key))

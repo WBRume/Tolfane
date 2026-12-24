@@ -25,9 +25,7 @@ class SkillsRag(Protocol):
 
     def recall(self, query: ReviewContext) -> list[Recommendation]: ...
 
-    def publish(
-        self, context: ReviewContext, *, task: str, note: str, comparison: str, target: float | bool | None
-    ) -> None: ...
+    def publish(self, context: ReviewContext, *, task: str, note: str) -> None: ...
 
 
 def provider() -> SkillsRag | None:
@@ -53,8 +51,6 @@ def enrich(adapter, workspace, actor, rows):
 
 def publish(adapter, context, decision):
     try:
-        adapter.publish(
-            context, task=decision.task_id, note=decision.note, comparison=decision.comparison, target=decision.target
-        )
+        adapter.publish(context, task=decision.task_id, note=decision.note)
     except Exception:
         logging.getLogger(__name__).warning("External review handoff failed for %s", context.version)

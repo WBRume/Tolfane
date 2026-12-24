@@ -99,6 +99,24 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.post.mock.calls.some(([action]) => action === 'review/receive')).toBe(status === 'review')
   })
 
+  it('refreshes a rebased delivery when the tree matches but the target changed', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    const repo = { repository: 'repo1', branch: 'main', base: 'base', target: 'new', tree: 'tree', status: 'ready',
+      order: ['a'], waiting: [], merged: [], files: [], weights: {}, edges: [], trials: [], limited: false }
+    state = { ...state, sync_phase: 'READY', joint: {
+      snapshot_id: manifest.snapshot_id, status: 'review', version: 'proof', allow: true, accepted: true,
+      participants: 2, paths: ['api/auth.py'], checks: [],
+      delivery: { status: 'ready', version: 'plan', task: 'a', names: {}, repositories: [repo] },
+    } }
+    local.deliveries = { repo1: { target: 'old', tree: 'tree', path: '/pr', branch: 'pr/old', snapshot: manifest.snapshot_id } }
+    mocks.native.mockClear()
+    await controller.refresh()
+    expect(mocks.native.mock.calls.filter(([command]) => command.kind === 'reconcile')).toHaveLength(1)
+    local.deliveries.repo1!.target = 'new'
+    await controller.refresh()
+    expect(mocks.native.mock.calls.filter(([command]) => command.kind === 'reconcile')).toHaveLength(1)
+  })
+
   it('hydrates JSON scalar replies from the desktop bridge before using their status', async () => {
     const native = mocks.native.getMockImplementation()!
     mocks.native.mockImplementation(async request => JSON.stringify(await native(request)))

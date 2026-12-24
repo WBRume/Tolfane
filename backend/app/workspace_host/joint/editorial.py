@@ -2,10 +2,10 @@
 
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..layout import read_json, write_json
-from . import compose, contracts, document_review, languages, markdown, trees
+from . import compose, document_review, languages, markdown, trees
 
 
 def check_writes(state, paths):
@@ -17,7 +17,15 @@ def check_writes(state, paths):
 def _path(owner, member, key):
     if owner.get("document"):
         return key
-    return contracts.location(member, contracts.relative(owner, key))
+    path = PurePosixPath(key)
+    for source in owner["repositories"]:
+        if not path.is_relative_to(source["rel_path"]):
+            continue
+        for target in member["repositories"]:
+            if compose.identity(target) == compose.identity(source):
+                relative = path.relative_to(source["rel_path"])
+                return trees.check_name(str(PurePosixPath(target["rel_path"]) / relative))
+    raise compose.Conflict("Document participants no longer share the same baseline")
 
 
 def _parts(layers, members):

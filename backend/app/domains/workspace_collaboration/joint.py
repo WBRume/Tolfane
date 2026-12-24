@@ -58,10 +58,6 @@ def prepare(db, task, job, backend, token):
     state = service._state(db, task.id)
     execution = {"job": job.id, "epoch": state.execution_epoch}
     inventory = identity(manifest["repositories"])
-    from app.domains.task.models.chat_submission import TaskChatSubmission
-
-    source = db.get(TaskChatSubmission, submission) if submission else None
-    intent = source.content if source and source.task_id == task.id else task.description or task.name
     path = call(
         task,
         "prepare",
@@ -72,7 +68,6 @@ def prepare(db, task, job, backend, token):
         inventory=inventory,
         generation=state.session_generation,
         rules=rules,
-        intent=intent[:1200],
     )
     save(task, dict(**execution, directory=path, running=True, inventory=inventory))
     return bool(job.session_id and (not current or current["directory"] != path))
@@ -176,10 +171,7 @@ def assessment(db, task, state, *, issue=False):
         plan["task"] = task.id
         if plan["status"] != "ready":
             status = "delivery_" + plan["status"]
-        elif any(
-            repo["tests"] != "passed" or repo["limited"] or repo["base"] != repo["target"]
-            for repo in plan["repositories"]
-        ):
+        elif any(repo["limited"] or repo["base"] != repo["target"] for repo in plan["repositories"]):
             status = "review"
     accepted = status == "review" and current.get("accepted") == [
         version,
@@ -196,17 +188,8 @@ def assessment(db, task, state, *, issue=False):
         "accepted": accepted,
         "allow": status == "verified" or accepted,
         "participants": len(result["members"]),
-        "observations": result.get("observations", []),
-        "risk": result.get("risk"),
         "paths": result["paths"],
-        "checks": [
-            {
-                k: r[k]
-                for k in ("label", "status", "count", "differences", "changes", "failures", "diagnostics")
-                if k in r
-            }
-            for r in result["runs"][:24]
-        ],
+        "checks": [{k: r[k] for k in ("label", "status", "count")} for r in result["runs"][:24]],
     }
 
 
@@ -248,7 +231,7 @@ def rework(db, task, user_id, request):
     review = assessment(db, task, state)
     if (
         not review
-        or review["status"] not in {"unfinished", "scope_mismatch"}
+        or review["status"] != "unfinished"
         or state.sync_phase != "DELIVERY_PENDING"
         or context(task)["running"]
         or (state.snapshot_id, review["version"]) != (request.snapshot_id, request.version)

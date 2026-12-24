@@ -50,33 +50,10 @@ export type CollaborationReviewDiff = {
   running: boolean
 }
 export type ReviewPhase = 'OPEN' | 'QUEUED' | 'RUNNING' | 'BLOCKED' | 'DONE' | 'EXPIRED'
-export type ReviewCategory = 'line' | 'behavior' | 'sentence' | 'chapters' | 'mixed'
+export type ReviewCategory = 'line' | 'sentence' | 'chapters' | 'mixed'
 export type ReviewEntry = {
   anchor: string; version: string; question: string; path: string; line: number | null
   phase: ReviewPhase; tasks: Record<string, string>; mine: boolean; category?: ReviewCategory
-}
-export type AcceptanceDraft = {
-  comparison: 'lte' | 'gte' | 'eq'
-  target: string
-}
-export type SemanticContract = {
-  impact: string
-  origin: 'observation' | 'test' | 'reference'
-  preserve?: Array<{ version: string; comparison: AcceptanceDraft['comparison']; target: number | boolean; probe: { name: string } }>
-  authors: string[]
-  failed_tests: string[]
-  probe: {
-    name: string
-    args: Array<number | string | boolean>
-    actual: number | boolean
-    suggested?: number | boolean
-    reference?: { path: string }
-    quote?: string
-    without: Record<string, number | boolean>
-    baseline: number | boolean | null
-  } | null
-  comparison?: AcceptanceDraft['comparison'] | 'recheck'
-  target?: number | boolean | null
 }
 export type ExpertReview = {
   references?: Array<{ source: string; summary: string }>
@@ -88,17 +65,15 @@ export type ExpertReview = {
     passages: Array<{ title: string; quote: string; line: number }>
   }
   proof?: Array<{ path: string; quote: string }>
-  contract?: SemanticContract
-  observations?: Array<{ version: string; actual: number | boolean | null; comparison: string; target?: number | boolean }>
   anchor: string; question: string; phase: ReviewPhase; note?: string
   progress?: Record<string, { phase: string; reason?: string }>
   path: string; line: number | null; version: string; role: 'owner' | 'participant'
   selected: string | null; can_review: boolean; waiting: boolean; stale: boolean
-  options: Array<{ task_id: string; name: string; preferred: boolean; isolated: boolean; source: string; requirement: string; impact: string; tradeoff: string }>
+  options: Array<{ task_id: string; name: string; preferred: boolean; isolated: boolean; source: string; requirement: string }>
 }
 export type DeliveryTrial = {
-  order: string[]; status: 'clean' | 'conflict' | 'different' | 'failed'
-  at?: string; tests: string; files?: string[]
+  order: string[]; status: 'clean' | 'conflict' | 'different'
+  at?: string; files?: string[]
 }
 export type DeliveryPlan = {
   status: string; version: string; names: Record<string, string>; task: string
@@ -107,7 +82,7 @@ export type DeliveryPlan = {
     status: string; order: string[]; waiting: string[]; merged: string[]; files: string[]
     callers?: Record<string, string[]>
     weights: Record<string, number>; edges: [string, string, string][]; trials: DeliveryTrial[]
-    tests: string; limited: boolean
+    limited: boolean
   }>
 }
 export type JointAssessment = {
@@ -115,7 +90,7 @@ export type JointAssessment = {
   expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
   accepted: boolean; allow: boolean; participants: number; paths: string[]
-  checks: Array<{ label: string; status: string; count: number; changes?: number; differences?: string[][]; failures?: string[]; diagnostics?: string[] }>
+  checks: Array<{ label: string; status: string; count: number }>
 }
 export type CollaborationState = {
   joint?: JointAssessment | null

@@ -53,40 +53,12 @@ const center = useExpertReviewCenter({
   onDecided: () => emit('decided'),
 })
 
-const checkNameMap: Record<string, string> = {
-  replay: '独立补丁重放',
-  owner_tests: '独立业务测试',
-  reference: '基线行为对照',
-  scenarios: '跨任务行为对照',
-  contract: '专家验收条件',
-  joint_tests: '联合业务测试',
-  owner_types: '独立类型检查',
-  joint_types: '联合类型检查',
-  owner_probe: '独立行为对比',
-  joint_probe: '联合行为对比',
-  base: '基线构建',
-  owner: '独立版本',
-  frozen: '原有测试',
-  joint: '联合版本',
-  reverse: '反向组合',
-}
-
 function jointCheckLabel(raw: string): string {
-  if (raw.startsWith('without-') && raw.endsWith('_tests')) return '移除单个任务后的业务测试'
-  return checkNameMap[raw] || (raw.startsWith('protected') ? '受保护检查' : '移除单个任务')
+  return raw === 'replay' ? '独立补丁重放' : '联合改动归属与顺序'
 }
 
 function jointCheckStatusText(check: JointAssessment['checks'][number]): string {
-  if (check.changes !== undefined) return `${check.changes} / ${check.count} 项变化`
-  if (check.status === 'observed') return `已采样 ${check.count} 次`
-  if (check.status === 'different') return '发现组合差异'
-  if (check.status === 'syntax_checked') return `${check.count} 项语法通过`
-  if (check.status === 'passed') return `${check.count} 项通过`
-  if (check.status === 'failed') {
-    const reason = check.failures?.[0] || check.diagnostics?.[0]
-    return reason ? `未通过 · ${reason}` : '未通过'
-  }
-  return '缺少判据'
+  return check.status === 'passed' ? `${check.count} 个文件一致` : '未通过'
 }
 
 function isCurrentTaskEntry(row: ReviewEntry): boolean {
@@ -130,7 +102,7 @@ const visibleDetail = computed(() => {
 
 const checksSummary = computed(() => {
   const list = props.joint?.checks || []
-  const passed = list.filter(c => c.status === 'passed' || c.status === 'syntax_checked').length
+  const passed = list.filter(c => c.status === 'passed').length
   const failed = list.filter(c => c.status === 'failed').length
   return { total: list.length, passed, failed }
 })
@@ -146,7 +118,6 @@ const showStandaloneChecksExpanded = computed(() => {
 function checkTone(status: string): string {
   if (status === 'failed') return 'is-failed'
   if (status === 'passed') return 'is-passed'
-  if (status === 'syntax_checked') return 'is-syntax'
   return 'is-neutral'
 }
 
@@ -343,7 +314,7 @@ watch(
       <div v-if="showJointActionStrip && joint" class="joint-action-strip">
         <div class="joint-action-info">
           <ShieldCheck :size="15" />
-          <strong>{{ jointLabel || (joint.status === 'review' ? '业务行为待确认' : '联合校验状态') }}</strong>
+          <strong>{{ jointLabel || (joint.status === 'review' ? '独立改动待接收' : '合并检查') }}</strong>
           <span v-if="joint.checks.length" class="joint-action-summary">{{ jointCheckSummary(joint.checks) }}</span>
         </div>
         <div class="joint-action-btns">
@@ -375,7 +346,6 @@ watch(
         <ExpertReviewDetail
           :item="visibleDetail"
           :current-task-id="taskId"
-          v-model:bounds="center.bounds.value"
           :choice="center.choice.value"
           :note="center.note.value"
           :sending="center.sending.value"
@@ -383,7 +353,7 @@ watch(
           :error="center.error.value"
           :related-open="center.relatedOpenEntry.value"
           :next-mine="center.nextMineEntry.value"
-          :can-open-file="!visibleDetail.contract && visibleDetail.options.some(opt => opt.task_id === taskId)"
+          :can-open-file="visibleDetail.options.some(opt => opt.task_id === taskId)"
           @update:choice="center.choice.value = $event"
           @update:note="center.note.value = $event"
           @confirm="center.confirm()"
@@ -404,7 +374,7 @@ watch(
                 <ShieldCheck :size="15" />
               </span>
               <div class="standalone-head-copy">
-                <strong>{{ joint.delivery ? '验证明细' : jointLabel || '联合校验待核对' }}</strong>
+                <strong>{{ joint.delivery ? '合并检查' : jointLabel || '联合校验待核对' }}</strong>
                 <span>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
               </div>
             </div>
@@ -975,7 +945,6 @@ watch(
 }
 
 .check-dot.is-passed { background: #10b981; }
-.check-dot.is-syntax { background: #0284c7; }
 .check-dot.is-failed { background: #e11d48; }
 
 .check-name {
@@ -995,11 +964,6 @@ watch(
 .check-val.is-passed {
   background: #ecfdf5;
   color: #047857;
-}
-
-.check-val.is-syntax {
-  background: #f0f9ff;
-  color: #0369a1;
 }
 
 .check-val.is-failed {

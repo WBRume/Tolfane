@@ -1,22 +1,18 @@
 import { computed, proxyRefs, type ShallowUnwrapRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { JointAssessment } from '@/types/collaboration'
-import { deliveryShortRank } from './delivery'
+import { deliveryShortRank, hasJointReceipt } from './delivery'
 import type { LocalCollaboration } from './useLocalCollaboration'
 
 export type CollaborationContext = ShallowUnwrapRef<LocalCollaboration>
 export type CollaborationAction = 'none' | 'recover'
 
 const JOINT_FAILURE_STATUSES = new Set([
-  'weakened',
   'overlap',
   'syntax',
-  'regression',
-  'order_conflict',
   'semantic_conflict',
   'independent_failed',
   'unfinished',
-  'scope_mismatch',
 ])
 
 /** A change of revision alone should not interrupt the reader. */
@@ -85,7 +81,7 @@ export function collaborationPresentation(c: CollaborationContext) {
       jointTone = 'warning'
     } else if (jointReviewStatus === 'expert_aligning') {
       jointTone = 'info'
-    } else if (joint.status === 'review' && joint.accepted && c.phase === 'READY') {
+    } else if (hasJointReceipt(joint, c.phase, c.local)) {
       jointTone = 'success'
     } else if (joint.delivery) {
       if (['waiting', 'budget', 'unavailable'].includes(joint.delivery.status)) jointTone = 'warning'
@@ -128,9 +124,9 @@ export function useCollaborationPresentation(controller: () => LocalCollaboratio
       if (model.jointReviewStatus === 'expert_pending') jointShort = '待验收'
       else if (model.jointReviewStatus === 'expert_aligning') jointShort = '对齐中'
       else if (model.jointReviewStatus === 'expert_blocked') jointShort = '待核查'
-      else if (joint.status === 'review' && joint.accepted && c.phase === 'READY') jointShort = '已接收本机'
+      else if (hasJointReceipt(joint, c.phase, c.local)) jointShort = '已接收本机'
       else if (joint.delivery && joint.delivery.status === 'waiting') jointShort = deliveryShortRank(joint.delivery)
-      else if (joint.delivery && joint.delivery.status === 'ready') jointShort = joint.status === 'review' ? '可接收审阅' : '建议优先'
+      else if (joint.delivery && joint.delivery.status === 'ready') jointShort = joint.status === 'review' ? '可接收审阅' : '可接收'
       else if (joint.delivery && joint.delivery.status === 'merged') jointShort = '目标分支已含'
       else if (joint.delivery && ['conflict', 'cycle', 'failed'].includes(joint.delivery.status)) jointShort = '待核查'
       else if (JOINT_FAILURE_STATUSES.has(joint.status)) jointShort = '未通过验证'

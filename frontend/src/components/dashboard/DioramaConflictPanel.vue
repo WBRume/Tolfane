@@ -191,7 +191,7 @@ function pickFromIndex(item: DioramaConflictOverlayItem) {
         <CheckCircleIcon :size="20" />
       </div>
       <strong>当前工作区无协同冲突</strong>
-      <p>并行任务的互斥修改、跨模块观测与文档口径分歧会自动汇聚于此。</p>
+      <p>并行任务的代码和文档冲突会显示在这里。</p>
       <button type="button" class="mini-pill-btn" :disabled="loading" @click="emit('refresh')">
         <RefreshCw :size="12" :class="{ 'is-spinning': loading }" />
         <span>同步状态</span>

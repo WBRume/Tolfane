@@ -125,7 +125,7 @@ def test_six_clean_orders(workspace):
     _, _, build = workspace
     plan = build([{f"{i}.txt": b"yes"} for i in range(3)])()
     assert len(plan["trials"]) == 6
-    assert all(r["status"] == "clean" and r["tests"] == "unknown" for r in plan["trials"])
+    assert all(r["status"] == "clean" and "tests" not in r for r in plan["trials"])
 
 
 def test_adjacent_orders_and_reprojection(workspace):
@@ -194,8 +194,8 @@ def test_required_check_must_not_be_skipped(workspace, monkeypatch):
     assert plan["status"] == "budget" and "patch" not in plan
 
 
-def test_semantic_failure_is_not_downgraded_to_order_advice():
-    row = {"limited": True, "trials": [{"status": "failed"}]}
+def test_tree_mismatch_is_not_downgraded_to_order_advice():
+    row = {"limited": True, "trials": [{"status": "different"}]}
     delivery._gate(row, ["a", "b"], "a")
     assert row["status"] == "failed"
 
@@ -252,3 +252,15 @@ def test_changed_caller_on_remote_branch_is_detected():
     assert ownership.changed_callers(edits, remote) == {"run.ts": ["backoff"]}
     assert ownership.changed_callers(edits, {"run.ts": change(caller, "const limit = 100")}) == {"run.ts": ["backoff"]}
     assert not ownership.changed_callers(edits, {"run.ts": change("const v = 0", "const v = 2")})
+
+
+def test_delivery_never_invokes_project_tests(workspace, monkeypatch):
+    from app.workspace_host.joint import sandbox
+
+    _, _, build = workspace
+    monkeypatch.setattr(sandbox, "run", lambda *a, **kw: pytest.fail("ran a project command"))
+    probe = build([{"test_shop.py": b"raise AssertionError('agent test')\n"}, {"shop.ts": b"export const x=1"}])
+    for index in (0, 1):
+        result = probe(index)
+        assert result["status"] == "ready" and result["patch"]
+        assert "tests" not in result

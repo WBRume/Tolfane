@@ -141,21 +141,6 @@ def validate(key, raw):
             pass
 
 
-def node_assertions(key, raw):
-    """Preserve Node assertions even when a later revision removes the entire file."""
-    for root in roots(key, raw):
-        names = {"assert"}
-        for statement in root.named_children:
-            if statement.type == "import_statement" and b"node:assert" in statement.text:
-                names.update(n.text.decode() for n in _nodes(statement) if n.type == "identifier")
-        for node in _nodes(root):
-            if node.type != "call_expression":
-                continue
-            func = node.child_by_field_name("function")
-            if func and func.text.decode().split(".", 1)[0] in names:
-                yield node.text.decode()
-
-
 def module_exports(key, value):
     """Names visible to other files. Script globals still use the conservative symbol check."""
     if not value or grammar(key) not in {"typescript", "tsx", "javascript"}:
@@ -412,25 +397,3 @@ def merge(key, base, left, right):
         return raw
     except (SyntaxError, UnicodeError, RecursionError) as e:
         raise Conflict("Unsupported statement or syntax") from e
-
-
-def unused_parameters(key, raw):
-    """Conservative TypeScript hints. Exclude overloads and destructuring."""
-    if grammar(key) not in {"typescript", "tsx"}:
-        return set()
-    found = set()
-    for root in roots(key, raw):
-        for fn in _nodes(root):
-            if fn.type not in {"function_declaration", "method_definition"}:
-                continue
-            body = fn.child_by_field_name("body")
-            params = fn.child_by_field_name("parameters")
-            name = fn.child_by_field_name("name")
-            if not body or not params or not name:
-                continue
-            used = {n.text for n in _nodes(body) if n.type in {"identifier", "shorthand_property_identifier"}}
-            for param in params.named_children:
-                arg = param.child_by_field_name("pattern")
-                if arg and arg.type == "identifier" and not arg.text.startswith(b"_") and arg.text not in used:
-                    found.add((name.text.decode(), arg.text.decode()))
-    return found

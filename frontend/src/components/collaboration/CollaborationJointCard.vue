@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DeliveryOrder from './DeliveryOrder.vue'
-import { deliveryHasRebased, deliveryRankText, deliveryStatusMeta, deliveryTitle } from '@/composables/collaboration/delivery'
+import { deliveryHasRebased, deliveryRankText, deliveryStatusMeta, deliveryTitle, hasJointReceipt } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, ref, watch } from 'vue'
 import {
   AlertTriangle,
@@ -74,7 +74,7 @@ const canReceiveReviewed = computed(() =>
 const canRework = computed(() =>
   Boolean(
     joint.value
-    && ['unfinished', 'scope_mismatch'].includes(joint.value.status)
+    && joint.value.status === 'unfinished'
     && c.value.driver
     && c.value.participating
     && c.value.phase === 'DELIVERY_PENDING',
@@ -82,7 +82,7 @@ const canRework = computed(() =>
 )
 
 const readyDeliveries = computed(() => {
-  if (!joint.value?.allow || c.value.phase !== 'READY') return []
+  if (!joint.value || !hasJointReceipt(joint.value, c.value.phase, c.value.local)) return []
   return (joint.value.delivery?.repositories || [])
     .map((repo) => {
       const local = c.value.local?.deliveries?.[repo.repository]
@@ -149,6 +149,17 @@ const presentation = computed(() => {
       action: 'review' as const,
     }
   }
+  if (hasJointReceipt(j, c.value.phase, c.value.local)) {
+    return {
+      tone: 'is-emerald',
+      badge: '已接收至本机',
+      icon: 'check',
+      title: j.expert?.status === 'expert_aligned' ? '已对齐并接收至本机' : '独立改动已接收至本机',
+      desc: '',
+      cta: '查看结论',
+      action: 'review' as const,
+    }
+  }
   if (j.status === 'verified' && j.delivery) {
     const meta = deliveryStatusMeta(j.delivery)
     return {
@@ -162,57 +173,40 @@ const presentation = computed(() => {
     }
   }
   if (j.status === 'review') {
-    if (j.accepted && c.value.phase === 'READY') {
-      return {
-        tone: 'is-emerald',
-        badge: '已接收至本机',
-        icon: 'check',
-        title: j.expert?.status === 'expert_aligned' ? '已对齐并接收至本机' : '独立改动已接收至本机',
-        desc: '',
-        cta: '查看结论',
-        action: 'review' as const,
-      }
-    }
     const deliveryReady = Boolean(j.delivery && j.delivery.status === 'ready')
-    const syntaxOnly = j.checks.length > 0 && j.checks.every(item => item.status === 'syntax_checked')
     return {
       tone: deliveryReady && deliveryHasRebased(j.delivery!) ? 'is-blue' : 'is-amber',
-      badge: deliveryReady ? deliveryStatusMeta(j.delivery!).badge : '业务待确认',
+      badge: deliveryReady ? deliveryStatusMeta(j.delivery!).badge : '待接收',
       icon: deliveryReady ? 'pr' : 'shield',
-      title: j.delivery ? deliveryTitle(j.delivery) : j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '业务行为待确认',
-      // 去掉无意义的说明副标题：有合入顺序轨时不再重复罗列通过项，仅在无顺序轨或仅做语法检查时提示关键检查结论
-      desc: !j.delivery || syntaxOnly ? jointCheckSummary(j.checks) : '',
+      title: j.delivery ? deliveryTitle(j.delivery) : j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '独立改动待接收',
+      desc: !j.delivery ? jointCheckSummary(j.checks) : '',
       cta: canReceiveReviewed.value ? '接收到本机审阅' : '查看验收',
       action: canReceiveReviewed.value ? ('receive' as const) : ('review' as const),
     }
   }
-  if (['unfinished', 'scope_mismatch'].includes(j.status)) {
+  if (j.status === 'unfinished') {
     return {
       tone: 'is-rose',
-      badge: j.status === 'scope_mismatch' ? '范围待核对' : '改动未完成',
+      badge: '改动未完成',
       icon: 'alert',
-      title: j.status === 'scope_mismatch' ? '改动超出任务范围' : '本轮独立改动未完成',
+      title: '本轮独立改动未完成',
       desc: '',
       cta: canRework.value ? '查看 / 退回' : '查看校验',
       action: 'review' as const,
     }
   }
   const fallbackLabels: Record<string, string> = {
-    weakened: '受保护断言已变化',
     overlap: '并行修改重叠',
     syntax: '联合语法校验未通过',
-    regression: '原有测试未通过',
-    order_conflict: '组合顺序影响结果',
-    semantic_conflict: '并行改动组合后未通过验证',
-    independent_failed: '独立检查未通过',
+    semantic_conflict: '并行改动组合后合并受阻',
+    independent_failed: '独立补丁无法重放',
   }
-  const failed = j.checks.find(check => check.status === 'failed')
   return {
     tone: 'is-rose',
-    badge: '未通过验证',
+    badge: '合并受阻',
     icon: 'alert',
     title: fallbackLabels[j.status] || '联合校验待确认',
-    desc: failed?.failures?.[0] || failed?.diagnostics?.[0] || '',
+    desc: '',
     cta: '查看详情',
     action: 'review' as const,
   }

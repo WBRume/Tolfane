@@ -39,7 +39,7 @@ export default {
         editor.update(name, tool => {
           const execute = tool.execute
           tool.execute = (input, context) => serialize(context.sessionID, async () => {
-            const id = {sid: context.sessionID, mid: context.messageID, call: context.id, tool: name}
+            const id = {sid: context.sessionID, call: context.id, tool: name}
             const {replacement} = await call("begin", {...id, input})
             let result
             try { result = await execute(replacement ? {...input, ...replacement} : input, context) }

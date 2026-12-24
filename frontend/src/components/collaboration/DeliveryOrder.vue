@@ -10,7 +10,6 @@ import {
   Link,
   ListOrdered,
   Loader2,
-  ShieldCheck,
 } from '@/components/icons'
 import { deliveryRankText, deliveryStatusMeta, deliveryTitle } from '@/composables/collaboration/delivery'
 import type { DeliveryPlan, DeliveryTrial } from '@/types/collaboration'
@@ -33,7 +32,6 @@ const verdictLabel: Record<DeliveryTrial['status'], string> = {
   clean: '无文本冲突',
   conflict: '代码冲突',
   different: '结果不一致',
-  failed: '验证失败',
 }
 
 function nodeState(repo: RepoDelivery, id: string): NodeState {
@@ -47,7 +45,7 @@ function nodeState(repo: RepoDelivery, id: string): NodeState {
 
 function trialSummary(trials: DeliveryTrial[]) {
   const clean = trials.filter(t => t.status === 'clean').length
-  const failed = trials.filter(t => t.status === 'failed' || t.status === 'different').length
+  const failed = trials.filter(t => t.status === 'different').length
   const conflict = trials.filter(t => t.status === 'conflict').length
   return { clean, conflict, failed }
 }
@@ -63,7 +61,7 @@ const rows = computed(() =>
       : ['conflict', 'cycle', 'failed'].includes(repo.status)
         ? '存在阻塞项，请先核对'
         : repo.limited
-          ? '组合较多或试合超时，按业务依赖与改动复杂度排序'
+          ? '组合较多或试合超时，按代码依赖与改动复杂度排序'
           : conflicts.length
             ? `直接合入有 ${conflicts.length} 种顺序冲突`
             : repo.trials.length > 1
@@ -165,17 +163,6 @@ function isTrialsOpen(repository: string): boolean {
             <code>{{ repo.target.slice(0, 8) }}</code>
           </span>
           <span class="fact-reason">{{ repo.reason }}</span>
-          <span v-if="repo.tests === 'passed'" class="test-pill is-passed">
-            <ShieldCheck :size="11" />
-            <span>独立测试通过</span>
-          </span>
-          <span v-else-if="repo.tests === 'unknown' && repo.status !== 'merged'" class="test-pill is-unknown">
-            <span>业务待核对</span>
-          </span>
-          <span v-else-if="repo.tests === 'failed'" class="test-pill is-failed">
-            <AlertTriangle :size="11" />
-            <span>独立测试未通过</span>
-          </span>
         </div>
       </div>
 
@@ -556,32 +543,6 @@ function isTrialsOpen(repository: string): boolean {
   color: #475569;
 }
 
-.test-pill {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.test-pill.is-passed {
-  background: #ecfdf5;
-  color: #047857;
-}
-
-.test-pill.is-unknown {
-  background: #fffbeb;
-  color: #b45309;
-}
-
-.test-pill.is-failed {
-  background: #fff1f2;
-  color: #be123c;
-}
-
 /* ─── 冲突文件 & 依赖结构区 ─── */
 .evidence-grid {
   display: flex;
@@ -809,7 +770,6 @@ function isTrialsOpen(repository: string): boolean {
 .trial-verdict.is-clean { background: #ecfdf5; color: #047857; }
 .trial-verdict.is-conflict { background: #fffbeb; color: #b45309; }
 .trial-verdict.is-different { background: #fffbeb; color: #b45309; }
-.trial-verdict.is-failed { background: #fff1f2; color: #be123c; }
 
 .spin {
   animation: delivery-spin 0.9s linear infinite;

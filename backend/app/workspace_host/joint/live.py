@@ -255,13 +255,6 @@ def publish(node, state, after):
     from . import editorial
 
     editorial.check_writes(state, paths)
-    contracts = [r for r in state.get("rules", []) if "contract" in r]
-    if contracts:
-        from .contracts import location
-
-        writable = {location(state, f) for r in contracts if r["winner"] == task for f in r["contract"]["owned"][task]}
-        if not set(paths) <= writable:
-            raise ValueError("Expert continuation cannot change another task or its acceptance evidence")
     for name in paths:
         if name == state.get("document"):
             continue

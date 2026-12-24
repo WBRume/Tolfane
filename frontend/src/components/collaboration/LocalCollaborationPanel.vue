@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { deliveryTitle } from '@/composables/collaboration/delivery'
+import { deliveryTitle, hasJointReceipt } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowPathIcon, Check, GitPullRequest, GitBranch, FileText, Clock, RefreshCw, Scale, Search, Shield } from '@/components/icons'
@@ -41,15 +41,16 @@ const joint = computed(() => c.value.state?.joint)
 const reworkVersion = shallowRef('')
 const jointLabels: Record<string, string> = {
   expert_pending: '待专家验收', expert_aligning: '按验收标准继续开发', expert_blocked: '续跑待核查',
-  weakened: '受保护断言已变化', pending: '正在验证', overlap: '修改重叠', syntax: '语法错误', regression: '原有检查未通过',
-  order_conflict: '组合顺序影响结果', semantic_conflict: '联合检查未通过', independent_failed: '独立检查未通过',
-  unfinished: '独立改动未完成', scope_mismatch: '需核对任务范围', unavailable: '验证不可用', source_changed: '来源已变化', cancelled: '已撤回', review: '业务待确认',
+  pending: '正在验证', overlap: '修改重叠', syntax: '语法错误',
+  semantic_conflict: '代码或文档有冲突', independent_failed: '独立补丁无法重放',
+  unfinished: '独立改动未完成', unavailable: '验证不可用', source_changed: '来源已变化', cancelled: '已撤回', review: '独立改动待接收',
 }
 const jointLabel = computed(() => {
   const a = joint.value
   if (!a) return ''
   if (a.delivery && a.delivery.status !== 'ready') return deliveryTitle(a.delivery)
-  if (a.accepted && c.value.phase === 'READY') return '已接收，业务待确认'
+  if (hasJointReceipt(a, c.value.phase, c.value.local)) return '独立改动已接收'
+  if (a.status === 'verified') return '合并检查通过'
   return jointLabels[a.status] || '待验证'
 })
 const repositoryFree = computed(() => c.value.state?.repository_configured === false)
@@ -119,7 +120,7 @@ const canReceiveReviewed = computed(() =>
 const canRework = computed(() =>
   Boolean(
     joint.value
-    && ['unfinished', 'scope_mismatch'].includes(joint.value.status)
+    && joint.value.status === 'unfinished'
     && c.value.driver
     && c.value.participating
     && c.value.phase === 'DELIVERY_PENDING'

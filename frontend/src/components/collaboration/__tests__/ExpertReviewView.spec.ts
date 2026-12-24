@@ -54,8 +54,8 @@ const review: ExpertReview = {
   waiting: false,
   stale: false,
   options: [
-    { task_id: 'a', preferred: true, isolated: false, name: '起步价', requirement: '新人按原价', impact: '所有人支付相同金额', tradeoff: '无法叠加新人首单折扣', source: 'return a;' },
-    { task_id: 'b', preferred: false, isolated: true, name: '折扣', requirement: '新人九折', impact: '新人少付一成', tradeoff: '突破起步价底线保护', source: 'return b;' },
+    { task_id: 'a', preferred: true, isolated: false, name: '起步价', requirement: '新人按原价', source: 'return a;' },
+    { task_id: 'b', preferred: false, isolated: true, name: '折扣', requirement: '新人九折', source: 'return b;' },
   ],
 }
 
@@ -106,52 +106,6 @@ describe('collaboration review notification deep link and drawer workflow', () =
     wrapper.unmount()
   })
 
-  it('only submits the chosen owner and explicit numeric boundary for a cross-file observation', async () => {
-    const contract = {
-      origin: 'observation', authors: ['b'], impact: '合计发生变化', failed_tests: [],
-      probe: { actual: 41, name: 'amount', without: { b: 15 }, baseline: 20, args: [5] },
-    }
-    list.mockResolvedValue([{ ...entry, line: null }])
-    expertReviews.mockResolvedValue([{ ...review, line: null, contract, references: [{ source: '业务规则', summary: '建议按整单确认' }] }])
-    const wrapper = mountQueue()
-    await flushPromises()
-    expect(wrapper.text()).toContain('合计发生变化')
-    expect(wrapper.text()).toContain('建议按整单确认')
-    const buttons = wrapper.findAll('.semantic [aria-pressed]')
-    expect(buttons).toHaveLength(1)
-    await buttons[0]!.trigger('click')
-    const confirm = wrapper.get('.confirm-primary-btn')
-    expect(confirm.attributes('disabled')).toBeDefined()
-    await wrapper.get('input[aria-label="验收数值"]').setValue('0')
-    expect(confirm.attributes('disabled')).toBeUndefined()
-    await confirm.trigger('click')
-    await flushPromises()
-    expect(post).toHaveBeenCalledWith('review/expert', { task_id: 'b', target: 0, comparison: 'lte', version, note: '' })
-    wrapper.unmount()
-  })
-
-  it('keeps model-suggested reference values unselected and shows a verified receipt', async () => {
-    const contract = {
-      origin: 'reference', authors: ['a'], impact: '不同取整方式', failed_tests: [],
-      probe: { name: 'amount', actual: 4, suggested: 3, reference: { path: 'item.ts' }, quote: 'return floor(value)', without: {}, baseline: null, args: [1] },
-    }
-    list.mockResolvedValue([{ ...entry, line: null }])
-    expertReviews.mockResolvedValue([{ ...review, line: null, contract }])
-    const wrapper = mountQueue()
-    await flushPromises()
-    expect((wrapper.get('input[aria-label="验收数值"]').element as HTMLInputElement).value).toBe('')
-    expect(wrapper.text()).toContain('核对原实现')
-    wrapper.unmount()
-    list.mockResolvedValue([{ ...entry, line: null, phase: 'DONE' }])
-    expertReviews.mockResolvedValue([{ ...review, selected: 'a', can_review: false, phase: 'DONE', line: null,
-      contract: { ...contract, comparison: 'eq', target: 3 }, observations: [{ version, actual: 3 }] }])
-    const done = mountQueue()
-    await flushPromises()
-    expect(done.text()).toContain('调整后复测')
-    expect(done.find('.confirm-primary-btn').exists()).toBe(false)
-    done.unmount()
-  })
-
   it('resolves expert review notifications directly to task chat drawer deep links', () => {
     const withTask: AppNotificationItem = {
       id: 'n1',
@@ -187,7 +141,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     expect(wrapper.get('.question-title').text()).toBe(entry.question)
     expect(wrapper.findAll('.code-diff-hl').map(el => el.text())).toEqual(['a', 'b'])
     expect(wrapper.find('.req-drawer').exists()).toBe(false)
-    expect(wrapper.text()).toContain('新人少付一成')
+    expect(wrapper.text()).toContain('新人九折')
     expect(wrapper.get('.confirm-primary-btn').attributes('disabled')).toBeDefined()
 
     // 展开按需原始需求（不误触发选卡）
@@ -349,10 +303,10 @@ describe('collaboration review notification deep link and drawer workflow', () =
     }
   })
 
-  it('keeps a syntax-only result separate from business verification on both surfaces', async () => {
+  it('shows only patch integrity on both surfaces', async () => {
     const joint = {
       version: 'j1', snapshot_id: 's1', status: 'review', allow: false, accepted: false, participants: 3,
-      paths: ['src/Coupon.ts'], checks: [{ label: 'owner', status: 'syntax_checked', count: 1 }],
+      paths: ['src/Coupon.ts'], checks: [{ label: 'replay', status: 'passed', count: 1 }],
     }
     const controller = { state: ref({ joint }) } as unknown as LocalCollaboration
     const card = mount(CollaborationJointCard, { props: { controller, workspaceId: 'w', taskId: 'a' } })
@@ -360,9 +314,10 @@ describe('collaboration review notification deep link and drawer workflow', () =
       scope: 'task', workspaceId: 'w', taskId: 'a', activeVersion: version, canReceiveReviewed: true, joint,
     } })
     await flushPromises()
-    expect(card.text()).toContain('业务行为待确认')
+    expect(card.text()).toContain('独立改动待接收')
     for (const wrapper of [card, panel]) {
-      expect(wrapper.text()).toContain('仅检查了语法')
+      expect(wrapper.text()).toContain('独立补丁可重放')
+      expect(wrapper.text()).not.toContain('测试通过')
       expect(wrapper.text()).not.toContain('独立与联合校验均已通过')
       expect(wrapper.text()).not.toContain('联合验证通过')
       wrapper.unmount()
@@ -461,10 +416,9 @@ describe('collaboration review notification deep link and drawer workflow', () =
           weights: { t1: 10, t2: 20, t3: 30 },
           edges: [['t1', 't3', 'freight'], ['t2', 't3', 'concession']] as [string, string, string][],
           trials: [
-            { order: ['t1', 't2', 't3'], status: 'conflict' as const, at: 't2', tests: 'passed', files: ['settlement.py'] },
-            { order: ['t1', 't3', 't2'], status: 'conflict' as const, at: 't3', tests: 'passed', files: ['settlement.py'] },
+            { order: ['t1', 't2', 't3'], status: 'conflict' as const, at: 't2', files: ['settlement.py'] },
+            { order: ['t1', 't3', 't2'], status: 'conflict' as const, at: 't3', files: ['settlement.py'] },
           ],
-          tests: 'passed',
           limited: false,
         },
       ],
@@ -481,7 +435,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
         joint: {
           version: 'j-del-1',
           snapshot_id: 's1',
-          status: 'order_conflict',
+          status: 'delivery_waiting',
           allow: false,
           accepted: false,
           participants: 3,
@@ -494,12 +448,14 @@ describe('collaboration review notification deep link and drawer workflow', () =
     await flushPromises()
     expect(drawer.get('[data-testid="delivery-order"]').text()).toContain('建议第 3 / 3 顺位')
     expect(drawer.text()).toContain('freight')
+    expect(drawer.text()).not.toContain('业务待核对')
+    expect(drawer.text()).not.toContain('测试通过')
     expect(drawer.find('.trials-list').exists()).toBe(false)
     await drawer.get('.trials-toggle-btn').trigger('click')
     expect(drawer.findAll('.trial-row')).toHaveLength(2)
     drawer.unmount()
 
-    // 阶段 3：接收至本机后展示本地隔离目录条并支持一键打开目录
+    // 接收至本机后展示本地隔离目录条并支持一键打开目录
     const openDirectory = vi.fn()
     const card = mount(CollaborationJointCard, {
       props: {
@@ -532,7 +488,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
           }),
           local: ref({
             deliveries: {
-              'repo-1': { target: 'f2d7d998', tree: 'tree-abc', path: '/tmp/pr', branch: 'pr/6c6d187c9f49cbae', snapshot: 's3' },
+              'repo-1': { target: '6f5d4434bbbb', tree: 'tree-abc', path: '/tmp/pr', branch: 'pr/6c6d187c9f49cbae', snapshot: 's3' },
             },
           }),
           phase: computed(() => 'READY'),
@@ -550,6 +506,15 @@ describe('collaboration review notification deep link and drawer workflow', () =
     expect(card.text()).not.toContain('提交 PR')
     await card.get('.pr-folder').trigger('click')
     expect(openDirectory).toHaveBeenCalledWith('repo-1')
+    const { state } = card.props('controller')
+    const current = state.value!.joint!
+    state.value!.joint = { ...current, status: 'verified', accepted: false }
+    await flushPromises()
+    expect(card.text()).toContain('独立改动已接收至本机')
+    state.value!.joint = { ...current, snapshot_id: 's4' }
+    await flushPromises()
+    expect(card.text()).not.toContain('已接收至本机')
+    expect(card.find('.pr-folder').exists()).toBe(false)
     card.unmount()
   })
 
@@ -582,7 +547,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
         accepted: false,
         participants: 2,
         paths: ['retry.ts'],
-        checks: [{ label: 'joint_tests', status: 'failed', count: 1, failures: ['retry.test.ts failed'] }],
+        checks: [{ label: 'composition', status: 'failed', count: 1 }],
       },
     })
     const controller = {

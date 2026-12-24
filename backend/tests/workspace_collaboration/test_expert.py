@@ -330,13 +330,8 @@ def test_projection_before_peer_starts_and_no_contamination(store):
         assert text == (host.SOURCE.replace("x * 1 + 0", "x - 3") if task == "b" else host.SOURCE)
 
 
-def test_only_unused_typescript_parameters_get_one_bounded_repair(conflict):
-    from app.workspace_host.joint import languages
-
+def test_expert_followup_does_not_spawn_code_quality_repairs(conflict):
     db, task, _, facts = conflict
-    source = b"function charge(price: number, user: string, _flags: number) { return price }"
-    assert languages.unused_parameters("order.ts", source) == {("charge", "user")}
-    assert not languages.unused_parameters("order.ts", source.replace(b"user", b"_user"))
     (review,) = expert.view(db, task, "z")
     expert.decide(db, task, "z", SimpleNamespace(version=review["version"], task_id="x", note=""))
     (ident,) = followup.pending(db)
@@ -358,12 +353,5 @@ def test_only_unused_typescript_parameters_get_one_bounded_repair(conflict):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(joint, "call", evidence)
         followup.advance(db, ident)
-        retry = db.query(TaskChatSubmission).filter_by(status="PREPARING").one()
-        assert retry.task_id == "x"
-        retry.status = "SUCCEEDED"
-        retry.ai_job_id = "job"
-        db.get(followup.CollaborationState, "x").sync_phase = "DELIVERY_PENDING"
-        db.flush()
-        followup.advance(db, ident)
-        assert db.query(TaskChatSubmission).count() == 4
-        assert followup.inbox(db, "w", "z")[0]["phase"] == "BLOCKED"
+        assert db.query(TaskChatSubmission).count() == 3
+        assert followup.inbox(db, "w", "z")[0]["phase"] == "DONE"

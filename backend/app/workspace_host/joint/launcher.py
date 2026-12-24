@@ -36,12 +36,9 @@ def main():
     if tools := config.get("toolchain"):
         mount("--bind", tools, root / "tools")
         mount("-o", "remount,bind,ro,nosuid,nodev", root / "tools")
-    # A multi-layer mount repeats the box prefix. Keep the option string
-    # short even when a checkout is nested under a long release directory.
+    # Keep the mount option short for deeply nested checkouts.
     os.chdir(box)
     lower = os.path.relpath(config["lower"], box)
-    if "anchor" in config:
-        lower += ":" + os.path.relpath(config["anchor"], box)
     mount(
         "-t",
         "overlay",

@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { collaborationApi, listExpertReviews } from '@/services/collaborationApi'
-import type { AcceptanceDraft, ExpertReview, ReviewEntry, ReviewPhase } from '@/types/collaboration'
+import type { ExpertReview, ReviewEntry, ReviewPhase } from '@/types/collaboration'
 
 export const REVIEW_PHASE_LABELS: Record<ReviewPhase, string> = {
   OPEN: '待确认',
@@ -16,7 +16,6 @@ export const REVIEW_STEP_LABELS: Record<string, string> = {
   PREPARING: '准备继续',
   EXECUTING: '正在开发',
   SUCCEEDED: '核对独立改动',
-  REPAIR: '补修检查问题',
   COVERED: '由获选任务覆盖',
   FAILED: '执行中断',
   BLOCKED: '待核查',
@@ -52,8 +51,7 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
   const choice = shallowRef('')
   const note = shallowRef('')
 
-  const bounds = shallowRef<AcceptanceDraft>({ comparison: 'lte', target: '' })
-  const drafts = new Map<string, { choice: string; note: string; bounds: AcceptanceDraft }>()
+  const drafts = new Map<string, { choice: string; note: string }>()
   let listEpoch = 0
   let detailEpoch = 0
   let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -80,27 +78,13 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     return detail
   })
 
-  const acceptance = computed(() => {
-    if (item.value?.editorial) return note.value.trim() ? {} : null
-    const contract = item.value?.contract
-    if (!contract) return {}
-    if (!contract.authors.includes(choice.value)) return null
-    if (!contract.probe) return note.value.trim() ? { comparison: 'recheck' } : null
-    const { comparison, target } = bounds.value
-    if (typeof contract.probe.actual === 'boolean') {
-      return ['true', 'false'].includes(target) ? { comparison: 'eq', target: target === 'true' } : null
-    }
-    const n = Number(target)
-    return target.trim() && Number.isFinite(n) && Math.abs(n) <= 1e15 ? { comparison, target: n } : null
-  })
-
   const canConfirm = computed(() => {
     const entry = activeEntry.value
     const current = item.value
     return Boolean(entry?.mine && entry.phase === 'OPEN' && current?.can_review && current.phase === 'OPEN'
       && !current.selected && !current.waiting && !current.stale
       && !sending.value && !loadingList.value && !loadingDetail.value
-      && acceptance.value && current.options.some(option => option.task_id === choice.value))
+      && (!current.editorial || note.value.trim()) && current.options.some(option => option.task_id === choice.value))
   })
 
   const nextMineEntry = computed(() => {
@@ -127,7 +111,7 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
 
   function saveDraft(version: string) {
     if (loaded.value?.version === version && loaded.value.can_review && !loaded.value.selected) {
-      drafts.set(version, { choice: choice.value, note: note.value, bounds: bounds.value })
+      drafts.set(version, { choice: choice.value, note: note.value })
     }
   }
 
@@ -135,7 +119,6 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     const saved = version ? drafts.get(version) : undefined
     choice.value = saved?.choice || ''
     note.value = saved?.note || ''
-    bounds.value = saved?.bounds ?? { comparison: 'lte', target: '' }
   }
 
   function schedulePoll() {
@@ -227,7 +210,6 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     error.value = ''
     try {
       await collaborationApi(ws, current.anchor).post('review/expert', {
-        ...acceptance.value,
         task_id: selectedTaskId,
         version: current.version,
         note: note.value.trim(),
@@ -305,7 +287,6 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     error,
     choice,
     note,
-    bounds,
     refresh,
     confirm,
   }

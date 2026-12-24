@@ -6,7 +6,7 @@ not started yet contributes its deterministic projection to reads only.
 
 from pathlib import Path
 
-from . import compose, contracts, trees
+from . import compose, trees
 
 
 def key_for(state, rule):
@@ -51,7 +51,7 @@ def project(node, state, rules):
             or state["job"] != rule["jobs"][state["id"]]
         ):
             raise compose.Conflict("The reviewed input has advanced")
-        if "contract" in rule or "editorial" in rule:
+        if "editorial" in rule:
             continue
         name, lines, mode, expected = _rows(store, state, rule, edits)
         lines[rule["line"]] = expected
@@ -66,7 +66,7 @@ def project(node, state, rules):
 
 def validate(node, state):
     for rule in state.get("rules", []):
-        if "contract" in rule or "editorial" in rule:
+        if "editorial" in rule:
             continue
         _, lines, _, expected = _rows(node.root / state["id"], state, rule, {})
         if lines[rule["line"]] != expected:
@@ -76,8 +76,6 @@ def validate(node, state):
 def required(state, rule):
     if "editorial" in rule:
         return set(rule["editorial"]["reads"][state["id"]])
-    if "contract" in rule:
-        return contracts.reads(state, rule)
     return {key_for(state, rule)}
 
 
@@ -87,36 +85,8 @@ def reads(state):
 
 def check_view(state, layers):
     for rule in state.get("rules", []):
-        if "contract" in rule or "editorial" in rule:
+        if "editorial" in rule:
             continue
         layer = layers.get(key_for(state, rule))
         if not layer or layer.rows.get(rule["line"], b"").rstrip(b"\r\n") != rule["source"].encode():
             raise compose.Conflict("The approved joint source is no longer available")
-
-
-def diagnostics(node, state):
-    """Only the approved owner may fix newly orphaned parameters at its own boundary."""
-    from . import languages
-
-    if state["open"]:
-        return []
-    store = node.root / state["id"]
-    findings = []
-    for key in sorted(
-        {
-            key_for(state, r)
-            for r in state.get("rules", [])
-            if "contract" not in r and "editorial" not in r and r["winner"] == state["id"]
-        }
-    ):
-        if languages.grammar(key) not in {"typescript", "tsx"}:
-            continue
-        try:
-            old, new = [
-                languages.unused_parameters(key, trees.value(trees.version(store, state[k])[0], key)[0])
-                for k in ("base", "head")
-            ]
-        except (SyntaxError, UnicodeError):
-            continue
-        findings.extend({"path": key, "function": fn, "parameter": arg} for fn, arg in sorted(new - old))
-    return findings[:10]

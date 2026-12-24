@@ -10,15 +10,12 @@ from app.config import settings
 
 from ..layout import read_json, segment, write_json
 from . import (
-    adapt,
     alignment,
-    behavior,
     compose,
     disputes,
     document_review,
     editorial,
     markdown,
-    semantic,
     trees,
     verify,
 )
@@ -121,7 +118,6 @@ class Coordinator:
         generation,
         inventory,
         rules=None,
-        intent=None,
         document=None,
     ):
         store = self.root / segment(task_id)
@@ -165,7 +161,6 @@ class Coordinator:
                 "job": job,
                 "epoch": epoch,
                 "workspace": workspace,
-                "intent": previous.get("intent") if rules else intent,
                 "generation": generation,
                 "repositories": repositories,
                 "document": document,
@@ -179,8 +174,6 @@ class Coordinator:
                 "disputed": [],
                 "observed": [],
                 "links": sorted(links),
-                "message": None,
-                "scope": None,
                 "conflicts": {},
                 "clashes": {},
                 "proposals": {},
@@ -246,7 +239,7 @@ class Coordinator:
                 and item["workspace"] == state["workspace"]
                 and targets & keys(item)
             ):
-                row_rules = [r for r in state.get("rules", []) if "contract" not in r and "editorial" not in r]
+                row_rules = [r for r in state.get("rules", []) if "editorial" not in r]
                 members.append(alignment.project(self, item, row_rules) if state["open"] and row_rules else item)
         return members
 
@@ -260,7 +253,6 @@ class Coordinator:
                 m["generation"],
                 m["job"],
                 m.get("document"),
-                m.get("intent"),
                 document_review.POLICY,
                 m.get("proposals"),
                 m["installed"],
@@ -271,26 +263,11 @@ class Coordinator:
                 m["open"],
                 m.get("rules", []),
                 [compose.identity(r) for r in m["repositories"]],
-                [m["scope"], m["participating"]] if m["id"] == task_id else None,
+                m["participating"],
             ]
             for m in members
         }
-        return owner, members, trees.digest([behavior.environment(), vector])
-
-    def _scope(self, state):
-        task = state["id"]
-        path = self.root / task / "records" / ("scope-" + state["scope"] + ".json")
-        with self.layout.lock("joint-scope", task):
-            cached = read_json(path)
-            if cached:
-                return cached
-            try:
-                result = adapt.assess(self, state)
-            except Exception as exc:
-                result = {"decision": "unknown", "error": type(exc).__name__}
-            write_json(path, result)
-            self.event(task, event="scope", **result)
-            return result
+        return owner, members, trees.digest([verify.POLICY, task_id, vector])
 
     def _verify(self, task_id):
         for _ in range(2):
@@ -313,9 +290,8 @@ class Coordinator:
                     result = {"status": "review", "paths": [state["document"]], "runs": []}
                 else:
                     result = verify.evaluate(self.root, state, members, fresh=current)
-                    semantic.assess(self, state, members, result, current)
                 editorial.assess(self, state, members, result)
-            except behavior.Superseded:
+            except verify.Superseded:
                 self.event(task_id, event="superseded", key=key)
                 continue
             except Exception:
@@ -323,30 +299,24 @@ class Coordinator:
                 result = {"status": "unavailable", "runs": [], "paths": []}
             if state.get("failed_call"):
                 result["status"] = "unfinished"
-            needs_scope = result["status"] in {"verified", "review", "unfinished"} or bool(state["clashes"])
+            # A peer giving up the disputed row may have no remaining diff.
+            rules = state.get("rules", [])
             if (
-                needs_scope
-                and not any("contract" in r or "editorial" in r for r in state.get("rules", []))
-                and state["scope"]
-                and state["participating"]
-                and self.plan(task_id)[2] == key
+                rules
+                and result.get("independent") == "unchanged"
+                and result["status"] == "unfinished"
+                and not state.get("failed_call")
+                and not state["open"]
+                and all("editorial" not in r and r["winner"] != task_id for r in rules)
+                and alignment.reads(state) <= set(state["observed"])
             ):
-                result["scope"] = self._scope(state)
-                if (
-                    not state.get("failed_call")
-                    and state.get("rules")
-                    and result["scope"]["decision"] == "consistent"
-                    and result.get("independent") == "unchanged"
-                    and all(r["winner"] != task_id for r in state["rules"])
-                ):
+                try:
+                    alignment.validate(self, state)
+                    alignment.check_view(state, compose.layers(self.root, members, state))
+                except compose.Conflict:
+                    result["status"] = "overlap"
+                else:
                     result["status"] = "covered"
-                if result["scope"]["decision"] == "mismatch" and result["status"] in {
-                    "verified",
-                    "review",
-                    "covered",
-                    "unfinished",
-                }:
-                    result["status"] = "scope_mismatch"
             if self.plan(task_id)[2] != key:
                 continue
             record = dict(key=key, revision=state["head"], members={m["id"]: m["head"] for m in members}, **result)
@@ -417,23 +387,11 @@ class Coordinator:
             }
         owner = members[0]
         disputes_list = [*disputes.groups(task_id, members), *result.get("issues", [])]
-        briefs = {}
-        if disputes_list:
-            for member in members:
-                if member["scope"] and not member["open"]:
-                    cache = read_json(self.root / member["id"] / "records" / ("scope-" + member["scope"] + ".json"))
-                    if cache and cache.get("brief"):
-                        briefs[member["id"]] = cache["brief"]
         return dict(
             result,
             disputes=disputes_list,
-            briefs=briefs,
-            diagnostics=alignment.diagnostics(self, owner),
             aligned=[
-                r["version"]
-                for r in owner.get("rules", [])
-                if alignment.required(owner, r) <= set(owner["observed"])
-                and ("contract" not in r or any(o["version"] == r["version"] for o in result.get("observations", [])))
+                r["version"] for r in owner.get("rules", []) if alignment.required(owner, r) <= set(owner["observed"])
             ],
         )
 
@@ -481,13 +439,8 @@ class Coordinator:
                 ):
                     _, initial = trees.version(store, state["input"])
                     _, final = trees.version(store, state["head"])
-                    if alignment.reads(state) - set(state["observed"]):
-                        state["failed_call"] = "decision-not-read"
-                    elif initial == final and not state.get("rules"):
+                    if initial == final and not state.get("rules"):
                         state["failed_call"] = "no-independent-change"
-                    state["scope"] = trees.digest(
-                        [job, epoch, state["session"], state["input"], state["head"], state.get("rules", [])]
-                    )
                 state.update(open=False, call=None, participating=state["participating"] and not cancel)
                 with self.gate(state):
                     self.save(state)

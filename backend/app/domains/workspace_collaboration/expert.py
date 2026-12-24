@@ -11,7 +11,6 @@ from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput, SddTaskPreInputContribution
 from app.domains.task.models.session_turn import TaskSessionTurn
 from app.domains.task.models.task import SddTask
-from app.workspace_host.joint import contracts
 from app.workspace_host.joint.trees import digest
 
 from . import followup, joint, service
@@ -105,13 +104,9 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
         )
         selected = op.result_json["task_id"] if op else None
         preferred = sorted(eligible)
-        briefs = facts.get("briefs", {})
-        question = next(
-            (briefs[k]["question"] for k in [*preferred, *sorted(choices)] if briefs.get(k, {}).get("question")), None
-        )
         row = {
             "slot": item["slot"],
-            "question": question or "这些需求无法同时生效，采用哪一种？",
+            "question": "同一处代码有不同改法，采用哪一种？",
             "phase": "OPEN",
             "anchor": preferred[0],
             "version": version,
@@ -126,9 +121,7 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 {
                     "task_id": k,
                     "name": tasks[k].name,
-                    "requirement": choices[k].get("intent") or requirement(db, tasks[k], choices[k].get("job")),
-                    "impact": briefs.get(k, {}).get("impact", ""),
-                    "tradeoff": briefs.get(k, {}).get("tradeoff", ""),
+                    "requirement": requirement(db, tasks[k], choices[k].get("job")),
                     "preferred": k in eligible,
                     "isolated": choices[k]["isolated"],
                     "source": choices[k]["source"],
@@ -138,15 +131,11 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
         }
         if editorial := item.get("editorial"):
             row.update(question=editorial["question"], editorial=editorial)
-        if contract := item.get("contract"):
-            row.update(question=contract["question"], contract=contract)
         if notify and not selected and not frozen:
             followup.index(db, row, actors)
             for uid in actors:
                 source = next(t for t in preferred if uid in eligible[t])
                 title = "待验收 · 你的任务存在互斥修改" if role == "owner" else "请参与验收 · 你参与的任务存在互斥修改"
-                if "contract" in item:
-                    title = "待验收 · 并行任务存在业务取舍" if role == "owner" else "请参与验收 · 并行任务存在业务取舍"
                 if "editorial" in item:
                     title = {
                         "sentence": "待验收 · 同一段正文有不同写法",
@@ -234,12 +223,6 @@ def decide(db, task, user_id, request):
         if not note or selected != editorial["leaders"][0]:
             service._fail("INVALID_DECISION", "请明确填写最终验收结论，任务归属不能更改")
         rule["editorial"] = {**editorial, "instruction": note}
-    if "contract" in row:
-        try:
-            rule["contract"] = contracts.bind(row, selected, request.comparison, request.target, note)
-        except ValueError as exc:
-            service._fail("INVALID_CONTRACT", str(exc))
-        row = {**row, "contract": rule["contract"]}
     record = {**result, "rule": rule, "receipt": {**row, "note": note, "selected": selected, "can_review": False}}
     followup.index(db, row, {user_id})
     try:

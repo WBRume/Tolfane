@@ -74,7 +74,6 @@ def _before(service, state, work, data):
         "tool": tool,
         "key": name,
         "id": data["call"],
-        "message": data["mid"],
         "base": base,
         "started": time.time(),
         "vector": vector,
@@ -90,7 +89,6 @@ def _before(service, state, work, data):
         if args.get("background") or args.get("shellID"):
             raise ValueError("Only foreground commands are supported")
         call.update(command=trees.digest(args["command"]), cwd=_relative(work, args.get("workdir") or args.get("cwd")))
-    state["message"] = data["mid"]
     state["call"] = call
     service.save(state)
     service.event(state["id"], event="begin", **call)
@@ -120,7 +118,7 @@ def _exec(service, state, work, data):
         service.event(state["id"], event="repin", **call)
     _, inventory = trees.version(service.root / state["id"], call["view"])
     try:
-        code, out, changes = sandbox.run(work, data["cmd"], directory=work, cwd=call["cwd"], collect=True)
+        code, out, changes = sandbox.run(work, data["cmd"], directory=work, cwd=call["cwd"])
     except ValueError as error:
         call["rejected"] = str(error)[:180]
         service.save(state)
@@ -261,9 +259,6 @@ def _feedback(service, task, bound, call, paths):
     evidence = service.evidence(task, wait=0)
     status = evidence["status"]
     key = evidence["key"]
-    observations = [r["changes"] for r in evidence["runs"] if "changes" in r]
-    facts = [pair for r in evidence["runs"] for pair in r.get("differences", [])]
-    failing = sorted({name for r in evidence["runs"] for name in r.get("failures", [])})
     with service.layout.lock("author", task):
         current = service.require(task, bound["job"], bound["epoch"])
         if not current["open"]:
@@ -272,15 +267,12 @@ def _feedback(service, task, bound, call, paths):
             status = "pending"
         problem = status in {
             "syntax",
-            "regression",
-            "weakened",
             "overlap",
             "semantic_conflict",
             "independent_failed",
-            "order_conflict",
             "unfinished",
         }
-        stamp = trees.digest([status, sorted(paths), facts])
+        stamp = trees.digest([status, sorted(paths)])
         repeats = current.get("repeats", 0) + 1 if current.get("issue") == stamp else 1
         if paths or not problem:
             current.update(issue=stamp, repeats=repeats)
@@ -305,19 +297,8 @@ def _feedback(service, task, bound, call, paths):
         receipt = _receipt(service, current, call, paths)
         if receipt:
             receipts.append(receipt)
-        if status != "pending" and current.get("reported") != [key, status]:
-            feedback = f"Independent / combined verification: {status}. Revision {current['head'][:10]}. Participants {len(evidence['members'])}."
-            if observations and status != "pending":
-                feedback += " Changed observations (own, combined): " + str(observations[:2])
-            if facts and problem:
-                feedback += " Assertion differences: " + str(facts[:3])
-            if problem and failing:
-                feedback += (
-                    " Failed checks: "
-                    + str(failing[:3])
-                    + ". Read the current combined source. Fix only your independent implementation, preserve tests "
-                    "and approved lines. If requirements conflict, report the conflict instead of changing the contract."
-                )
+        if problem and current.get("reported") != [key, status]:
+            feedback = f"Workspace merge: {status}. Read the current combined source and preserve other tasks' changes."
             current["reported"] = [key, status]
             receipts.append(feedback)
         feedback = "\n".join(receipts)

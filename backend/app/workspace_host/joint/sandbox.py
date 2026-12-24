@@ -54,20 +54,16 @@ def outputs(upper, lower):
     return changes
 
 
-def _mounts(root, opts, anchor, collect):
-    if anchor:
-        if collect or not anchor.is_absolute() or anchor.resolve(strict=True) != anchor:
-            raise ValueError("Verification requires an immutable anchor")
-        opts["anchor"] = str(anchor)
+def _mounts(root, opts):
     if tools := toolchain():
         (root / "tools").mkdir()
         (root / "tools").chmod(0o755)
         opts["toolchain"] = str(tools)
 
 
-def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, collect=False, anchor=None):
+def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35):
     """Only the launcher sees host paths. No user code runs before privilege drop."""
-    if any(c in str(lower) + str(anchor) for c in ",:\n "):
+    if any(c in str(lower) for c in ",:\n "):
         raise ValueError("Overlay execution needs a safe mount path")
     directory = Path(directory or "/work")
     if (
@@ -100,12 +96,8 @@ def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, colle
             clone_tree(lower, box / "lower")
             lower = box / "lower"
             editable(lower, 65534)
-            if anchor:
-                clone_tree(anchor, box / "anchor")
-                anchor = box / "anchor"
-                editable(anchor, 65534)
         opts = {"lower": str(lower), "command": command, "directory": str(directory), "cwd": relative(cwd)}
-        _mounts(root, opts, anchor, collect)
+        _mounts(root, opts)
         (box / "options").write_text(json.dumps(opts))
         unit = "joint-" + uuid4().hex
         with tempfile.TemporaryFile(dir=box) as output:
@@ -154,4 +146,4 @@ def run(lower: Path, command: str, *, directory=None, cwd=".", timeout=35, colle
                 raise ValueError("Sandbox did not exit normally")
             output.seek(max(0, output.tell() - 48000))
             message = output.read().decode(errors="replace")
-        return result.returncode, message, outputs(upper, lower) if collect else {}
+        return result.returncode, message, outputs(upper, lower)

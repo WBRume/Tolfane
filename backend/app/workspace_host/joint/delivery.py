@@ -10,16 +10,15 @@ from pathlib import Path
 from threading import Lock
 
 from ..layout import read_json, write_json
-from ..reflink import clone_tree
 from ..repository import git_bytes
-from . import behavior, compose, languages, ownership, trees, verify
+from . import compose, languages, ownership, trees
 from .git_trial import Budget, Trial, remote
 
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pr-check")
 _pending = {}
 _lock = Lock()
 SECONDS = 25
-POLICY = "pr-5"
+POLICY = "pr-merge-6"
 
 
 def _checkout_only(source, path, before, after):
@@ -63,7 +62,7 @@ def _edits(node, owner, members, repo):
 
 def _combined(node, owner, indexed, ids, names):
     paths = {p for i in ids for p in names[i]}
-    layers = compose.layers(node.root, [indexed[i] for i in ids], owner, prove=paths)
+    layers = compose.layers(node.root, [indexed[i] for i in ids], owner, prove=paths, only=paths)
     return {p: layers[p].value for p in paths}
 
 
@@ -96,68 +95,19 @@ def _absorbed(trial, ordered, edits, combine):
     return []
 
 
-def _validate(trial, node, owner, candidate, scratch, memo):
-    if candidate in memo:
-        return memo[candidate]
-    affected = trial.paths(trial.base, candidate)
-    if len(affected) > 128:
-        raise Budget
-    edits = {k: trial.blob(candidate, k) for k in affected}
-    for path, value in edits.items():
-        if value and languages.supported(path):
+def _validate(trial, candidate, paths):
+    # Scope syntax checks to the actual new merge, never to unrelated upstream edits.
+    for path in sorted(paths):
+        if time.monotonic() >= trial.deadline:
+            raise Budget
+        if languages.supported(path) and (value := trial.blob(candidate, path)):
             languages.validate(path, value[0])
-    verification = behavior.Verification(node.root, owner, lambda: time.monotonic() < trial.deadline)
-    runs = verification.execute("delivery", edits)
-    if any(p.endswith(".py") for p in edits):
-        # Reuse the exact immutable Python inputs for each unique prefix.
-        directory = scratch / "source"
-        if not directory.exists():
-            directory.mkdir()
-        previous = memo.get("paths", set())
-        for key in previous - affected:
-            trees.replace(directory, key, None)
-        for key, value in edits.items():
-            trees.replace(directory, key, value)
-        memo["paths"] = affected
-        anchor = verification.base
-        if any(v is None for v in edits.values()):
-            # Overlay lower files are immutable, including deleted files.
-            with tempfile.TemporaryDirectory(dir=scratch) as temp:
-                full = Path(temp) / "tree"
-                clone_tree(anchor, full)
-                for key, value in edits.items():
-                    trees.replace(full, key, value)
-                runs.append(verify.checks(full, trial.prefix.as_posix()))
-        else:
-            runs.append(
-                verify.checks(
-                    directory,
-                    trial.prefix.as_posix(),
-                    anchor=anchor,
-                    timeout=max(1, int(trial.deadline - time.monotonic())),
-                )
-            )
-    if time.monotonic() > trial.deadline:
-        raise Budget
-    status = (
-        "failed"
-        if any(r["status"] == "failed" for r in runs)
-        else (
-            "passed"
-            if runs
-            and all(r["status"] == "passed" for r in runs)
-            and any(r.get("label", "").endswith("_tests") or "differences" in r for r in runs)
-            else "unknown"
-        )
-    )
-    memo[candidate] = status
-    return status
 
 
-def _orders(trial, order, commits, expected, check, evidence):
+def _orders(trial, order, commits, expected, evidence):
     for sequence in permutations(order):
         left = trial.target
-        result = {"order": sequence, "status": "clean", "tests": "passed"}
+        result = {"order": sequence, "status": "clean"}
         for n, task in enumerate(sequence, 1):
             tree, files = trial.merge(left, commits[task])
             if not tree:
@@ -166,31 +116,25 @@ def _orders(trial, order, commits, expected, check, evidence):
             if tree != expected(sequence[:n]):
                 result.update(status="different", at=task)
                 break
-            status = check(tree)
-            if status != "passed":
-                result["tests"] = status
-            if status == "failed":
-                result.update(status="failed", at=task)
-                break
             if n < len(sequence):
                 left = trial.commit(tree, left, commits[task])
         evidence.append(result)
 
 
-def _permutations(row, trial, pending, weights, expected, check):
+def _permutations(row, trial, pending, weights, expected):
     if len(pending) <= 3 and sum(weights.values()) <= 800:
         try:
             commits = {i: trial.commit(expected([i]), trial.target) for i in pending}
-            _orders(trial, pending, commits, expected, check, row["trials"])
-        except (Budget, behavior.Superseded):
+            _orders(trial, pending, commits, expected, row["trials"])
+        except Budget:
             row["limited"] = True
     else:
         row["limited"] = True
 
 
 def _gate(row, pending, task):
-    # Neither the fallback order nor a successful text merge excuses a failed test.
-    if any(t["status"] in {"failed", "different"} for t in row["trials"]):
+    # A clean textual merge must match the independently composed file tree.
+    if any(t["status"] == "different" for t in row["trials"]):
         row["status"] = "failed"
         return
     if row["limited"] or any(t["status"] == "conflict" for t in row["trials"]):
@@ -228,7 +172,6 @@ def _repo(node, owner, members, repo, target, folder, deadline):
         "merged": [],
         "trials": [],
         "status": "checking",
-        "tests": "unknown",
         "limited": False,
         "files": [],
         "waiting": [],
@@ -267,25 +210,18 @@ def _repo(node, owner, members, repo, target, folder, deadline):
                 cache[key] = trial.tree(target, delta)
             return cache[key]
 
-        checks = {}
-
-        def check(tree):
-            return _validate(trial, node, owner, tree, folder, checks)
-
         candidate = expected([task])
         changed = trial.paths(target, candidate)
         if not changed or not changed <= set(edits[task]):
             return dict(row, status="conflict")
         row["files"] = sorted(changed)[:20]
         row["tree"] = candidate
-        row["tests"] = check(candidate)
-        if row["tests"] == "failed":
-            return dict(row, status="failed")
+        _validate(trial, candidate, changed & upstream)
         patch = trial.patch(candidate)
         row["patch"] = base64.b64encode(patch).decode()
-        _permutations(row, trial, pending, weights, expected, check)
+        _permutations(row, trial, pending, weights, expected)
         _gate(row, pending, task)
-    except (Budget, behavior.Superseded):
+    except Budget:
         row.update(status="budget", limited=True)
     except (compose.Conflict, SyntaxError, UnicodeError):
         row.update(status="conflict")
