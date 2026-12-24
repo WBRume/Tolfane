@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import * as os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fail, gitRaw } from './filesystem'
 import { COLLABORATION_SCRATCH_DIR, isCollaborationScratchPart, validateRepositoryIdentity, type LocalRepository, type SyncRepository, type SyncObjects } from './collaboration-store'
@@ -18,6 +19,23 @@ function controls(repo: LocalRepository, index: RepositoryIndex) {
     ...['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'].map(name => path.join(git, name)),
     ...(index.part ? [path.join(index.part.git_dir, 'index')] : []),
   ].map(stamp).join('|')
+}
+
+// Recursive watches can exhaust a node's inotify budget. A fresh index has no
+// cached stat entries and forces Git to compare the entire checkout to HEAD.
+function verifyUnwatched(repo: LocalRepository, index: RepositoryIndex) {
+  const root = repo.local_worktree_path
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'checkout-verify-'))
+  try {
+    const env = { GIT_INDEX_FILE: path.join(scratch, 'index'), GIT_OPTIONAL_LOCKS: '0' }
+    const clean = () => !gitRaw(root, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all']).length
+    if (!clean()) return false
+    gitRaw(root, ['read-tree', repo.base_commit_sha], env)
+    const changed = gitRaw(root, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all'], env)
+    return !changed.length && clean() && stamp(index.indexPath) === index.indexStamp && controls(repo, index) === index.controlStamp
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 /** Git owns the index; watcher paths supplement its stat check for restored mtimes. */
@@ -94,18 +112,19 @@ export class CollaborationIndex {
     const clean = await cleanCommitInventory(repo)
     if (!clean) return fail('COLLABORATION_COMMIT_CHECKOUT_REQUIRED')
     await this.flush(task.task_id)
-    if (!index.watcher || !this.flushed.has(key) || index.changedPaths.size || index.revision !== revision
+    if (index.changedPaths.size || index.revision !== revision
       || stamp(index.indexPath) !== index.indexStamp || controls(repo, index) !== originalControls) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
     const {snapshot, metrics, part} = objects.withOperation(() => captureCommitForCollaboration(repo, objects, task, clean))
     metrics.elapsed_ms = performance.now() - started
     this.record(index, repo, snapshot, metrics, part, index.indexStamp)
+    if (!this.flushed.has(key)) index.gap = true
     return {snapshot, metrics: {task_repository_id: repo.task_repository_id, ...metrics}}
   }
   verifyMappings(repositories: LocalRepository[], taskId: string) {
     return repositories.every(repo => {
-      const {index} = this.observe(repo, taskId)
-      return !!index.watcher && !index.gap && !index.dirty && stamp(index.indexPath) === index.indexStamp
-        && controls(repo, index) === index.controlStamp
+      const {key, index} = this.observe(repo, taskId)
+      if (index.changedPaths.size || stamp(index.indexPath) !== index.indexStamp || controls(repo, index) !== index.controlStamp) return false
+      return (index.watcher && this.flushed.has(key) && !index.gap && !index.dirty) || verifyUnwatched(repo, index)
     })
   }
   private record(index: RepositoryIndex, repo: LocalRepository, snapshot: SyncRepository, metrics: GitScanMetrics, part: Part, indexStamp: string) {

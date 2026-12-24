@@ -9,7 +9,9 @@ from app.domains.workspace_collaboration.models import CollaborationState
 
 def enabled(db, task_id: str) -> bool:
     state = db.get(CollaborationState, task_id)
-    return bool(state and state.enabled)
+    from .service import managed
+
+    return managed(state)
 
 
 def accept_control(
@@ -115,7 +117,9 @@ def require_ready(db, task_id, *, actor_id=None):
     except ValueError as exc:
         raise TaskSessionControlError(str(exc), status_code=409) from exc
     state = db.get(CollaborationState, task_id)
-    if state and state.enabled and state.sync_phase != "READY":
+    from .service import managed
+
+    if managed(state) and state.sync_phase != "READY":
         if actor_id and not uses_local_input(state, actor_id) and cloud_input_available(state):
             return
         raise TaskSessionControlError("请先完成当前本地代码交付及冲突恢复", status_code=409)

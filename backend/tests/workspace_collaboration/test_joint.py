@@ -507,7 +507,12 @@ def test_clean_delivery_requires_no_business_verdict_and_approval_expires_on_new
 
     monkeypatch.setattr(joint, "call", call)
     request = SimpleNamespace(snapshot_id=snapshot, binding_id=state["binding_id"])
-    assert permit.issue(db, task, "u", request)["projections"] == [["r", "base", "tree", "patch"]]
+    stage = permit.issue(db, task, "u", request)
+    assert stage["purpose"] == "stage"
+    assert stage["projections"] == [["r", "base", "tree", "patch"]]
+    prepared = SimpleNamespace(**vars(request), version=stage["version"])
+    applied = permit.finalize(db, task, "u", prepared)
+    assert applied["purpose"] == "apply" and applied["signature"] != stage["signature"]
     repo.update(target="next", tree="rebased")
     plan.update(version="2" * 64)
     with pytest.raises(service.CollaborationError, match="review"):
@@ -515,6 +520,8 @@ def test_clean_delivery_requires_no_business_verdict_and_approval_expires_on_new
     review = joint.assessment(db, task, db.get(CollaborationState, task.id))
     decision = SimpleNamespace(snapshot_id=snapshot, version=review["version"], **shared.fence(state))
     assert joint.accept(db, task, "u", decision)["joint"]["accepted"]
+    with pytest.raises(service.CollaborationError, match="Prepared delivery"):
+        permit.finalize(db, task, "u", prepared)
     assert permit.issue(db, task, "u", request)["projections"] == [["r", "next", "rebased", "patch"]]
     repo.update(target="later")
     plan.update(version="3" * 64)

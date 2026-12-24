@@ -40,6 +40,7 @@ def message(target, grant):
     )
     body = [
         "delivery",
+        grant["purpose"],
         grant["binding_id"],
         grant["expires"],
         grant["version"],
@@ -56,7 +57,11 @@ def message(target, grant):
     return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def issue(db, task, user_id, request):
+def finalize(db, task, user_id, request):
+    return issue(db, task, user_id, request, prepared=request.version)
+
+
+def issue(db, task, user_id, request, *, prepared=None):
     from . import service
 
     state = service._state(db, task.id)
@@ -65,7 +70,7 @@ def issue(db, task, user_id, request):
     projections = []
     if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
         service._fail("SESSION_CHANGED", "Session changed")
-    if state and state.enabled:
+    if service.managed(state):
         service._check_session(state, task)
         service._check_repositories(db, state, task)
         latest = (
@@ -95,7 +100,15 @@ def issue(db, task, user_id, request):
         service.repository_metadata(db, task)
     ):
         service._fail("DELIVERY_HELD", "Not a current download")
+    # Initial checkout and local input already have a captured inventory. A
+    # cold download needs the same preflight even without a PR projection.
+    stage = bool(projections) or target["source"] in {"AGENT_OUTPUT", "PROGRESS", "RESTORE", "DOWNLOAD"}
+    if stage and not version:
+        version = service.content.digest([task.id, request.snapshot_id, request.binding_id])
     grant = {"binding_id": request.binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
+    if prepared is not None and (not stage or prepared != version):
+        service._fail("JOINT_CHANGED", "Prepared delivery no longer matches the branch or review")
+    grant["purpose"] = "stage" if stage and prepared is None else "apply"
     grant["projections"] = projections
     grant["signature"] = base64.b64encode(_key().sign(message(target, grant))).decode()
     return grant

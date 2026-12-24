@@ -609,7 +609,11 @@ def _reconcile_sync(db, task_id=None):
         .join(SddTask, SddTask.id == TaskChatSubmission.task_id)
         .outerjoin(
             CollaborationState,
-            and_(CollaborationState.task_id == TaskChatSubmission.task_id, CollaborationState.enabled.is_(True)),
+            and_(
+                CollaborationState.task_id == TaskChatSubmission.task_id,
+                CollaborationState.snapshot_id.isnot(None),
+                CollaborationState.sync_phase != "OFF",
+            ),
         )
         .filter(
             TaskChatSubmission.status == "PREPARING",

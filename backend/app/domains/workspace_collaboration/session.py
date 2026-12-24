@@ -83,7 +83,7 @@ def latest_snapshot(db, task, _user_id, _request):
     """Downloading never enables collaboration, takes a lease or acknowledges delivery."""
     service._check_task(task)
     state = service._state(db, task.id)
-    if state and state.enabled:
+    if service.managed(state):
         service._check_session(state, task)
         service._check_repositories(db, state, task)
         snapshot_id = (

@@ -71,9 +71,23 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const snapshotId = kind === 'restore' ? local.value?.target?.snapshot_id
       : kind === 'prepare' && payload.initial_delivery ? payload.snapshot_id
       : kind === 'accept_input' || (kind === 'reconcile' && (!payload.preview || payload.progressive)) ? target?.snapshot_id : null
-    const permit = snapshotId ? await remote().post('permit', {
-      snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id,
-    }) : undefined
+    const token = generation
+    const request = { snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id }
+    type Grant = { purpose: 'stage' | 'apply'; version: string }
+    let permit = snapshotId ? await remote().post<Grant>('permit', request) : undefined
+    check(token)
+    if (permit?.purpose === 'stage') {
+      const manifest = target ?? local.value?.target
+      if (!manifest || manifest.snapshot_id !== snapshotId) throw new Error('COLLABORATION_CONTEXT_CHANGED')
+      const wire = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id
+        ? manifestDelta(local.value.baseline, manifest) : manifest
+      await desktop.collaboration.execute({ kind: 'stage_delivery', payload: {
+        task_id: manifest.task_id, target: wire, permit, json_transport: true,
+      } })
+      check(token)
+      permit = await remote().post<Grant>('permit/apply', { ...request, version: permit.version })
+      check(token)
+    }
     const response = await desktop.collaboration.execute({ kind, payload: { ...payload, permit,
       json_transport: true,
       ...(target && transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? { target: manifestDelta(local.value.baseline, target) } : {}),
@@ -91,7 +105,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const fence = () => ({ ...identity, lease_epoch: state.value!.lease_epoch, expected_state_version: state.value!.state_version, expected_workspace_revision: state.value!.workspace_revision, session_generation: state.value!.session_generation, session_revision: state.value!.session_revision })
   const check = (token: number) => { if (generation !== token || disposed) throw new Error('COLLABORATION_CONTEXT_CHANGED') }
   const renew = async () => {
-    if (participating.value && !leaving.value && enabled.value && driver.value && state.value?.driver_connected !== false && Date.now() >= leaseRetryAt && Date.now() - lastLease > 20000) {
+    if ((participating.value || establishing.value) && !leaving.value && enabled.value && driver.value && state.value?.driver_connected !== false && Date.now() >= leaseRetryAt && Date.now() - lastLease > 20000) {
       try {
         await remote().post('lease', { ...identity, lease_epoch: state.value!.lease_epoch })
         lastLease = Date.now(); leaseRetryAt = 0
@@ -103,11 +117,32 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       }
     }
   }
+  let probingBranch = false
+  const refreshDelivery = async () => {
+    const current = state.value, joint = current?.joint
+    if (!current || !joint || probingBranch || busy.value || refreshing || disposed || leaving.value ||
+      document.visibilityState !== 'visible' ||
+      (!joint.delivery && !['pending', 'expert_aligning'].includes(joint.status))) return
+    probingBranch = true
+    const token = generation
+    try {
+      const next = await remote().state()
+      if (disposed || token !== generation || busy.value || refreshing || state.value !== current) return
+      // A new branch tip does not increment the task's state version. Refresh
+      // the card immediately without rescanning the IDE on each branch check.
+      state.value = next
+      if (next.state_version !== current.state_version || next.driver_connected !== current.driver_connected ||
+        (next.joint?.allow && (next.joint.version !== joint.version || !joint.allow))) await refresh()
+    } catch { /* A failed observation cannot authorize delivery. Retry while visible. */ }
+    finally { probingBranch = false }
+  }
+  const branchClock = setInterval(() => {
+    if (state.value?.joint?.delivery?.status !== 'merged') void refreshDelivery()
+  }, 2500)
+  document.addEventListener('visibilitychange', refreshDelivery)
+  window.addEventListener('focus', refreshDelivery)
   const heartbeat = setInterval(() => {
     const current = state.value
-    if (current?.joint && !busy.value && (current.joint.status === 'pending' ||
-      ((current.sync_phase === 'DELIVERY_PENDING' || (current.sync_phase === 'READY' && current.joint.delivery
-        && current.joint.delivery.status !== 'merged')) && document.visibilityState === 'visible'))) void refresh()
     if (available && !participating.value && !busy.value && current?.enabled && current.driver_connected
       && current.driver_user_id === auth.user?.id && current.lease_expires_at
       && Date.parse(current.lease_expires_at) <= Date.now()) {
@@ -342,6 +377,15 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       if (!preview) { await receipt(manifest.snapshot_id, result, token); lastTarget = manifest.snapshot_id }
       deliveryRetryRequired.value = false; error.value = ''
     } catch (reason) {
+      const code = (reason as {response?: {data?: {detail?: {code?: string}}}})?.response?.data?.detail?.code
+      if (token === generation && (['DELIVERY_HELD', 'JOINT_CHANGED', 'SNAPSHOT_CHANGED'].includes(code ?? '') || String(reason).includes('目标分支已更新'))) {
+        lastTarget = ''
+        deliveryRetryRequired.value = false
+        // The visible delivery timer refreshes a moved tip. Never spin inside drainUpdates.
+        const current = await remote().state()
+        check(token); state.value = current
+        return
+      }
       if (token === generation) deliveryRetryRequired.value = true
       throw reason
     } finally { if (ownedBusy && token === generation) busy.value = false }
@@ -497,6 +541,18 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     preparationRequired.value = false
   }
 
+  async function attach(payload: Record<string, unknown>, token: number) {
+    for (let attempt = 0; ; attempt++) {
+      check(token)
+      try { return await remote().enable(payload) }
+      catch (error) {
+        const code = (error as {response?: {data?: {detail?: {code?: string}}}})?.response?.data?.detail?.code
+        if (code !== 'TASK_BUSY' || attempt >= 2) throw error
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)))
+      }
+    }
+  }
+
   async function enable() {
     if (busy.value || !available || !state.value || state.value.repository_configured === false) return
     if (state.value.enabled) { if (!participating.value) await claimDriver(); else await recover(); return }
@@ -518,18 +574,22 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       localStorage.setItem(operationKey, operationId)
       const previousBindingId = local.value?.binding_id
       check(token)
-      const { initial_delivery: delivery, ...accepted } = await remote().enable({ ...identity, operation_id: operationId,
-        checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) })
+      const { initial_delivery: delivery, ...accepted } = await attach({ ...identity, operation_id: operationId,
+        checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) }, token)
       check(token); state.value = accepted
       acquiredLeaseEpoch = accepted.lease_epoch
       const enabledAt = performance.now()
       preparationRequired.value = true
       let prepared: number
-      if (inspected) prepared = await receiveCheckout(delivery, token, inspected, previousBindingId)
+      if (inspected && delivery) prepared = await receiveCheckout(delivery, token, inspected, previousBindingId)
       else {
-        await prepareCurrentBinding(token, previousBindingId)
+        await prepareCurrentBinding(token, previousBindingId, inspected)
         prepared = performance.now()
-        if (accepted.snapshot_id) await reconcile(await snapshot(accepted.snapshot_id), token)
+        // An attach neither acknowledges the current output nor changes the running input.
+        const current = await remote().state()
+        check(token); state.value = current
+        if (current.sync_phase === 'DELIVERY_PENDING' && current.snapshot_id && current.joint?.allow !== false)
+          await reconcile(await snapshot(current.snapshot_id), token)
       }
       participating.value = true; receivedOnce.value = false
       localStorage.removeItem(operationKey)
@@ -699,14 +759,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (local.value) local.value = { ...local.value, released: true, suspended: true }
     transportStatus = null
   }
-  async function leave(): Promise<boolean> {
+  async function leave(explicit = false): Promise<boolean> {
     if (leaving.value) return false
     if (!participating.value) return true
     leaving.value = true; generation++; refreshQueued = false; localRefreshQueued = false; eventVersion = 0
     const lease = state.value && { ...identity, lease_epoch: state.value.lease_epoch, operation_id: crypto.randomUUID() }
     try {
       await suspendLocal()
-      if (lease && driver.value && enabled.value) state.value = await remote().post('release-driver', lease)
+      if (lease && driver.value && enabled.value) {
+        // Navigation releases the lease. The switch also detaches the device
+        // unless a local conflict or an unfinished handoff still needs it.
+        const detach = explicit && ['READY', 'DELIVERY_PENDING', 'RUNNING', 'WAITING_HITL'].includes(state.value!.sync_phase)
+        state.value = detach
+          ? await remote().post('disable', { ...fence(), operation_id: lease.operation_id })
+          : await remote().post('release-driver', lease)
+      }
       participating.value = false; error.value = ''; return true
     } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')); return false }
     finally { leaving.value = false; busy.value = false }
@@ -818,6 +885,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     void refresh()
   }, { immediate: true })
   onScopeDispose(() => {
+    document.removeEventListener('visibilitychange', refreshDelivery)
+    window.removeEventListener('focus', refreshDelivery)
+    clearInterval(branchClock)
     disposed = true; generation++; clearInterval(heartbeat); clearInterval(stageClock); stopMappingUpdates(); stopLocalUpdates?.()
   })
   return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, view, handoffLocalChanges, listBackups, exportBackup }
@@ -861,7 +931,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     participating: computed(() => active.value?.participating.value || false), leaving: computed(() => active.value?.leaving.value || false),
     receivedOnce: computed(() => active.value?.receivedOnce.value || false),
     receiveReviewed: async (action?: 'receive' | 'rework') => { await active.value?.receiveReviewed(action) },
-    leave: async () => active.value ? active.value.leave() : true, receiveOnce: async () => { await active.value?.receiveOnce() },
+    leave: async () => active.value ? active.value.leave(true) : true, receiveOnce: async () => { await active.value?.receiveOnce() },
     viewerId: computed(() => auth.user?.id),
     supported: computed(() => Boolean(active.value)), available: Boolean(getSddDesktop()?.collaboration),
     state: computed(() => active.value?.state.value || null), local: computed(() => active.value?.local.value || null),

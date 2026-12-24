@@ -37,7 +37,7 @@ const pendingCloseout = shallowRef<{ leaseEpoch?: number; submit: (leaseEpoch?: 
 const collaborationState = computed(() => props.collaboration?.state.value)
 const unsentFiles = computed(() => props.collaboration?.local?.value?.local_changes?.length
   ?? collaborationState.value?.pending_local_changes?.length ?? 0)
-const driverId = computed(() => collaborationState.value?.driver_connected ? collaborationState.value.driver_user_id : undefined)
+const driverId = computed(() => collaborationState.value?.driver_connected ? collaborationState.value.driver_user_id ?? undefined : undefined)
 const ownHost = computed(() => Boolean(driverId.value && driverId.value === props.userId))
 const connecting = computed(() => props.collaboration?.phase.value === 'ENABLING' || Boolean(props.collaboration?.establishing.value))
 const submissionBlocked = computed(() => Boolean(props.agentActive || connecting.value || (driverId.value && !ownHost.value)))
@@ -440,5 +440,3 @@ h2 {
   }
 }
 </style>
-
-

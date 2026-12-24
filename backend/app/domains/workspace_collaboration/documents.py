@@ -31,7 +31,7 @@ def requested(db, task, job, submission, current):
     if prior and prior != name:
         raise ValueError("请先退出当前共写文档")
     if service.has_repository_bindings(db, task):
-        raise ValueError("有仓库的任务请先开启本地协同，在仓库内编辑 Markdown")
+        return None
     return name
 
 

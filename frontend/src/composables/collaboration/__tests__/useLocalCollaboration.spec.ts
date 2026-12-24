@@ -49,6 +49,7 @@ beforeEach(() => {
   mocks.api.post.mockImplementation(async (action, body) => {
     if (action === 'enable') state = { ...state, ...body, driver_user_id: mocks.auth.user!.id, enabled: true, sync_phase: 'DELIVERY_PENDING', input_snapshot_id: manifest.snapshot_id }
     if (action === 'receipt') state = { ...state, sync_phase: body.conflicts.length ? 'CONFLICT_PENDING' : 'READY' }
+    if (action === 'disable') state = { ...state, enabled: false, driver_connected: false, lease_epoch: state.lease_epoch + 1 }
     if (action === 'release-driver') state = { ...state, driver_connected: false, lease_epoch: state.lease_epoch + 1 }
     if (action === 'claim-driver') state = { ...state, ...body, driver_connected: true, sync_phase: 'DELIVERY_PENDING' }
     if (action === 'latest-snapshot') return manifest
@@ -71,7 +72,7 @@ beforeEach(() => {
   mocks.native.mockImplementation(async ({ kind, payload }) => {
     if (kind === 'inspect_mappings' || kind === 'stage_mappings') return { ready: true, checks: manifest.repositories.map(repo => ({ task_repository_id: repo.task_repository_id, local_path: `G:/${repo.repo_slug}`, expected_head: repo.base_commit_sha, local_head: repo.base_commit_sha, clean: true, changes: [], errors: [] })) }
     if (kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories }
-    if (kind === 'binding' && payload.optional && !state.enabled) return null
+    if (kind === 'binding' && payload.optional && !state.enabled) return local.suspended ? local : null
     if (['status', 'binding'].includes(kind) && !state.enabled) throw new Error('COLLABORATION_BINDING_MISSING')
     if (kind === 'missing_objects') return { missing: [] }
     if (kind === 'capture') return { manifest, status: local, objects: [] }
@@ -84,6 +85,57 @@ afterEach(async () => {
 })
 
 describe('local collaboration coordinator', () => {
+  it('reuses the operation ID when the first attach races an Agent capture', async () => {
+    setup(); await flushPromises()
+    mocks.api.enable.mockRejectedValueOnce({ response: { data: { detail: { code: 'TASK_BUSY' } } } })
+    const joining = controller.enable()
+    await flushPromises(); await vi.advanceTimersByTimeAsync(251); await joining
+    expect(controller.participating.value).toBe(true)
+    expect(mocks.api.enable).toHaveBeenCalledTimes(2)
+    expect(mocks.api.enable.mock.calls[0]![0]).toEqual(mocks.api.enable.mock.calls[1]![0])
+  })
+  it('joins a running cloud task without delivering its input and detaches without stopping it', async () => {
+    state = { ...state, sync_phase: 'RUNNING' }
+    mocks.api.enable.mockImplementation(async payload => {
+      state = { ...state, ...payload, enabled: true, driver_user_id: mocks.auth.user!.id }
+      return state
+    })
+    setup(); await flushPromises(); await controller.enable()
+    expect(controller.participating.value).toBe(true)
+    expect(mocks.native.mock.calls.some(([r]) => ['reconcile', 'accept_input'].includes(r.kind))).toBe(false)
+    expect(await controller.leave()).toBe(true)
+    expect(state.enabled).toBe(false)
+    expect(state.sync_phase).toBe('RUNNING')
+    expect(controller.submissionMetadata()).toEqual({})
+  })
+  it('refreshes a changed tip without an event or local scan on an unconnected task', async () => {
+    state = { ...state, sync_phase: 'READY', joint: { status: 'review', allow: false, accepted: false,
+      version: 'old', participants: 2, paths: [], checks: [], snapshot_id: manifest.snapshot_id,
+      delivery: { status: 'ready', version: 'old', task: 'a', names: {}, repositories: [] } } }
+    setup(); await flushPromises()
+    mocks.native.mockClear()
+    state = { ...state, joint: { ...state.joint!, version: 'new', status: 'delivery_checking' } }
+    await vi.advanceTimersByTimeAsync(2501)
+    expect(controller.state.value?.joint?.version).toBe('new')
+    expect(mocks.native).not.toHaveBeenCalled()
+  })
+  it('stages a one-off download before requesting the bound write grant', async () => {
+    const post = mocks.api.post.getMockImplementation()!
+    const order: string[] = []
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action === 'permit') return { purpose: 'stage', version: 'current' }
+      if (action === 'permit/apply') { order.push(body.version); return { purpose: 'apply', version: body.version } }
+      return post(action, body)
+    })
+    const native = mocks.native.getMockImplementation()!
+    mocks.native.mockImplementation(async request => {
+      if (['stage_delivery', 'reconcile'].includes(request.kind)) order.push(request.kind + '-' + request.payload.permit.purpose)
+      return native(request)
+    })
+    setup(); await flushPromises(); await controller.receiveOnce()
+    expect(order).toEqual(['stage_delivery-stage', 'current', 'reconcile-apply'])
+    expect(state.enabled).toBe(false)
+  })
   it.each(['pending', 'overlap', 'semantic_conflict', 'review'])('holds %s without forcing another local input', async status => {
     setup(); await flushPromises(); await controller.enable()
     mocks.native.mockClear(); mocks.api.post.mockClear()
@@ -424,6 +476,7 @@ describe('local collaboration coordinator', () => {
   it('labels reconnection as reusing the baseline and skips the first-connection cleanliness gate', async () => {
     setup(); await flushPromises(); await controller.enable(); await controller.leave()
     local = { ...local, released: true, suspended: true }
+    mocks.api.enable.mockImplementation(async payload => mocks.api.post('enable', payload))
     const native = mocks.native.getMockImplementation()!
     let finish!: () => void
     const pending = new Promise<void>(resolve => { finish = resolve })
@@ -495,7 +548,7 @@ describe('local collaboration coordinator', () => {
   it('keeps release failures visible and permits a retry instead of silently leaving a lease behind', async () => {
     setup(); await flushPromises(); await controller.enable()
     const post = mocks.api.post.getMockImplementation()!
-    mocks.api.post.mockImplementation(async (action, body) => { if (action === 'release-driver') throw new Error('release unavailable'); return post(action, body) })
+    mocks.api.post.mockImplementation(async (action, body) => { if (action === 'disable') throw new Error('release unavailable'); return post(action, body) })
     expect(await controller.leave()).toBe(false)
     expect(controller.participating.value).toBe(true)
     expect(controller.error.value).toContain('release unavailable')
@@ -950,7 +1003,7 @@ describe('local collaboration coordinator', () => {
     local = {...local, target: undefined, conflicts: []}
     const handoff = {...manifest, snapshot_id: 'handoff2', workspace_revision: 2, source: 'HUMAN_HANDOFF' as const}
     const final = {...manifest, snapshot_id: 'final3', workspace_revision: 3, source: 'AGENT_OUTPUT' as const}
-    state = {...state, sync_phase: 'DELIVERY_PENDING', snapshot_id: final.snapshot_id,
+    state = {...state, enabled: true, sync_phase: 'DELIVERY_PENDING', snapshot_id: final.snapshot_id,
       input_snapshot_id: handoff.snapshot_id, input_submission_id: 'submission2', input_mode: 'LOCAL'}
     mocks.api.snapshot.mockImplementation(async id => id === handoff.snapshot_id ? handoff : final)
     await controller.refresh()

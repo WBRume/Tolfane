@@ -173,12 +173,17 @@ def assessment(db, task, state, *, issue=False):
             status = "delivery_" + plan["status"]
         elif any(repo["limited"] or repo["base"] != repo["target"] for repo in plan["repositories"]):
             status = "review"
-    accepted = status == "review" and current.get("accepted") == [
-        version,
-        state.driver_user_id,
-        state.binding_id,
-        state.lease_epoch,
-    ]
+    accepted = (
+        status == "review"
+        and state.enabled
+        and current.get("accepted")
+        == [
+            version,
+            state.driver_user_id,
+            state.binding_id,
+            state.lease_epoch,
+        ]
+    )
     return {
         "status": status,
         "version": version,

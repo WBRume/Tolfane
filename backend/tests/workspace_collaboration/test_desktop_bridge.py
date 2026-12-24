@@ -183,9 +183,13 @@ def test_real_desktop_multi_repository_round_trip_preserves_parallel_edits(envir
         local_repositories.append({**repo, "local_path": str(mapped), "configured_git_url": fork_url})
 
     def authorize(target):
-        return permit.issue(
-            db, task, "u", SimpleNamespace(snapshot_id=target["snapshot_id"], binding_id=state["binding_id"])
-        )
+        request = SimpleNamespace(snapshot_id=target["snapshot_id"], binding_id=state["binding_id"])
+        grant = permit.issue(db, task, "u", request)
+        if grant["purpose"] == "stage":
+            desktop("stage_delivery", {"task_id": task.id, "target": target, "permit": grant})
+            request.version = grant["version"]
+            return permit.finalize(db, task, "u", request)
+        return grant
 
     prepared = desktop(
         "prepare",

@@ -75,6 +75,7 @@ def workspace(tmp_path):
     source = layout.root / "imports" / "upstream"
     source.mkdir(parents=True)
     git(source, "init", "-b", "main")
+    git(source, "config", "core.autocrlf", "false")
     baseline = b"one\ntwo\nthree\n" + b"other\n" * 10 + b"tail\n"
     (source / "file.txt").write_bytes(baseline)
     git(source, "add", ".")
@@ -217,19 +218,25 @@ def test_two_repositories_cannot_recommend_opposite_orders():
     assert [r["waiting"] for r in rows] == [["b"], ["b"]]
 
 
-def test_permit_revalidates_remote_even_inside_cache_ttl(tmp_path, monkeypatch):
+def test_state_and_permit_immediately_discard_stale_branch(tmp_path, monkeypatch):
     state = {"id": "a", "open": False, "repositories": [{"task_repository_id": "r"}]}
     node = SimpleNamespace(root=tmp_path, plan=lambda _: (state, [state], "current"), layout=None)
+    key = delivery.trees.digest([delivery.POLICY, "current", ["old"]])
     result = {
-        "version": "proof",
+        "version": key,
         "repositories": [{"status": "ready", "repository": "r", "target": "old", "patch": "sensitive"}],
     }
-    monkeypatch.setattr(
-        delivery, "read_json", lambda _: {"vector": "current", "checked": time.time(), "result": result}
-    )
-    monkeypatch.setattr(delivery, "remote", lambda *_: "new")
+    scheduled = []
+    monkeypatch.setattr(delivery, "read_json", lambda path: result if key in path.name else None)
+    monkeypatch.setattr(delivery, "_schedule", lambda *args: scheduled.append(args[4]))
+    monkeypatch.setattr(delivery, "remote", lambda *_: "old")
     assert "patch" not in delivery.assess(node, "a", "current")["repositories"][0]
-    assert delivery.assess(node, "a", "current", issue=True)["status"] == "checking"
+    assert delivery.assess(node, "a", "current", issue=True)["repositories"][0]["patch"] == "sensitive"
+    monkeypatch.setattr(delivery, "remote", lambda *_: "new")
+    for issue in (False, True):
+        pending = delivery.assess(node, "a", "current", issue=issue)
+        assert pending["status"] == "checking" and not pending["repositories"] and pending["version"] != key
+    assert scheduled == [["new"], ["new"]]
     assert delivery.assess(node, "a", "stale", issue=True)["status"] == "checking"
 
 

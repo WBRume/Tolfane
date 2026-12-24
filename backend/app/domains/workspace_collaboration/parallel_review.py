@@ -31,7 +31,7 @@ class ParallelReview(BaseModel):
 
 
 def _cut(db, task, state):
-    if not state or not state.enabled or task.business_state != "TASK_IN_PROGRESS" or task.baselined_at:
+    if not service.managed(state) or task.business_state != "TASK_IN_PROGRESS" or task.baselined_at:
         return None, []
     service._check_session(state, task)
     repositories = service._check_repositories(db, state, task)
@@ -57,7 +57,8 @@ def _peers(db, task, ids, peer_id):
             SddTask.task_type == TaskType.DEVELOPMENT,
             SddTask.business_state == "TASK_IN_PROGRESS",
             SddTask.baselined_at.is_(None),
-            CollaborationState.enabled.is_(True),
+            CollaborationState.snapshot_id.isnot(None),
+            CollaborationState.sync_phase != "OFF",
             SddTask.id.in_(db.query(SddTaskRepository.task_id).filter(SddTaskRepository.repository_id.in_(ids))),
         )
     )

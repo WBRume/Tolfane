@@ -49,3 +49,29 @@ def test_enable_requires_exact_commits_before_establishing_a_binding(environment
         service.enable(db, task, "u", request)
     assert error.value.code == "CHECKOUT_BASE_MISMATCH"
     assert db.get(CollaborationState, task.id) is None
+
+
+def test_cloud_run_survives_desktop_attach_detach_and_retry(environment):
+    from app.domains.workspace_collaboration.schemas import Fence
+    from tests.workspace_collaboration.test_service import fence
+
+    db, task, _ = environment
+    state, _ = service._open_workspace(db, task, None, service.repository_metadata(db, task))
+    state.input_submission_id = "submission"
+    service._bind_execution(state, "submission", "run", 1)
+    db.commit()
+    original = state.snapshot_id, state.workspace_revision, state.run_id
+    assert service.managed(state) and not state.enabled and state.binding_id is None
+    attached = enabled(environment)
+    assert attached["sync_phase"] == "RUNNING" and "initial_delivery" not in attached
+    assert attached["input_mode"] == "CLOUD"
+    request = Fence(**fence(attached))
+    for _ in range(2):
+        result = service.disable(db, task, "u", request, "detach")
+        db.commit()
+        assert result["sync_phase"] == "RUNNING" and not result["enabled"]
+        assert state.binding_id is None and state.driver_user_id is None
+        assert original == (state.snapshot_id, state.workspace_revision, state.run_id)
+    again = service.enable(db, task, "u", enable_request(db, task, operation_id="other"))
+    assert again["binding_id"] != attached["binding_id"]
+    assert again["snapshot_id"] == original[0]

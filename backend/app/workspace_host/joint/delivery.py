@@ -260,19 +260,33 @@ def _coordinate(rows, task):
         _gate(row, [i for i in row["order"] if i not in row["merged"]], task)
 
 
-def _probe(node, owner, members, vector, root):
-    deadline = time.monotonic() + SECONDS
-    targets = [remote(node.layout, r, deadline) for r in owner["repositories"]]
-    key = trees.digest([POLICY, vector, targets])
-    path = root / ("delivery-" + key + ".json")
-    result = read_json(path)
-    if not result:
-        result = _build(node, owner, members, targets, key, deadline)
-        if node.plan(owner["id"])[2] != vector:
+def _probe(node, owner, members, vector, targets, key, path):
+    try:
+        result = _build(node, owner, members, targets, key, time.monotonic() + SECONDS)
+    except (Budget, OSError, ValueError):
+        result = {"version": key, "repositories": [], "unavailable": True, "retry_after": time.time() + 5}
+    if node.plan(owner["id"])[2] != vector:
+        return
+    # Only the expensive trial is reusable. A branch name never identifies a result.
+    if any(row["status"] == "budget" for row in result["repositories"]):
+        result["retry_after"] = time.time() + 15
+    write_json(path, result)
+
+
+def _schedule(node, owner, members, vector, targets, key, path):
+    def finish(future):
+        with _lock:
+            if _pending.get(path) is future:
+                del _pending[path]
+        if error := future.exception():
+            logging.getLogger(__name__).warning("Delivery check failed for %s: %s", owner["id"], type(error).__name__)
+
+    with _lock:
+        if path in _pending or len(_pending) >= 16:
             return
-        if all(r["status"] != "budget" for r in result["repositories"]):
-            write_json(path, result)
-    write_json(root / "delivery.json", {"vector": vector, "checked": time.time(), "result": result})
+        future = _pool.submit(_probe, node, owner, members, vector, targets, key, path)
+        _pending[path] = future
+    future.add_done_callback(finish)
 
 
 def assess(node, task_id, vector, issue=False):
@@ -280,50 +294,26 @@ def assess(node, task_id, vector, issue=False):
     pending = {"status": "checking", "repositories": [], "version": vector}
     if current != vector or any(m["open"] for m in members):
         return pending
-    root = node.root / task_id / "records"
-    tag = str(root), vector
-    cached = read_json(root / "delivery.json")
-    if not cached or cached["vector"] != vector or time.time() - cached["checked"] > 15:
-        with _lock:
-            future = _pending.get(tag)
-            if not future:
-                if len(_pending) >= 16:
-                    return pending
-                future = _pool.submit(_probe, node, owner, members, vector, root)
-                _pending[tag] = future
-
-        def finish(f):
-            with _lock:
-                if _pending.get(tag) is f:
-                    del _pending[tag]
-            if f.exception():
-                logging.getLogger(__name__).warning(
-                    "Delivery check failed for %s: %s", task_id, type(f.exception()).__name__
-                )
-                write_json(
-                    root / "delivery.json",
-                    {"vector": vector, "checked": time.time(), "result": dict(pending, status="unavailable")},
-                )
-
-        future.add_done_callback(finish)
-        if not cached or cached["vector"] != vector or time.time() - cached["checked"] > 45:
-            return pending
-    result = cached["result"]
-    if "status" in result:
-        return result
+    deadline = time.monotonic() + 10
+    try:
+        targets = [remote(node.layout, r, deadline) for r in owner["repositories"]]
+    except (Budget, ValueError, OSError):
+        return dict(pending, status="unavailable")
+    key = trees.digest([POLICY, vector, targets])
+    path = node.root / task_id / "records" / ("delivery-" + key + ".json")
+    result = read_json(path)
+    if not result or result["version"] != key or result.get("retry_after", float("inf")) <= time.time():
+        _schedule(node, owner, members, vector, targets, key, path)
+        return dict(pending, version=key)
+    if node.plan(task_id)[2] != vector:
+        return pending
+    if result.get("unavailable"):
+        return dict(pending, status="unavailable", version=key)
     repos = result["repositories"]
     states = {r["status"] for r in repos}
     status = next((k for k in ("cycle", "failed", "budget", "conflict", "waiting", "merged") if k in states), "ready")
     if not repos or "merged" in states and "ready" in states:
         status = "conflict"
-    if issue and status == "ready":
-        deadline = time.monotonic() + 10
-        try:
-            tips = {r["task_repository_id"]: remote(node.layout, r, deadline) for r in owner["repositories"]}
-        except (Budget, ValueError, OSError):
-            return dict(pending, status="unavailable")
-        if any(tips[r["repository"]] != r["target"] for r in repos) or node.plan(task_id)[2] != vector:
-            return pending
     if not issue:
         repos = [{k: v for k, v in row.items() if k != "patch"} for row in repos]
-    return dict(result, status=status, repositories=repos)
+    return {"version": key, "status": status, "repositories": repos}

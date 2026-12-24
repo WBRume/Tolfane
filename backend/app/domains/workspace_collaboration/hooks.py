@@ -64,7 +64,16 @@ def _validate_job(db, job_id: str, run_token: str | None):
     job = db.get(SddAiJob, job_id)
     if not job or not job.task_id:
         return None
-    return service.validate_execution(db, db.get(SddTask, job.task_id), job.id, expected_run_token=run_token)
+    task = db.get(SddTask, job.task_id)
+    if not (job.context_json or {}).get("collaboration"):
+        service.start_cloud(db, task, job, run_token)
+    manifest = service.validate_execution(db, task, job.id, expected_run_token=run_token)
+    if manifest:
+        from .session import is_cloud_input
+
+        submission = (job.context_json or {}).get("submission_id")
+        manifest["cloud_input"] = not submission or is_cloud_input(db, task.id, submission)
+    return manifest
 
 
 def _stage_progress(db, job_id: str, run_token: str | None):
@@ -128,7 +137,14 @@ async def execution(job_id: str):
 
     attempt = current_agent_attempt()
     run_token = attempt.run_token if attempt else None
-    accepted = await run_db_txn(lambda db: _validate_job(db, job_id, run_token))
+    from app.core.offload import run_git_job
+    from app.database import SessionLocal
+
+    def prepare_input():
+        with SessionLocal() as db, db.begin():
+            return _validate_job(db, job_id, run_token)
+
+    accepted = await run_git_job(prepare_input)
     stop = asyncio.Event()
     collector = asyncio.create_task(_progress_loop(job_id, stop, run_token)) if accepted else None
     try:
@@ -158,7 +174,7 @@ def _settle_job(db, job_id: str) -> None:
             documents.settle(db, task, job, current)
         return
     state = db.get(CollaborationState, job.task_id)
-    if not state or not state.enabled or state.run_id != job.id:
+    if not service.managed(state) or state.run_id != job.id:
         if row := documents.operation(db, job.task_id, job.id):
             row.status = "COMPLETED"
         return
@@ -218,7 +234,6 @@ async def recover_deliveries() -> None:
             for row in db.query(SddAiJob.id)
             .join(CollaborationState, CollaborationState.run_id == SddAiJob.id)
             .filter(
-                CollaborationState.enabled.is_(True),
                 CollaborationState.sync_phase.in_(["RUNNING", "WAITING_HITL", "STOPPING"]),
                 SddAiJob.status.in_([*STOPPED_STATUSES, AiJobStatus.ORPHANED]),
             )
@@ -266,7 +281,7 @@ async def finish_restore(task_id: str, operation_id: str, run_txn) -> None:
 
 def minimal_context(accepted) -> str:
     """Small deterministic metadata; source files stay in the task workspace."""
-    if not accepted:
+    if not accepted or accepted.get("cloud_input"):
         return ""
     snapshot = accepted.get("input_snapshot_id") or accepted.get("snapshot_id") or ""
     revision = accepted.get("workspace_revision", "")

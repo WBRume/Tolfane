@@ -1,10 +1,11 @@
 import gzip
 import json
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
-from app.domains.workspace_collaboration import service, session
+from app.domains.workspace_collaboration import permit, service, session
 from app.domains.workspace_collaboration.models import CollaborationState
 from app.domains.workspace_collaboration.router import ReleaseRequest, _download_response
 from app.domains.workspace_collaboration.schemas import DriverOperation, LeaseRequest
@@ -71,6 +72,15 @@ def test_receive_once_creates_no_binding_or_lease_and_reuses_unchanged_snapshot(
     assert len(result["repositories"]) == 2
     assert db.get(CollaborationState, task.id) is None
     assert session.latest_snapshot(db, task, "u", None)["snapshot_id"] == result["snapshot_id"]
+    target = SimpleNamespace(snapshot_id=result["snapshot_id"], binding_id="receive-once")
+    stage = permit.issue(db, task, "u", target)
+    assert stage["purpose"] == "stage" and not stage["projections"]
+    staged = SimpleNamespace(**vars(target), version=stage["version"])
+    assert permit.finalize(db, task, "u", staged)["purpose"] == "apply"
+    staged.binding_id = "another-device"
+    with pytest.raises(service.CollaborationError, match="Prepared delivery"):
+        permit.finalize(db, task, "u", staged)
+    assert db.get(CollaborationState, task.id) is None
 
 
 def test_receive_from_an_active_task_preserves_lease_and_delivery(environment):

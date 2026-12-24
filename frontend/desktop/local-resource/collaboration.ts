@@ -11,7 +11,7 @@ import { observeFile, updateObservation } from './collaboration-observation'
 import { prepareTaskWorktree } from './collaboration-prepare'
 import { inspectMappedRepositories } from './collaboration-mapped'
 import { authorizeDelivery } from './collaboration-permit'
-import { prepareDeliveries } from './collaboration-delivery'
+import { prepareDeliveries, verifyDelivery } from './collaboration-delivery'
 import { checkoutFilesDigest } from './collaboration-clean'
 import { initializeMapped } from './collaboration-initialize'
 import {
@@ -166,7 +166,7 @@ export class CollaborationRuntime {
   }
   private dispatch(kind: string, payload: any, checkout?: { repositories: LocalRepository[]; snapshots: SyncRepository[] }): any {
     this.index.beginOperation()
-    if (['prepare', 'capture', 'reconcile', 'restore', 'accept_input'].includes(kind)) {
+    if (['prepare', 'capture', 'stage_delivery', 'reconcile', 'restore', 'accept_input'].includes(kind)) {
       const binding = this.findBinding(payload.task_id)
       if (binding?.initialization && !binding.initialization.receipt) fail('COLLABORATION_INITIALIZATION_PENDING')
       if (binding && payload.target?.session_generation < binding.metadata.session_generation) fail('COLLABORATION_SESSION_CHANGED')
@@ -188,6 +188,13 @@ export class CollaborationRuntime {
       case 'capture': return this.capture(payload)
       case 'accept_input': return this.acceptInput(payload)
       case 'backups': return this.listBackups(payload.task_id)
+      case 'stage_delivery': {
+        const binding = this.load(payload.task_id)
+        this.validateTarget(binding, payload.target)
+        prepareDeliveries(binding, payload.target, payload.permit, () => this.scan(binding))
+        this.save(binding)
+        return { version: binding.stagedDelivery!.version }
+      }
       case 'reconcile': return this.reconcile(payload)
       case 'restore': return this.restore(payload)
       default: fail('UNSUPPORTED_COLLABORATION_OPERATION')
@@ -403,10 +410,11 @@ export class CollaborationRuntime {
     return changes
   }
   private status(binding: SyncBinding, local?: SyncManifest, verify = true, verifyRaw = false) {
-    try { local ??= this.scan(binding, verify, verifyRaw) } catch (error) { return { ...binding, state: 'RECOVERY_REQUIRED', local_changes: [], errors: [String(error)] } }
+    const { stagedDelivery: _pending, ...visible } = binding
+    try { local ??= this.scan(binding, verify, verifyRaw) } catch (error) { return { ...visible, state: 'RECOVERY_REQUIRED', local_changes: [], errors: [String(error)] } }
     const received = this.received(binding)
     this.observations.set(binding.task_id, received === local ? local : structuredClone(local))
-    return { ...binding, state: binding.errors.length ? 'RECOVERY_REQUIRED' : binding.conflicts.length ? 'CONFLICT_PENDING'
+    return { ...visible, state: binding.errors.length ? 'RECOVERY_REQUIRED' : binding.conflicts.length ? 'CONFLICT_PENDING'
       : binding.baseline?.snapshot_id ? 'READY' : 'PREPARED', local_changes: received === local ? [] : this.changes(received, local), manifest: local, received,
       local_scan_seq: this.scanSequence(binding, local), ...this.backupDirectories(binding), scan_metrics: this.index.measurements() }
   }
@@ -509,6 +517,8 @@ export class CollaborationRuntime {
     const writing = !payload.preview || payload.progressive
     if (writing) authorizeDelivery(binding, target, payload.permit)
     this.validateTarget(binding, target)
+    const staged = writing && (payload.permit.projections.length || binding.stagedDelivery?.snapshot === target.snapshot_id)
+      ? verifyDelivery(binding, target, payload.permit) : undefined
     if (!payload.preview) {
       identifier(payload.operation_id)
       if (binding.target && binding.target.snapshot_id !== target.snapshot_id) {
@@ -518,7 +528,10 @@ export class CollaborationRuntime {
       }
       binding.target = target; binding.errors = []; this.save(binding)
     }
-    const local = initial ? structuredClone(initial.local) : this.scan(binding), conflicts: SyncConflict[] = []
+    // Only inventory is reused. Observe every affected path again below and
+    // condition writes on the bytes read, including after a desktop restart.
+    const inventory = initial?.local ?? staged?.local
+    const local = inventory ? structuredClone(inventory) : this.scan(binding), conflicts: SyncConflict[] = []
     const writes: Array<() => void> = []
     const newlyApplied: Record<string, SyncFile | null> = {}
     for (const repo of target.repositories) {
@@ -585,10 +598,6 @@ export class CollaborationRuntime {
       }
     }
     // One revision is a single delivery group, including script outputs in different repositories.
-    if (!payload.preview && !conflicts.length && payload.permit.projections.length) {
-      prepareDeliveries(binding, target, payload.permit)
-      this.save(binding)
-    }
     if (!conflicts.length && writes.length) {
       authorizeDelivery(binding, target, payload.permit)
       for (const write of writes) {
@@ -597,7 +606,7 @@ export class CollaborationRuntime {
       }
     }
     if (payload.preview) {
-      if (payload.progressive) { this.index.invalidate(newlyApplied); this.save(binding) }
+      if (payload.progressive) { delete binding.stagedDelivery; this.index.invalidate(newlyApplied); this.save(binding) }
       return { ...this.status(binding, local), preview_conflicts: conflicts, preview: target }
     }
     binding.conflicts = conflicts
@@ -605,6 +614,7 @@ export class CollaborationRuntime {
     if (!conflicts.length && !binding.errors.length) {
       this.verifyApplied(binding, local, newlyApplied)
       if (!binding.errors.length) {
+        if (staged) { binding.deliveries = staged.entries; delete binding.stagedDelivery }
         binding.baseline = target; binding.target = null; binding.applied = {}; binding.metadata = this.metadata(target)
       }
     }
@@ -629,6 +639,8 @@ export class CollaborationRuntime {
     if (!binding.target || !binding.conflict_set_id || payload.conflict_set_id !== binding.conflict_set_id) fail('COLLABORATION_CONFLICT_CONFIRMATION_EXPIRED')
     const target = binding.target!
     authorizeDelivery(binding, target, payload.permit)
+    const staged = payload.permit.projections.length || binding.stagedDelivery?.snapshot === target.snapshot_id
+      ? verifyDelivery(binding, target, payload.permit) : undefined
     if (!Array.isArray(payload.selected) || !payload.selected.length) fail('COLLABORATION_SELECTED_FILES_REQUIRED')
     for (const selected of payload.selected) {
       const conflict = binding.conflicts.find(file => file.task_repository_id === selected.task_repository_id && file.path === selected.path)
@@ -640,7 +652,7 @@ export class CollaborationRuntime {
       const right = binding.conflicts.find(file => file.task_repository_id === b.task_repository_id && file.path === b.path)
       return Number(!!left?.cloud) - Number(!!right?.cloud) || b.path.length - a.path.length
     })
-    const local = structuredClone(this.observations.get(binding.task_id) ?? this.scan(binding))
+    const local = structuredClone(staged?.local ?? this.observations.get(binding.task_id) ?? this.scan(binding))
     const restored: Record<string, SyncFile | null> = {}
     const forms = new Map<string, Map<string, CheckoutForm>>()
     for (const repo of binding.repositories) if (selectedFiles.some(item => item.task_repository_id === repo.task_repository_id)) {
@@ -676,7 +688,7 @@ export class CollaborationRuntime {
     binding.conflict_set_id = binding.conflicts.length ? hash(JSON.stringify([target.snapshot_id, binding.conflicts])) : null
     this.index.invalidate(restored); this.save(binding)
     if (!binding.conflicts.length && !binding.errors.length)
-      return this.reconcile({ ...payload, target })
+      return this.reconcile({ ...payload, target }, { binding, local })
     return this.status(binding, local)
   }
   private backupDirectories(binding: SyncBinding) {

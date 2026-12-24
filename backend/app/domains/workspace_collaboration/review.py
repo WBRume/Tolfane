@@ -257,7 +257,7 @@ def diff(db, task, user_id, scope: str = "cumulative"):
     if scope == "cumulative":
         baseline = committed_baseline(db, task, user_id)
         cloud = session.latest_snapshot(db, task, user_id, None)
-        running = bool(state and state.enabled and state.sync_phase in service.ACTIVE_PHASES)
+        running = bool(service.managed(state) and state.sync_phase in service.ACTIVE_PHASES)
     else:
         baseline, cloud, running = _round(db, task, user_id)
     old, new = _entries(baseline), _entries(cloud)
@@ -298,8 +298,7 @@ def diff(db, task, user_id, scope: str = "cumulative"):
         "cloud_snapshot_id": cloud["snapshot_id"],
         "parallel_review": bool(
             scope == "cumulative"
-            and state
-            and state.enabled
+            and service.managed(state)
             and task.business_state == "TASK_IN_PROGRESS"
             and not task.baselined_at
         ),
@@ -313,7 +312,7 @@ def diff(db, task, user_id, scope: str = "cumulative"):
 def _round(db, task, _user_id):
     """The cut this round started from, the cloud cut and whether a round is running."""
     state = service._state(db, task.id)
-    if state and state.enabled:
+    if service.managed(state):
         cloud = session.latest_snapshot(db, task, _user_id, None)
         baseline = service.get_snapshot(db, task.id, state.input_snapshot_id or state.snapshot_id)
         return baseline, cloud, state.sync_phase in service.ACTIVE_PHASES

@@ -10,43 +10,34 @@ from __future__ import annotations
 from base64 import b64decode
 from datetime import datetime, timedelta
 from pathlib import Path
-from time import perf_counter
 from uuid import uuid4
 
-from loguru import logger
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessionOperationStatus, TaskSessionTurn
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.task.models.task_repository import SddTaskRepository
 
-from . import content, identity, initial_delivery, joint, manifest_store, permit
+from . import content, driver, identity, initial_delivery, joint, manifest_store, permit
 from .guards import assert_no_writer
 from .models import CollaborationHandoff, CollaborationOperation, CollaborationSnapshot, CollaborationState
 from .schemas import DeliveryReceipt, DriverOperation, EnableRequest, Fence, HandoffRequest, LeaseRequest
 
-LEASE_SECONDS = 60
+LEASE_SECONDS = driver.LEASE_SECONDS
 ACTIVE_PHASES = {"PREPARING", "RUNNING", "WAITING_HITL", "STOPPING", "SETTLING"}
-
-
-class CollaborationError(ValueError):
-    def __init__(self, code: str, message: str, status_code: int = 409):
-        super().__init__(message)
-        self.code = code
-        self.status_code = status_code
-
-
-def _fail(code: str, message: str) -> None:
-    raise CollaborationError(code, message)
-
-
-def _check_task(task: SddTask) -> None:
-    if task.task_type == TaskType.DIAGNOSIS:
-        _fail("TASK_TYPE_UNSUPPORTED", "问题定位任务不支持本地协同")
-    if task.execution_location != "SERVER":
-        _fail("SERVER_TASK_REQUIRED", "Local collaboration is available only for server tasks")
+CollaborationError = driver.CollaborationError
+_fail = driver.fail
+_check_task = driver.check_task
+_check_session = driver.check_session
+_check_driver_identity = driver.check_driver_identity
+_check_driver = driver.check_driver
+_complete_driver_operation = driver.complete_driver_operation
+_reserve_driver_lease = driver.reserve_driver_lease
+_renew_reserved_lease = driver.renew_reserved_lease
+_check_fence = driver.check_fence
+_bump = driver.bump
 
 
 def _state(
@@ -99,73 +90,11 @@ def has_repository_bindings(db: Session, task: SddTask) -> bool:
     return db.query(SddTaskRepository.id).filter_by(task_id=task.id).first() is not None
 
 
-def _check_session(state: CollaborationState, task: SddTask) -> None:
-    _check_task(task)
-    if (state.session_generation, state.session_revision) != (task.session_generation, task.session_revision):
-        _fail("SESSION_CHANGED", "Task session changed; collaboration must be reconciled")
-
-
 def _check_repositories(db: Session, state: CollaborationState, task: SddTask) -> list[dict]:
     repositories = repository_metadata(db, task)
     if content.digest(repositories) != state.repository_set_digest:
         _fail("REPOSITORY_SET_CHANGED", "Task repository bindings changed")
     return repositories
-
-
-def _check_driver_identity(state: CollaborationState, user_id: str, request: LeaseRequest) -> None:
-    if not state.enabled:
-        _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
-    if (state.driver_user_id, state.client_id, state.instance_id, state.lease_epoch) != (
-        user_id,
-        request.client_id,
-        request.instance_id,
-        request.lease_epoch,
-    ):
-        _fail("DRIVER_REQUIRED", "Only the active desktop instance can perform this operation")
-
-
-def _check_driver(state: CollaborationState, user_id: str, request: LeaseRequest) -> None:
-    _check_driver_identity(state, user_id, request)
-    if state.lease_expires_at <= datetime.utcnow():
-        _fail("LEASE_EXPIRED", "The desktop collaboration lease expired")
-
-
-def _complete_driver_operation(state: CollaborationState, user_id: str, request: LeaseRequest) -> None:
-    # Entry validated the live lease; the held task/state locks reserve this
-    # epoch until installation finishes and prevent takeover or heartbeat writes.
-    _check_driver_identity(state, user_id, request)
-    state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
-
-
-def _reserve_driver_lease(state: CollaborationState) -> tuple | None:
-    if not state.enabled or state.lease_expires_at <= datetime.utcnow():
-        return None
-    return (state.driver_user_id, state.client_id, state.instance_id, state.lease_epoch)
-
-
-def _renew_reserved_lease(state: CollaborationState, reserved: tuple | None) -> None:
-    if state.enabled and reserved == (state.driver_user_id, state.client_id, state.instance_id, state.lease_epoch):
-        state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
-
-
-def _check_fence(state: CollaborationState, task: SddTask, user_id: str, request: Fence) -> None:
-    _check_driver(state, user_id, request)
-    _check_session(state, task)
-    if (request.session_generation, request.session_revision) != (state.session_generation, state.session_revision):
-        _fail("SESSION_CHANGED", "Request belongs to an old task session")
-    if request.expected_state_version != state.state_version:
-        _fail("STATE_VERSION_MISMATCH", "Collaboration state changed; refresh before retrying")
-    if request.expected_workspace_revision != state.workspace_revision:
-        _fail("WORKSPACE_REVISION_MISMATCH", "Request targets an old code revision")
-
-
-def _bump(state: CollaborationState) -> None:
-    state.state_version += 1
-    db = object_session(state)
-    if db is not None:
-        from .events import emit_state
-
-        emit_state(db, state)
 
 
 def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = False) -> dict:
@@ -213,7 +142,7 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     result["delivery_key"] = permit.public_key()
     result["joint"] = joint.assessment(db, task, state)
     result["repository_error"] = repository_error
-    result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z"
+    result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z" if state.lease_expires_at else None
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
     result["driver_connected"] = driver_connected(state)
     if (
@@ -238,7 +167,8 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
                 "avatar_url": user.avatar_url,
                 "avatar_svg": user.avatar_svg,
             }
-    result["input_mode"] = "CLOUD" if state.input_submission_id and state.input_cut_seq is None else "LOCAL"
+    cloud_input = state.input_cut_seq is None and (state.input_submission_id or not state.enabled)
+    result["input_mode"] = "CLOUD" if cloud_input else "LOCAL"
     return result
 
 
@@ -499,42 +429,23 @@ def handoff_history(db: Session, task_id: str) -> list[dict]:
     ]
 
 
-def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> dict:
-    from app.domains.task.models.chat_submission import TaskChatSubmission
+def managed(state) -> bool:
+    """A sealed workspace survives attaching, losing or removing a desktop."""
+    return bool(state and state.snapshot_id and state.sync_phase != "OFF")
 
-    started = perf_counter()
-    _check_task(task)
-    state = _state(db, task.id)
-    previous = _operation(db, task.id, request.operation_id, "ENABLE", request.model_dump())
-    if previous:
-        return previous
-    if state and state.enabled:
-        _fail("ALREADY_ENABLED", "Task collaboration is already enabled")
-    # The task lock also covers chat acceptance. An accepted input can own the
-    # workspace before its Job exists, and still needs the original input mode.
-    if db.query(TaskChatSubmission.id).filter_by(active_task_id=task.id, status="PREPARING").first():
-        _fail("WRITER_ACTIVE", "Wait for the current message to finish preparing")
-    _assert_no_writer(db, task.id)
-    repos = repository_metadata(db, task)
-    checkout = {entry.task_repository_id: entry.base_commit_sha for entry in request.checkout}
-    if len(checkout) != len(request.checkout) or checkout != {
-        repo["task_repository_id"]: repo["base_commit_sha"] for repo in repos
-    }:
-        _fail("CHECKOUT_BASE_MISMATCH", "Mapped checkouts must use the task's base commits")
+
+def _open_workspace(db, task, state, repos):
     if state is None:
         state = CollaborationState(task_id=task.id, state_version=1, workspace_revision=0, lease_epoch=0)
         db.add(state)
-    state.enabled = True
-    state.sync_phase = "DELIVERY_PENDING"
+    state.enabled = False
+    state.binding_id = state.lease_expires_at = None
+    state.driver_user_id = state.client_id = state.instance_id = None
+    state.input_cut_seq = None
+    state.sync_phase = "READY"
     state.session_generation = task.session_generation or 0
     state.session_revision = task.session_revision or 0
     state.repository_set_digest = content.digest(repos)
-    state.binding_id = str(uuid4())
-    state.driver_user_id = user_id
-    state.client_id = request.client_id
-    state.instance_id = request.instance_id
-    state.lease_epoch += 1
-    state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
     state.conflicts_json = []
     state.pending_local_changes_json = []
     state.pending_submission_id = None
@@ -548,7 +459,6 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
     state.recovery_kind = None
     state.recovery_message = None
     state.recovery_operation_id = None
-    capture_started = perf_counter()
     store = _ensure_store(db, task)
     snapshot_id = str(uuid4())
     cut = store.capture_initial(task.project_path, repos, snapshot_id)
@@ -557,25 +467,82 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
     initial = _snapshot(
         db, task, state, "INITIAL", [], attached_id=snapshot_id, stored_inventory=inventory, checkout_delivery=delivery
     )
-    # Initial capture can outlast the lease, before the client can renew it.
-    state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
     _publish(state, initial)
     state.input_snapshot_id = initial["snapshot_id"]
-    result = _record(
-        db,
-        task,
-        request.operation_id,
-        "ENABLE",
-        request.model_dump(),
-        initial_delivery=initial_delivery.response(initial, delivery),
-    )
-    logger.info(
-        "Collaboration enabled: task={} capture_ms={:.1f} total_ms={:.1f}",
-        task.id,
-        (perf_counter() - capture_started) * 1000,
-        (perf_counter() - started) * 1000,
-    )
-    return result
+    return state, initial_delivery.response(initial, delivery)
+
+
+def start_cloud(db, task, job, token):
+    """Pin a first server input on the execution worker, before any tool can run."""
+    from app.agents.selection import resolve_task_backend
+    from app.workspace_host import client
+
+    if task.task_type != TaskType.DEVELOPMENT or task.execution_location != "SERVER" or task.baselined_at:
+        return
+    profile = client.task_profile(task)
+    if not profile or profile["strategy"] != "xfs_reflink" or not has_repository_bindings(db, task):
+        return
+    backend = (job.agent_service_binding or {}).get("backend") or resolve_task_backend(db, task.id)
+    if backend != "opencode":
+        return
+    state = _state(db, task.id)
+    if managed(state):
+        return
+    if token is not None and job.run_token != token:
+        _fail("EXECUTION_FENCED", "Execution ownership changed")
+    state, _ = _open_workspace(db, task, state, repository_metadata(db, task))
+    submission = (job.context_json or {}).get("submission_id")
+    state.input_submission_id = submission
+    accepted = _bind_execution(state, submission, job.id, int(job.attempt_count or 0))
+    job.context_json = {**(job.context_json or {}), "collaboration": accepted}
+    db.flush()
+
+
+def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> dict:
+    """Attach a local driver. Never recapture or replace an in-flight cloud revision."""
+    from app.domains.task.models.chat_submission import TaskChatSubmission
+
+    _check_task(task)
+    state = _state(db, task.id)
+    previous = _operation(db, task.id, request.operation_id, "ENABLE", request.model_dump())
+    if previous:
+        if not state or not state.enabled or previous["binding_id"] != state.binding_id:
+            _fail("BINDING_CHANGED", "The desktop binding changed")
+        current = get_state(db, task)
+        if "initial_delivery" in previous and previous["snapshot_id"] == state.snapshot_id:
+            current["initial_delivery"] = previous["initial_delivery"]
+        return current
+    if state and state.enabled:
+        _fail("ALREADY_ENABLED", "Task collaboration is already enabled")
+    repos = repository_metadata(db, task)
+    checkout = {entry.task_repository_id: entry.base_commit_sha for entry in request.checkout}
+    if len(checkout) != len(request.checkout) or checkout != {
+        repo["task_repository_id"]: repo["base_commit_sha"] for repo in repos
+    }:
+        _fail("CHECKOUT_BASE_MISMATCH", "Mapped checkouts must use the task's base commits")
+    delivery = {}
+    if managed(state):
+        _check_session(state, task)
+        _check_repositories(db, state, task)
+        if state.sync_phase == "RECOVERY_REQUIRED":
+            _fail("RECOVERY_REQUIRED", "Recover the cloud workspace before connecting")
+    else:
+        if db.query(TaskChatSubmission.id).filter_by(active_task_id=task.id, status="PREPARING").first():
+            _fail("WRITER_ACTIVE", "Wait for the current message to finish preparing")
+        _assert_no_writer(db, task.id)
+        state, delivery["initial_delivery"] = _open_workspace(db, task, state, repos)
+    state.enabled = True
+    state.binding_id = str(uuid4())
+    state.driver_user_id = user_id
+    state.client_id = request.client_id
+    state.instance_id = request.instance_id
+    state.lease_epoch += 1
+    state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
+    state.reconciled_revision = 0
+    if state.sync_phase == "READY":
+        state.sync_phase = "DELIVERY_PENDING"
+    _bump(state)
+    return _record(db, task, request.operation_id, "ENABLE", request.model_dump(), **delivery)
 
 
 def renew_lease(db: Session, task: SddTask, user_id: str, request: LeaseRequest) -> dict:
@@ -606,7 +573,7 @@ def _assert_no_writer(db: Session, task_id: str, *, read_only: bool = False) -> 
 
 def request_input(db: Session, task: SddTask, submission_id: str, user_id: str) -> dict | None:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     _check_session(state, task)
     _check_repositories(db, state, task)
@@ -622,6 +589,8 @@ def request_input(db: Session, task: SddTask, submission_id: str, user_id: str) 
         from .session import request_cloud_input
 
         return request_cloud_input(db, task, state, submission_id)
+    if not state.enabled:
+        _fail("COLLABORATION_DISABLED", "Local input requires a connected desktop")
     if state.sync_phase != "READY":
         _fail("DELIVERY_REQUIRED", "Complete the current code delivery before starting another round")
     if state.lease_expires_at <= datetime.utcnow():
@@ -659,14 +628,12 @@ def input_ready(db: Session, task_id: str, submission_id: str) -> bool:
     from .session import is_cloud_input
 
     state = _state(db, task_id, lock=False)
-    return (
-        not state
-        or not state.enabled
-        or (
-            state.sync_phase == "PREPARING"
-            and state.input_submission_id == submission_id
-            and state.pending_submission_id == submission_id
-            and (state.lease_expires_at > datetime.utcnow() or is_cloud_input(db, task_id, submission_id))
+    return not managed(state) or (
+        state.sync_phase == "PREPARING"
+        and state.input_submission_id == submission_id
+        and state.pending_submission_id == submission_id
+        and (
+            is_cloud_input(db, task_id, submission_id) or (state.enabled and state.lease_expires_at > datetime.utcnow())
         )
     )
 
@@ -709,7 +676,7 @@ def input_worktree_checkpoint(db: Session, task: SddTask, submission_id: str | N
     from .session import is_cloud_input
 
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     if (
         not submission_id
@@ -893,7 +860,7 @@ def handoff(db: Session, task: SddTask, user_id: str, request: HandoffRequest) -
 
 def advance_session(db: Session, task: SddTask, submission_id: str) -> None:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return
     if (
         state.input_submission_id != submission_id
@@ -914,11 +881,18 @@ def authorize_execution(
     db: Session, task: SddTask, submission_id: str, job_id: str, execution_epoch: int = 0
 ) -> dict | None:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     _check_session(state, task)
+    if submission_id is None and not state.enabled and state.sync_phase == "READY":
+        state.input_snapshot_id = state.snapshot_id
+        return _bind_execution(state, None, job_id, execution_epoch)
     if not input_ready(db, task.id, submission_id):
         _fail("INPUT_REQUIRED", "Execution requires this message's complete local input")
+    return _bind_execution(state, submission_id, job_id, execution_epoch)
+
+
+def _bind_execution(state, submission_id, job_id, execution_epoch):
     state.sync_phase = "RUNNING"
     state.run_id = job_id
     state.execution_epoch = execution_epoch
@@ -942,7 +916,7 @@ def validate_execution(
     db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None
 ) -> dict | None:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     _check_session(state, task)
     _check_repositories(db, state, task)
@@ -970,7 +944,7 @@ def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_toke
     # A preview is disposable. Never queue behind input materialization on
     # the same worker pool that advances the execution lease.
     state = _state(db, task.id, nowait=True)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
     cut = joint.checkpoint(task, job_id)
@@ -1020,7 +994,7 @@ def publish_progress(
     db: Session, task: SddTask, job_id: str, staged: dict, captured: dict, *, expected_run_token: str | None = None
 ) -> dict | None:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
     if any(
@@ -1048,7 +1022,7 @@ def finish_execution(
     db: Session, task: SddTask, job_id: str, *, confirmed_stopped: bool, cancelled: bool = False
 ) -> dict | None:
     state = _state(db, task.id, nowait=True)
-    if not state or not state.enabled:
+    if not managed(state):
         return None
     if state.run_id != job_id:
         return None
@@ -1074,7 +1048,7 @@ def finish_execution(
     snapshot = db.get(CollaborationSnapshot, manifest["snapshot_id"])
     snapshot.manifest_json = {**snapshot.manifest_json, "final_progress_seq": state.final_progress_seq}
     _publish(state, manifest)
-    state.sync_phase = "DELIVERY_PENDING"
+    state.sync_phase = "DELIVERY_PENDING" if state.enabled else "READY"
     state.conflicts_json = []
     db.flush()
     return get_state(db, task)
@@ -1127,20 +1101,20 @@ def disable(db: Session, task: SddTask, user_id: str, request: Fence, operation_
     state = _state(db, task.id)
     if not state:
         return get_state(db, task)
-    previous = _operation(db, task.id, operation_id, "DISABLE", request.model_dump())
-    if previous and state.driver_user_id == user_id:
-        return previous
+    payload = {**request.model_dump(), "user_id": user_id}
+    if _operation(db, task.id, operation_id, "DISABLE", payload):
+        return get_state(db, task)
     _check_fence(state, task, user_id, request)
-    if state.sync_phase != "READY":
-        _fail("DELIVERY_REQUIRED", "Finish code delivery before disabling collaboration")
-    _assert_no_writer(db, task.id)
-    joint.withdraw(task)
+    if state.sync_phase not in {"READY", "DELIVERY_PENDING", "RUNNING", "WAITING_HITL"}:
+        _fail("DELIVERY_REQUIRED", "Finish the current handoff or resolve conflicts before disconnecting")
     state.enabled = False
-    state.sync_phase = "OFF"
-    state.lease_expires_at = datetime.utcnow()
+    if state.sync_phase == "DELIVERY_PENDING":
+        state.sync_phase = "READY"
+    state.driver_user_id = state.client_id = state.instance_id = None
+    state.binding_id = state.lease_expires_at = None
     state.lease_epoch += 1
     _bump(state)
-    return _record(db, task, operation_id, "DISABLE", request.model_dump())
+    return _record(db, task, operation_id, "DISABLE", payload)
 
 
 def assert_mutation_allowed(db: Session, task_id: str) -> None:
@@ -1151,7 +1125,7 @@ def assert_mutation_allowed(db: Session, task_id: str) -> None:
 
 def begin_restore(db: Session, task: SddTask, operation_id: str | None = None) -> bool:
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return False
     recovering = bool(
         operation_id
@@ -1176,7 +1150,7 @@ def begin_restore(db: Session, task: SddTask, operation_id: str | None = None) -
 
 def _restore_pending(state: CollaborationState, operation_id: str) -> bool:
     return (
-        state.enabled
+        managed(state)
         and not state.run_id
         and state.restore_operation_id == operation_id
         and (
@@ -1204,7 +1178,7 @@ def finish_restore(db: Session, task: SddTask, operation_id: str) -> dict | None
     manifest = _capture(db, task, state, "RESTORE", stable=True)
     _renew_reserved_lease(state, reserved_lease)
     _publish(state, manifest)
-    state.sync_phase = "DELIVERY_PENDING"
+    state.sync_phase = "DELIVERY_PENDING" if state.enabled else "READY"
     state.restore_operation_id = None
     state.recovery_kind = None
     state.recovery_message = None
@@ -1222,7 +1196,7 @@ def mark_recovery(
     expected_restore_operation_id: str | None = None,
 ) -> None:
     state = _state(db, task_id, nowait=expected_run_id is not None)
-    if not state or not state.enabled:
+    if not managed(state):
         return
     if expected_restore_operation_id is not None and (
         not _restore_pending(state, expected_restore_operation_id) or state.sync_phase != "SETTLING"
@@ -1240,7 +1214,7 @@ def mark_recovery(
 
 def abandon_input(db: Session, task_id: str, submission_id: str) -> None:
     state = _state(db, task_id)
-    if not state or not state.enabled or state.pending_submission_id != submission_id:
+    if not managed(state) or state.pending_submission_id != submission_id:
         return
     if state.sync_phase == "RECOVERY_REQUIRED" and state.recovery_kind == "SERVER_INPUT":
         # Cancelling the message must not waive a partially installed file input.
@@ -1277,7 +1251,7 @@ def reset_session(db: Session, task: SddTask, *, actor_id: str | None = None) ->
     from .session import cloud_input_available, uses_local_input
 
     state = _state(db, task.id)
-    if not state or not state.enabled:
+    if not managed(state):
         return
     cloud_reset = actor_id and not uses_local_input(state, actor_id) and cloud_input_available(state)
     if state.sync_phase != "READY" and not cloud_reset:

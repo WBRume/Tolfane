@@ -138,9 +138,8 @@ def _sealed(ctx, state):
     if ctx.get("document"):
         return bool(ctx.get("revision"))
     return bool(
-        state
-        and state.enabled
-        and state.sync_phase == "DELIVERY_PENDING"
+        service.managed(state)
+        and state.sync_phase in {"DELIVERY_PENDING", "READY"}
         and ctx["matches"]
         and ctx["snapshot"] == state.snapshot_id
     )

@@ -48,7 +48,7 @@ export function collaborationApi(workspaceId: string, taskId: string) {
     post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> =>
       (await api.post(`${path}/${action}`, payload, action === 'latest-snapshot' ? contentRequest : undefined)).data,
     snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, { ...contentRequest, params: base ? { base_snapshot_id: base } : {} })).data,
-    enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery: CollaborationInitialDelivery }> =>
+    enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery?: CollaborationInitialDelivery }> =>
       (await api.post(`${path}/enable`, payload, contentRequest)).data,
     initialDelivery: async (id: string): Promise<CollaborationInitialDelivery> =>
       (await api.get(`${path}/initial-delivery/${encodeURIComponent(id)}`, contentRequest)).data,

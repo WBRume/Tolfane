@@ -201,6 +201,21 @@ async def delivery_permit(
     return await _locked(db, ws_id, task_id, user, permit.issue, data, write=False)
 
 
+class PreparedDelivery(DeliveryTarget):
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/permit/apply")
+async def apply_permit(
+    ws_id: str,
+    task_id: str,
+    data: PreparedDelivery,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await _locked(db, ws_id, task_id, user, permit.finalize, data, write=False)
+
+
 @router.get("/review/diff")
 async def review_diff(
     ws_id: str,
