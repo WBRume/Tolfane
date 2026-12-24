@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import DeliveryOrder from './DeliveryOrder.vue'
-import { deliveryTitle } from '@/composables/collaboration/delivery'
+import { deliveryHasRebased, deliveryStatusMeta, deliveryTitle } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, ref, watch } from 'vue'
 import {
   AlertTriangle,
   ArrowRightIcon,
   CheckCircleIcon,
   ChevronRight,
+  ExternalLink,
+  FolderOpen,
+  GitPullRequest,
   Loader2,
   Scale,
   ShieldCheck,
@@ -75,6 +78,17 @@ const canRework = computed(() =>
   ),
 )
 
+const readyDeliveries = computed(() => {
+  if (!joint.value?.allow || c.value.phase !== 'READY') return []
+  return (joint.value.delivery?.repositories || [])
+    .map((repo) => {
+      const local = c.value.local?.deliveries?.[repo.repository]
+      if (!repo.tree || !local || local.tree !== repo.tree) return null
+      return { repository: repo.repository, branch: local.branch, path: local.path }
+    })
+    .filter((item): item is { repository: string; branch: string; path: string } => Boolean(item))
+})
+
 const presentation = computed(() => {
   const j = joint.value
   if (!j) return null
@@ -111,10 +125,20 @@ const presentation = computed(() => {
     }
   }
   if (j.delivery && j.delivery.status !== 'ready') {
+    const meta = deliveryStatusMeta(j.delivery)
     return {
-      tone: ['checking', 'merged'].includes(j.delivery.status) ? 'is-blue' : 'is-amber',
-      icon: j.delivery.status === 'checking' ? 'loading' : 'shield',
-      title: deliveryTitle(j.delivery), desc: '', cta: '查看详情', action: 'review' as const,
+      tone: meta.tone,
+      icon: j.delivery.status === 'checking'
+        ? 'loading'
+        : meta.tone === 'is-rose'
+          ? 'alert'
+          : meta.tone === 'is-emerald'
+            ? 'check'
+            : 'pr',
+      title: deliveryTitle(j.delivery),
+      desc: '',
+      cta: '查看详情',
+      action: 'review' as const,
     }
   }
   if (j.status === 'verified' && j.delivery) {
@@ -131,9 +155,10 @@ const presentation = computed(() => {
         action: 'review' as const,
       }
     }
+    const deliveryReady = Boolean(j.delivery && j.delivery.status === 'ready')
     return {
-      tone: 'is-amber',
-      icon: 'shield',
+      tone: deliveryReady && deliveryHasRebased(j.delivery!) ? 'is-blue' : 'is-amber',
+      icon: deliveryReady ? 'pr' : 'shield',
       title: j.delivery ? deliveryTitle(j.delivery) : j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '业务行为待确认',
       desc: jointCheckSummary(j.checks),
       cta: canReceiveReviewed.value ? '接收到本机审阅' : '查看验收',
@@ -216,6 +241,7 @@ watch(
         <Scale v-if="presentation.icon === 'scale'" :size="16" />
         <Loader2 v-else-if="presentation.icon === 'loading'" :size="16" class="spin" />
         <CheckCircleIcon v-else-if="presentation.icon === 'check'" :size="16" />
+        <GitPullRequest v-else-if="presentation.icon === 'pr'" :size="16" />
         <ShieldCheck v-else-if="presentation.icon === 'shield'" :size="16" />
         <AlertTriangle v-else :size="16" />
       </span>
@@ -241,12 +267,23 @@ watch(
     </div>
 
     <DeliveryOrder v-if="joint?.delivery?.repositories.length" :plan="joint.delivery" compact />
-    <template v-if="joint?.allow && c.phase === 'READY'">
-      <template v-for="repo in joint.delivery?.repositories" :key="repo.repository">
-        <button v-if="c.local?.deliveries?.[repo.repository]?.tree === repo.tree && repo.tree" type="button"
-          class="card-ghost-btn pr-folder" @click="c.openDirectory(repo.repository)">打开 PR 目录 · {{ c.local?.deliveries?.[repo.repository]?.branch }}</button>
-      </template>
-    </template>
+    <div v-if="readyDeliveries.length" class="pr-delivery-bar">
+      <div v-for="item in readyDeliveries" :key="item.repository" class="pr-delivery-row">
+        <div class="pr-delivery-info">
+          <FolderOpen :size="14" class="pr-folder-icon" />
+          <span class="pr-delivery-label">独立 PR 工作区</span>
+          <code class="pr-branch-tag">{{ item.branch }}</code>
+        </div>
+        <button
+          type="button"
+          class="pr-open-btn pr-folder"
+          @click="c.openDirectory(item.repository)"
+        >
+          <span>打开 PR 目录</span>
+          <ExternalLink :size="12" />
+        </button>
+      </div>
+    </div>
     <div v-if="relevantEntries.length" class="card-conflict-list">
       <button
         v-for="row in relevantEntries.slice(0, 3)"
@@ -353,7 +390,75 @@ watch(
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
-.pr-folder { margin: 0 16px 12px; color: #0369a1; max-width: calc(100% - 32px); overflow-wrap: anywhere; }
+.pr-delivery-bar {
+  border-top: 1px solid #e0f2fe;
+  background: #f0f9ff;
+  padding: 9px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pr-delivery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pr-delivery-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.pr-folder-icon {
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.pr-delivery-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0c4a6e;
+}
+
+.pr-branch-tag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid #bae6fd;
+  background: #ffffff;
+  color: #0369a1;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pr-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 9999px;
+  border: 1px solid #7dd3fc;
+  background: #ffffff;
+  color: #0369a1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.pr-open-btn:hover {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
 
 .card-ghost-btn:hover {
   background: #f0f9ff;

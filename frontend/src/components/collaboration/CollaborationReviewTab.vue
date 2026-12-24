@@ -44,6 +44,7 @@ const phaseTabs = ['待确认', '跟进中', '已结束'] as const
 const groupTab = shallowRef<0 | 1 | 2>(0)
 const query = shallowRef('')
 const checksOpen = shallowRef(false)
+const standaloneChecksOpen = shallowRef(false)
 
 const center = useExpertReviewCenter({
   workspaceId: () => props.workspaceId,
@@ -130,8 +131,24 @@ const visibleDetail = computed(() => {
 const checksSummary = computed(() => {
   const list = props.joint?.checks || []
   const passed = list.filter(c => c.status === 'passed' || c.status === 'syntax_checked').length
-  return { total: list.length, passed }
+  const failed = list.filter(c => c.status === 'failed').length
+  return { total: list.length, passed, failed }
 })
+
+const showDeliveryInTask = computed(() => Boolean(props.joint?.delivery && props.scope === 'task'))
+
+const showStandaloneChecksExpanded = computed(() => {
+  if (!showDeliveryInTask.value) return true
+  if (checksSummary.value.failed > 0) return true
+  return standaloneChecksOpen.value
+})
+
+function checkTone(status: string): string {
+  if (status === 'failed') return 'is-failed'
+  if (status === 'passed') return 'is-passed'
+  if (status === 'syntax_checked') return 'is-syntax'
+  return 'is-neutral'
+}
 
 const viewingCurrentTask = computed(() =>
   !visibleDetail.value || visibleDetail.value.options.some(opt => opt.task_id === props.taskId),
@@ -146,11 +163,11 @@ const otherWorkspaceCount = computed(() =>
 )
 
 const showStandaloneJointCard = computed(() =>
-  Boolean(!visibleDetail.value && props.joint && props.joint.status !== 'verified'),
+  Boolean(!visibleDetail.value && props.joint && (props.joint.status !== 'verified' || showDeliveryInTask.value)),
 )
 
 const hideEmptySidebar = computed(() =>
-  !center.loadingList.value && center.entries.value.length === 0 && showStandaloneJointCard.value,
+  !center.loadingList.value && center.entries.value.length === 0 && (showStandaloneJointCard.value || showDeliveryInTask.value),
 )
 
 function shortFile(path: string): string {
@@ -322,7 +339,6 @@ watch(
 
     <!-- 右栏：极简决策工作台 -->
     <div class="review-main">
-      <DeliveryOrder v-if="joint?.delivery && scope === 'task'" :plan="joint.delivery" />
       <!-- 本任务联合门禁可执行动作轻条（仅在可接收或可退回时出现） -->
       <div v-if="showJointActionStrip && joint" class="joint-action-strip">
         <div class="joint-action-info">
@@ -352,43 +368,78 @@ watch(
         </div>
       </div>
 
-      <ExpertReviewDetail
-        v-if="visibleDetail"
-        :item="visibleDetail"
-        :current-task-id="taskId"
-        v-model:bounds="center.bounds.value"
-        :choice="center.choice.value"
-        :note="center.note.value"
-        :sending="center.sending.value"
-        :can-confirm="center.canConfirm.value"
-        :error="center.error.value"
-        :related-open="center.relatedOpenEntry.value"
-        :next-mine="center.nextMineEntry.value"
-        :can-open-file="!visibleDetail.contract && visibleDetail.options.some(opt => opt.task_id === taskId)"
-        @update:choice="center.choice.value = $event"
-        @update:note="center.note.value = $event"
-        @confirm="center.confirm()"
-        @select-version="jumpToReview"
-        @open-file="emit('open-file', $event)"
-        @open-task="emit('open-task', $event)"
-      />
-
-      <!-- 无专家互斥、但有联合校验门禁时的简洁明细 -->
-      <div v-else-if="showStandaloneJointCard && joint" class="standalone-joint">
-        <div class="standalone-joint-head">
-          <ShieldCheck :size="18" />
-          <div>
-            <strong>{{ joint.delivery ? '验证明细' : jointLabel || '联合校验待核对' }}</strong>
-            <span>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
-          </div>
+      <template v-if="visibleDetail">
+        <div v-if="showDeliveryInTask && joint?.delivery" class="detail-delivery-banner">
+          <DeliveryOrder :plan="joint.delivery" compact />
         </div>
+        <ExpertReviewDetail
+          :item="visibleDetail"
+          :current-task-id="taskId"
+          v-model:bounds="center.bounds.value"
+          :choice="center.choice.value"
+          :note="center.note.value"
+          :sending="center.sending.value"
+          :can-confirm="center.canConfirm.value"
+          :error="center.error.value"
+          :related-open="center.relatedOpenEntry.value"
+          :next-mine="center.nextMineEntry.value"
+          :can-open-file="!visibleDetail.contract && visibleDetail.options.some(opt => opt.task_id === taskId)"
+          @update:choice="center.choice.value = $event"
+          @update:note="center.note.value = $event"
+          @confirm="center.confirm()"
+          @select-version="jumpToReview"
+          @open-file="emit('open-file', $event)"
+          @open-task="emit('open-task', $event)"
+        />
+      </template>
 
-        <div v-if="joint.checks.length" class="checks-list-box">
-          <div v-for="(check, idx) in joint.checks" :key="idx" class="check-row">
-            <span class="check-name">{{ jointCheckLabel(check.label) }}</span>
-            <span class="check-val" :class="{ 'is-failed': check.status === 'failed' }">
-              {{ jointCheckStatusText(check) }}
-            </span>
+      <!-- 无专家互斥、但有合入顺序或联合校验门禁时的统一流畅滚动区 -->
+      <div v-else-if="(showDeliveryInTask || showStandaloneJointCard) && joint" class="review-standalone-scroll">
+        <DeliveryOrder v-if="showDeliveryInTask && joint.delivery" :plan="joint.delivery" />
+
+        <div v-if="joint.checks.length || !showDeliveryInTask" class="standalone-joint-card">
+          <div class="standalone-joint-head">
+            <div class="standalone-head-left">
+              <span class="standalone-shield-icon" :class="{ 'is-failed': checksSummary.failed > 0 }">
+                <ShieldCheck :size="15" />
+              </span>
+              <div class="standalone-head-copy">
+                <strong>{{ joint.delivery ? '验证明细' : jointLabel || '联合校验待核对' }}</strong>
+                <span>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
+              </div>
+            </div>
+
+            <div class="standalone-head-right">
+              <span v-if="checksSummary.failed > 0" class="summary-chip is-failed">
+                {{ checksSummary.failed }} 项未通过
+              </span>
+              <span v-else-if="checksSummary.total > 0" class="summary-chip is-passed">
+                {{ checksSummary.passed }}/{{ checksSummary.total }} 通过
+              </span>
+              <button
+                v-if="showDeliveryInTask && joint.checks.length && checksSummary.failed === 0"
+                type="button"
+                class="checks-toggle-link"
+                :aria-expanded="showStandaloneChecksExpanded"
+                @click="standaloneChecksOpen = !standaloneChecksOpen"
+              >
+                <span>{{ showStandaloneChecksExpanded ? '收起' : '展开明细' }}</span>
+                <ChevronUp v-if="showStandaloneChecksExpanded" :size="13" />
+                <ChevronDown v-else :size="13" />
+              </button>
+            </div>
+          </div>
+
+          <div v-if="joint.checks.length && showStandaloneChecksExpanded" class="checks-list-box">
+            <div v-for="(check, idx) in joint.checks" :key="idx" class="check-row">
+              <span class="check-name-group">
+                <i class="check-dot" :class="checkTone(check.status)" aria-hidden="true" />
+                <span class="check-name">{{ jointCheckLabel(check.label) }}</span>
+              </span>
+              <span class="check-val" :class="checkTone(check.status)">
+                {{ jointCheckStatusText(check) }}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -773,37 +824,125 @@ watch(
   cursor: pointer;
 }
 
-.standalone-joint {
-  padding: 24px;
+.detail-delivery-banner {
+  flex-shrink: 0;
+  padding-top: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #ffffff;
+}
+
+.review-standalone-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.standalone-joint-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.04);
 }
 
 .standalone-joint-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  background: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.standalone-head-left {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.standalone-shield-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #e0f2fe;
+  color: #0284c7;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.standalone-shield-icon.is-failed {
+  background: #fff1f2;
+  color: #be123c;
+}
+
+.standalone-head-copy strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
   color: #0f172a;
 }
 
-.standalone-joint-head strong {
-  display: block;
-  font-size: 14px;
-}
-
-.standalone-joint-head span {
+.standalone-head-copy span {
   font-size: 12px;
   color: #64748b;
 }
 
-.checks-list-box {
+.standalone-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summary-chip {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.summary-chip.is-passed {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.summary-chip.is-failed {
+  background: #fff1f2;
+  color: #be123c;
+}
+
+.checks-toggle-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 9999px;
   border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 10px 14px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.checks-toggle-link:hover {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.checks-list-box {
+  border-top: 1px solid #edf2f7;
+  padding: 6px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .check-row {
@@ -811,19 +950,60 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid #f1f5f9;
   font-size: 12px;
 }
 
+.check-row:last-child {
+  border-bottom: 0;
+}
+
+.check-name-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.check-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.check-dot.is-passed { background: #10b981; }
+.check-dot.is-syntax { background: #0284c7; }
+.check-dot.is-failed { background: #e11d48; }
+
 .check-name {
-  color: #475569;
+  color: #334155;
 }
 
 .check-val {
-  color: #0f172a;
-  font-weight: 500;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.check-val.is-passed {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.check-val.is-syntax {
+  background: #f0f9ff;
+  color: #0369a1;
 }
 
 .check-val.is-failed {
+  background: #fff1f2;
   color: #be123c;
 }
 

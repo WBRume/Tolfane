@@ -439,4 +439,114 @@ describe('collaboration review notification deep link and drawer workflow', () =
     expect(wrapper.find('[data-testid="collaboration-joint-card"]').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('renders merge delivery order flow across waiting, rebased ready, and isolated PR directory stages', async () => {
+    const planBase = {
+      version: 'd1',
+      task: 't3',
+      names: { t1: '承运 · 海岛加急费', t2: '会员 · 抵扣额度', t3: '保障 · 运输保费' },
+      repositories: [
+        {
+          repository: 'repo-1',
+          branch: 'pr-cold-1224',
+          base: '11111111aaaa',
+          target: '6f5d4434bbbb',
+          tree: 'tree-abc',
+          status: 'waiting',
+          order: ['t1', 't2', 't3'],
+          waiting: ['t1', 't2'],
+          merged: [],
+          files: ['settlement.py'],
+          weights: { t1: 10, t2: 20, t3: 30 },
+          edges: [['t1', 't3', 'freight'], ['t2', 't3', 'concession']] as [string, string, string][],
+          trials: [
+            { order: ['t1', 't2', 't3'], status: 'conflict' as const, at: 't2', tests: 'passed', files: ['settlement.py'] },
+            { order: ['t1', 't3', 't2'], status: 'conflict' as const, at: 't3', tests: 'passed', files: ['settlement.py'] },
+          ],
+          tests: 'passed',
+          limited: false,
+        },
+      ],
+    }
+
+    // 阶段 1：抽屉中完整呈现合入顺序、前置依赖，并可交互展开推演矩阵
+    list.mockResolvedValue([])
+    const drawer = mount(CollaborationReviewTab, {
+      props: {
+        scope: 'task',
+        workspaceId: 'w',
+        taskId: 't3',
+        activeVersion: '',
+        joint: {
+          version: 'j-del-1',
+          snapshot_id: 's1',
+          status: 'order_conflict',
+          allow: false,
+          accepted: false,
+          participants: 3,
+          paths: ['settlement.py'],
+          checks: [{ label: 'replay', status: 'passed', count: 1 }],
+          delivery: { ...planBase, status: 'waiting' },
+        },
+      },
+    })
+    await flushPromises()
+    expect(drawer.get('[data-testid="delivery-order"]').text()).toContain('第 3 / 3 顺位')
+    expect(drawer.text()).toContain('freight')
+    expect(drawer.find('.trials-list').exists()).toBe(false)
+    await drawer.get('.trials-toggle-btn').trigger('click')
+    expect(drawer.findAll('.trial-row')).toHaveLength(2)
+    drawer.unmount()
+
+    // 阶段 3：接收至本机后展示独立 PR 工作区条并支持一键打开目录
+    const openDirectory = vi.fn()
+    const card = mount(CollaborationJointCard, {
+      props: {
+        workspaceId: 'w',
+        taskId: 't3',
+        controller: {
+          state: ref({
+            sync_phase: 'READY',
+            joint: {
+              version: 'j-del-3',
+              snapshot_id: 's3',
+              status: 'review',
+              allow: true,
+              accepted: true,
+              participants: 3,
+              paths: ['settlement.py'],
+              checks: [],
+              delivery: {
+                ...planBase,
+                status: 'ready',
+                repositories: [{
+                  ...planBase.repositories[0]!,
+                  status: 'ready',
+                  waiting: [],
+                  merged: ['t1', 't2'],
+                  trials: [],
+                }],
+              },
+            },
+          }),
+          local: ref({
+            deliveries: {
+              'repo-1': { target: 'f2d7d998', tree: 'tree-abc', path: '/tmp/pr', branch: 'pr/6c6d187c9f49cbae', snapshot: 's3' },
+            },
+          }),
+          phase: computed(() => 'READY'),
+          driver: ref(true),
+          participating: ref(true),
+          busy: ref(false),
+          openDirectory,
+        } as unknown as LocalCollaboration,
+      },
+    })
+    await flushPromises()
+    expect(card.text()).toContain('独立改动已接收至本机')
+    expect(card.text()).toContain('pr/6c6d187c9f49cbae')
+    await card.get('.pr-folder').trigger('click')
+    expect(openDirectory).toHaveBeenCalledWith('repo-1')
+    card.unmount()
+  })
 })
