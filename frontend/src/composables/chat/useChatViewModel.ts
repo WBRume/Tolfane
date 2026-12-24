@@ -18,7 +18,7 @@ import { buildBackendWsUrl } from '@/utils/ws'
 import { buildWsCursorQuery, sendResyncComplete } from '@/utils/wsCursor'
 import { formatTime, formatToolInput } from '@/utils/chatFormatters'
 import { createResolveActionError } from './shared/requestGuards'
-import { createMessagePresenters, formatMessageTime } from './message/presenters'
+import { createMessagePresenters } from './message/presenters'
 import { messageAuthorColor, memberColorFor, memberColorRgba } from './message/memberColor'
 import { useCurrentTask } from './session/useCurrentTask'
 import { useLocalResourceAvailability } from './session/useLocalResourceAvailability'
@@ -1082,7 +1082,7 @@ export function useChatViewModel() {
     t,
     formatTime,
     formatToolInput,
-    formatMessageTime,
+    formatMessageTime: presenters.formatMessageTime,
     isMessageFromCurrentUser,
     isMessageWorkspaceExpert: presenters.isMessageWorkspaceExpert,
     messageAuthorLabel: presenters.messageAuthorLabel,

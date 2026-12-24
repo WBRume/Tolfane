@@ -263,6 +263,8 @@ const showIdentityPill = computed(() => (
   position: relative;
   display: flex;
   flex-direction: column;
+  align-self: stretch;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
@@ -293,6 +295,7 @@ const showIdentityPill = computed(() => (
 
 .role-user .message-meta {
   justify-content: flex-end;
+  padding-left: 14px;
   padding-right: 12px;
 }
 
@@ -300,6 +303,7 @@ const showIdentityPill = computed(() => (
 .role-assistant .message-meta {
   justify-content: flex-start;
   padding-left: 12px;
+  padding-right: 14px;
 }
 
 /* 悬浮身份胶囊：横跨气泡右上角（用户）或左上角（AI/系统）边框 */
@@ -407,6 +411,8 @@ const showIdentityPill = computed(() => (
 }
 
 .message-bubble {
+  align-self: stretch;
+  width: 100%;
   min-width: min(160px, 100%);
   max-width: 100%;
   box-sizing: border-box;

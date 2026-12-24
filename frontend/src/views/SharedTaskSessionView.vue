@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Inbox, Loader2, LogIn, Send } from '@/components/icons'
+import { formatMessageTime } from '@/composables/chat/message/presenters'
 import { useAuthStore } from '@/stores/auth'
 import {
   clearShareSession,
@@ -349,10 +350,8 @@ const roleLabel = (role: string): string =>
 const formatTime = (value: string): string =>
   new Date(value).toLocaleString()
 
-const formatBubbleTime = (value: string): string => {
-  const date = new Date(value)
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-}
+const formatBubbleTime = (value: string): string =>
+  formatMessageTime(value, { todayLabel: t('chat.today_label') })
 
 const expiredHint = computed(() => {
   if (state.value.kind !== 'loading' && 'expiresAt' in state.value) {
@@ -829,12 +828,14 @@ onUnmounted(() => {
 
 .role-user .message-meta {
   justify-content: flex-end;
+  padding-left: 14px;
   padding-right: 12px;
 }
 
 .role-assistant .message-meta {
   justify-content: flex-start;
   padding-left: 12px;
+  padding-right: 14px;
 }
 
 .message-identity-pill {
@@ -868,7 +869,10 @@ onUnmounted(() => {
 }
 
 .message-bubble {
+  align-self: stretch;
+  width: 100%;
   min-width: min(140px, 100%);
+  box-sizing: border-box;
   padding: 22px 22px 17px;
   border-radius: 18px;
   font-size: 0.94rem;

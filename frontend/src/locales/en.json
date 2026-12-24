@@ -975,6 +975,7 @@
     "tasklist_collapse": "Collapse task list ( [ )",
     "tasklist_expand": "Expand task list ( [ )",
     "ai_assistant_name": "AI Assistant",
+    "today_label": "Today",
     "markdown_footnotes": "Footnotes",
     "markdown_back_to_reference": "Back to footnote reference",
     "copy": "Copy message",
