@@ -17,6 +17,7 @@ import DeleteActionButton from '@/components/DeleteActionButton.vue'
 import ChatMoreActionsMenu from '@/components/chat/ChatMoreActionsMenu.vue'
 import TaskPinButton from '@/components/floating/TaskPinButton.vue'
 import CollaborationEntry from '@/components/collaboration/CollaborationEntry.vue'
+import CollaborationJointPopover from '@/components/collaboration/CollaborationJointPopover.vue'
 import TaskStatusIcon from '@/components/chat/TaskStatusIcon.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatViewVm } from '@/composables/chat/useChatViewModel'
@@ -34,15 +35,29 @@ const props = defineProps<{
   tasklistVisible?: boolean
   /** 工具栏是否已随滚动自动收起（状态由视图装配层持有） */
   collapsed?: boolean
+  /** 右侧任务代码抽屉是否已打开（打开时自动收起顶栏协同速览浮卡） */
+  drawerOpen?: boolean
 }>()
 
 const emit = defineEmits<{
   (event: 'share'): void
   (event: 'task-details'): void
   (event: 'open-apply-patch'): void
+  (event: 'open-collaboration-review', version?: string): void
+  (event: 'open-workspace-reviews'): void
+  (event: 'open-collaboration-diff'): void
+  (event: 'collaboration-popover-change', visible: boolean): void
   (event: 'toggle-tasklist'): void
   (event: 'link-requirement'): void
 }>()
+
+const collaborationEntryRef = ref<{ el: HTMLButtonElement | null } | null>(null)
+const collaborationAnchorEl = computed(() => collaborationEntryRef.value?.el ?? null)
+const collaborationPopoverVisible = ref(false)
+const handlePopoverVisibleChange = (visible: boolean) => {
+  collaborationPopoverVisible.value = visible
+  emit('collaboration-popover-change', visible)
+}
 
 const { t } = useI18n()
 const displayStatus = computed(() => taskDisplayStatus(props.vm.currentTask?.status, props.vm.currentTask?.interrupt_kind))
@@ -170,7 +185,25 @@ onBeforeUnmount(() => {
         <CheckCircle2 class="w-4 h-4" />
       </button>
 
-      <CollaborationEntry v-if="props.vm.collaboration?.supported.value" :controller="props.vm.collaboration" @open="emit('open-apply-patch')" />
+      <CollaborationEntry
+        v-if="props.vm.collaboration?.supported.value"
+        ref="collaborationEntryRef"
+        :controller="props.vm.collaboration"
+        :peeking="collaborationPopoverVisible"
+        @open="emit('open-apply-patch')"
+      />
+      <CollaborationJointPopover
+        v-if="props.vm.collaboration?.supported.value && props.vm.currentTask && !props.vm.hidePatchWorkflows"
+        :controller="props.vm.collaboration"
+        :workspace-id="String(props.vm.route.params.wsId || '')"
+        :task-id="String(props.vm.currentTask.id)"
+        :anchor-el="collaborationAnchorEl"
+        :drawer-open="props.drawerOpen"
+        @open-review="version => emit('open-collaboration-review', version)"
+        @open-workspace-reviews="emit('open-workspace-reviews')"
+        @open-diff="emit('open-collaboration-diff')"
+        @visible-change="handlePopoverVisibleChange"
+      />
       <button class="btn-micro" v-else-if="!props.vm.hidePatchWorkflows" :disabled="!props.vm.currentTask" @click="emit('open-apply-patch')">
         <GitPullRequest class="w-4 h-4" />
         {{ t('chat.change_apply_button') }}

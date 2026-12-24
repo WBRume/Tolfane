@@ -1,9 +1,22 @@
 import { computed, proxyRefs, type ShallowUnwrapRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { deliveryShortRank } from './delivery'
 import type { LocalCollaboration } from './useLocalCollaboration'
 
 export type CollaborationContext = ShallowUnwrapRef<LocalCollaboration>
 export type CollaborationAction = 'none' | 'recover'
+
+const JOINT_FAILURE_STATUSES = new Set([
+  'weakened',
+  'overlap',
+  'syntax',
+  'regression',
+  'order_conflict',
+  'semantic_conflict',
+  'independent_failed',
+  'unfinished',
+  'scope_mismatch',
+])
 
 /** One presentation contract for the entry, drawer and composer; never changes execution permissions. */
 export function collaborationPresentation(c: CollaborationContext) {
@@ -40,15 +53,43 @@ export function collaborationPresentation(c: CollaborationContext) {
   const setup = Boolean(c.participating && c.driver && (c.preparationRequired || !c.local?.baseline))
   const canRestore = localAvailable && !c.busy && !c.error && (c.receivedOnce && !c.participating || c.phase === 'CONFLICT_PENDING')
   const inputKey = !c.enabled || (!c.participating && !c.remoteSender) ? '' : c.blocked ? key : localCount && localAvailable ? 'local' : ''
+
   const joint = c.state?.joint
   const jointReviewStatus = joint?.expert?.status || joint?.status || ''
-  const jointNeedsAttention = Boolean(
-    joint && ['expert_pending', 'expert_blocked'].includes(jointReviewStatus),
+  const jointHasVisible = Boolean(
+    joint && (joint.expert || joint.delivery || (joint.status !== 'verified' && joint.status !== 'pending')),
   )
+  const jointNeedsAttention = Boolean(
+    joint && (
+      ['expert_pending', 'expert_blocked'].includes(jointReviewStatus)
+      || JOINT_FAILURE_STATUSES.has(joint.status)
+      || Boolean(joint.delivery)
+      || (joint.status === 'review' && !joint.accepted)
+    ),
+  )
+
+  let jointTone = ''
+  if (jointHasVisible && joint) {
+    if (['expert_pending', 'expert_blocked'].includes(jointReviewStatus) || JOINT_FAILURE_STATUSES.has(joint.status)) {
+      jointTone = 'warning'
+    } else if (jointReviewStatus === 'expert_aligning') {
+      jointTone = 'info'
+    } else if (joint.status === 'review' && joint.accepted && c.phase === 'READY') {
+      jointTone = 'success'
+    } else if (joint.delivery) {
+      if (['waiting', 'budget', 'unavailable'].includes(joint.delivery.status)) jointTone = 'warning'
+      else if (['conflict', 'cycle', 'failed'].includes(joint.delivery.status)) jointTone = 'warning'
+      else if (joint.delivery.status === 'ready') jointTone = 'info'
+      else if (joint.delivery.status === 'merged') jointTone = 'success'
+    } else if (joint.status === 'review') {
+      jointTone = 'warning'
+    }
+  }
+
   return {
     key,
     action,
-    tone: jointNeedsAttention ? 'warning' : tone,
+    tone: jointTone || tone,
     count,
     conflicts,
     localCount,
@@ -59,6 +100,7 @@ export function collaborationPresentation(c: CollaborationContext) {
     canRestore,
     inputKey,
     jointReviewStatus,
+    jointHasVisible,
     jointNeedsAttention,
   }
 }
@@ -69,12 +111,21 @@ export function useCollaborationPresentation(controller: () => LocalCollaboratio
     const instance = controller()
     if (!instance) return null
     const c = proxyRefs(instance), model = collaborationPresentation(c), params = { count: model.count }
-    const jointShortMap: Record<string, string> = {
-      expert_pending: '待验收',
-      expert_aligning: '对齐中',
-      expert_blocked: '待核查',
+    const joint = c.state?.joint
+    let jointShort = ''
+    if (joint && model.jointHasVisible) {
+      if (model.jointReviewStatus === 'expert_pending') jointShort = '待验收'
+      else if (model.jointReviewStatus === 'expert_aligning') jointShort = '对齐中'
+      else if (model.jointReviewStatus === 'expert_blocked') jointShort = '待核查'
+      else if (joint.status === 'review' && joint.accepted && c.phase === 'READY') jointShort = '已接收本机'
+      else if (joint.delivery && joint.delivery.status === 'waiting') jointShort = deliveryShortRank(joint.delivery)
+      else if (joint.delivery && joint.delivery.status === 'ready') jointShort = joint.status === 'review' ? '可接收审阅' : '建议优先'
+      else if (joint.delivery && joint.delivery.status === 'merged') jointShort = '目标分支已含'
+      else if (joint.delivery && ['conflict', 'cycle', 'failed'].includes(joint.delivery.status)) jointShort = '待核查'
+      else if (JOINT_FAILURE_STATUSES.has(joint.status)) jointShort = '未通过验证'
+      else if (joint.status === 'review') jointShort = '待确认'
     }
-    const short = jointShortMap[model.jointReviewStatus] || t(`collaboration.ui.states.${model.key}.short`, params)
+    const short = jointShort || t(`collaboration.ui.states.${model.key}.short`, params)
     return {
       ...model,
       short,

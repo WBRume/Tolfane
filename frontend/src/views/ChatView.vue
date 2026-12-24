@@ -9,7 +9,6 @@ import ChatExecutionInput from '@/components/chat/ChatExecutionInput.vue'
 import PreInputPanel from '@/components/chat/PreInputPanel.vue'
 import ApplyPatchDrawer from '@/components/local-agent/ApplyPatchDrawer.vue'
 import CollaborationInputStatus from '@/components/collaboration/CollaborationInputStatus.vue'
-import CollaborationJointCard from '@/components/collaboration/CollaborationJointCard.vue'
 import CollaborationLeaveDialog from '@/components/collaboration/CollaborationLeaveDialog.vue'
 import { useReviewDeepLink } from '@/composables/collaboration/useReviewDeepLink'
 import TaskSessionShareDialog from '@/components/chat/TaskSessionShareDialog.vue'
@@ -115,6 +114,10 @@ const investigate = (text: string) => {
 
 // ── 视图装配态 ──
 const showApplyPatchDrawer = ref(false)
+const collaborationPopoverOpen = ref(false)
+watch(collaborationPopoverOpen, (open) => {
+  if (open) revealHeader()
+})
 watch(() => vm.currentTask?.id, () => { showApplyPatchDrawer.value = false })
 watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.value?.repositories], () => {
   const repositories = vm.collaboration?.state.value?.repositories
@@ -268,11 +271,16 @@ watch(
         :vm="vm"
         :show-tasklist-toggle="sopEnabled && !inAssetCanvas"
         :tasklist-visible="showSopTasks"
-        :collapsed="headerHidden"
+        :collapsed="headerHidden && !collaborationPopoverOpen"
+        :drawer-open="showApplyPatchDrawer"
         @toggle-tasklist="toggleSopTasks"
         @share="openShareDialog"
         @task-details="showTaskDetails = true"
         @open-apply-patch="showApplyPatchDrawer = true"
+        @open-collaboration-review="version => openCollaborationReviewDrawer('review', version)"
+        @open-workspace-reviews="openCollaborationReviewDrawer('workspace-reviews')"
+        @open-collaboration-diff="openCollaborationReviewDrawer('files')"
+        @collaboration-popover-change="collaborationPopoverOpen = $event"
         @link-requirement="showRequirementLinkDrawer = true"
       />
 
@@ -325,19 +333,7 @@ watch(
             || vm.showTaskSkillsDrawer || vm.contextWindowDrawerOpen || Boolean(vm.closeoutMode)
             || vm.showTaskModal"
           @undo-request="handleUndoRequest"
-        >
-          <template #after-messages>
-            <CollaborationJointCard
-              v-if="vm.collaboration?.supported.value && vm.currentTask && !vm.hidePatchWorkflows"
-              :controller="vm.collaboration"
-              :workspace-id="String(vm.route.params.wsId || '')"
-              :task-id="String(vm.currentTask.id)"
-              @open-review="version => openCollaborationReviewDrawer('review', version)"
-              @open-workspace-reviews="openCollaborationReviewDrawer('workspace-reviews')"
-              @open-diff="openCollaborationReviewDrawer('files')"
-            />
-          </template>
-        </ChatHistoryPanel>
+        />
 
         <!-- 快捷操作行 -->
         <VerificationActions :vm="vm">

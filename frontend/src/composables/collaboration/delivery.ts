@@ -6,26 +6,44 @@ const labels: Record<string, string> = {
   checking: '正在试合最新代码',
   merged: '目标分支已包含本任务改动',
   conflict: '远端改动与本任务重叠，需核对差异',
-  failed: '独立验证失败，暂缓合入',
-  budget: '试合超时，先按建议顺序核查',
-  cycle: '任务相互依赖，请先确认由谁交付公共逻辑',
-  unavailable: '无法核对目标分支，暂缓合入',
+  failed: '独立验证未通过，暂缓合入',
+  budget: '试合超时，请按建议顺序核查',
+  cycle: '任务相互依赖，请先确认公共逻辑归属',
+  unavailable: '暂无法核对目标分支',
 }
 
 export function deliveryHasRebased(plan: DeliveryPlan): boolean {
   return plan.repositories.some(r => Boolean(r.target && r.base && r.target !== r.base))
 }
 
+export function deliveryPrimaryRank(plan: DeliveryPlan): { position: number; total: number } | null {
+  const first = plan.repositories[0]
+  if (!first || first.order.length < 2) return null
+  const idx = first.order.indexOf(plan.task)
+  if (idx < 0) return null
+  return { position: idx + 1, total: first.order.length }
+}
+
+export function deliveryRankText(plan: DeliveryPlan): string {
+  const rank = deliveryPrimaryRank(plan)
+  return rank ? `建议第 ${rank.position} / ${rank.total} 顺位` : ''
+}
+
+export function deliveryShortRank(plan: DeliveryPlan): string {
+  const rank = deliveryPrimaryRank(plan)
+  return rank ? `建议顺位 ${rank.position}/${rank.total}` : '建议后置'
+}
+
 export function deliveryTitle(plan: DeliveryPlan): string {
   const waiting = plan.repositories.find(r => r.waiting.length)?.waiting
   if (plan.status === 'waiting' && waiting?.length) {
     const names = [...new Set(waiting)].map(t => plan.names[t] || '前置任务')
-    return '等待「' + names.slice(0, 2).join('、') + '」' + (names.length > 2 ? '等任务' : '') + '合入'
+    return '建议待「' + names.slice(0, 2).join('、') + '」' + (names.length > 2 ? '等任务' : '') + '先合入'
   }
   if (plan.status === 'ready') {
-    return deliveryHasRebased(plan) ? '已按最新分支重新生成独立改动' : '本任务可先提交 PR'
+    return deliveryHasRebased(plan) ? '已按最新分支重新生成独立改动' : '建议优先处理本任务'
   }
-  return labels[plan.status] || '正在核对交付条件'
+  return labels[plan.status] || '正在核对协同条件'
 }
 
 export function deliveryStatusMeta(plan: DeliveryPlan): { tone: DeliveryTone; badge: string } {
@@ -33,11 +51,11 @@ export function deliveryStatusMeta(plan: DeliveryPlan): { tone: DeliveryTone; ba
     case 'checking':
       return { tone: 'is-blue', badge: '试合推演中' }
     case 'waiting':
-      return { tone: 'is-amber', badge: '等待前置合入' }
+      return { tone: 'is-amber', badge: '建议后置合入' }
     case 'ready':
-      return { tone: 'is-emerald', badge: deliveryHasRebased(plan) ? '已按新基线重生' : '可优先提交 PR' }
+      return { tone: 'is-blue', badge: deliveryHasRebased(plan) ? '已按最新分支重生' : '建议优先处理' }
     case 'merged':
-      return { tone: 'is-emerald', badge: '已合入目标分支' }
+      return { tone: 'is-emerald', badge: '目标分支已含' }
     case 'budget':
       return { tone: 'is-amber', badge: '按建议顺序核查' }
     case 'conflict':
@@ -49,6 +67,6 @@ export function deliveryStatusMeta(plan: DeliveryPlan): { tone: DeliveryTone; ba
     case 'unavailable':
       return { tone: 'is-amber', badge: '暂无法核对远端' }
     default:
-      return { tone: 'is-blue', badge: '核对交付条件' }
+      return { tone: 'is-blue', badge: '核对协同条件' }
   }
 }

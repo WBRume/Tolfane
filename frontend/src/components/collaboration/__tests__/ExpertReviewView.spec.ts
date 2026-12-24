@@ -5,6 +5,7 @@ import { resolveNotificationTarget } from '@/components/notification/registry'
 import type { AppNotificationItem } from '@/stores/notification'
 import CollaborationReviewTab from '@/components/collaboration/CollaborationReviewTab.vue'
 import CollaborationJointCard from '@/components/collaboration/CollaborationJointCard.vue'
+import CollaborationJointPopover from '@/components/collaboration/CollaborationJointPopover.vue'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
 import type { CollaborationState, ExpertReview, ReviewEntry } from '@/types/collaboration'
 
@@ -491,14 +492,14 @@ describe('collaboration review notification deep link and drawer workflow', () =
       },
     })
     await flushPromises()
-    expect(drawer.get('[data-testid="delivery-order"]').text()).toContain('第 3 / 3 顺位')
+    expect(drawer.get('[data-testid="delivery-order"]').text()).toContain('建议第 3 / 3 顺位')
     expect(drawer.text()).toContain('freight')
     expect(drawer.find('.trials-list').exists()).toBe(false)
     await drawer.get('.trials-toggle-btn').trigger('click')
     expect(drawer.findAll('.trial-row')).toHaveLength(2)
     drawer.unmount()
 
-    // 阶段 3：接收至本机后展示独立 PR 工作区条并支持一键打开目录
+    // 阶段 3：接收至本机后展示本地隔离目录条并支持一键打开目录
     const openDirectory = vi.fn()
     const card = mount(CollaborationJointCard, {
       props: {
@@ -544,9 +545,92 @@ describe('collaboration review notification deep link and drawer workflow', () =
     })
     await flushPromises()
     expect(card.text()).toContain('独立改动已接收至本机')
+    expect(card.text()).toContain('本地隔离目录')
     expect(card.text()).toContain('pr/6c6d187c9f49cbae')
+    expect(card.text()).not.toContain('提交 PR')
     await card.get('.pr-folder').trigger('click')
     expect(openDirectory).toHaveBeenCalledWith('repo-1')
     card.unmount()
+  })
+
+  it('anchors Scheme B popover to header entry: auto-peeks once per version, dismisses cleanly, and opens on hover', async () => {
+    vi.useFakeTimers()
+    list.mockResolvedValue([])
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    const state = ref<CollaborationState>({
+      snapshot_id: 's1',
+      workspace_revision: 1,
+      session_generation: 1,
+      session_revision: 1,
+      repository_set_digest: 'd',
+      repositories: [],
+      enabled: true,
+      sync_phase: 'DELIVERY_PENDING',
+      state_version: 1,
+      lease_epoch: 1,
+      binding_id: 'b1',
+      input_snapshot_id: 's0',
+      progress_snapshot_id: null,
+      driver_connected: true,
+      conflicts: [],
+      joint: {
+        version: 'j-pop-1',
+        snapshot_id: 's1',
+        status: 'semantic_conflict',
+        allow: false,
+        accepted: false,
+        participants: 2,
+        paths: ['retry.ts'],
+        checks: [{ label: 'joint_tests', status: 'failed', count: 1, failures: ['retry.test.ts failed'] }],
+      },
+    })
+    const controller = {
+      state,
+      local: ref(null),
+      phase: computed(() => state.value.sync_phase),
+      driver: ref(true),
+      participating: ref(true),
+      busy: ref(false),
+    } as unknown as LocalCollaboration
+
+    const wrapper = mount(CollaborationJointPopover, {
+      props: { controller, workspaceId: 'w-pop', taskId: 't-pop', anchorEl: anchor, drawerOpen: false },
+    })
+    try {
+      await flushPromises()
+      // 首次出现待处理状态自动轻吐 1 次，且有「知道了」按钮
+      expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).not.toBeNull()
+      const dismissBtn = document.querySelector('[data-testid="collaboration-popover-dismiss"]') as HTMLButtonElement
+      expect(dismissBtn).not.toBeNull()
+
+      // 点击「知道了」后收起
+      dismissBtn.click()
+      await flushPromises()
+      expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).toBeNull()
+
+      // 悬停 180ms 后可速览，移出 220ms 后自动收起
+      anchor.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(190)
+      await flushPromises()
+      expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).not.toBeNull()
+      expect(document.querySelector('[data-testid="collaboration-popover-dismiss"]')).toBeNull()
+
+      anchor.dispatchEvent(new MouseEvent('mouseleave'))
+      vi.advanceTimersByTime(230)
+      await flushPromises()
+      expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).toBeNull()
+
+      // 打开抽屉时悬停不弹出
+      await wrapper.setProps({ drawerOpen: true })
+      anchor.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(250)
+      await flushPromises()
+      expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).toBeNull()
+    } finally {
+      wrapper.unmount()
+      anchor.remove()
+      vi.useRealTimers()
+    }
   })
 })

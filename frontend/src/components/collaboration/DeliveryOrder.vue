@@ -12,7 +12,7 @@ import {
   Loader2,
   ShieldCheck,
 } from '@/components/icons'
-import { deliveryStatusMeta, deliveryTitle } from '@/composables/collaboration/delivery'
+import { deliveryRankText, deliveryStatusMeta, deliveryTitle } from '@/composables/collaboration/delivery'
 import type { DeliveryPlan, DeliveryTrial } from '@/types/collaboration'
 
 type RepoDelivery = DeliveryPlan['repositories'][number]
@@ -82,11 +82,7 @@ const rows = computed(() =>
   }),
 )
 
-const primaryPosition = computed(() => {
-  const first = rows.value[0]
-  if (!first || first.position < 0 || first.order.length < 2) return ''
-  return `第 ${first.position + 1} / ${first.order.length} 顺位`
-})
+const primaryPosition = computed(() => deliveryRankText(props.plan))
 
 function toggleTrials(repository: string) {
   expandedRepos.value = {
@@ -143,7 +139,7 @@ function isTrialsOpen(repository: string): boolean {
               <span
                 v-if="!compact && nodeState(repo, id) === 'current-ready'"
                 class="node-tag is-ready"
-              >本任务 · 可提交</span>
+              >当前 · 可接收本机</span>
               <span
                 v-else-if="!compact && nodeState(repo, id) === 'current-waiting'"
                 class="node-tag is-current"
@@ -151,11 +147,11 @@ function isTrialsOpen(repository: string): boolean {
               <span
                 v-else-if="!compact && nodeState(repo, id) === 'waiting'"
                 class="node-tag is-waiting"
-              >需先合入</span>
+              >建议先合入</span>
               <span
                 v-else-if="!compact && nodeState(repo, id) === 'merged'"
                 class="node-tag is-merged"
-              >已合入</span>
+              >目标分支已含</span>
             </span>
           </template>
         </div>
@@ -211,7 +207,7 @@ function isTrialsOpen(repository: string): boolean {
                   class="dep-state"
                   :class="repo.merged.includes(edge[0]) ? 'is-merged' : 'is-waiting'"
                 >
-                  {{ repo.merged.includes(edge[0]) ? '已合入' : '需先合入' }}
+                  {{ repo.merged.includes(edge[0]) ? '目标分支已含' : '建议先合入' }}
                 </span>
               </div>
             </div>
@@ -313,8 +309,8 @@ function isTrialsOpen(repository: string): boolean {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
-  border-radius: 9999px;
+  padding: 2px 8px;
+  border-radius: 5px;
   font-size: 11.5px;
   font-weight: 600;
   border: 1px solid #e2e8f0;
@@ -356,8 +352,8 @@ function isTrialsOpen(repository: string): boolean {
 .rank-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
-  border-radius: 9999px;
+  padding: 2px 8px;
+  border-radius: 5px;
   background: #f1f5f9;
   color: #475569;
   font-size: 11.5px;
@@ -425,8 +421,8 @@ function isTrialsOpen(repository: string): boolean {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 6px;
-  border-radius: 9px;
+  padding: 4px 9px 4px 6px;
+  border-radius: 6px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #334155;
@@ -437,8 +433,8 @@ function isTrialsOpen(repository: string): boolean {
 }
 
 .order-rail.is-compact-rail .rail-node {
-  padding: 3px 8px 3px 5px;
-  border-radius: 7px;
+  padding: 3px 7px 3px 5px;
+  border-radius: 5px;
   font-size: 12px;
   gap: 5px;
 }
@@ -478,7 +474,7 @@ function isTrialsOpen(repository: string): boolean {
 .node-index {
   width: 17px;
   height: 17px;
-  border-radius: 9999px;
+  border-radius: 4px;
   background: #e2e8f0;
   color: #475569;
   font-family: var(--font-mono);
@@ -512,7 +508,7 @@ function isTrialsOpen(repository: string): boolean {
 
 .node-tag {
   padding: 1px 6px;
-  border-radius: 9999px;
+  border-radius: 4px;
   font-size: 10.5px;
   font-weight: 600;
   flex-shrink: 0;
@@ -565,8 +561,8 @@ function isTrialsOpen(repository: string): boolean {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 9999px;
+  padding: 2px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
 }
@@ -667,8 +663,8 @@ function isTrialsOpen(repository: string): boolean {
 }
 
 .dep-state {
-  padding: 2px 8px;
-  border-radius: 9999px;
+  padding: 2px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
   flex-shrink: 0;
@@ -722,8 +718,8 @@ function isTrialsOpen(repository: string): boolean {
 }
 
 .mini-stat {
-  padding: 1px 7px;
-  border-radius: 9999px;
+  padding: 1px 6px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
 }
@@ -803,8 +799,8 @@ function isTrialsOpen(repository: string): boolean {
 }
 
 .trial-verdict {
-  padding: 2px 8px;
-  border-radius: 9999px;
+  padding: 2px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
   flex-shrink: 0;

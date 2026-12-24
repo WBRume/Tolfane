@@ -799,9 +799,9 @@ watch(
 }
 
 .strip-primary-btn {
-  padding: 5px 14px;
+  padding: 5px 13px;
   border: 0;
-  border-radius: 9999px;
+  border-radius: 6px;
   background: var(--color-primary-600, #0284c7);
   color: #ffffff;
   font-size: 12px;
@@ -814,9 +814,9 @@ watch(
 }
 
 .strip-secondary-btn {
-  padding: 5px 12px;
+  padding: 5px 11px;
   border: 1px solid #cbd5e1;
-  border-radius: 9999px;
+  border-radius: 6px;
   background: #ffffff;
   color: #334155;
   font-size: 12px;
@@ -901,8 +901,8 @@ watch(
 }
 
 .summary-chip {
-  padding: 2px 8px;
-  border-radius: 9999px;
+  padding: 2px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
 }
@@ -921,8 +921,8 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
-  border-radius: 9999px;
+  padding: 4px 9px;
+  border-radius: 6px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #475569;
@@ -983,8 +983,8 @@ watch(
 }
 
 .check-val {
-  padding: 1px 8px;
-  border-radius: 9999px;
+  padding: 1px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
   background: #f1f5f9;

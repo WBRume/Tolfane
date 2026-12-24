@@ -1,17 +1,36 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitPullRequest } from '@/components/icons'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
 import { openCollaborationView, useCollaborationPresentation } from '@/composables/collaboration/useCollaborationPresentation'
-const props = defineProps<{ controller: LocalCollaboration }>()
+
+const props = defineProps<{
+  controller: LocalCollaboration
+  peeking?: boolean
+}>()
 const emit = defineEmits<{ open: [] }>()
 const { t } = useI18n()
 const ui = useCollaborationPresentation(() => props.controller)
-function open() { openCollaborationView(props.controller); emit('open') }
+const buttonRef = ref<HTMLButtonElement | null>(null)
+
+function open() {
+  openCollaborationView(props.controller)
+  emit('open')
+}
+
+defineExpose({ el: buttonRef })
 </script>
 
 <template>
-  <button class="collaboration-entry" :class="[ui?.tone, { 'is-aligning': ui?.jointReviewStatus === 'expert_aligning' }]" type="button" @click="open">
+  <button
+    ref="buttonRef"
+    class="collaboration-entry"
+    :class="[ui?.tone, { 'is-aligning': ui?.jointReviewStatus === 'expert_aligning', 'is-peeking': peeking }]"
+    type="button"
+    data-testid="collaboration-entry-btn"
+    @click="open"
+  >
     <GitPullRequest :size="14" /><span>{{ t('collaboration.title') }}</span>
     <span v-if="controller.state.value?.repository_configured !== false" class="entry-state"><i />{{ ui?.short }}</span>
   </button>
@@ -44,6 +63,10 @@ function open() { openCollaborationView(props.controller); emit('open') }
   background: var(--color-surface-white, #fff);
   box-shadow: 0 4px 10px -4px rgba(15, 23, 42, 0.28), 0 1px 2px rgba(15, 23, 42, 0.06);
 }
+.collaboration-entry.is-peeking {
+  border-color: #7dd3fc;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.12);
+}
 .collaboration-entry:active {
   transform: translateY(0);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
@@ -55,7 +78,9 @@ function open() { openCollaborationView(props.controller); emit('open') }
 .entry-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-left: 8px; border-left: 1px solid #e5eaf0; color: var(--color-text-muted); font-size: 11px; }
 .entry-state i { width: 5px; height: 5px; flex-shrink: 0; background: currentColor; border-radius: 50%; }
 .warning .entry-state { color: #a66a12; }
+.info .entry-state,
 .is-aligning .entry-state { color: #0284c7; }
+.success .entry-state { color: #047857; }
 @media (prefers-reduced-motion: reduce) {
   .collaboration-entry { transition: none; }
   .collaboration-entry:hover,
