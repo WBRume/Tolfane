@@ -116,8 +116,7 @@ export class SyncObjects {
   }
 }
 
-/** Reads raw working bytes, never Git-filtered content, and rejects links at every component. */
-export function localFile(root: string, relative: string, objects: SyncObjects): SyncFile | null {
+function regularPath(root: string, relative: string) {
   syncPath(relative)
   let next = root
   for (const segment of relative.split('/')) {
@@ -132,6 +131,13 @@ export function localFile(root: string, relative: string, objects: SyncObjects):
     const boundary = path.relative(fs.realpathSync.native(root), file)
     if (boundary === '..' || boundary.startsWith('..' + path.sep) || path.isAbsolute(boundary)) fail('PATH_OUTSIDE_RESOURCE_ROOT')
   }
+  return file
+}
+
+/** Reads raw working bytes, never Git-filtered content, and rejects links at every component. */
+export function localFile(root: string, relative: string, objects: SyncObjects): SyncFile | null {
+  const file = regularPath(root, relative)
+  if (!file) return null
   let before: fs.Stats
   try { before = fs.statSync(file) } catch (error: any) { if (error.code === 'ENOENT') return null; throw error }
   if (!before.isFile()) fail('COLLABORATION_PATH_STRUCTURE_CONFLICT: ' + relative)
@@ -160,7 +166,13 @@ export function repositoryFileModes(root: string, paths?: string[]) {
     if (link) placeholders.add(link[1])
   }
   if (placeholders.size || [...modes.values()].includes('120000')) {
-    if (process.platform !== 'win32' || gitRaw(root, ['config', '--bool', 'core.symlinks'], {}, false).toString().trim() !== 'false') fail('COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED')
+    if (gitRaw(root, ['config', '--bool', 'core.symlinks'], {}, false).toString().trim() !== 'false') fail('COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED')
+    for (const name of placeholders) {
+      const full = regularPath(root, name)
+      if (!full) continue
+      const entry = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (entry && (!entry.isFile() || entry.nlink !== 1)) fail('COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED')
+    }
     for (const [name, mode] of modes) if ((mode === '120000') !== placeholders.has(name)) fail('COLLABORATION_PLACEHOLDER_TYPE_CHANGED')
   }
   return { modes, placeholders }

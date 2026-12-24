@@ -231,3 +231,24 @@ def test_permit_revalidates_remote_even_inside_cache_ttl(tmp_path, monkeypatch):
     assert "patch" not in delivery.assess(node, "a", "current")["repositories"][0]
     assert delivery.assess(node, "a", "current", issue=True)["status"] == "checking"
     assert delivery.assess(node, "a", "stale", issue=True)["status"] == "checking"
+
+
+def test_checkout_only_requires_a_proven_git_eol_conversion(workspace):
+    root, _, _ = workspace
+    (root / ".gitattributes").write_text("*.cmd text eol=crlf\n*.bin -text\n")
+    old = (b"cmd\n", False)
+    checkout = (b"cmd\r\n", False)
+    assert delivery._checkout_only(root, "thing.cmd", old, checkout)
+    assert not delivery._checkout_only(root, "thing.bin", old, checkout)
+    assert not delivery._checkout_only(root, "thing.cmd", old, (b"edit\r\n", False))
+    assert not delivery._checkout_only(root, "thing.cmd", old, (checkout[0], True))
+
+
+def test_changed_caller_on_remote_branch_is_detected():
+    defined = "function backoff(n: number) { return n * 2 }"
+    caller = "const limit = backoff(n)"
+    edits = {"policy.ts": change(defined, defined.replace("* 2", "* 3"))}
+    remote = {"run.ts": change(caller, "const limit = backoff(n + 1)")}
+    assert ownership.changed_callers(edits, remote) == {"run.ts": ["backoff"]}
+    assert ownership.changed_callers(edits, {"run.ts": change(caller, "const limit = 100")}) == {"run.ts": ["backoff"]}
+    assert not ownership.changed_callers(edits, {"run.ts": change("const v = 0", "const v = 2")})

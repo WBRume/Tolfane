@@ -2,9 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, proxyRefs, ref, watch } from 'vue'
 import CollaborationJointCard from './CollaborationJointCard.vue'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
-
-/** 会话级已读集合：同一版本协同状态点过「知道了」或已触发动作后，不再重复自动轻吐。 */
-const dismissedAttentionKeys = new Set<string>()
+import { jointAttention } from '@/composables/collaboration/useCollaborationPresentation'
 
 const props = defineProps<{
   controller: LocalCollaboration
@@ -32,27 +30,18 @@ const hasVisibleJoint = computed(() => {
   return true
 })
 
-const readyDeliveryKey = computed(() => {
-  if (!joint.value?.allow || c.value.phase !== 'READY') return ''
-  return (joint.value.delivery?.repositories || [])
-    .map((repo) => {
-      const local = c.value.local?.deliveries?.[repo.repository]
-      if (!repo.tree || !local || local.tree !== repo.tree) return ''
-      return `${repo.repository}:${local.branch}:${local.tree}`
-    })
-    .filter(Boolean)
-    .join('|')
-})
-
+const scope = computed(() => JSON.stringify([c.value.viewerId, props.workspaceId, props.taskId]))
 const attentionKey = computed(() => {
-  const j = joint.value
-  if (!j || !hasVisibleJoint.value || !props.workspaceId || !props.taskId) return ''
-  const deliveryPart = j.delivery
-    ? `${j.delivery.version}:${j.delivery.status}:${j.delivery.repositories.map(r => `${r.target}:${r.tree || ''}`).join(',')}`
-    : ''
-  const expertPart = j.expert ? `${j.expert.version}:${j.expert.status}` : ''
-  return `${props.workspaceId}:${props.taskId}:${j.version}:${j.status}:${j.accepted ? 1 : 0}:${deliveryPart}:${readyDeliveryKey.value}:${expertPart}`
+  const current = joint.value
+  if (!current || !props.taskId || !props.workspaceId) return ''
+  const issue = jointAttention(current)
+  if (!issue) return ''
+  const conflicts = current.delivery?.repositories.flatMap(repo => repo.files) ?? []
+  const paths = conflicts.length ? conflicts : current.paths
+  return JSON.stringify([issue, [...new Set(paths)].sort()])
 })
+const resolved = computed(() => joint.value?.delivery?.status === 'merged'
+  || (c.value.phase === 'READY' && joint.value?.allow === true && !attentionKey.value))
 
 const autoPeek = ref(false)
 const hoverOpen = ref(false)
@@ -71,11 +60,12 @@ const isVisible = computed(() =>
   Boolean(
     hasVisibleJoint.value
     && !props.drawerOpen
-    && (hoverOpen.value || (autoPeek.value && attentionKey.value && !dismissedAttentionKeys.has(attentionKey.value))),
+    && props.anchorEl
+    && (hoverOpen.value || autoPeek.value),
   ),
 )
 
-const isDismissible = computed(() => Boolean(autoPeek.value && !hoverOpen.value))
+let autoCloseTimer: ReturnType<typeof setTimeout> | undefined
 
 function updatePosition() {
   const anchor = props.anchorEl
@@ -95,13 +85,13 @@ function updatePosition() {
 }
 
 function dismissCurrent() {
-  if (attentionKey.value) dismissedAttentionKeys.add(attentionKey.value)
   autoPeek.value = false
   hoverOpen.value = false
   clearTimers()
 }
 
 function clearTimers() {
+  clearTimeout(autoCloseTimer)
   clearTimeout(hoverOpenTimer)
   clearTimeout(hoverCloseTimer)
   hoverOpenTimer = undefined
@@ -139,31 +129,21 @@ function handleWindowLayout() {
   if (isVisible.value) updatePosition()
 }
 
-// 状态跃迁时按版本自动轻吐 1 次
+// During a new turn the same issue can pass through "checking". A verified
+// receipt or merge resolves it. Viewing the drawer already counts as seeing it.
 watch(
-  attentionKey,
-  (key) => {
-    if (!key) {
-      autoPeek.value = false
-      return
-    }
-    if (!dismissedAttentionKeys.has(key) && !props.drawerOpen) {
-      autoPeek.value = true
-      void nextTick(updatePosition)
-    }
+  [scope, attentionKey, resolved, () => props.drawerOpen, () => Boolean(props.anchorEl), hasVisibleJoint],
+  ([identity, issue, complete, inDrawer, anchored, visible]) => {
+    dismissCurrent()
+    const key = 'collaboration.attention:' + identity
+    if (complete) sessionStorage.removeItem(key)
+    if (!issue || !visible || !anchored || sessionStorage.getItem(key) === issue) return
+    sessionStorage.setItem(key, issue)
+    if (inDrawer) return
+    autoPeek.value = true
+    autoCloseTimer = setTimeout(() => { autoPeek.value = false }, 6500)
   },
   { immediate: true },
-)
-
-// 打开抽屉时立即收起浮卡（避免浮层叠加）
-watch(
-  () => props.drawerOpen,
-  (open) => {
-    if (open) {
-      hoverOpen.value = false
-      clearTimers()
-    }
-  },
 )
 
 watch(
@@ -243,7 +223,7 @@ onBeforeUnmount(() => {
         :workspace-id="workspaceId"
         :task-id="taskId"
         popover
-        :dismissible="isDismissible"
+        :dismissible="autoPeek"
         @dismiss="dismissCurrent"
         @open-review="handleOpenReview"
         @open-workspace-reviews="handleOpenWorkspaceReviews"

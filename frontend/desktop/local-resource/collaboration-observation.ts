@@ -8,7 +8,7 @@ export function observeFile(repo: LocalRepository, name: string, objects: SyncOb
     if (String(error).includes('COLLABORATION_PATH_STRUCTURE_CONFLICT')) return null
     throw error
   }
-  if (file && mode && process.platform === 'win32') file.mode = mode
+  if (file && mode && (mode === '120000' || process.platform === 'win32')) file.mode = mode
   return file
 }
 

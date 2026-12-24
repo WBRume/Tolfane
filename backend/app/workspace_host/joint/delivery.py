@@ -11,6 +11,7 @@ from threading import Lock
 
 from ..layout import read_json, write_json
 from ..reflink import clone_tree
+from ..repository import git_bytes
 from . import behavior, compose, languages, ownership, trees, verify
 from .git_trial import Budget, Trial, remote
 
@@ -18,7 +19,18 @@ _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pr-check")
 _pending = {}
 _lock = Lock()
 SECONDS = 25
-POLICY = "pr-3"
+POLICY = "pr-5"
+
+
+def _checkout_only(source, path, before, after):
+    """Ignore a checkout conversion only if Git would store the identical blob."""
+    if not before or not after or before[1] != after[1] or b"\r\n" not in after[0]:
+        return False
+    if after[0].replace(b"\r\n", b"\n") != before[0]:
+        return False
+    return git_bytes(source, "hash-object", "--path=" + path, "--stdin", data=after[0]) == git_bytes(
+        source, "hash-object", "--no-filters", "--stdin", data=before[0]
+    )
 
 
 def _edits(node, owner, members, repo):
@@ -38,7 +50,12 @@ def _edits(node, owner, members, repo):
             name = (Path(repo["rel_path"]) / Path(path).relative_to(prefix)).as_posix()
             if member != owner and (path in member["private"] or name in owner["private"]):
                 continue
-            entries[name] = (trees.value(base, path), trees.value(head, path))
+            before, after = trees.value(base, path), trees.value(head, path)
+            if path in member["private"] and _checkout_only(
+                node.layout.task(member["id"]) / prefix, Path(path).relative_to(prefix).as_posix(), before, after
+            ):
+                continue
+            entries[name] = before, after
         if entries:
             result[member["id"]] = entries
     return result
@@ -181,6 +198,17 @@ def _gate(row, pending, task):
     row["status"] = "waiting" if row["waiting"] else "ready"
 
 
+def _changed_callers(trial, edits, paths):
+    sources = sorted(path for path in paths if languages.supported(path))
+    if len(sources) > 128:
+        raise Budget
+    if not sources:
+        return {}
+    return ownership.changed_callers(
+        edits, {p: (trial.blob(trial.base, p), trial.blob(trial.target, p)) for p in sources}
+    )
+
+
 def _repo(node, owner, members, repo, target, folder, deadline):
     task = owner["id"]
     edits = _edits(node, owner, members, repo)
@@ -222,6 +250,8 @@ def _repo(node, owner, members, repo, target, folder, deadline):
         row["waiting"] = [a for a, b, _ in sorted(edges) if b == task and a not in merged]
         upstream = trial.paths(trial.base, target) if target != trial.base else set()
         prior = combine(merged) if merged else {}
+        if callers := _changed_callers(trial, edits[task], upstream - prior.keys()):
+            return dict(row, status="conflict", callers=callers, files=list(callers)[:20])
         cache = {}
 
         def expected(group):

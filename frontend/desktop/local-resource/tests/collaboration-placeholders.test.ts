@@ -10,7 +10,6 @@ import { contentHash } from '../content-identity'
 import { git, hash } from '../filesystem'
 
 let root: string, source: string, tree: string, runtime: CollaborationRuntime, prepared: any
-const windowsTest = process.platform === 'win32' ? test : test.skip
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(tmpdir(), 'tf-collaboration-placeholder-'))
   source = path.join(root, 'source'); fs.mkdirSync(source)
@@ -21,10 +20,9 @@ beforeEach(() => {
   git(source, 'add', '.')
   const blob = git(source, 'hash-object', '-w', 'links/reference')
   git(source, 'update-index', '--add', '--cacheinfo', '120000,' + blob + ',links/reference')
-  git(source, 'commit', '-m', 'tracked Windows link placeholder')
+  git(source, 'commit', '-m', 'tracked link placeholder')
   git(source, 'remote', 'add', 'origin', 'https://example.com/repo.git')
   runtime = new CollaborationRuntime(path.join(root, 'state'), () => [root])
-  if (process.platform !== 'win32') return
   prepared = runtime.execute('prepare', { delivery_key, task_id: 'task', binding_id: 'binding', workspace_root: path.join(root, 'tasks'),
     repositories: [{ task_repository_id: 'repo', repository_id: 'repo', repo_url: 'https://example.com/repo.git', repo_slug: 'repo',
       rel_path: 'repo', branch_name: 'main', base_commit_sha: git(source, 'rev-parse', 'HEAD'), local_path: source }],
@@ -36,7 +34,7 @@ function target(): SyncManifest {
   return { ...structuredClone(prepared.baseline), snapshot_id: 'cloud', workspace_revision: 2, source: 'AGENT_OUTPUT' }
 }
 
-windowsTest('round trips tracked Windows Git link text, restores conflicts and never materializes a real link', () => {
+test('round trips tracked Git link text, restores conflicts and never materializes a real link', () => {
   const placeholder = prepared.baseline.repositories[0].files.find((file: any) => file.path === 'links/reference')
   expect(placeholder.mode).toBe('120000')
   expect(runtime.objects.get(placeholder.sha256).toString()).toBe('../regular.txt')
@@ -56,7 +54,7 @@ windowsTest('round trips tracked Windows Git link text, restores conflicts and n
   expect(git(tree, 'ls-files', '--stage', 'links/reference').startsWith('120000 ')).toBe(true)
 }, 60_000)
 
-windowsTest('rejects injected placeholder paths, Git type conversion and manifest type conversion before writes', () => {
+test('rejects injected placeholder paths, Git type conversion and manifest type conversion before writes', () => {
   for (const name of ['regular.txt', 'new-link']) {
     const cloud = target()
     cloud.repositories[0].files = cloud.repositories[0].files.filter(file => file.path !== name)
@@ -77,7 +75,7 @@ windowsTest('rejects injected placeholder paths, Git type conversion and manifes
   expect(fs.existsSync(path.join(tree, 'new-link'))).toBe(false)
 }, 60_000)
 
-windowsTest('requires explicit Git placeholder mode and rejects a real filesystem junction ancestor', () => {
+test('requires explicit Git placeholder mode and rejects a real filesystem junction ancestor', () => {
   git(tree, 'config', 'core.symlinks', 'true')
   expect(() => runtime.execute('capture', { task_id: 'task', include_objects: false })).toThrow('LINK_OR_SUBMODULE_UNSUPPORTED')
   git(tree, 'config', 'core.symlinks', 'false')

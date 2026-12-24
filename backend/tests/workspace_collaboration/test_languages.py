@@ -74,3 +74,32 @@ def test_field_identity_and_multiple_statements_are_not_composable():
     ]:
         with pytest.raises(compose.Conflict):
             languages.merge("view.ts", base, a, b)
+
+
+def test_nested_rounding_and_exponent_preserve_each_owner():
+    def statement(active):
+        exponent = "Math.max(0, Math.floor((n - 1) / 2))" if "a" in active else "Math.max(0, n - 1)"
+        value = f"base * factor ** {exponent}"
+        if "b" in active:
+            value = f"Math.ceil(({value}) / 250) * 250"
+        cap = "n >= 4 ? Math.max(1, Math.floor(limit * 0.6)) : limit" if "c" in active else "limit"
+        return f"return Math.min({cap}, {value})".encode(), False
+
+    key = "timeout.ts"
+    base = statement("")
+    for order in permutations("abc"):
+        layer = compose.File(key, base)
+        for index, author in enumerate(order):
+            independent = statement(author)
+            expected = statement(order[: index + 1])
+            if index:
+                assert rebase.combine(key, base, layer.value, independent) == expected
+            assert layer.extract(author, base, None, expected)[0] == independent
+            layer.apply(author, independent, ["1"])
+            assert layer.value == expected
+
+
+@pytest.mark.parametrize("outer", ["Math.ceil((a * b) / x) * x", "Math.ceil((a * b) / 4) * (a * b)", "f(a * b) * 4"])
+def test_ambiguous_scaling_is_not_a_wrapper(outer):
+    with pytest.raises(compose.Conflict):
+        languages.merge("expr.ts", b"return a * b", f"return {outer}".encode(), b"return a * (b + 1)")

@@ -105,6 +105,7 @@ export type DeliveryPlan = {
   repositories: Array<{
     repository: string; branch: string; base: string; target: string; tree?: string
     status: string; order: string[]; waiting: string[]; merged: string[]; files: string[]
+    callers?: Record<string, string[]>
     weights: Record<string, number>; edges: [string, string, string][]; trials: DeliveryTrial[]
     tests: string; limited: boolean
   }>

@@ -1,5 +1,6 @@
 import { computed, proxyRefs, type ShallowUnwrapRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { JointAssessment } from '@/types/collaboration'
 import { deliveryShortRank } from './delivery'
 import type { LocalCollaboration } from './useLocalCollaboration'
 
@@ -17,6 +18,16 @@ const JOINT_FAILURE_STATUSES = new Set([
   'unfinished',
   'scope_mismatch',
 ])
+
+/** A change of revision alone should not interrupt the reader. */
+export function jointAttention(j: JointAssessment) {
+  const expert = j.expert?.status || j.status
+  if (expert === 'expert_pending' || expert === 'expert_blocked') return expert
+  if (JOINT_FAILURE_STATUSES.has(j.status)) return j.status
+  const delivery = j.delivery?.status
+  if (delivery === 'conflict' || delivery === 'cycle' || delivery === 'failed') return delivery
+  return ''
+}
 
 /** One presentation contract for the entry, drawer and composer; never changes execution permissions. */
 export function collaborationPresentation(c: CollaborationContext) {

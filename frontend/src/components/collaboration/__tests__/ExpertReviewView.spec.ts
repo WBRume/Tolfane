@@ -553,7 +553,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     card.unmount()
   })
 
-  it('anchors Scheme B popover to header entry: auto-peeks once per version, dismisses cleanly, and opens on hover', async () => {
+  it('peeks once per unresolved issue across turns, keeps hover, and respects the open drawer', async () => {
     vi.useFakeTimers()
     list.mockResolvedValue([])
     const anchor = document.createElement('button')
@@ -609,6 +609,14 @@ describe('collaboration review notification deep link and drawer workflow', () =
       await flushPromises()
       expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).toBeNull()
 
+      const peek = () => document.querySelector('[data-testid="collaboration-anchor-popover"]')
+      const original = state.value.joint!
+      state.value.joint = { ...original, version: 'recheck', status: 'pending' }
+      await flushPromises()
+      state.value.joint = { ...original, version: 'turn-2', snapshot_id: 's2' }
+      await flushPromises()
+      expect(peek()).toBeNull()
+
       // 悬停 180ms 后可速览，移出 220ms 后自动收起
       anchor.dispatchEvent(new MouseEvent('mouseenter'))
       vi.advanceTimersByTime(190)
@@ -623,10 +631,31 @@ describe('collaboration review notification deep link and drawer workflow', () =
 
       // 打开抽屉时悬停不弹出
       await wrapper.setProps({ drawerOpen: true })
+      state.value.joint = { ...original, paths: ['another.ts'] }
       anchor.dispatchEvent(new MouseEvent('mouseenter'))
       vi.advanceTimersByTime(250)
       await flushPromises()
       expect(document.querySelector('[data-testid="collaboration-anchor-popover"]')).toBeNull()
+      await wrapper.setProps({ drawerOpen: false })
+      expect(peek()).toBeNull()
+      state.value.joint = { ...original, status: 'review' }
+      await flushPromises()
+      expect(peek()).toBeNull()
+      state.value.joint = { ...original, status: 'independent_failed' }
+      await flushPromises()
+      expect(peek()).not.toBeNull()
+      vi.advanceTimersByTime(6600)
+      await flushPromises()
+      expect(peek()).toBeNull()
+      state.value.sync_phase = 'READY'
+      state.value.joint = { ...original, status: 'verified', allow: true }
+      await flushPromises()
+      state.value.joint = { ...original, status: 'independent_failed' }
+      await flushPromises()
+      expect(peek()).not.toBeNull()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(peek()).toBeNull()
     } finally {
       wrapper.unmount()
       anchor.remove()

@@ -66,7 +66,8 @@ export function applyFile(options: {
       pruneEmpty(destination)
     }
     const current = localFile(root, relative, objects)
-    if (current && process.platform === 'win32') current.mode = expected?.mode ?? target?.mode ?? current.mode
+    const indexedMode = expected?.mode ?? target?.mode
+    if (current && indexedMode && (indexedMode === '120000' || process.platform === 'win32')) current.mode = indexedMode
     return current
   }
   try {

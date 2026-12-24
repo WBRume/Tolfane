@@ -288,11 +288,45 @@ def _unwrap(base, edited, path):
     return base, edited
 
 
+def _scaled_operand(container, operand):
+    """Locate an intact expression inside a single-input numeric conversion.
+
+    The outer and inner nodes can both be multiplications. Following matching
+    operators alone would conflate e.g. scaling the result with scaling its input.
+    """
+    if not operand.children or operand.kind != "binary_expression":
+        return ()
+    path = []
+    while container != operand:
+        unary = container.kind in _CALLS | _ARGUMENTS | _BOX and len(container.children) == 1
+        scale = (
+            container.kind == "binary_expression"
+            and len(container.children) == 2
+            and container.gaps[1].strip() in {b"*", b"/"}
+            and re.fullmatch(rb"[1-9][0-9]*", container.children[1].render())
+        )
+        if not (unary or scale):
+            return ()
+        path.append(0)
+        container = container.children[0]
+    return tuple(path)
+
+
 def _merge(base, left, right):
     if base == left:
         return right
     if base == right:
         return left
+    # Test exact containment before matching the outer operator. In the
+    # reverse direction require the entire conversion to be unchanged.
+    for outer, inner in ((left, right), (right, left)):
+        if inner.shape != base.shape:
+            continue
+        if path := _scaled_operand(outer, base):
+            return _inside(outer, path, base, inner)
+        if path := _scaled_operand(base, outer):
+            before, after = _unwrap(base, inner, path)
+            return _merge(before, outer, after)
     if base.shape == left.shape == right.shape:
         return Part(
             base.kind,

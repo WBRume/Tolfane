@@ -144,7 +144,7 @@ function copyImmutableObject(source: string, destination: string) {
 
 function configureShadow(directory: string, cwd: string, rejectLinks: boolean) {
   const quotedRoot = '"' + cwd.replace(/[\\"\n\t\b]/g, value => ({ '\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t', '\b': '\\b' })[value]!) + '"'
-  fs.appendFileSync(path.join(directory, 'config'), `\n[core]\n bare = false\n worktree = ${quotedRoot}\n autocrlf = false\n symlinks = ${rejectLinks && process.platform === 'win32' ? 'false' : 'true'}\n longpaths = true\n fsmonitor = false\n untrackedCache = true\n[index]\n version = 4\n threads = true\n[gc]\n auto = 0\n`)
+  fs.appendFileSync(path.join(directory, 'config'), `\n[core]\n bare = false\n worktree = ${quotedRoot}\n autocrlf = false\n symlinks = ${rejectLinks ? 'false' : 'true'}\n longpaths = true\n fsmonitor = false\n untrackedCache = true\n[index]\n version = 4\n threads = true\n[gc]\n auto = 0\n`)
   fs.writeFileSync(path.join(directory, 'info/attributes'), '* -text -filter -ident -working-tree-encoding -eol\n')
 }
 
@@ -242,7 +242,7 @@ export function capturePart(root: string, store: string, relative: string, sourc
     const owner = readJson(path.join(directory, 'owner.json'))
     if (owner.root !== root || owner.relative !== relative || !fs.existsSync(path.join(directory, 'index')) || fs.existsSync(path.join(directory, 'objects/info/alternates'))) fail('SNAPSHOT_INDEX_INVALID')
   }
-  if (!cold && options.rejectLinks && process.platform === 'win32') run(['config', '--replace-all', 'core.symlinks', 'false'])
+  if (!cold && options.rejectLinks) run(['config', '--replace-all', 'core.symlinks', 'false'])
   const rows = commit ? [] : run(['ls-files', '--stage', '-z']).toString().split('\0').filter(Boolean).map(row => {
     const i = row.indexOf('\t'); return [row.slice(0, i).split(' '), row.slice(i + 1)] as const
   })

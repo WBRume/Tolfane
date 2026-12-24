@@ -87,6 +87,26 @@ def _capabilities(path, value, rows):
     return provides, uses
 
 
+def changed_callers(edits, upstream):
+    """Look in both versions so a removed or redirected call also counts."""
+    definitions = set()
+    for path, (before, after) in edits.items():
+        for old, new in ((before, after), (after, before)):
+            provides, _ = _capabilities(path, new, _lines(old, new)[0])
+            definitions.update(provides)
+    if not definitions:
+        return {}
+    risks = {}
+    for path, (before, after) in upstream.items():
+        calls = set()
+        for old, new in ((before, after), (after, before)):
+            _, uses = _capabilities(path, new, _lines(old, new)[0])
+            calls.update(uses)
+        if overlap := calls & definitions:
+            risks[path] = sorted(overlap)
+    return risks
+
+
 def analyze(deltas, rules):
     writers = defaultdict(set)
     readers = defaultdict(set)

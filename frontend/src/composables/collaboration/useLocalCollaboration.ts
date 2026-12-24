@@ -861,6 +861,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     receivedOnce: computed(() => active.value?.receivedOnce.value || false),
     receiveReviewed: async (action?: 'receive' | 'rework') => { await active.value?.receiveReviewed(action) },
     leave: async () => active.value ? active.value.leave() : true, receiveOnce: async () => { await active.value?.receiveOnce() },
+    viewerId: computed(() => auth.user?.id),
     supported: computed(() => Boolean(active.value)), available: Boolean(getSddDesktop()?.collaboration),
     state: computed(() => active.value?.state.value || null), local: computed(() => active.value?.local.value || null),
     cloud: computed(() => active.value?.cloud.value || null), input: computed(() => active.value?.input.value || null),

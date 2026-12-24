@@ -49,7 +49,7 @@ export async function cleanCommitInventory(repo: LocalRepository): Promise<Clean
     if (mode === '120000') links.push(name)
     modes.set(name, mode); oids.set(name, oid); names.push(name)
   }
-  // Reuse the existing Windows placeholder policy. Metadata checks below
+  // Reuse the existing Git placeholder policy. Metadata checks below
   // still reject actual reparse points and the byte proof keeps links inert.
   if (links.length) {
     const { placeholders } = repositoryFileModes(root)
@@ -106,4 +106,3 @@ export interface CleanCommitInventory {
   tracked: string[]
   timings: Record<string, number>
 }
-

@@ -35,6 +35,11 @@ export function deliveryShortRank(plan: DeliveryPlan): string {
 }
 
 export function deliveryTitle(plan: DeliveryPlan): string {
+  const changed = plan.repositories.find(repo => repo.callers)?.callers
+  if (plan.status === 'conflict' && changed) {
+    const names = [...new Set(Object.values(changed).flat())]
+    return `目标分支已修改 ${names.slice(0, 2).join('、')} 的调用方式，请核对`
+  }
   const waiting = plan.repositories.find(r => r.waiting.length)?.waiting
   if (plan.status === 'waiting' && waiting?.length) {
     const names = [...new Set(waiting)].map(t => plan.names[t] || '前置任务')
