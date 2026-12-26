@@ -510,17 +510,22 @@ def get_chat_turns(
     task = get_task_or_404(db, task_id, ws_id)
     if cursor and anchor_message_id:
         raise HTTPException(422, "Use either a cursor or an anchor")
-    return turn_index.page(
-        db,
-        task_id=task.id,
-        workspace_id=ws_id,
-        user_id=current_user.id,
-        show_paths=current_user.is_admin or task.execution_location == "LOCAL",
-        limit=limit,
-        direction=direction,
-        cursor=cursor,
-        anchor_message_id=anchor_message_id,
-    )
+    try:
+        return turn_index.page(
+            db,
+            task_id=task.id,
+            workspace_id=ws_id,
+            user_id=current_user.id,
+            show_paths=current_user.is_admin or task.execution_location == "LOCAL",
+            limit=limit,
+            direction=direction,
+            cursor=cursor,
+            anchor_message_id=anchor_message_id,
+        )
+    except turn_index.InvalidCursor as exc:
+        raise HTTPException(410, "SEARCH_CURSOR_EXPIRED") from exc
+    except turn_index.InputNotFound as exc:
+        raise HTTPException(404, "Conversation input not found") from exc
 
 
 class ChatTurnBookmarkUpdate(BaseModel):
@@ -538,7 +543,10 @@ def update_chat_turn_bookmark(
 ):
     verify_workspace_access(ws_id, current_user.id, db)
     get_task_or_404(db, task_id, ws_id)
-    return turn_index.set_bookmark(db, task_id, message_id, current_user.id, body.bookmarked)
+    try:
+        return turn_index.set_bookmark(db, task_id, message_id, current_user.id, body.bookmarked)
+    except turn_index.InputNotFound as exc:
+        raise HTTPException(404, "Conversation input not found") from exc
 
 
 @router.delete("/{task_id}/history")

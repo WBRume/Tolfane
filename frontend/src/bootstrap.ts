@@ -1,8 +1,6 @@
-import { migrateStorage } from './utils/storageMigration'
 import { TASK_FLOAT_ROUTE } from './types/taskFloat'
 
 async function startApp(): Promise<void> {
-  migrateStorage()
   if ('__TAURI_INTERNALS__' in window && location.hash.startsWith(`#${TASK_FLOAT_ROUTE}?`)) {
     const { initializeTaskFloatRuntime } = await import('./desktop/initialize')
     await initializeTaskFloatRuntime()

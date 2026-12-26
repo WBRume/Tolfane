@@ -132,7 +132,6 @@ fn binary_crlf_and_private_files() {
         "..",
         ".git/config",
         "a/.workspace-meta/config",
-        "a/.sdd/config",
         ".workspace-write-aa",
         ".workspace-sync/b",
         ".xx-collaboration/c",

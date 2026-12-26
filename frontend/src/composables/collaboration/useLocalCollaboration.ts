@@ -377,6 +377,24 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       // Keep the known cloud file list visible even if receiving its bytes fails.
       // This is preview metadata, never evidence of a received local baseline.
       check(token); cloud.value = manifest
+      // An interrupted submission may have published the input but no output.
+      // A verified native baseline needs only a receipt, never another file write.
+      const current = state.value
+      if (!preview && driver.value && participating.value && current?.sync_phase === 'DELIVERY_PENDING'
+        && manifest.source === 'HUMAN_HANDOFF' && current.input_mode === 'LOCAL'
+        && current.snapshot_id === manifest.snapshot_id && current.input_snapshot_id === manifest.snapshot_id
+        && local.value?.baseline?.snapshot_id === manifest.snapshot_id && !local.value.target) {
+        const verified = await native<LocalCollaborationStatus>('status', { task_id: manifest.task_id, verify: true })
+        check(token)
+        if (!bindingPrepared(verified) || verified.binding_id !== current.binding_id || verified.released
+          || verified.baseline?.snapshot_id !== manifest.snapshot_id || verified.target || verified.conflicts?.length
+          || verified.state === 'RECOVERY_REQUIRED' || verified.errors?.length) throw new Error(t('collaboration.preparationRequired'))
+        local.value = verified
+        await receipt(manifest.snapshot_id, verified, token)
+        lastTarget = manifest.snapshot_id
+        deliveryRetryRequired.value = false; error.value = ''
+        return
+      }
       setStage('downloadingChanges')
       await cacheManifest(manifest, token)
       check(token)

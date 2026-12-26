@@ -1240,7 +1240,10 @@ def abandon_input(db: Session, task_id: str, submission_id: str) -> None:
                 _bump(state)
                 return
     state.pending_submission_id = None
-    state.input_submission_id = None
+    # A committed handoff still needs its receipt even if the chat never
+    # starts. The PREPARING phase and pending id gate execution separately.
+    if state.input_cut_seq is None or state.input_submission_id != submission_id:
+        state.input_submission_id = None
     state.sync_phase = "READY"
     _bump(state)
 

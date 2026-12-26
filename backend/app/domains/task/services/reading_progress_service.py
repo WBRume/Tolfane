@@ -25,7 +25,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.domains.search.sessions import signing_key
+from app.core.signed_cursor import signing_key
 from app.domains.task.models.reading import (
     TaskReadingItem,
     TaskReadingReceipt,

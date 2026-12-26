@@ -16,7 +16,7 @@ from loguru import logger
 
 from app.config import settings
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
-from app.core.workspace_paths import METADATA_DIRS
+from app.core.workspace_paths import METADATA_DIR
 
 from . import identity
 
@@ -24,7 +24,7 @@ MAX_OBJECT_BYTES = 64 * 1024 * 1024
 MAX_MANIFEST_BYTES = 512 * 1024 * 1024
 HASH = re.compile(r"^[a-f0-9]{64}$")
 SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
-PRIVATE = {".git", *METADATA_DIRS}
+PRIVATE = {".git", METADATA_DIR}
 _UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 _SYNC_ARTIFACT = re.compile(rf"-sync-(?:barrier-[a-z0-9-]+|{_UUID}-(?:old|new)(?:\.{_UUID}\.tmp)?)\Z")
 RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)

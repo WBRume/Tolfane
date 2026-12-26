@@ -306,7 +306,7 @@ class DiskOperations:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(body)
             if preserve:
-                installed = runtime._read_runtime_manifest(str(staging))
+                installed = runtime.read_runtime_manifest(str(staging))
                 preserved = runtime._preserve_existing_runtime_skill_dirs(
                     source_dir=str(target),
                     target_dir=str(staging),
@@ -336,7 +336,7 @@ class DiskOperations:
         content: str = "",
     ) -> dict:
         from app.domains.skill.services import task_skill_runtime_service as runtime
-        from app.domains.skill.services.runtime.materialization import _read_runtime_manifest
+        from app.domains.skill.services.runtime.materialization import read_runtime_manifest
 
         if root not in {".opencode/skills", ".claude/skills", ".agents/skills", ".dsh/skills"}:
             raise GitWorktreeError("技能目录无效。", status_code=400)
@@ -352,7 +352,7 @@ class DiskOperations:
                 if target.is_dir()
                 else []
             )
-            return {"items": _read_runtime_manifest(str(target)), "folders": sorted(folders, key=str.casefold)}
+            return {"items": read_runtime_manifest(str(target)), "folders": sorted(folders, key=str.casefold)}
         if not folder or "/" in relative(folder) or folder == ".":
             raise GitWorktreeError("技能副本标识无效。", status_code=400)
         directory = inside(target, target / folder)

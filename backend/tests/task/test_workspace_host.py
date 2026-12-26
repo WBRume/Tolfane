@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,34 @@ def host(request, tmp_path):
     if request.param == "xfs_reflink" and not os.environ.get("TEST_XFS_ROOT"):
         pytest.skip("set TEST_XFS_ROOT on Linux XFS")
     return WorkspaceHost(str(tmp_path / "data"), request.param, "test-node", 2)
+
+
+def test_refresh_task_skills_preserves_runtime_copy_and_lists_manifest(host):
+    from app.domains.skill.services.runtime.materialization import TASK_SKILLS_MANIFEST
+
+    task(host, repository(host), "example")
+    request = {"task_id": "example", "root": ".agents/skills"}
+    item = {"skill_id": "one", "materialized_dir": "demo", "name": "Demo"}
+
+    def entry(name, data):
+        return {
+            "path": f".agents/skills/{name}",
+            "content": base64.b64encode(data).decode(),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    def manifest(items):
+        return entry(TASK_SKILLS_MANIFEST, json.dumps({"version": 1, "items": items}).encode())
+
+    files = [manifest([item]), entry("demo/SKILL.md", b"local knowledge")]
+    dispatch(host, "task.skills", {**request, "files": files, "preserve": True})
+    query = {**request, "action": "manifest"}
+    assert dispatch(host, "task.skill_file", query) == {"items": [item], "folders": ["demo"]}
+    dispatch(host, "task.skills", {**request, "files": [manifest([])], "preserve": True})
+    listing = dispatch(host, "task.skill_file", query)
+    assert listing["folders"] == ["demo"]
+    assert listing["items"][0]["skill_id"] == "one"
+    assert (host.layout.task("example") / request["root"] / "demo/SKILL.md").read_bytes() == b"local knowledge"
 
 
 def test_dashboard_scan_confirms_known_tip_and_reads_an_advanced_ref(host):

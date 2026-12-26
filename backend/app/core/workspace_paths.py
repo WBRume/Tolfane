@@ -1,4 +1,4 @@
-"""Internal files must stay private even in checkouts created before a rename."""
+"""Reserved subdirectories excluded from task delivery and skill imports."""
 
-METADATA_DIRS = (".workspace-meta", ".sdd")
-SKILL_PRIVATE_DIRS = (".workspace-internal", ".sdd-internal")
+METADATA_DIR = ".workspace-meta"
+SKILL_PRIVATE_DIR = ".workspace-internal"

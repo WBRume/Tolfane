@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from app.core.offload import run_file_job
-from app.core.workspace_paths import METADATA_DIRS
+from app.core.workspace_paths import METADATA_DIR
 from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import publishing
 from app.domains.ai.services.jobs.store import has_blocking_chat_job, serialize_job
@@ -24,7 +24,8 @@ from . import collaboration as local_collaboration
 from . import state, worktree
 
 PROTECTED = [
-    *(f"{root}/{name}" for root in METADATA_DIRS for name in ("assets", "spec")),
+    f"{METADATA_DIR}/assets",
+    f"{METADATA_DIR}/spec",
     ".agents/skills",
     ".claude/skills",
     ".dsh/skills",

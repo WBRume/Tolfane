@@ -2,7 +2,6 @@
 
 struct Profile {
     home: std::path::PathBuf,
-    resources: std::path::PathBuf,
 }
 mod collaboration;
 mod common;
@@ -12,7 +11,6 @@ mod git;
 mod layout;
 mod network;
 mod process;
-mod profile_migration;
 mod resources;
 mod speech;
 mod system;
@@ -89,19 +87,17 @@ fn dispatch(w: tauri::WebviewWindow, channel: &str, p: &Value) -> anyhow::Result
     }
     let _work = process::Work::start()?;
     match domain {
-        "git" => git::execute(&profile.resources, name, p),
+        "git" => git::execute(home, name, p),
         "process" => process::execute(w, name, p),
         "config" => system::config(home, name, p),
         "system" => system::execute(&w, home, name, p),
         "oauth" if name == "start" => network::oauth(&w, home, p),
         "webhooks" if name == "send" => Ok(network::webhook(p)),
         "speech" => speech::execute(dunce::simplified(&w.path().resource_dir()?), name, p),
-        "resources" => w
-            .state::<resources::Services>()
-            .execute(&profile.resources, name, p),
+        "resources" => w.state::<resources::Services>().execute(home, name, p),
         "collaboration" if name == "execute" => {
             w.state::<resources::Services>()
-                .collaborate(w.app_handle(), &profile.resources, p)
+                .collaborate(w.app_handle(), home, p)
         }
         _ => anyhow::bail!("Unknown desktop command"),
     }
@@ -228,28 +224,12 @@ fn main() {
             }
         })
         .setup(|app| {
-            let (home, resources) = match std::env::var_os("TOLFANE_DESKTOP_PROFILE") {
-                Some(dir) => {
-                    let home = common::absolute(std::path::Path::new(&dir))?;
-                    std::fs::create_dir_all(&home)?;
-                    (home.clone(), home)
-                }
-                None => {
-                    let home = dunce::simplified(&app.path().app_config_dir()?).to_owned();
-                    let resources = profile_migration::migrate(&home)?;
-                    #[cfg(windows)]
-                    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-                        profile_migration::webview(dunce::simplified(
-                            &app.path().app_local_data_dir()?,
-                        ))?;
-                    }
-                    (home, resources)
-                }
+            let home = match std::env::var_os("TOLFANE_DESKTOP_PROFILE") {
+                Some(dir) => common::absolute(std::path::Path::new(&dir))?,
+                None => dunce::simplified(&app.path().app_config_dir()?).to_owned(),
             };
-            app.manage(Profile {
-                home: home.clone(),
-                resources,
-            });
+            std::fs::create_dir_all(&home)?;
+            app.manage(Profile { home: home.clone() });
             #[cfg(windows)]
             app.manage(layout::Windows::start(app.handle().clone(), home));
             diagram::initialize(app.handle());

@@ -2,18 +2,8 @@ use super::{provider, snapshot};
 use crate::common::*;
 const MANIFEST: &str = ".workspace-runtime-skills.json";
 fn items(dir: &Path) -> Result<Vec<Value>> {
-    let current = child(dir, MANIFEST)?;
-    let m = if current.try_exists()? {
-        read(current)?
-    } else {
-        load(child(dir, ".sdd-runtime-skills.json")?, json!([]))?
-    };
-    Ok(if m.is_array() {
-        arr(&m)
-    } else {
-        arr(&m["items"])
-    }
-    .to_vec())
+    let m = load(child(dir, MANIFEST)?, json!({"items":[]}))?;
+    Ok(arr(&m["items"]).to_vec())
 }
 fn children(dir: &Path) -> Result<Vec<(String, bool)>> {
     let mut list = vec![];
@@ -245,13 +235,13 @@ pub fn documents(root: &Path, t: &str, p: &Value, owner: &Path) -> Result<Value>
 }
 
 #[test]
-fn previous_skill_inventory_is_read_only_and_current_inventory_wins() -> Result<()> {
+fn runtime_skills_follow_the_current_manifest() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let old = dir.path().join(".sdd-runtime-skills.json");
-    save(&old, &json!({"items":[{"skill_id":"one"}]}))?;
-    assert_eq!(items(dir.path())?[0]["skill_id"], "one");
-    save(dir.path().join(MANIFEST), &json!({"items":[]}))?;
     assert!(items(dir.path())?.is_empty());
-    assert!(old.exists());
+    let path = dir.path().join(MANIFEST);
+    save(&path, &json!({"items":[{"skill_id":"one"}]}))?;
+    assert_eq!(items(dir.path())?[0]["skill_id"], "one");
+    save(&path, &json!({"items":[]}))?;
+    assert!(items(dir.path())?.is_empty());
     Ok(())
 }

@@ -73,14 +73,24 @@ describe('durable chat submissions', () => {
 
     expect(setup().model.unconfirmedKeys()).toEqual(['new'])
   })
-  it('forgets a settled receipt stored under the older workspace key', () => {
-    sessionStorage.setItem('chat.submissions:u', JSON.stringify({
-      'w:a:c': { task_id: 'a', client_message_id: 'c', content: 'prompt', status: 'SENDING' },
-    }))
+  it('removes a settled receipt from the current sender’s unconfirmed sends', async () => {
     const { model } = setup()
-    expect(model.unconfirmedKeys()).toEqual(['c'])
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('lost response'))
+    await model.send('a', 'c', 'prompt')
+    expect(setup().model.unconfirmedKeys()).toEqual(['c'])
     model.put(receipt)
     expect(setup().model.unconfirmedKeys()).toEqual([])
+  })
+  it('places a failed preparation before a successful retry without reordering server history', () => {
+    const { model } = setup()
+    model.put({ ...receipt, status: 'FAILED', creator_id: 'u', created_at: '2026-12-26T09:40:09+00:00' })
+    const history = [
+      { id: 'before', content: 'before', created_at: '2026-12-26T17:39:00+08:00' },
+      { id: 'retry', content: 'retry', created_at: '2026-12-26T18:09:51+08:00' },
+      { id: 'result', content: 'done', created_at: '2026-12-26T10:12:32Z' },
+    ]
+    expect(model.bubbles(history).map(row => row.content)).toEqual(['before', 'prompt', 'retry', 'done'])
+    expect(model.bubbles(history, undefined, false)).toEqual(history)
   })
   it('ignores a stale preparation response after execution has completed', async () => {
     const { model } = setup()

@@ -1,4 +1,3 @@
-import { migrateStorage } from './utils/storageMigration'
 import { createApp } from 'vue'
 import { createI18n } from 'vue-i18n'
 import ElementPlus from 'element-plus'
@@ -29,7 +28,6 @@ async function diagramRuntime(): Promise<DiagramWindowApi | undefined> {
 }
 
 async function mount() {
-  migrateStorage()
   const locale = localStorage.getItem('ui.language') === 'en' ? 'en' : 'zh'
   document.documentElement.lang = locale
   document.title = 'Tolfane · ' + diagramMessages[locale].title

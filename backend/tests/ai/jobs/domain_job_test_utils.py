@@ -101,6 +101,7 @@ async def run_provision_job(service, job_id):
     from unittest.mock import patch
 
     from app.domains.ai.services.jobs import queue_runner, registry
+    from app.domains.workspace_collaboration import prewarm
     from tests.ai.jobs.ai_job_test_utils import patched_ai_job_db
 
     factory = service.SessionLocal
@@ -126,5 +127,10 @@ async def run_provision_job(service, job_id):
     finally:
         state[1] -= 1
         if not state[1]:
-            state[0].close()
-            del _active_provision_runs[factory]
+            # Drain the single review worker while its session factory and
+            # temporary object store are still alive, including on failures.
+            try:
+                prewarm._worker.submit(lambda: None).result(timeout=30)
+            finally:
+                state[0].close()
+                del _active_provision_runs[factory]

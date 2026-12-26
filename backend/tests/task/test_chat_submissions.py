@@ -232,6 +232,7 @@ async def test_duplicate_send_skips_recovery_and_conflicting_payload_is_rejected
     monkeypatch.setattr(service, "recover_task_attempts", recover)
     receipt = await service.accept(task_id="t", actor_id="u", client_message_id="c", content="private prompt")
     assert receipt["id"] == row.id
+    assert receipt["created_at"].endswith("+00:00")
     with pytest.raises(service.SubmissionError) as exc:
         await service.accept(task_id="t", actor_id="u", client_message_id="c", content="different")
     assert exc.value.code == "MESSAGE_CONFLICT"
@@ -755,6 +756,8 @@ def test_recovery_skips_waiting_desktop_and_closes_expired_input(task_db):
             CollaborationState(
                 task_id=task_id,
                 sync_phase="PREPARING",
+                enabled=True,
+                snapshot_id=f"snapshot-{task_id}",
                 pending_submission_id=task_id,
                 input_submission_id=task_id if expired else None,
                 session_generation=1,

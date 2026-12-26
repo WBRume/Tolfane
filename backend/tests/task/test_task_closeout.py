@@ -519,6 +519,7 @@ def test_closeout_requires_idle_agent_and_consent_from_the_current_host_owner(ac
             db.add(
                 CollaborationState(
                     task_id=task.id,
+                    enabled=True,
                     sync_phase="CONFLICT_PENDING",
                     snapshot_id="cloud",
                     session_generation=task.session_generation,

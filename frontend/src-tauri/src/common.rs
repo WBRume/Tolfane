@@ -28,7 +28,7 @@ pub fn valid(v: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 // Previously materialized task-private files must never be exported.
-pub const METADATA_DIRS: [&str; 2] = [".workspace-meta", ".sdd"];
+pub const METADATA_DIR: &str = ".workspace-meta";
 
 pub fn sha(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))

@@ -16,7 +16,7 @@ pub fn private(name: &str) -> bool {
     });
     let n = name.to_lowercase();
     n == ".git"
-        || METADATA_DIRS.contains(&n.as_str())
+        || n == METADATA_DIR
         || n.starts_with(".workspace-write-")
         || n.starts_with('.')
             && (n.ends_with("-sync") || n.ends_with("-collaboration") || TEMP.is_match(&n))

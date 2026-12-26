@@ -54,7 +54,7 @@ npm run build:tauri -- --bundles nsis
 - `desktop/api.ts` 和 `src/types/desktop.ts` 维护 Vue 接口。业务组件通过 `getDesktopApi()` 使用 `window.desktopApi`。命令按域命名，例如 `git:get-status`。主窗口和工作区副窗通过 `src/desktop/initialize.ts` 连接 Rust。下载使用二进制 IPC。任务浮窗与绘图窗各有专用权限。
 - `src-tauri/src/` 实现窗口、配置、进程、网络与语音。 `resources/` 提供带令牌鉴权的资源服务，使用 `shared/contracts/schemas` 的命令和回执校验。 `collaboration/` 负责仓库检查、文件观察、内容索引、许可验证和按文件恢复。
 - 浏览器和桌面分别发送 `X-Client-Platform` 的 `web` 与 `desktop` 值。本机任务仍由服务端校验桌面权限。
-- 桌面应用标识为 `com.tolfane.desktop`。升级前退出旧版客户端。Windows 会在新目录没有浏览器数据时迁入原 WebView2 配置。首次运行只导入缺失的配置、快捷键和窗口布局。已有资源服务的身份、任务、SQLite 和 Git 索引沿用原目录以保留绝对路径。验收可将 `TOLFANE_DESKTOP_PROFILE` 设为独立的绝对目录，此时跳过导入。WebView2 的浏览器数据可用 `WEBVIEW2_USER_DATA_FOLDER` 单独隔离。请勿提交登录凭证和服务令牌。
+- 桌面应用标识为 `com.tolfane.desktop`。客户端在当前配置目录中读取配置、快捷键、窗口布局、本地资源和设备身份。验收时可将 `TOLFANE_DESKTOP_PROFILE` 设为独立的绝对目录，并通过 `WEBVIEW2_USER_DATA_FOLDER` 隔离 WebView2 数据。请勿提交登录凭证和服务令牌。
 
 ```powershell
 npm run check:file-lines

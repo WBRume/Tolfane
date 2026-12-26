@@ -2,14 +2,13 @@
 
 import time
 
-from fastapi import HTTPException
 from sqlalchemy import and_, func, literal, or_, select, text, union_all
 from sqlalchemy.orm import Session, aliased
 
 from app.core.server_paths import redact_server_text
+from app.core.signed_cursor import InvalidCursor, sign, unsign
 from app.core.timestamps import utc_isoformat
 from app.domains.auth.models.user import User
-from app.domains.search.sessions import sign, unsign
 from app.domains.task.models.chat import ChatMessage, ChatTurnBookmark, MessageRole, MessageType
 from app.domains.task.services.history_window_service import history_keyset, history_order_columns, parse_order_key
 from app.domains.workspace_asset.models.workspace_asset import Decision
@@ -17,6 +16,10 @@ from app.domains.workspace_asset.models.workspace_asset import Decision
 CURSOR_PURPOSE = "task-chat-turns"
 RAW_EXCERPT_LENGTH = 1024
 EXCERPT_LENGTH = 220
+
+
+class InputNotFound(LookupError):
+    """No visible conversation input matches the requested message."""
 
 
 def _effective_input():
@@ -185,14 +188,14 @@ def page(
     if cursor:
         payload = unsign(cursor, CURSOR_PURPOSE, user_id)
         if (payload["workspace"], payload["task"], payload["direction"]) != (workspace_id, task_id, direction):
-            raise HTTPException(410, "SEARCH_CURSOR_EXPIRED")
+            raise InvalidCursor
         rows = fetch(direction, limit, parse_order_key(payload["key"]))
         if direction == "before":
             rows.reverse()
     elif anchor_message_id:
         anchor = query.filter(ChatMessage.id == anchor_message_id).first()
         if anchor is None:
-            raise HTTPException(404, "Conversation input not found")
+            raise InputNotFound
         left = fetch("before", limit // 2, _key(anchor))
         right = fetch("after", limit - len(left) - 1, _key(anchor))
         if len(left) + len(right) + 1 < limit and len(left) == limit // 2:
@@ -243,7 +246,7 @@ def set_bookmark(db: Session, task_id: str, message_id: str, user_id: str, bookm
         .first()
     )
     if message is None:
-        raise HTTPException(404, "Conversation input not found")
+        raise InputNotFound
     current = db.get(ChatTurnBookmark, (message_id, user_id))
     if bookmarked and current is None:
         db.add(ChatTurnBookmark(message_id=message_id, user_id=user_id))

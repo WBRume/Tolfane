@@ -101,7 +101,7 @@ def dirty(root):
     spec = root / ".workspace-meta/spec/input.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("input specification\n")
-    old = root / ".sdd/assets/previous.md"
+    old = root / ".workspace-meta/assets/previous.md"
     old.parent.mkdir(parents=True)
     old.write_text("previous asset")
 
@@ -127,7 +127,7 @@ async def test_dual_reset_removes_all_output_and_reuses_git_and_snapshot_store(e
         assert (repo / "stable.txt").stat().st_mtime_ns == stamps[index]
         assert not any((repo / path).exists() for path in ("generated.txt", "untracked.txt", "dist"))
     assert not (root / "RESULT.md").exists()
-    assert (root / ".sdd/assets/previous.md").read_text() == "previous asset"
+    assert (root / ".workspace-meta/assets/previous.md").read_text() == "previous asset"
     assert (root / ".workspace-meta/spec/input.md").read_text() == "input specification\n"
     with factory() as db:
         task = db.get(Task, "task-1")

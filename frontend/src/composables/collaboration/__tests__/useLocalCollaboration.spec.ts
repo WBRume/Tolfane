@@ -1036,6 +1036,26 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.enable).not.toHaveBeenCalled()
     expect(mocks.api.snapshot).not.toHaveBeenCalled()
   })
+  it.each([false, true])('verifies an already accepted input without writing it after a failed turn (stale=%s)', async stale => {
+    setup(); await flushPromises(); await controller.enable(); await controller.leave()
+    manifest = { ...manifest, snapshot_id: 'handoff', workspace_revision: 2, source: 'HUMAN_HANDOFF' }
+    local = { ...local, baseline: manifest, target: undefined, conflicts: [] }
+    state = { ...state, enabled: true, session_revision: 2, sync_phase: 'DELIVERY_PENDING', snapshot_id: manifest.snapshot_id,
+      input_snapshot_id: manifest.snapshot_id, input_submission_id: 'submitted', input_mode: 'LOCAL' }
+    await controller.refresh()
+    const native = mocks.native.getMockImplementation()!
+    mocks.native.mockImplementation(async request => {
+      if (request.kind === 'status' && request.payload.verify && stale) return { ...local, binding_id: 'other' }
+      return native(request)
+    })
+    mocks.native.mockClear(); mocks.api.post.mockClear()
+    await controller.claimDriver()
+    expect(mocks.native).toHaveBeenCalledWith(expect.objectContaining({ kind: 'status', payload: expect.objectContaining({ verify: true }) }))
+    expect(mocks.native.mock.calls.some(([r]) => r.kind === 'reconcile')).toBe(false)
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'permit')).toBe(false)
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'receipt')).toBe(!stale)
+    expect(Boolean(controller.error.value)).toBe(stale)
+  })
   it('accepts the handoff before receiving output after rejoining', async () => {
     setup(); await flushPromises(); await controller.enable(); await controller.leave()
     local = {...local, target: undefined, conflicts: []}

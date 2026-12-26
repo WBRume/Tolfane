@@ -2,7 +2,7 @@
 API MOCK Constants.
 """
 
-from app.core.workspace_paths import METADATA_DIRS
+from app.core.workspace_paths import METADATA_DIR
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 IGNORED_DIR_NAMES = {
@@ -19,7 +19,7 @@ IGNORED_DIR_NAMES = {
     ".mypy_cache",
     ".claude",
     ".agents",
-    *METADATA_DIRS,
+    METADATA_DIR,
 }
 IGNORED_FILE_SUFFIXES = {
     ".pyc",

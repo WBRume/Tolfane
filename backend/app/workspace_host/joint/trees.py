@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.core.subprocess_runner import run_git
-from app.core.workspace_paths import METADATA_DIRS
+from app.core.workspace_paths import METADATA_DIR
 
 from ..layout import inside, read_json, relative, write_json
 from ..reflink import clone_tree
@@ -23,7 +23,7 @@ def digest(value):
 
 def check_name(name):
     parts = Path(relative(name)).parts
-    if not parts or any(p in {".opencode", ".git", *METADATA_DIRS, "opencode.json", "opencode.jsonc"} for p in parts):
+    if not parts or any(p in {".opencode", ".git", METADATA_DIR, "opencode.json", "opencode.jsonc"} for p in parts):
         raise ValueError("Reserved workspace path")
     return name
 
@@ -42,7 +42,7 @@ def files(root: Path):
         with os.scandir(parent) as entries:
             for item in entries:
                 name = item.name
-                if name in {".opencode", ".git", *METADATA_DIRS, "opencode.json", "opencode.jsonc"}:
+                if name in {".opencode", ".git", METADATA_DIR, "opencode.json", "opencode.jsonc"}:
                     raise ValueError("Reserved workspace path")
                 key = prefix + name
                 st = os.stat(item.path, follow_symlinks=False)
@@ -96,7 +96,7 @@ def git(root, *args):
 
 
 def _scope(name):
-    return not any(p in {".opencode", *METADATA_DIRS, "opencode.json", "opencode.jsonc"} for p in Path(name).parts)
+    return not any(p in {".opencode", METADATA_DIR, "opencode.json", "opencode.jsonc"} for p in Path(name).parts)
 
 
 def _copy_input(task, target, key):

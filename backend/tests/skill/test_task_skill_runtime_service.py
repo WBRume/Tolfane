@@ -18,18 +18,18 @@ class TaskSkillRuntimeServiceTest(unittest.TestCase):
             created_at=datetime.utcnow(),
         )
 
-    def test_runtime_manifest_prefers_rebuilt_inventory_over_previous_layout(self):
+    def test_runtime_manifest_tracks_current_inventory(self):
         from app.domains.skill.services.runtime.materialization import TASK_SKILLS_MANIFEST, read_runtime_manifest
 
         with tempfile.TemporaryDirectory() as directory:
-            previous = os.path.join(directory, ".sdd-runtime-skills.json")
-            with open(previous, "w", encoding="utf-8") as source:
-                source.write('{"items":[{"skill_id":"original"}]}')
-            self.assertEqual(read_runtime_manifest(directory), [{"skill_id": "original"}])
-            with open(os.path.join(directory, TASK_SKILLS_MANIFEST), "w", encoding="utf-8") as current:
-                current.write('{"items":[]}')
             self.assertEqual(read_runtime_manifest(directory), [])
-            self.assertTrue(os.path.isfile(previous))
+            path = os.path.join(directory, TASK_SKILLS_MANIFEST)
+            with open(path, "w", encoding="utf-8") as source:
+                source.write('{"version":1,"items":[{"skill_id":"one"}]}')
+            self.assertEqual(read_runtime_manifest(directory), [{"skill_id": "one"}])
+            with open(path, "w", encoding="utf-8") as current:
+                current.write('{"version":1,"items":[]}')
+            self.assertEqual(read_runtime_manifest(directory), [])
 
     def test_manifest_runtime_skill_survives_config_skill_deletion(self):
         with tempfile.TemporaryDirectory() as tmpdir:

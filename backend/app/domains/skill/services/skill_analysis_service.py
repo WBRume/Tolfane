@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.selection import resolve_workspace_backend
 from app.core.background_tasks import retain_background_task
-from app.core.workspace_paths import SKILL_PRIVATE_DIRS
+from app.core.workspace_paths import SKILL_PRIVATE_DIR
 from app.database import SessionLocal
 from app.domains.ai.services.jobs import domain_jobs
 from app.domains.auth.models.user import User
@@ -391,13 +391,13 @@ def _safe_rel(path: str) -> str:
 def _is_internal_path(rel_path: str) -> bool:
     normalized = _safe_rel(rel_path)
     first = normalized.split("/", 1)[0]
-    return first in {".git", *SKILL_PRIVATE_DIRS}
+    return first in {".git", SKILL_PRIVATE_DIR}
 
 
 def _copy_worktree_snapshot(skill: Skill, target_root: str) -> None:
     source_root = storage_service.package_abs_path(skill)
     for walk_root, dir_names, file_names in os.walk(source_root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", SKILL_PRIVATE_DIR}]
         rel_walk = os.path.relpath(walk_root, source_root)
         rel_prefix = "" if rel_walk in {"", "."} else storage_service.normalize_path(rel_walk)
         for file_name in file_names:
@@ -589,7 +589,7 @@ def deterministic_scan(package_root: str, skill: Skill) -> dict[str, Any]:
     dir_count = 0
 
     for walk_root, dir_names, file_names in os.walk(package_root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", SKILL_PRIVATE_DIR}]
         for dir_name in dir_names:
             rel_dir = _safe_rel(os.path.relpath(os.path.join(walk_root, dir_name), package_root))
             if rel_dir:

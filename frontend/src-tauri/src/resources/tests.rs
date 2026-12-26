@@ -452,9 +452,10 @@ fn fetch_personal_remote_provision_binary_patch_initialize_release() -> Result<(
     l.apply("repository_details", json!({}))?;
     atomic(work.join("img.bin"), b"\0\xff\0")?;
     fs::write(work.join("a.txt"), "edited\n")?;
-    for name in METADATA_DIRS {
-        atomic(work.join(name).join("private.txt"), "not part of the patch")?;
-    }
+    atomic(
+        work.join(METADATA_DIR).join("private.txt"),
+        "not part of the patch",
+    )?;
     let index = git(&work, &["write-tree"])?;
     let patch = l.apply("generate_patch", json!({}))?["repositories"][0].clone();
     assert_eq!(patch["changed_files_count"], 2);

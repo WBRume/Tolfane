@@ -33,7 +33,7 @@ from app.domains.task.services import (
 from app.domains.task.services import (
     task_session_undo_finalization as finalization,
 )
-from app.domains.workspace_collaboration import content, identity, manifest_store, service
+from app.domains.workspace_collaboration import content, driver, identity, manifest_store, service, session
 from app.domains.workspace_collaboration.models import CollaborationSnapshot, CollaborationState
 from app.domains.workspace_collaboration.schemas import (
     DeliveryReceipt,
@@ -566,7 +566,6 @@ def test_private_untracked_environment_and_ignored_files_never_enter_manifest(en
         "a\\b",
         "a/.git/config",
         ".workspace-meta/state",
-        ".sdd/state",
         "CON.txt",
         "a//b",
         "x.",
@@ -600,6 +599,19 @@ def test_cancelled_preparation_keeps_fixed_input_and_receipt_event(environment):
     db.commit()
     assert state["sync_phase"] == "READY" and state["workspace_revision"] == 2
     assert db.get(TaskChatSubmission, "submission").status == "FAILED"
+    assert state["input_submission_id"] == "submission" and state["pending_submission_id"] is None
+    assert not service.input_ready(db, task.id, "submission")
+    row = db.get(CollaborationState, task.id)
+    assert row.input_submission_id == "submission"
+    from app.domains.workspace_collaboration import permit
+
+    task.session_revision += 1
+    row.session_revision = task.session_revision
+    request = SimpleNamespace(snapshot_id=row.input_snapshot_id, binding_id=row.binding_id, input_receipt=True)
+    assert permit.issue(db, task, "u", request)["purpose"] == "input"
+    request.binding_id = "other-binding"
+    with pytest.raises(service.CollaborationError, match="active driver"):
+        permit.issue(db, task, "u", request)
 
 
 def test_takeover_expires_old_instance_and_requires_complete_reconciliation(environment):
@@ -1003,7 +1015,8 @@ def test_slow_capture_renews_reserved_driver_without_accepting_expired_replay(en
         CaptureClock.now += timedelta(seconds=120)
         return captured
 
-    monkeypatch.setattr(service, "datetime", CaptureClock)
+    for module in (service, driver, session):
+        monkeypatch.setattr(module, "datetime", CaptureClock)
     monkeypatch.setattr(service, "_capture", slow_capture)
     state = preparing(environment)
     assert datetime.fromisoformat(state["lease_expires_at"].removesuffix("Z")) > CaptureClock.now
@@ -1043,7 +1056,8 @@ def test_final_capture_only_renews_the_driver_lease_reserved_at_start(environmen
         CaptureClock.now += timedelta(seconds=120)
         return captured
 
-    monkeypatch.setattr(service, "datetime", CaptureClock)
+    for module in (service, driver, session):
+        monkeypatch.setattr(module, "datetime", CaptureClock)
     monkeypatch.setattr(service, "_capture", slow_capture)
     state = service.finish_execution(db, task, "job", confirmed_stopped=True)
     db.commit()

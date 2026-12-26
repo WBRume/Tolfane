@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -127,6 +126,31 @@ def test_task_history_pagination_returns_latest_page_first(db_session):
     assert [m["content"] for m in page3["messages"]] == [f"msg-{i}" for i in range(20)]
 
 
+def test_turn_index_http_errors_preserve_status_and_detail(db_session):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.dependencies import get_current_user, get_db
+    from app.domains.task.routers.task import crud
+
+    db = db_session
+    task = _seed_task(db)
+    db.add(WorkspaceMember(workspace_id=task.workspace_id, user_id=task.creator_id, role="OWNER"))
+    db.commit()
+    app = FastAPI()
+    app.include_router(crud.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: db.get(User, task.creator_id)
+    path = f"/workspaces/{task.workspace_id}/tasks/{task.id}/history/turns"
+    with TestClient(app) as client:
+        expired = client.get(path, params={"cursor": "invalid"})
+        assert expired.status_code == 410 and expired.json()["detail"] == "SEARCH_CURSOR_EXPIRED"
+        missing = client.get(path, params={"anchor_message_id": "missing"})
+        bookmark = client.put(f"{path}/missing/bookmark", json={"bookmarked": True})
+        for response in (missing, bookmark):
+            assert response.status_code == 404 and response.json()["detail"] == "Conversation input not found"
+
+
 def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session):
     db = db_session
     task = _seed_task(db)
@@ -213,9 +237,10 @@ def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session
     assert first["items"][0]["reply_excerpt"] == ""
     assert first["before_cursor"] is None
     assert page(cursor=first["after_cursor"], direction="after")["items"] == middle["items"]
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(turn_index.InvalidCursor):
         page(cursor=recent["before_cursor"], user=other.id)
-    assert exc.value.status_code == 410
+    with pytest.raises(turn_index.InvalidCursor):
+        page(cursor=recent["before_cursor"], direction="after")
 
     anchor = window(db, task.creator_id, task.workspace_id, task.id, message_id="steered", before=1, after=1)
     assert [m["id"] for m in anchor["messages"]] == ["before-steering", "steered", "answer"]
@@ -234,9 +259,10 @@ def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session
     db.commit()
     after_undo = page(cursor=recent["before_cursor"])
     assert [item["message_id"] for item in after_undo["items"]] == ["first", "shared"]
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(turn_index.InputNotFound):
         page(anchor="steered")
-    assert exc.value.status_code == 404
+    with pytest.raises(turn_index.InputNotFound):
+        turn_index.set_bookmark(db, task.id, "steered", task.creator_id, True)
 
 
 def test_task_history_limits_terminal_logs_and_excludes_provider_noise(db_session):

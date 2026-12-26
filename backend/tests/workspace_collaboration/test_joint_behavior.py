@@ -44,7 +44,13 @@ def test_preview_skips_unchanged_author_but_rechecks_a_later_edit(monkeypatch):
     def lock(db, identifier, *, nowait):
         locks.append(nowait)
         return SimpleNamespace(
-            enabled=True, session_generation=1, session_revision=2, workspace_revision=3, repository_set_digest="test"
+            enabled=False,
+            snapshot_id="cloud",
+            sync_phase="RUNNING",
+            session_generation=1,
+            session_revision=2,
+            workspace_revision=3,
+            repository_set_digest="test",
         )
 
     monkeypatch.setattr(service, "_state", lock)

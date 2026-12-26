@@ -10,7 +10,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from app.config import settings
-from app.core.workspace_paths import METADATA_DIRS
+from app.core.workspace_paths import METADATA_DIR
 from app.domains.auth.models.user import Workspace
 from app.domains.task.models.task import Task
 from app.domains.task.services import git_worktree_service
@@ -68,8 +68,8 @@ class RepoPatchSnapshot:
     files: list[PatchFileChange] = field(default_factory=list)
 
 
-_EXCLUDED_PATHS = [f":(exclude){name}/**" for name in METADATA_DIRS]
-_DIFF_PATHSPEC = ["--", ".", *_EXCLUDED_PATHS]
+_EXCLUDED_PATH = f":(exclude){METADATA_DIR}/**"
+_DIFF_PATHSPEC = ["--", ".", _EXCLUDED_PATH]
 _GIT_TIMEOUT_SECONDS = 180
 
 
@@ -79,7 +79,7 @@ def _normalize_git_path(value: str) -> str:
 
 def _is_excluded_path(path: str | None) -> bool:
     normalized = _normalize_git_path(path or "")
-    return normalized.partition("/")[0] in METADATA_DIRS
+    return normalized.partition("/")[0] == METADATA_DIR
 
 
 def _command_output(result: subprocess.CompletedProcess) -> str:
@@ -266,7 +266,7 @@ def _build_temp_index(repo_path: str, base_commit_sha: str) -> dict[str, str]:
     env["GIT_INDEX_FILE"] = index_path
     env["_PATCH_TEMP_INDEX_DIR"] = temp_dir
     _run_git(repo_path, ["read-tree", base_commit_sha], env=env)
-    _run_git(repo_path, ["add", "-A", "--", ".", *_EXCLUDED_PATHS], env=env)
+    _run_git(repo_path, ["add", "-A", "--", ".", _EXCLUDED_PATH], env=env)
     return env
 
 

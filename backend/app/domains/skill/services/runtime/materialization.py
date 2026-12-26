@@ -11,7 +11,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.core.workspace_paths import SKILL_PRIVATE_DIRS
+from app.core.workspace_paths import SKILL_PRIVATE_DIR
 from app.domains.skill.models.skill import Skill
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
@@ -58,9 +58,6 @@ def _runtime_manifest_path(target_dir: str) -> str:
 
 def read_runtime_manifest(target_dir: str) -> list[dict[str, object]]:
     manifest_path = _runtime_manifest_path(target_dir)
-    # Only old materializations use this name. Every rebuild writes the current manifest.
-    if not os.path.lexists(manifest_path):
-        manifest_path = os.path.join(target_dir, ".sdd-runtime-skills.json")
     if os.path.islink(manifest_path) or not os.path.isfile(manifest_path):
         return []
     try:
@@ -68,7 +65,7 @@ def read_runtime_manifest(target_dir: str) -> list[dict[str, object]]:
             payload = json.load(file)
     except Exception:
         return []
-    items = payload.get("items") if isinstance(payload, dict) else payload
+    items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         return []
     return [item for item in items if isinstance(item, dict)]
@@ -166,7 +163,7 @@ def _is_internal_skill_path(rel_path: str) -> bool:
     if not normalized:
         return False
     first_segment = normalized.split("/", 1)[0]
-    return first_segment in {".git", *SKILL_PRIVATE_DIRS}
+    return first_segment in {".git", SKILL_PRIVATE_DIR}
 
 
 def _safe_join_target_root(target_root: str, rel_path: str) -> str:

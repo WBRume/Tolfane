@@ -1,7 +1,7 @@
 use crate::{
     common::*,
     git::{self, git},
-    profile_migration, system,
+    system,
 };
 pub fn repo(root: &Path) -> Result<String> {
     fs::create_dir_all(root)?;
@@ -79,36 +79,22 @@ fn settings_are_merged_and_scoped() -> Result<()> {
     Ok(())
 }
 #[test]
-fn migration_preserves_sqlite_identity_and_new_preferences() -> Result<()> {
-    let t = tempfile::tempdir()?;
-    let src = t.path().join("Tolfane");
-    let h = t.path().join("new");
-    let dir = "local-resources/old";
-    save(src.join("config.json"), &json!({"token":"old"}))?;
-    save(
-        src.join(dir).join("identity.json"),
-        &json!({"host_id":"original"}),
-    )?;
-    let conn = rusqlite::Connection::open(src.join(dir).join("journal.sqlite3"))?;
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL;CREATE TABLE old(value TEXT);INSERT INTO old VALUES('ok');",
-    )?;
-    let resources = profile_migration::migrate(&h)?;
-    assert_eq!(resources, src);
-    assert_eq!(read(h.join("config.json"))?["token"], "old");
+fn config_updates_preserve_resource_identity_and_database() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let root = home.join("local-resources/opencode");
+    save(root.join("identity.json"), &json!({"host_id":"original"}))?;
+    let path = root.join("journal.sqlite3");
+    rusqlite::Connection::open(&path)?
+        .execute_batch("CREATE TABLE journal(value TEXT);INSERT INTO journal VALUES('ok');")?;
+    system::config(home, "set", &json!({"token":"edited"}))?;
+    assert_eq!(read(home.join("config.json"))?["token"], "edited");
+    assert_eq!(read(root.join("identity.json"))?["host_id"], "original");
+    let conn = rusqlite::Connection::open(path)?;
     assert_eq!(
-        read(resources.join(dir).join("identity.json"))?["host_id"],
-        "original"
-    );
-    let conn = rusqlite::Connection::open(resources.join(dir).join("journal.sqlite3"))?;
-    assert_eq!(
-        conn.query_row("SELECT value FROM old", [], |r| r.get::<_, String>(0))?,
+        conn.query_row("SELECT value FROM journal", [], |r| r.get::<_, String>(0))?,
         "ok"
     );
-    system::config(&h, "set", &json!({"token":"edited"}))?;
-    let resources = profile_migration::migrate(&h)?;
-    assert_eq!(resources, src);
-    assert_eq!(read(h.join("config.json"))?["token"], "edited");
     Ok(())
 }
 #[test]

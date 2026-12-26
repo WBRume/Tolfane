@@ -24,6 +24,7 @@ from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db, run_db_txn
+from app.core.timestamps import utc_isoformat
 from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.store import (
     blocking_attempt_predicate,
@@ -90,7 +91,7 @@ def serialize(row):
         "chat_message_id": row.chat_message_id,
         "error_message": row.error_message,
         "version": int(row.version or 1),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_at": utc_isoformat(row.created_at) if row.created_at else None,
     }
     if images := (row.metadata_json or {}).get(CHAT_IMAGES_KEY):
         payload["metadata"] = {CHAT_IMAGES_KEY: images}

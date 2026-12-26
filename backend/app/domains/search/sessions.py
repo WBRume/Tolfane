@@ -1,8 +1,5 @@
 """User-isolated bounded ranking snapshots; Redis failure is explicit."""
 
-import base64
-import hashlib
-import hmac
 import json
 import time
 from uuid import uuid4
@@ -10,37 +7,16 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.config import settings
+from app.core import signed_cursor
 from app.core.redis_client import get_redis_client
-
-
-def signing_key():
-    return (
-        settings.SEARCH_CURSOR_SECRET.encode()
-        if settings.SEARCH_CURSOR_SECRET
-        else hmac.new(settings.JWT_SECRET_KEY.encode(), b"workspace-search-cursor-v1", hashlib.sha256).digest()
-    )
-
-
-def sign(payload):
-    raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
-    mac = hmac.new(signing_key(), raw.encode(), hashlib.sha256).hexdigest()
-    return raw + "." + mac
+from app.core.signed_cursor import sign
 
 
 def unsign(token, purpose, user_id):
     try:
-        if len(token) > 4096:
-            raise ValueError
-        raw, mac = token.split(".")
-        expected = hmac.new(signing_key(), raw.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(mac, expected):
-            raise ValueError
-        data = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-        if data["purpose"] != purpose or data["user"] != user_id or data["expires"] < time.time():
-            raise ValueError
-        return data
-    except (ValueError, KeyError, TypeError):
-        raise HTTPException(410, "SEARCH_CURSOR_EXPIRED") from None
+        return signed_cursor.unsign(token, purpose, user_id)
+    except signed_cursor.InvalidCursor as exc:
+        raise HTTPException(410, "SEARCH_CURSOR_EXPIRED") from exc
 
 
 CREATE = """

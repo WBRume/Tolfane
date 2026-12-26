@@ -200,13 +200,16 @@ def run_git(
     stdout_file: BinaryIO | None = None,
 ) -> subprocess.CompletedProcess:
     """执行 git 命令：防挂 env + 独立进程组 + 硬超时（详见 run_process）。"""
-    command = ["git", *args]
+    # Git for Windows otherwise fails inside .git/objects on nested staging paths.
+    # Keep this scoped to the process, including its checkout and clone helpers.
+    prefix = ["git", "-c", "core.longpaths=true"] if os.name == "nt" else ["git"]
+    command = [*prefix, *args]
     env = _git_safe_env(env_extra, unset=unset_env)
     if (activity := git_progress.current()) is not None:
         operation = args[0]
         tracked = operation in {"clone", "fetch", "checkout", "reset"}
         if operation in {"clone", "fetch", "checkout"} and "--progress" not in args:
-            command.insert(2, "--progress")
+            command.insert(len(prefix) + 1, "--progress")
         for argument in args:
             activity.protect(argument)
         if tracked:

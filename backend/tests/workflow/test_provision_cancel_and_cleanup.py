@@ -10,7 +10,6 @@
 """
 
 import asyncio
-import json
 import os
 import shutil
 from datetime import datetime
@@ -25,7 +24,7 @@ import app.domains.workflow.models.provision_job  # noqa: F401
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers import task as task_router
-from app.domains.task.services import git_worktree_service
+from app.domains.task.services import git_worktree_service, task_git_snapshot_store
 from app.domains.task.services.provisioning import resources as task_provisioning_resources
 from app.domains.task.services.provisioning.creation import create_task_record_for_provision
 from app.domains.task.services.task_records.queries import list_tasks
@@ -260,8 +259,8 @@ def test_success_path_still_moves_task_to_pending(tmp_path, monkeypatch):
             assert task_row.status == TaskStatus.INITIALIZED.value
             assert os.path.exists(task_row.project_path)
             checkpoint = task_row.task_meta_json["initial_workspace_checkpoint"]
-            saved = json.loads(Path(checkpoint, "worktree.json").read_text())
-            assert saved["version"] == 4
+            saved = task_git_snapshot_store.read_manifest(Path(checkpoint, "worktree.json"))
+            assert Path(saved["task_root"]).samefile(task_row.project_path)
             assert Path(saved["partitions"][0]["git_dir"], "index").is_file()
             job_row = provision_job_service.get_job(db, job.id)
             assert str(job_row.status.value) == "SUCCESS"

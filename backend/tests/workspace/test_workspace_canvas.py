@@ -324,6 +324,18 @@ def test_independent_tasks_do_not_collapse_small_trees_next_to_wide_branches(db,
     assert client.get("window", params={"kind": "task", "id": "other-task"}, headers=owner).status_code == 404
 
 
+def test_canvas_query_deadline_returns_busy_and_releases_read_slot(db, monkeypatch):
+    client = _canvas_client(db)
+    slot = BoundedSemaphore(1)
+    monkeypatch.setattr(read_budget, "_read_slots", slot)
+    ticks = iter([0.0, 2.0])
+    monkeypatch.setattr(read_budget, "monotonic", lambda: next(ticks, 2.0))
+    response = client.get(".", headers={"x-actor": "owner"})
+    assert response.status_code == 503 and response.headers["retry-after"] == "3"
+    assert response.json()["detail"] == "CANVAS_QUERY_BUSY"
+    assert client.get(".", headers={"x-actor": "owner"}).status_code == 200
+
+
 def test_canvas_keeps_asset_lookup_available_when_graph_is_busy(db, monkeypatch):
     client = _canvas_client(db)
     owner = {"x-actor": "owner"}
@@ -387,6 +399,8 @@ def test_quarter_history_keeps_only_the_summary_and_real_cross_period_edges(db):
 def test_dense_root_pages_follow_real_links_and_keep_unlinked_roots_reachable(db, monkeypatch):
     client = _canvas_client(db)
     owner = {"x-actor": "owner"}
+    # This exercises pagination, independent of worker scheduling and SQL compilation time.
+    monkeypatch.setattr(read_budget, "monotonic", lambda: 0.0)
     monkeypatch.setattr(root_tree, "SCAN_LIMIT", 4)
     monkeypatch.setattr(root_tree, "TYPE_PAGE", 2)
     when = datetime(2026, 11, 3)

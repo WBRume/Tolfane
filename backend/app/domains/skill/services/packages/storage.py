@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Iterable
 
 from app.config import settings
-from app.core.workspace_paths import SKILL_PRIVATE_DIRS
+from app.core.workspace_paths import SKILL_PRIVATE_DIR
 from app.domains.skill.models.skill import Skill, SkillDimension
 
 
@@ -434,7 +434,7 @@ def replace_package_contents_from_directory(*, skill: Skill, source_dir: str) ->
     os.makedirs(target_root, exist_ok=True)
 
     for name in os.listdir(target_root):
-        if name in {".git", *SKILL_PRIVATE_DIRS}:
+        if name in {".git", SKILL_PRIVATE_DIR}:
             continue
         abs_path = os.path.join(target_root, name)
         if os.path.isdir(abs_path) and not os.path.islink(abs_path):
@@ -481,7 +481,7 @@ def list_worktree_files(skill: Skill) -> list[str]:
         return []
     result: list[str] = []
     for walk_root, dir_names, file_names in os.walk(root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", SKILL_PRIVATE_DIR}]
         for file_name in file_names:
             abs_file = os.path.join(walk_root, file_name)
             rel = normalize_path(os.path.relpath(abs_file, root))
@@ -498,7 +498,7 @@ def list_worktree_entries(skill: Skill) -> list[dict[str, str]]:
         return []
     result: list[dict[str, str]] = []
     for walk_root, dir_names, file_names in os.walk(root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", SKILL_PRIVATE_DIR}]
 
         for dir_name in dir_names:
             abs_dir = os.path.join(walk_root, dir_name)

@@ -384,12 +384,9 @@ pub fn generate(root: &Path, m: &Value) -> Result<Value> {
         };
         let base = s(&r["base_commit_sha"]);
         cmd(&["read-tree", base])?;
-        let excluded = METADATA_DIRS.map(|dir| format!(":(exclude){dir}/**"));
-        let mut all = vec!["."];
-        all.extend(excluded.iter().map(String::as_str));
-        let mut add = vec!["add", "-A", "--"];
-        add.extend_from_slice(&all);
-        cmd(&add)?;
+        let excluded = format!(":(exclude){METADATA_DIR}/**");
+        let all = [".", excluded.as_str()];
+        cmd(&["add", "-A", "--", ".", &excluded])?;
         let diff = |options: &[&str], files: &[&str]| {
             let mut args = vec!["diff", "--cached", "--find-renames", base];
             args.extend_from_slice(options);

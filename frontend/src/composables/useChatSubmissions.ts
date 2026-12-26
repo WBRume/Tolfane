@@ -45,8 +45,8 @@ export function useChatSubmissions(options: {
         for (const [id, item] of Object.entries<ChatSubmission>(saved)) {
           if (!item?.task_id || !item.client_message_id || typeof item.content !== 'string') continue
           const workspace = id.split(':', 1)[0]
-          const creator = item.creator_id || options.userId()
-          normalized[key(item.task_id, item.client_message_id, creator, workspace)] = { ...item, creator_id: creator }
+          if (item.creator_id !== options.userId() || id !== key(item.task_id, item.client_message_id, item.creator_id, workspace)) continue
+          normalized[id] = item
         }
       }
       return normalized
@@ -196,7 +196,12 @@ export function useChatSubmissions(options: {
       // The pending bubble must render exactly like the eventual server message:
       // creator profile decides the expert badge/avatar, metadata decides the body.
       const creator = creatorMeta && String(row.creator_id || '') === options.userId() ? creatorMeta : null
-      mapped.push({ id: `submission-${identity}`, role: 'user', content: row.content,
+      // Failed preparations have no persisted message. Insert them by send time
+      // without reordering the server's messages or moving an active send.
+      const failedAt = row.status === 'FAILED' && row.created_at ? Date.parse(row.created_at) : NaN
+      const next = Number.isFinite(failedAt) ? mapped.findIndex(message => Date.parse(message.created_at) > failedAt) : -1
+      mapped.splice(next < 0 ? mapped.length : next, 0, {
+        id: `submission-${identity}`, role: 'user', content: row.content,
         client_message_id: row.client_message_id, creator_id: row.creator_id, created_at: row.created_at,
         message_type: 'text', can_undo: false, metadata: row.metadata || null,
         delivery_status: row.status.toLowerCase(), delivery_error: row.error_message,
