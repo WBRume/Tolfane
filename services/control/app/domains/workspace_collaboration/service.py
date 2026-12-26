@@ -97,7 +97,10 @@ def _check_repositories(db: Session, state: CollaborationState, task: Task) -> l
     return repositories
 
 
-def get_state(db: Session, task: Task, *, include_driver_profile: bool = False) -> dict:
+_UNASSESSED = object()
+
+
+def get_state(db: Session, task: Task, *, include_driver_profile: bool = False, assessment=_UNASSESSED) -> dict:
     from app.workspace_node import client as workspace_host
 
     from .session import driver_connected
@@ -140,7 +143,7 @@ def get_state(db: Session, task: Task, *, include_driver_profile: bool = False) 
     result["repository_configured"] = configured
     result["capabilities"] = capabilities
     result["delivery_key"] = permit.public_key()
-    result["joint"] = joint.assessment(db, task, state)
+    result["joint"] = joint.assessment(db, task, state) if assessment is _UNASSESSED else assessment
     result["repository_error"] = repository_error
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z" if state.lease_expires_at else None
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
@@ -192,9 +195,11 @@ def _operation(db: Session, task_id: str, operation_id: str, kind: str, payload:
     return None
 
 
-def _record(db: Session, task: Task, operation_id: str, kind: str, payload: dict, **delivery) -> dict:
+def _record(
+    db: Session, task: Task, operation_id: str, kind: str, payload: dict, *, assessment=_UNASSESSED, **delivery
+) -> dict:
     db.flush()
-    result = {**get_state(db, task), **delivery}
+    result = {**get_state(db, task, assessment=assessment), **delivery}
     db.add(
         CollaborationOperation(
             id=str(uuid4()),
@@ -1095,7 +1100,7 @@ def receipt(db: Session, task: Task, user_id: str, request: DeliveryReceipt) -> 
         state.recovery_message = None
         state.reconciled_revision = state.workspace_revision
     _bump(state)
-    return _record(db, task, request.operation_id, "RECEIPT", request.model_dump())
+    return _record(db, task, request.operation_id, "RECEIPT", request.model_dump(), assessment=review)
 
 
 def disable(db: Session, task: Task, user_id: str, request: Fence, operation_id: str) -> dict:

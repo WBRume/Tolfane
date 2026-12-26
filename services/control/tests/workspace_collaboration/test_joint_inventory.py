@@ -67,7 +67,12 @@ def test_only_the_current_driver_can_acknowledge_the_previous_frozen_input(monke
 
     monkeypatch.setattr(service, "_state", current_state)
     monkeypatch.setattr(service, "managed", lambda s: True)
-    monkeypatch.setattr(service, "get_snapshot", lambda *args: snapshot)
+
+    def record(fields):
+        return SimpleNamespace(task_id=task.id, content_digest="empty", manifest_json={**snapshot, **fields})
+
+    monkeypatch.setattr(service, "snapshot_record", lambda *args: record({}))
+    monkeypatch.setattr(permit.manifest_store, "verified_inventory", lambda *args: b"[]")
     monkeypatch.setattr(service, "_check_session", lambda *args: None)
     monkeypatch.setattr(service, "_check_repositories", lambda *args: None)
     request = SimpleNamespace(snapshot_id="input", binding_id="binding", input_receipt=True)
@@ -83,7 +88,7 @@ def test_only_the_current_driver_can_acknowledge_the_previous_frozen_input(monke
             permit.issue(None, task, user, SimpleNamespace(**{**vars(request), **fields}))
     for changes in ({"session_revision": 1}, {"source": "RESTORE"}, {"repository_set_digest": "other"}):
         with monkeypatch.context() as m:
-            m.setattr(service, "get_snapshot", lambda *args, fields=changes: {**snapshot, **fields})
+            m.setattr(service, "snapshot_record", lambda *args, fields=changes: record(fields))
             with pytest.raises(service.CollaborationError):
                 permit.issue(None, task, "driver", request)
     state.lease_expires_at = datetime.utcnow() - timedelta(seconds=5)

@@ -210,14 +210,16 @@ def assessment(db, task, state, *, issue=False):
 
 
 def accept(db, task, user_id, request):
-    from . import service
+    from types import SimpleNamespace
+
+    from . import permit, service
 
     state = service._state(db, task.id)
     if not state or not state.enabled:
         service._fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
     service._check_fence(state, task, user_id, request)
     service._check_repositories(db, state, task)
-    review = assessment(db, task, state)
+    review = assessment(db, task, state, issue=True)
     if (
         not review
         or review["status"] != "review"
@@ -228,7 +230,22 @@ def accept(db, task, user_id, request):
     save(task, {**context(task), "accepted": [request.version, user_id, state.binding_id, state.lease_epoch]})
     service._bump(state)
     db.flush()
-    return service.get_state(db, task)
+    accepted = {**review, "accepted": True, "allow": True}
+    response = dict(accepted)
+    grant = None
+    if plan := accepted.get("delivery"):
+        # The driver has just confirmed this exact version under the task
+        # lock. Return a stage grant only. No write grant crosses this path.
+        target = SimpleNamespace(snapshot_id=request.snapshot_id, binding_id=state.binding_id)
+        grant = permit.issue(db, task, user_id, target, accepted_review=accepted)
+        response["delivery"] = {
+            **plan,
+            "repositories": [{k: v for k, v in r.items() if k != "patch"} for r in plan["repositories"]],
+        }
+    result = service.get_state(db, task, assessment=response)
+    if grant and grant["purpose"] == "stage":
+        result["stage_grant"] = grant
+    return result
 
 
 def rework(db, task, user_id, request):

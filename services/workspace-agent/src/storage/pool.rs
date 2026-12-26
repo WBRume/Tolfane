@@ -55,26 +55,49 @@ mod linux {
     pub(super) fn tree(node: &Node, from: &Path, to: &Path) -> Result<()> {
         ensure!(mount(from)? == mount(to)?, "Cross-volume template");
         let root_dev = from.metadata()?.dev();
-        for entry in walkdir::WalkDir::new(from).min_depth(1).follow_links(false) {
-            checkpoint(node)?;
-            let entry = entry?;
-            let source = entry.path();
-            let name = source.strip_prefix(from)?;
-            let destination = to.join(name);
-            ensure!(
-                source.symlink_metadata()?.dev() == root_dev && !name.starts_with(".git"),
-                "Unexpected template entry"
-            );
-            if entry.file_type().is_dir() {
-                fs::create_dir(&destination)?;
-            } else if entry.file_type().is_symlink() {
-                std::os::unix::fs::symlink(fs::read_link(source)?, destination)?
-            } else {
-                ensure!(entry.file_type().is_file(), "Invalid template");
-                copy(source, &destination)?
+        // The producer creates parents in order. Both readers must finish
+        // before the new index is stamped or the template can be published.
+        let (send, recv) = std::sync::mpsc::sync_channel::<(PathBuf, PathBuf)>(64);
+        let queue = std::sync::Arc::new(parking_lot::Mutex::new(recv));
+        std::thread::scope(move |scope| -> Result<()> {
+            let readers = [queue.clone(), queue].map(|queue| {
+                scope.spawn(move || -> Result<()> {
+                    loop {
+                        let job = queue.lock().recv();
+                        let Ok((src, dst)) = job else { return Ok(()) };
+                        checkpoint(node)?;
+                        copy(&src, &dst)?;
+                    }
+                })
+            });
+            for entry in walkdir::WalkDir::new(from).min_depth(1).follow_links(false) {
+                checkpoint(node)?;
+                let entry = entry?;
+                let source = entry.path();
+                let name = source.strip_prefix(from)?;
+                let destination = to.join(name);
+                ensure!(
+                    source.symlink_metadata()?.dev() == root_dev && !name.starts_with(".git"),
+                    "Unexpected template entry"
+                );
+                if entry.file_type().is_dir() {
+                    fs::create_dir(&destination)?;
+                } else if entry.file_type().is_symlink() {
+                    std::os::unix::fs::symlink(fs::read_link(source)?, destination)?
+                } else {
+                    ensure!(entry.file_type().is_file(), "Invalid template");
+                    send.send((source.to_owned(), destination))
+                        .context("Copy interrupted")?;
+                }
             }
-        }
-        Ok(())
+            drop(send);
+            for reader in readers {
+                reader
+                    .join()
+                    .map_err(|_| anyhow!("Checkout copy failed"))??;
+            }
+            Ok(())
+        })
     }
     pub(crate) fn check_volume(node: &Node) -> Result<()> {
         let volume = mount(&node.root)?;

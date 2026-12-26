@@ -179,16 +179,27 @@ impl Collaboration {
         b: &Value,
         m: &Value,
         local: &mut Value,
+        physical: &Value,
     ) -> Result<(Vec<Value>, Vec<Change>)> {
-        let physical = projection::materialize(&b["baseline"], &b["deliveries"]);
         let mut issues = vec![];
         let mut changes = vec![];
         for r in arr(&m["repositories"]) {
             let key = rid(r);
             let bound = repo(b, key);
             scan::identity(bound)?;
-            let base = files_of(repo(&physical, key));
             let cloud = files_of(r);
+            // Identical physical inputs imply an empty transformation even
+            // with drafts. A file/directory or case collision still needs the
+            // ordinary planner. The owner read under the Git lock is separate.
+            if b["applied"].as_object().is_none_or(|a| a.is_empty())
+                && b["resolutions"].is_null()
+                && repo(physical, key)["files"] == r["files"]
+                && paths(&files_of(repo(local, key)), &cloud).is_empty()
+            {
+                metrics::count("n_unchanged_repos", 1);
+                continue;
+            }
+            let base = files_of(repo(physical, key));
             let before = |name: &str| {
                 b["applied"]
                     .get(format!("{key}:{name}"))
@@ -283,23 +294,32 @@ impl Collaboration {
             key = sha(json!([op, p["permit"]["binding_id"], p["permit"]["version"]]).to_string());
             &key
         };
-        for row in rows {
-            let r = repo(b, &row.key);
-            let name = &row.name;
-            let result = row.apply(
-                &mut self.objects,
-                b,
-                op,
-                &context(m, r, if restore { "restore" } else { "receive" }),
-            );
-            if let Err(e) = result {
-                errors(b, e);
-                self.persist(b)?;
-                break;
+        b["writing"] = json!({"op":op,"rows":rows.iter().map(|r|json!([r.key,r.name,r.local,r.cloud])).collect::<Vec<_>>()});
+        self.persist(b)?;
+        let mut pending = rows;
+        'groups: while !pending.is_empty() {
+            let (group, tail) = pending.split_at(write::Batch::limit(pending));
+            pending = tail;
+            let batch = write::Batch::prepare(&self.objects, path(repo(b, &group[0].key)), group)?;
+            for row in group {
+                let r = repo(b, &row.key);
+                let name = &row.name;
+                let result = row.apply(
+                    &mut self.objects,
+                    b,
+                    op,
+                    &context(m, r, if restore { "restore" } else { "receive" }),
+                    &batch,
+                );
+                if let Err(e) = result {
+                    errors(b, e);
+                    break 'groups;
+                }
+                b["applied"][format!("{}:{name}", row.key)] = row.cloud.clone();
             }
-            b["applied"][format!("{}:{name}", row.key)] = row.cloud.clone();
-            self.persist(b)?;
         }
+        b.as_object_mut().unwrap().remove("writing");
+        self.persist(b)?;
         if arr(&b["errors"]).is_empty() {
             for row in rows {
                 let actual = scan::observe(
@@ -333,12 +353,26 @@ impl Collaboration {
         let m = &p["target"];
         let preview = p["preview"] == true;
         let writing = !preview || p["progressive"] == true;
-        let staged = if writing {
-            delivery::verify(b, m, &p["permit"])?
+        // Prepare read-only views while Git checks the live branch and
+        // directory. Nothing is published unless both verifications succeed.
+        let baseline = || projection::materialize(&b["baseline"], &b["deliveries"]);
+        let (staged, physical) = if writing && b["stagedDelivery"].is_object() {
+            metrics::parallel(
+                || delivery::verify(b, m, &p["permit"]),
+                || {
+                    self.validate(b, m, &b["baseline"])?;
+                    Ok(baseline())
+                },
+            )?
         } else {
-            None
+            let stage = if writing {
+                delivery::verify(b, m, &p["permit"])?
+            } else {
+                None
+            };
+            self.validate(b, m, &b["baseline"])?;
+            (stage, baseline())
         };
-        self.validate(b, m, &b["baseline"])?;
         if !preview {
             identifier(s(&p["operation_id"]))?;
             if b["target"].is_object() && b["target"]["snapshot_id"] != m["snapshot_id"] {
@@ -369,7 +403,7 @@ impl Collaboration {
         let effective = projection::materialize(m, entries);
         let (issues, changes) = {
             let _span = metrics::phase("plan");
-            self.plan(b, &effective, &mut local)?
+            self.plan(b, &effective, &mut local, &physical)?
         };
         metrics::count("n_writes", changes.len() as u64);
         let install_timer = metrics::phase("install");

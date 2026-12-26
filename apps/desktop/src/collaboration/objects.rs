@@ -1,8 +1,10 @@
+mod batch;
 use super::metrics;
 use crate::{
     common::*,
     git::{git, raw},
 };
+pub(super) use batch::read_blobs;
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap};
 

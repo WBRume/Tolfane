@@ -260,6 +260,9 @@ pub fn relative(root: &Path, path: &Path) -> Result<String> {
     );
     Ok(name)
 }
+#[cfg(target_os = "linux")]
+mod small;
+
 pub fn scan(t: &Task, review: bool) -> Result<Value> {
     ensure!(absolute(&t.root)?.is_dir(), "task root missing");
     let mut batch = batch::Batch::new(t, batch::Store::Private)?;
@@ -282,6 +285,8 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
     let mut next = json!({});
     let mut files = json!({});
     let mut changed = false;
+    #[cfg(target_os = "linux")]
+    let mut pending = Vec::new();
     let mut visible = BTreeSet::new();
     let mut iter = WalkDir::new(&t.root)
         .follow_links(false)
@@ -354,6 +359,21 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
                 blobs::safe_target(local, bytes.as_bytes())?;
                 batch.ingest(t, bytes.as_bytes())?
             } else {
+                #[cfg(target_os = "linux")]
+                if t.node.strategy == "xfs_reflink" && m.is_file() && m.len() <= 65536 {
+                    if public.contains(&full) && !private(&full) {
+                        ensure!(
+                            !matches!(mode, Some("120000" | "unsafe")),
+                            "unsupported link change"
+                        );
+                        visible.insert(full.clone());
+                    }
+                    pending.push((full, path.to_owned(), meta));
+                    if pending.len() >= small::LIMIT {
+                        small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
+                    }
+                    continue;
+                }
                 let h = batch.capture(t, path)?;
                 ensure!(
                     stamp(&path.symlink_metadata()?) == meta,
@@ -378,6 +398,8 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
         }
         files[&full] = item;
     }
+    #[cfg(target_os = "linux")]
+    small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
     batch.finish(t)?;
     if !review && cfg!(unix) && (changed || cache.as_object().is_some_and(|v| !v.is_empty())) {
         t.node.put(&t.namespace("inventory"), "stamp", &next)?;

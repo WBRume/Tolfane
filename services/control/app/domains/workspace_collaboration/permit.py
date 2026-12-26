@@ -6,13 +6,14 @@ import json
 import time
 from datetime import datetime
 from functools import lru_cache
+from threading import Lock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.config import settings
 
-from . import initial_delivery, joint
+from . import initial_delivery, joint, manifest_store
 
 
 @lru_cache
@@ -26,8 +27,8 @@ def public_key():
     return base64.b64encode(raw).decode()
 
 
-def message(target, grant):
-    repos = sorted(
+def _repositories(repositories):
+    return sorted(
         [
             r["task_repository_id"],
             r["repository_id"],
@@ -36,8 +37,33 @@ def message(target, grant):
             r["base_commit_sha"],
             initial_delivery.files_digest(r["files"]),
         ]
-        for r in target["repositories"]
+        for r in repositories
     )
+
+
+# Only immutable repository tuples may be shared across requests. Each
+# issuance reads and verifies the bytes again before looking up their digest.
+_proofs = {}
+_proof_lock = Lock()
+
+
+def _verified_repositories(db, snapshot):
+    raw = manifest_store.verified_inventory(db, snapshot)
+    key = (snapshot.task_id, snapshot.content_digest)
+    with _proof_lock:
+        found = _proofs.get(key)
+    if found is not None:
+        return found
+    rows = tuple(tuple(r) for r in _repositories(json.loads(raw)))
+    with _proof_lock:
+        if len(_proofs) >= 128:
+            _proofs.pop(next(iter(_proofs)))
+        _proofs[key] = rows
+    return rows
+
+
+def message(target, grant, repositories=None):
+    repos = _repositories(target["repositories"]) if repositories is None else repositories
     body = [
         "delivery",
         grant["purpose"],
@@ -61,7 +87,7 @@ def finalize(db, task, user_id, request):
     return issue(db, task, user_id, request, prepared=request.version)
 
 
-def _input_receipt(task, state, target, user_id, request):
+def _input_receipt(task, state, target, user_id, request, repositories):
     from . import service
 
     # Only a receipt may refer to the cut immediately preceding execution.
@@ -89,17 +115,27 @@ def _input_receipt(task, state, target, user_id, request):
         and (capture[0] == current[0] or (capture[0], current[0]) == (0, 1))
     ):
         service._fail("SESSION_CHANGED", "Input belongs to a different turn")
-    return _sign(target, request.binding_id, "input", "", [])
+    return _sign(target, request.binding_id, "input", "", [], repositories)
 
 
-def issue(db, task, user_id, request, *, prepared=None):
+def _current_review(db, task, state, handoff, prepared, accepted_review):
+    # Only accept() supplies its just-completed locked assessment. Finalizing
+    # an apply permit always fetches the current remote target again.
+    if accepted_review is not None and prepared is None and not handoff:
+        return accepted_review
+    return joint.assessment(db, task, state, issue=not handoff)
+
+
+def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
     from . import service
 
     # Sealing a large output can hold the task row longer than the request.
     # Use the same retryable lock refusal as the capture path. Never sign a
     # permit against an unlocked or stale row.
     state = service._state(db, task.id, nowait=True)
-    target = service.get_snapshot(db, task.id, request.snapshot_id)
+    snapshot = service.snapshot_record(db, task.id, request.snapshot_id)
+    target = snapshot.manifest_json
+    repositories = _verified_repositories(db, snapshot)
     version = ""
     projections = []
     managed = service.managed(state)
@@ -109,7 +145,7 @@ def issue(db, task, user_id, request, *, prepared=None):
     if getattr(request, "input_receipt", False):
         if prepared is not None:
             service._fail("INPUT_REQUIRED", "Cannot stage an input receipt")
-        return _input_receipt(task, state, target, user_id, request)
+        return _input_receipt(task, state, target, user_id, request, repositories)
     if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
         service._fail("SESSION_CHANGED", "Session changed")
     if managed:
@@ -119,7 +155,7 @@ def issue(db, task, user_id, request, *, prepared=None):
         handoff = request.snapshot_id == state.input_snapshot_id and target["source"] == "HUMAN_HANDOFF"
         if request.snapshot_id != latest and not handoff:
             service._fail("SNAPSHOT_CHANGED", "Snapshot changed")
-        review = joint.assessment(db, task, state, issue=not handoff)
+        review = _current_review(db, task, state, handoff, prepared, accepted_review)
         if joint.context(task) and joint.context(task)["running"] and not review and not handoff:
             service._fail("DELIVERY_HELD", "Awaiting the first sealed revision")
         if review and not handoff:
@@ -148,12 +184,12 @@ def issue(db, task, user_id, request, *, prepared=None):
     if prepared is not None and (not stage or prepared != version):
         service._fail("JOINT_CHANGED", "Prepared delivery no longer matches the branch or review")
     purpose = "stage" if stage and prepared is None else "apply"
-    return _sign(target, request.binding_id, purpose, version, projections)
+    return _sign(target, request.binding_id, purpose, version, projections, repositories)
 
 
-def _sign(target, binding_id, purpose, version, projections):
+def _sign(target, binding_id, purpose, version, projections, repositories):
     grant = {"binding_id": binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
     grant["purpose"] = purpose
     grant["projections"] = projections
-    grant["signature"] = base64.b64encode(_key().sign(message(target, grant))).decode()
+    grant["signature"] = base64.b64encode(_key().sign(message(target, grant, repositories))).decode()
     return grant

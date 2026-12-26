@@ -18,6 +18,23 @@ fn without(v: &Value, keys: &[&str]) -> Value {
             .collect(),
     )
 }
+// Projection bodies, pending write journals and index recovery plans are
+// native-only. The UI needs the identity of each installed delivery.
+pub fn status_fields(b: &Value) -> Value {
+    let mut v = without(
+        b,
+        &["stagedDelivery", "installing", "writing", "deliveries"],
+    );
+    if let Some(entries) = b["deliveries"].as_object() {
+        v["deliveries"] = Value::Object(
+            entries
+                .iter()
+                .map(|(k, e)| (k.clone(), without(e, &["owner", "files", "parent", "plan"])))
+                .collect(),
+        );
+    }
+    v
+}
 pub fn metadata(v: &Value) -> Value {
     without(v, &["repositories"])
 }
@@ -45,6 +62,13 @@ pub fn expand(base: &Value, mut v: Value) -> Result<Value> {
                 && REPO_FIELDS.iter().all(|k| old[k] == r[k]),
             "COLLABORATION_DELTA_REPOSITORY_MISMATCH"
         );
+        if r["deleted"].as_array().is_some_and(Vec::is_empty)
+            && r["files"].as_array().is_some_and(Vec::is_empty)
+        {
+            r["files"] = old["files"].clone();
+            r.as_object_mut().unwrap().remove("deleted");
+            continue;
+        }
         let mut data = files_of(old);
         let mut touched = BTreeSet::new();
         for f in arr(&r["deleted"]) {

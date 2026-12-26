@@ -73,7 +73,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const wire = await remote().snapshot(id, base?.snapshot_id)
     return expandManifest(base, wire)
   }
-  const native = async <T>(kind: string, payload: Record<string, unknown>): Promise<T> => {
+  type Grant = { purpose: 'stage' | 'apply' | 'input'; version: string }
+  type Download = { base?: CollaborationManifest | null; wire: CollaborationManifest }
+  const native = async <T>(kind: string, payload: Record<string, unknown>, approved?: Grant, download?: Download): Promise<T> => {
     if (!desktop?.collaboration) throw new Error(t('collaboration.desktopRequired'))
     const target = payload.target as CollaborationManifest | undefined
     const snapshotId = kind === 'restore' ? local.value?.target?.snapshot_id
@@ -81,14 +83,16 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       : kind === 'accept_input' || (kind === 'reconcile' && (!payload.preview || payload.progressive)) ? target?.snapshot_id : null
     const token = generation
     const request = { ...(kind === 'accept_input' ? { input_receipt: true } : {}), snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id }
-    type Grant = { purpose: 'stage' | 'apply' | 'input'; version: string }
-    let permit = snapshotId ? await remote().post<Grant>('permit', request) : undefined
+    let permit = snapshotId ? approved ?? await remote().post<Grant>('permit', request) : undefined
     check(token)
+    const baseline = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? local.value.baseline : null
+    const wireTarget = target && baseline
+      ? download?.base === baseline ? download.wire : manifestDelta(baseline, target)
+      : target
     if (permit?.purpose === 'stage') {
       const manifest = target ?? local.value?.target
       if (!manifest || manifest.snapshot_id !== snapshotId) throw new Error('COLLABORATION_CONTEXT_CHANGED')
-      const wire = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id
-        ? manifestDelta(local.value.baseline, manifest) : manifest
+      const wire = wireTarget ?? (baseline ? manifestDelta(baseline, manifest) : manifest)
       await desktop.collaboration.execute({ kind: 'stage_delivery', payload: {
         task_id: manifest.task_id, target: wire, permit, json_transport: true,
       } })
@@ -98,7 +102,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
     const response = await desktop.collaboration.execute({ kind, payload: { ...payload, permit,
       json_transport: true,
-      ...(target && transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? { target: manifestDelta(local.value.baseline, target) } : {}),
+      ...(wireTarget ? { target: wireTarget } : {}),
       delta_transport: true, status_token: transportStatus?.transport?.token,
       large_manifest: state.value?.capabilities?.large_manifest === 1,
     } }) as any
@@ -312,7 +316,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   async function cacheManifest(manifest: CollaborationManifest, token: number, checkoutDelta = false) {
     // A viewed manifest is only metadata. Download relative to the native baseline,
     // even when the server wire delta was empty relative to an already viewed input.
-    if (local.value?.baseline && !checkoutDelta) manifest = manifestDelta(local.value.baseline, manifest)
+    const base = checkoutDelta ? null : local.value?.baseline
+    if (base) manifest = manifestDelta(base, manifest)
     const api = remote()
     const hashes = [...new Set(manifest.repositories.flatMap(repo => repo.files.map(file => file.sha256)))]
     const sizes = new Map(manifest.repositories.flatMap(repo => repo.files.map(file => [file.sha256, file.size] as const)))
@@ -330,6 +335,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         check(token); await native('cache_objects', { objects })
       }
     }
+    return { base, wire: manifest }
   }
 
   async function receipt(snapshotId: string, status: LocalCollaborationStatus, token: number) {
@@ -399,7 +405,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
   }
 
-  async function reconcile(manifest: CollaborationManifest, token: number, preview = false) {
+  async function reconcile(manifest: CollaborationManifest, token: number, preview = false, approved?: Grant) {
     const ownedBusy = !busy.value
     busy.value = true
     try {
@@ -425,14 +431,14 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         return
       }
       setStage('downloadingChanges')
-      await cacheManifest(manifest, token)
+      const download = await cacheManifest(manifest, token)
       check(token)
       if (preview && progressive.value) {
         const current = await remote().state(); check(token)
         if (current.progress_snapshot_id !== manifest.snapshot_id || !['RUNNING', 'WAITING_HITL'].includes(current.sync_phase)) return
       }
       setStage('applyingChanges')
-      const result = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `${preview ? 'preview' : 'delivery'}-${manifest.snapshot_id}`, target: manifest, preview, progressive: preview && progressive.value })
+      const result = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `${preview ? 'preview' : 'delivery'}-${manifest.snapshot_id}`, target: manifest, preview, progressive: preview && progressive.value }, approved, download)
       check(token)
       local.value = result; cloud.value = manifest
       if (preview) previewConflicts.value = result.preview_conflicts || []
@@ -876,7 +882,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     busy.value = true
     const token = generation
     try {
-      const next = await remote().post(`review/${action}`, { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
+      const { stage_grant: grant, ...next } = await remote().post<CollaborationState & { stage_grant?: Grant }>(`review/${action}`, { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
       check(token)
       state.value = next
       if (action === 'receive') {
@@ -890,7 +896,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
           next.sync_phase === 'DELIVERY_PENDING' && next.input_snapshot_id === input.value?.snapshot_id &&
           base && base.snapshot_id === next.snapshot_id && !local.value?.target && !local.value?.conflicts?.length &&
           !refreshing && !preparationRequired.value) {
-          await reconcile(base, token)
+          await reconcile(base, token, false, grant?.purpose === 'stage' && grant.version === assessment.version ? grant : undefined)
           return
         }
       }

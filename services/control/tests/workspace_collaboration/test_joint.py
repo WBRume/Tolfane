@@ -113,6 +113,9 @@ def test_clean_delivery_requires_no_business_verdict_and_approval_expires_on_new
     decision = SimpleNamespace(snapshot_id=snapshot, version=review["version"], **shared.fence(state))
     state = joint.accept(db, task, "u", decision)
     assert state["joint"]["accepted"]
+    assert state["stage_grant"]["purpose"] == "stage"
+    assert state["stage_grant"]["projections"] == stage["projections"]
+    assert "patch" not in state["joint"]["delivery"]["repositories"][0]
     assert permit.issue(db, task, "u", request)["projections"] == stage["projections"]
     plan.update(status="ready")
     repo.update(target="next", tree="rebased", status="ready", waiting=[])

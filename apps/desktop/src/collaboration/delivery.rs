@@ -5,17 +5,19 @@ pub fn digest(files: &Value) -> String {
     let mut rows = arr(files)
         .iter()
         .map(|v| {
-            json!([
-                v["path"],
-                v["sha256"],
-                v["content_sha256"],
-                v["size"],
-                v["mode"]
-            ])
+            [
+                &v["path"],
+                &v["sha256"],
+                &v["content_sha256"],
+                &v["size"],
+                &v["mode"],
+            ]
         })
         .collect::<Vec<_>>();
-    rows.sort_by(|a, b| s(&a[0]).cmp(s(&b[0])));
-    sha(json!(rows).to_string())
+    rows.sort_by(|a, b| s(a[0]).cmp(s(b[0])));
+    // Same canonical JSON as the server. Borrow cells instead of allocating
+    // a second inventory for each signature verification.
+    sha(serde_json::to_vec(&rows).expect("JSON value rows are serializable"))
 }
 pub fn message(m: &Value, g: &Value) -> Vec<u8> {
     let mut repos = vec![];
@@ -182,6 +184,23 @@ pub fn stage(client: &mut Collaboration, b: &Value, m: &Value, g: &Value) -> Res
         let r = repo(b, key);
         let cwd = path(r);
         let plan = &plans[key];
+        // Reuse only our own process's immutable Git projection, never a
+        // permit or a plan. Recheck the patch, remote and index on every use.
+        let cache_key = sha(serde_json::to_vec(&(
+            rid(r),
+            cwd,
+            &r["generation"],
+            &r["base_commit_sha"],
+            tip,
+            tree,
+        ))?);
+        if let Some((_, projection)) = client.overlay.as_ref().filter(|(k, _)| k == &cache_key) {
+            entries[key] = projection.clone();
+            entries[key]["plan"] = plan.clone();
+            entries[key]["snapshot"] = m["snapshot_id"].clone();
+            metrics::count("n_cached_projections", 1);
+            continue;
+        }
         // All three views use immutable object ids. Avoid a second diff and
         // blob read when the task still rests on its creation commit.
         let owner = projection::overlay(cwd, tip, tree, objects)?;
@@ -192,6 +211,11 @@ pub fn stage(client: &mut Collaboration, b: &Value, m: &Value, g: &Value) -> Res
         };
         let parent = projection::overlay(cwd, tree, tip, objects)?;
         entries[key] = json!({"owner":owner,"parent":parent,"plan":plan,"files":files,"target":tip,"tree":tree,"path":cwd,"branch":r["task_branch"],"generation":r["generation"],"snapshot":m["snapshot_id"]});
+        if files.as_object().is_some_and(|m| m.len() <= 4096) {
+            let mut cache = entries[key].clone();
+            cache.as_object_mut().unwrap().remove("plan");
+            client.overlay = Some((cache_key, cache));
+        }
     }
     Ok(
         json!({"local":local,"version":g["version"],"snapshot":m["snapshot_id"],"binding":g["binding_id"],"proof":sha(g["projections"].to_string()),"entries":entries}),
@@ -223,8 +247,7 @@ pub fn verify(b: &Value, m: &Value, g: &Value) -> Result<Option<Value>> {
                 && entry["path"] == r["local_worktree_path"],
             "交付目录或版本发生变化"
         );
-        scan::identity(r)?;
-        remote(r, tip)?;
+        metrics::parallel(|| remote(r, tip), || scan::identity(r))?;
     }
     authorize(b, m, g, "apply")?;
     Ok(Some(stage.clone()))

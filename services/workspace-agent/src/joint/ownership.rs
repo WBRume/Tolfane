@@ -39,7 +39,39 @@ pub(super) fn callers(edits: &Edits, upstream: &Edits) -> Result<Map<String, Set
         return Ok(risks);
     }
     for (k, (old, new)) in upstream {
-        let calls = &changes(k, old, new)?.0.calls | &changes(k, new, old)?.0.calls;
+        // facts() emits verbatim source slices for call names. If no
+        // provider name occurs on either side, the intersection is empty
+        // even for dialects that the parser cannot represent. Overlapping
+        // paths still go through transplantation and syntax validation.
+        let relevant = [old, new].iter().any(|body| {
+            compose::text(body).is_some_and(|text| {
+                symbols.iter().any(|name| {
+                    if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        || name.is_empty()
+                    {
+                        return text.contains(name);
+                    }
+                    // A suffix of a longer ASCII identifier (e.g. renderDuration)
+                    // cannot be the separate call name emitted by facts().
+                    let ident = |b: &u8| b.is_ascii_alphabetic() || *b == b'_';
+                    text.match_indices(name).any(|(i, _)| {
+                        !text.as_bytes()[..i].last().is_some_and(ident)
+                            && !text.as_bytes().get(i + name.len()).is_some_and(ident)
+                    })
+                })
+            })
+        });
+        if !relevant {
+            continue;
+        }
+        let calls = &changes(k, old, new)
+            .with_context(|| format!("Invalid upstream source {k}"))?
+            .0
+            .calls
+            | &changes(k, new, old)
+                .with_context(|| format!("Invalid upstream base {k}"))?
+                .0
+                .calls;
         let overlap = &calls & &symbols;
         if !overlap.is_empty() {
             risks.insert(k.clone(), overlap);
@@ -187,4 +219,31 @@ pub(super) fn component(deltas: &Contributions, edges: &Edges, owner: &str) -> S
         }
     }
     related
+}
+
+#[test]
+fn large_upstream_keeps_added_and_removed_callers_and_rejects_uncertain_syntax() -> Result<()> {
+    let source = |s: &str| Some((s.as_bytes().to_vec(), false));
+    let function = source("export function computeCharge() { return 1; }");
+    let edits = Edits::from([("lib.ts".to_owned(), (None, function))]);
+    let mut upstream = Edits::new();
+    for i in 0..192 {
+        upstream.insert(
+            format!("other-{i}.ts"),
+            (None, source("rendercomputeCharge();")),
+        );
+    }
+    let call = source("export const total = computeCharge();");
+    upstream.insert("added.ts".into(), (None, call.clone()));
+    upstream.insert("removed.ts".into(), (call, None));
+    let risks = callers(&edits, &upstream)?;
+    assert_eq!(risks.len(), 2);
+    assert!(risks["added.ts"].contains("computeCharge"));
+    assert!(risks["removed.ts"].contains("computeCharge"));
+    upstream.insert(
+        "uncertain.ts".into(),
+        (None, source("function ( { computeCharge();")),
+    );
+    assert!(callers(&edits, &upstream).is_err());
+    Ok(())
 }

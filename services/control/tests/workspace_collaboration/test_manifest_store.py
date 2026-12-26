@@ -1,11 +1,12 @@
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 import zstandard
 from sqlalchemy import event
 
-from app.domains.workspace_collaboration import manifest_store, service
+from app.domains.workspace_collaboration import manifest_store, permit, service
 from app.domains.workspace_collaboration.models import CollaborationManifest, CollaborationSnapshot
 from tests.task.test_task_chat_history_ordering import _seed_task
 
@@ -88,3 +89,26 @@ def test_corrupted_inventory_fails_instead_of_delivering_wrong_files(db):
     row.repositories_zstd = zstandard.ZstdCompressor().compress(b"[]")
     with pytest.raises(ValueError, match="digest differs"):
         manifest_store.read_manifest(db, snapshot)
+
+
+def test_warm_permit_rechecks_inventory_bytes_before_reusing_proof(db, monkeypatch):
+    task = _seed_task(db)
+    repositories = [
+        {
+            "task_repository_id": "r",
+            "repository_id": "repo",
+            "branch_name": "main",
+            "rel_path": "app",
+            "base_commit_sha": "base",
+            "files": [],
+        }
+    ]
+    digest = manifest_store.store_repositories(db, task.id, repositories)
+    snapshot = SimpleNamespace(task_id=task.id, content_digest=digest)
+    row = db.get(CollaborationManifest, (task.id, digest))
+    monkeypatch.setattr(permit, "_proofs", {})
+    first = permit._verified_repositories(db, snapshot)
+    assert first and permit._verified_repositories(db, snapshot) is first
+    row.repositories_zstd = zstandard.ZstdCompressor().compress(b"[]")
+    with pytest.raises(ValueError, match="digest differs"):
+        permit._verified_repositories(db, snapshot)

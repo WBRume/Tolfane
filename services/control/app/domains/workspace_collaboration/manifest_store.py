@@ -48,11 +48,11 @@ def _store_inventory(db: Session, task_id: str, digest: str, pack) -> str:
     return digest
 
 
-def _read_repositories(db: Session, snapshot: CollaborationSnapshot) -> list[dict]:
+def verified_inventory(db: Session, snapshot: CollaborationSnapshot) -> bytes:
     row = db.get(CollaborationManifest, (snapshot.task_id, snapshot.content_digest))
     if row is None:
         raise ValueError("Collaboration snapshot inventory is missing")
-    return json.loads(_verified_bytes(snapshot.content_digest, row.repositories_zstd))
+    return _verified_bytes(snapshot.content_digest, row.repositories_zstd)
 
 
 def _verified_bytes(digest: str, packed: bytes) -> bytes:
@@ -65,5 +65,5 @@ def _verified_bytes(digest: str, packed: bytes) -> bytes:
 def read_manifest(db: Session, snapshot: CollaborationSnapshot) -> dict:
     return {
         **{key: value for key, value in snapshot.manifest_json.items() if key != "checkout_delivery"},
-        "repositories": _read_repositories(db, snapshot),
+        "repositories": json.loads(verified_inventory(db, snapshot)),
     }

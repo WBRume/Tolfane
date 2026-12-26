@@ -60,6 +60,7 @@ pub struct Collaboration {
     objects: objects::Objects,
     index: scan::Index,
     transports: HashMap<String, Value>,
+    overlay: Option<(String, Value)>,
     cuts: HashMap<String, (Value, Value, Value)>,
 }
 impl Collaboration {
@@ -74,11 +75,15 @@ impl Collaboration {
             instance: id(),
             index,
             transports: HashMap::new(),
+            overlay: None,
             cuts: HashMap::new(),
         })
     }
     fn detach(&mut self, t: &str, keep: bool) {
         self.index.close(t, keep);
+        if !keep {
+            self.overlay = None;
+        }
         self.transports.remove(t);
         self.cuts.remove(t);
     }
@@ -129,7 +134,7 @@ impl Collaboration {
         if !file.try_exists()? {
             return Ok(Value::Null);
         }
-        let b = read(file)?;
+        let mut b = read(file)?;
         ensure!(
             b["task_id"] == t && b["repositories"].is_array(),
             "COLLABORATION_DIRECTORY_IDENTITY_CHANGED"
@@ -158,6 +163,7 @@ impl Collaboration {
                 "COLLABORATION_DIRECTORY_IDENTITY_CHANGED"
             )
         }
+        write::recover(&self.dir, &mut b)?;
         Ok(b)
     }
     fn describe(&self, p: &Value) -> Result<Value> {
@@ -244,7 +250,7 @@ impl Collaboration {
             }
         }
         if p["json_transport"] == true {
-            Ok(json!(value.to_string()))
+            Ok(Value::String(value.to_string()))
         } else {
             result
         }
@@ -391,11 +397,12 @@ impl Collaboration {
             .join("indexes")
             .join(format!("{}-sequence.json", s(&b["task_id"])));
         let mut prior = load(&file, json!({"digest":"","sequence":0}))?;
-        let digest = sha(json!(arr(&m["repositories"])
-            .iter()
-            .map(|r| json!([rid(r), r["files"]]))
-            .collect::<Vec<_>>())
-        .to_string());
+        let digest = sha(serde_json::to_vec(
+            &arr(&m["repositories"])
+                .iter()
+                .map(|r| (rid(r), &r["files"]))
+                .collect::<Vec<_>>(),
+        )?);
         if prior["digest"] != digest {
             prior["digest"] = json!(digest);
             prior["sequence"] = json!(prior["sequence"].as_u64().unwrap_or_default() + 1);
@@ -404,8 +411,7 @@ impl Collaboration {
         Ok(prior["sequence"].clone())
     }
     fn status(&mut self, b: &Value, local: Option<Value>, force: bool) -> Result<Value> {
-        let mut v = b.clone();
-        v.as_object_mut().unwrap().remove("stagedDelivery");
+        let mut v = transport::status_fields(b);
         let local = match local.map(Ok).unwrap_or_else(|| self.scan(b, force)) {
             Ok(x) => x,
             Err(e) => {
@@ -416,7 +422,7 @@ impl Collaboration {
             }
         };
         let _span = metrics::phase("status");
-        let received = projection::materialize(&transport::received(b), &b["deliveries"]);
+        let received = projection::materialize_owned(transport::received(b), &b["deliveries"]);
         v["state"] = json!(if !arr(&b["errors"]).is_empty() {
             "RECOVERY_REQUIRED"
         } else if !arr(&b["conflicts"]).is_empty() {

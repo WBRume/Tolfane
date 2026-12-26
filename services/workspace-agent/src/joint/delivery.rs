@@ -290,19 +290,24 @@ fn probe(
         .iter()
         .filter(|p| !prior.contains_key(*p) && syntax::supports(p))
         .collect();
-    if sources.len() > 128 {
-        return Err(Budget.into());
+    let mut callers = Map::new();
+    // Limit working memory rather than discarding dependencies beyond a
+    // file-count threshold. A timeout at any point still blocks delivery.
+    for keys in sources.chunks(96) {
+        let mut left = trial.bodies(trial.base, keys)?;
+        let mut right = trial.bodies(trial.target, keys)?;
+        let mut changes = Edits::new();
+        for &key in keys {
+            let old = left.remove(key).flatten();
+            let new = right.remove(key).flatten();
+            ensure!(old.is_some() || new.is_some(), "Unresolved upstream path");
+            changes.insert(key.clone(), (old, new));
+        }
+        callers.extend(ownership::callers(&edits[task], &changes)?);
+        if Instant::now() >= trial.deadline {
+            return Err(Budget.into());
+        }
     }
-    let changes: Edits = sources
-        .into_iter()
-        .map(|k| {
-            Ok((
-                k.clone(),
-                (trial.blob(trial.base, k)?, trial.blob(trial.target, k)?),
-            ))
-        })
-        .collect::<Result<_>>()?;
-    let callers = ownership::callers(&edits[task], &changes)?;
     if !callers.is_empty() {
         row["callers"] = json!(callers);
         row["files"] = json!(callers.keys().take(20).collect::<Vec<_>>());
@@ -397,6 +402,7 @@ pub(super) fn repository(
     let result = Trial::new(node, owner, repo, target, deadline)
         .and_then(|trial| probe(node, plan, &trial, &order, &edits, &mut row));
     if let Err(e) = result {
+        eprintln!("delivery trial for {} stopped: {e}", owner.id);
         if e.is::<Budget>() {
             row["limited"] = json!(true);
             row["status"] = json!("budget");
@@ -467,7 +473,7 @@ pub(super) fn assess(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
         pending["status"] = json!("unavailable");
         return Ok(pending);
     };
-    let key = digest(&("pr-merge-8", &plan.key, &targets));
+    let key = digest(&("pr-merge-11", &plan.key, &targets));
     pending["version"] = json!(key);
     let ns = format!("joint.delivery.{}", plan.owner().id);
     let now = chrono::Utc::now().timestamp();

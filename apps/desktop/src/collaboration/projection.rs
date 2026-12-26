@@ -152,6 +152,7 @@ pub fn overlay(root: &Path, base: &str, tree: &str, objects: &mut Objects) -> Re
         None,
     )?;
     let mut fields = std::str::from_utf8(&out)?.split_terminator('\0');
+    let mut requests = Vec::new();
     let mut files = json!({});
     while let Some(row) = fields.next() {
         let name = scan::safe(fields.next().context("Invalid Git diff")?)?;
@@ -166,23 +167,28 @@ pub fn overlay(root: &Path, base: &str, tree: &str, objects: &mut Objects) -> Re
             !scan::env(name) || parts[0] != ":000000",
             "禁止写入私有配置"
         );
-        files[name] = if parts[1] == "000000" {
-            Value::Null
+        if parts[1] == "000000" {
+            files[name] = Value::Null;
         } else {
-            store(
-                objects,
-                name,
-                parts[1],
-                raw(root, &["cat-file", "blob", parts[3]], &[], None)?,
-            )?
-        };
+            requests.push((name, parts[1], parts[3]));
+        }
     }
+    let ids = requests.iter().map(|e| e.2).collect::<Vec<_>>();
+    let mut rows = requests.into_iter();
+    objects::read_blobs(root, &ids, false, |id, bytes| {
+        let (name, mode, expected) = rows.next().context("Invalid Git diff")?;
+        ensure!(id == expected, "Invalid Git diff");
+        files[name] = store(objects, name, mode, bytes.to_vec())?;
+        Ok(())
+    })?;
     objects.flush()?;
     Ok(files)
 }
 
 pub fn materialize(m: &Value, entries: &Value) -> Value {
-    let mut result = m.clone();
+    materialize_owned(m.clone(), entries)
+}
+pub(super) fn materialize_owned(mut result: Value, entries: &Value) -> Value {
     for r in result["repositories"].as_array_mut().into_iter().flatten() {
         let Some(files) = entries[rid(r)]["files"].as_object() else {
             continue;

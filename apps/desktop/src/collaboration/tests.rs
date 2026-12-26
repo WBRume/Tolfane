@@ -509,7 +509,13 @@ fn staged_files_edited_during_recovery_are_never_replaced() -> Result<()> {
             local: old.clone(),
             cloud: target,
         };
-        let reply = job.apply(&mut c.objects, &b, op, &Value::Null);
+        let reply = job.apply(
+            &mut c.objects,
+            &b,
+            op,
+            &Value::Null,
+            &write::Batch::default(),
+        );
         if recreate {
             assert!(reply.is_err());
             assert_eq!(fs::read(root.join(name))?, b"concurrent");

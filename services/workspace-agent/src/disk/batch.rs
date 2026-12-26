@@ -45,6 +45,10 @@ impl Batch {
         let hash = blobs::copy(t, path, &mut tmp, "")?;
         self.stage(t, tmp, hash)
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn temporary(&self) -> Result<NamedTempFile> {
+        Ok(NamedTempFile::new_in(&self.staging)?)
+    }
     pub fn ingest(&mut self, t: &Task, data: impl Read) -> Result<blobs::Hashes> {
         let mut tmp = NamedTempFile::new_in(&self.staging)?;
         let hash = blobs::process(data, &mut tmp, "", blobs::MAX)?;
@@ -63,7 +67,7 @@ impl Batch {
             None => self.destination(t, digest),
         }
     }
-    fn stage(
+    pub(super) fn stage(
         &mut self,
         t: &Task,
         tmp: NamedTempFile,

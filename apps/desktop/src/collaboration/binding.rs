@@ -141,6 +141,10 @@ impl Collaboration {
             &[
                 "-c",
                 projection::hooks(),
+                "-c",
+                "checkout.workers=4",
+                "-c",
+                "checkout.thresholdForParallelism=1000",
                 "worktree",
                 "add",
                 "--no-track",

@@ -120,7 +120,7 @@ describe('local collaboration coordinator', () => {
     expect(controller.state.value?.joint?.version).toBe('new')
     expect(mocks.native).not.toHaveBeenCalled()
   })
-  it.each([true, false])('reconfirms a snapshot in a new lease, bound grant succeeds=%s', async valid => {
+  it.each([[true, true], [true, false], [false, true]])('reconfirms a snapshot in a new lease, bound grant succeeds=%s, inline stage=%s', async (valid, inline) => {
     local = { ...local, target: undefined }
     setup(); await flushPromises(); await controller.enable()
     expect(state.sync_phase).toBe('READY')
@@ -132,7 +132,7 @@ describe('local collaboration coordinator', () => {
     mocks.api.post.mockImplementation(async (action, body) => {
       if (action === 'review/receive') {
         state = { ...state, joint: { ...state.joint!, accepted: true, allow: true } }
-        return state
+        return inline ? { ...state, stage_grant: { purpose: 'stage', version: 'signed' } } : state
       }
       if (action === 'permit') return { purpose: 'stage', version: 'signed' }
       if (action === 'permit/apply') {
@@ -151,7 +151,7 @@ describe('local collaboration coordinator', () => {
     mocks.api.post.mockClear(); mocks.native.mockClear(); mocks.api.snapshot.mockClear()
     await controller.receiveReviewed()
     expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual([
-      'review/receive', 'permit', 'permit/apply', ...(valid ? ['receipt'] : []),
+      'review/receive', ...(inline ? [] : ['permit']), 'permit/apply', ...(valid ? ['receipt'] : []),
     ])
     expect(mocks.api.snapshot).not.toHaveBeenCalled()
     expect(mocks.native.mock.calls.some(([cmd]) => cmd.kind === 'stage_delivery')).toBe(true)

@@ -50,26 +50,8 @@ pub fn history(dir: &Path, b: &Value) -> Result<Value> {
     out["backups"] = json!(rows);
     Ok(out)
 }
-fn form(root: &Path, name: &str) -> Result<Option<bool>> {
-    let input = format!("{name}\0");
-    let attr = String::from_utf8(raw(
-        root,
-        &["check-attr", "-z", "--stdin", "text", "eol"],
-        &[],
-        Some(input.as_bytes()),
-    )?)?;
-    let row: Vec<_> = attr.split_terminator('\0').collect();
-    let auto = git(root, &["config", "--get", "core.autocrlf"])
-        .unwrap_or_default()
-        .to_lowercase();
-    if row.len() != 6
-        || !matches!(row[2], "auto" | "set")
-            && !(row[2] == "unspecified" && matches!(auto.as_str(), "true" | "input"))
-    {
-        return Ok(None);
-    }
-    Ok(Some(row[5] == "crlf" || row[5] != "lf" && auto == "true"))
-}
+mod batch;
+pub use batch::{recover, Batch};
 fn prune(dir: &Path) -> Result<()> {
     for e in fs::read_dir(dir)? {
         let path = e?.path();
@@ -100,6 +82,7 @@ impl Change {
         b: &Value,
         op: &str,
         context: &Value,
+        batch: &Batch,
     ) -> Result<()> {
         let name = scan::safe(&self.name)?;
         let expected = &self.local;
@@ -108,11 +91,7 @@ impl Change {
         let root = path(r);
         let dest = child(root, name)?;
         let scratch = scratch(b, r)?;
-        let journal = objects
-            .directory()
-            .join("operations")
-            .join(identifier(op)?)
-            .join(format!("{}.json", sha(format!("{}:{name}", self.key))));
+        let journal = batch::journal(objects.directory(), op, &self.key, name)?;
         let placeholder = || -> Result<()> {
             if expected["mode"] == "120000" || target["mode"] == "120000" {
                 ensure!(
@@ -163,7 +142,7 @@ impl Change {
         let result = (|| -> Result<()> {
             if rec["state"] == "PLANNED" {
                 if expected.is_object() {
-                    objects.get(s(&expected["sha256"]))?;
+                    batch.get(s(&expected["sha256"]))?;
                 }
                 if expected.is_null() && target.is_object() && dest.is_dir() {
                     prune(&dest)?
@@ -173,16 +152,16 @@ impl Change {
                     "LOCAL_FILE_CHANGED_RECONFIRM"
                 );
                 if target.is_object() {
-                    let data = objects.get(s(&target["sha256"]))?;
+                    let data = batch.get(s(&target["sha256"]))?;
                     ensure!(
                         target["size"] == data.len()
-                            && sha(objects::normalized(&data)) == target["content_sha256"],
+                            && sha(objects::normalized(data)) == target["content_sha256"],
                         "CONTENT_OBJECT_SIZE_MISMATCH"
                     );
                     let bytes = if target["mode"] == "120000" {
-                        data
+                        data.to_vec()
                     } else {
-                        objects::checkout(&data, form(root, name)?)
+                        objects::checkout(data, batch.form(name)?)
                     };
                     fs::create_dir_all(dest.parent().unwrap())?;
                     atomic(&staged, bytes)?;

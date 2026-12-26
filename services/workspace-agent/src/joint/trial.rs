@@ -190,6 +190,63 @@ impl<'a> Trial<'a> {
             })
             .collect()
     }
+    // Bound process count, total bytes and command-line length independently.
+    // Git omits missing names (including a deleted file). Any listed
+    // non-blob, unexpected name, or malformed record aborts the proof.
+    pub fn bodies(&self, rev: &str, keys: &[&String]) -> Result<Changes> {
+        let mut wanted = Map::new();
+        for key in keys {
+            trees::check(key)?;
+            let name = self.repo.relative(key).context("Invalid projection")?;
+            wanted.insert(name, key.as_str());
+        }
+        if wanted.keys().map(|n| n.len() + 1).sum::<usize>() > 64 * 1024 {
+            return Err(Budget.into());
+        }
+        let mut args = vec!["--literal-pathspecs", "ls-tree", "-l", "-z", rev, "--"];
+        args.extend(wanted.keys().copied());
+        let raw = self.run(&args, &[])?;
+        let mut blobs = vec![];
+        let mut result = Changes::new();
+        let mut bytes = 0usize;
+        for line in std::str::from_utf8(&raw)?.split_terminator('\0') {
+            let (meta, name) = line.split_once('\t').context("Invalid Git entry")?;
+            let fields: Vec<_> = meta.split_whitespace().collect();
+            ensure!(
+                fields.len() == 4
+                    && matches!(fields[0], "100644" | "100755")
+                    && fields[1] == "blob",
+                "Non-regular Git change"
+            );
+            let key = wanted.remove(name).context("Unexpected Git path")?;
+            let size = fields[3].parse::<usize>()?;
+            bytes = bytes.saturating_add(size);
+            if size > MAX_WRITE || bytes > 32 * 1024 * 1024 {
+                return Err(Budget.into());
+            }
+            blobs.push((key, fields[0] == "100755", fields[2], size));
+        }
+        if blobs.is_empty() {
+            return Ok(result);
+        }
+        let query = blobs
+            .iter()
+            .map(|(_, _, oid, _)| format!("{oid}\n"))
+            .collect::<String>();
+        let data = self.run(&["cat-file", "--batch"], query.as_bytes())?;
+        let mut rest = data.as_slice();
+        for (key, executable, oid, n) in blobs {
+            let header = format!("{oid} blob {n}\n");
+            rest = rest
+                .strip_prefix(header.as_bytes())
+                .context("Git object identity mismatch")?;
+            ensure!(rest.get(n) == Some(&b'\n'), "Short Git batch");
+            result.insert(key.to_owned(), Some((rest[..n].to_vec(), executable)));
+            rest = &rest[n + 1..];
+        }
+        ensure!(rest.is_empty(), "Unexpected Git batch suffix");
+        Ok(result)
+    }
     pub fn blob(&self, rev: &str, key: &str) -> Result<Body> {
         trees::check(key)?;
         let relative = self.repo.relative(key).context("Invalid projection")?;

@@ -365,8 +365,18 @@ impl Index {
                     stamps.len() == list.len(),
                     "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE"
                 );
-                verify_clean(root, &list)?;
-                let (entries, n, size, cached) = commit(root, r, &list, objects)?;
+                // Verification reads the checkout while the importer reads
+                // immutable Git objects. Both must succeed before publication.
+                let (_, (entries, n, size, cached)) = metrics::parallel(
+                    || {
+                        let _span = metrics::phase("verify_checkout");
+                        verify_clean(root, &list)
+                    },
+                    || {
+                        let _span = metrics::phase("git_import");
+                        commit(root, r, &list, objects)
+                    },
+                )?;
                 files = entries;
                 new = n;
                 bytes = size;
@@ -499,13 +509,19 @@ fn collect_paths(
 ) -> Result<(Modes, BTreeMap<String, Stamp>)> {
     let names = || {
         let _timer = metrics::phase("git_list");
-        let mut list = tracked(root, clean)?;
-        if !clean {
-            let others = raw(
-                root,
-                &["ls-files", "--others", "--exclude-standard", "-z"],
-                &[],
-                None,
+        let list = if clean {
+            tracked(root, true)?
+        } else {
+            let (mut list, others) = metrics::parallel(
+                || tracked(root, false),
+                || {
+                    raw(
+                        root,
+                        &["ls-files", "--others", "--exclude-standard", "-z"],
+                        &[],
+                        None,
+                    )
+                },
             )?;
             for name in std::str::from_utf8(&others)?.split_terminator('\0') {
                 if !name.split('/').any(private) && !env(name) {
@@ -513,7 +529,8 @@ fn collect_paths(
                         .or_insert(("100644".into(), String::new()));
                 }
             }
-        }
+            list
+        };
         ensure!(list.len() <= 100000, "COLLABORATION_SNAPSHOT_LIMIT");
         let mut folded = BTreeSet::new();
         for name in list.keys() {

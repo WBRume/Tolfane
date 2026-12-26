@@ -53,9 +53,12 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
             )?
         };
         let ns = t.namespace("inventory");
-        let key = format!("committed:{scope}:{canonical}");
+        // The key below already distinguishes CRLF materializations from
+        // raw Git blobs. Preview and initial delivery share the same verified
+        // task-local object map. Never reuse an object across tasks.
+        let key = format!("committed:{scope}");
         let cached = t.node.get(&ns, &key)?.unwrap_or_default();
-        let mut known = json!({});
+        let mut known = cached.clone();
         let mut pending = BTreeMap::new();
         for path in &paths {
             let id = path.key(&forms);
@@ -66,7 +69,6 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
                     .metadata()
                     .is_ok_and(|m| m.is_file() && prior["size"] == m.len())
                 {
-                    known[&id] = prior.clone();
                     continue;
                 }
             }
@@ -75,6 +77,14 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
         if !pending.is_empty() {
             let missing: Vec<_> = pending.into_iter().collect();
             import(t, &repo, &missing, &mut known)?;
+        }
+        // Bound retained identities when a long-running task changes bases.
+        if known.as_object().is_some_and(|o| o.len() > 200_000) {
+            let active = paths.iter().map(|e| e.key(&forms)).collect::<BTreeSet<_>>();
+            known
+                .as_object_mut()
+                .unwrap()
+                .retain(|oid, _| active.contains(oid));
         }
         if known != cached {
             t.node.put(&ns, &key, &known)?;
