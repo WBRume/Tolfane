@@ -55,7 +55,15 @@ fn rejects_dirty_repositories_wrong_head_wrong_remote_and_double_binding() -> Re
     let path = t.path().join("api/a.txt");
     fs::write(&path, "dirty")?;
     assert_eq!(run(&mut c, "inspect_mappings", &p)?["ready"], false);
+    let repo = t.path().join("api");
+    crate::git::git(&repo, &["add", "a.txt"])?;
+    assert_eq!(run(&mut c, "inspect_mappings", &p)?["ready"], false);
+    crate::git::git(&repo, &["reset", "--", "a.txt"])?;
     fs::write(path, "first\n")?;
+    let untracked = repo.join("new.txt");
+    fs::write(&untracked, "untracked")?;
+    assert_eq!(run(&mut c, "inspect_mappings", &p)?["ready"], false);
+    fs::remove_file(untracked)?;
     let status = run(&mut c, "prepare", &p)?;
     assert_eq!(status["state"], "PREPARED");
     let mut other = p.clone();
@@ -309,6 +317,18 @@ fn targets_require_distinct_safe_paths_and_cannot_inject_link_or_private_file() 
         m["repositories"][0]["files"][0]
     ]);
     assert!(run(&mut c, "reconcile", &deliver(&bad)).is_err());
+    let mut absent = m.clone();
+    let missing = objects::file("missing.txt", "100644", b"absent")?;
+    absent["repositories"][0]["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(missing);
+    let result = run(&mut c, "reconcile", &deliver(&absent));
+    assert!(result.is_err() || !arr(&result?["errors"]).is_empty());
+    assert!(!tmp.path().join("api/missing.txt").exists());
+    let mut request = deliver(&absent);
+    request["permit"] = permit(&m, "apply");
+    assert!(run(&mut c, "reconcile", &request).is_err());
     assert_eq!(fs::read(tmp.path().join("api/a.txt"))?, b"first\n");
     Ok(())
 }
@@ -540,13 +560,88 @@ fn accepted_input_must_match_frozen_bytes() -> Result<()> {
     let frozen = run(&mut c, "capture", &req)?;
     let mut target = frozen["manifest"].clone();
     target["snapshot_id"] = json!("accepted");
+    target["source"] = json!("HUMAN_HANDOFF");
     req["target"] = b["baseline"].clone();
     req["permit"] = permit(&req["target"], "apply");
     assert!(run(&mut c, "accept_input", &req).is_err());
     req["target"] = target.clone();
     req["permit"] = permit(&target, "apply");
+    assert!(run(&mut c, "accept_input", &req).is_err());
+    req["permit"] = permit(&target, "input");
+    assert!(delivery::authorize(&p, &target, &req["permit"], "apply").is_err());
+    let mut altered = target.clone();
+    altered["repositories"][0]["files"] = json!([]);
+    let mut mismatch = req.clone();
+    mismatch["target"] = altered.clone();
+    mismatch["permit"] = permit(&altered, "input");
+    assert!(run(&mut c, "accept_input", &mismatch).is_err());
     let result = run(&mut c, "accept_input", &req)?;
     assert_eq!(result["baseline"]["snapshot_id"], "accepted");
     assert_eq!(result["local_changes"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn optional_history_is_read_only_and_corruption_is_not_a_miss() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let mut c = Collaboration::new(t.path(), None)?;
+    let p = json!({"task_id":"cloud-only","optional":true});
+    let file = c.file("cloud-only")?;
+    assert!(run(&mut c, "binding", &p)?.is_null());
+    assert_eq!(run(&mut c, "backups", &p)?["backups"], json!([]));
+    assert!(!file.exists());
+    assert!(run(&mut c, "status", &p).is_err());
+    fs::create_dir_all(file.parent().unwrap())?;
+    fs::write(&file, b"corrupt")?;
+    for op in ["backups", "binding"] {
+        assert!(run(&mut c, op, &p).is_err());
+        assert!(run(&mut c, op, &json!({"task_id":"../escape","optional":true})).is_err());
+    }
+    assert_eq!(fs::read(file)?, b"corrupt");
+    Ok(())
+}
+
+#[test]
+fn optional_object_reads_distinguish_missing_empty_and_corrupt_digests() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut c = Collaboration::new(tmp.path(), None)?;
+    for bytes in [b"".as_slice(), b"\0raw"] {
+        let key = sha(bytes);
+        let query = json!({"optional":true,"sha256":key});
+        assert!(run(&mut c, "read_object", &query)?.is_null());
+        run(
+            &mut c,
+            "cache_objects",
+            &json!({"objects":[{"sha256":key,"content":B64.encode(bytes)}]}),
+        )?;
+        assert_eq!(
+            run(&mut c, "read_object", &query)?["content"],
+            B64.encode(bytes)
+        );
+    }
+    assert!(run(
+        &mut c,
+        "read_object",
+        &json!({"optional":true,"sha256":"invalid"})
+    )
+    .is_err());
+    Ok(())
+}
+
+#[test]
+fn cancelled_checkout_does_not_claim_the_repository_or_mutate_its_index() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let (mut c, p) = fixture(t.path())?;
+    let gitdir = t.path().join("api/.git");
+    let before = fs::read(gitdir.join("index"))?;
+    let head = fs::read(gitdir.join("HEAD"))?;
+    assert_eq!(run(&mut c, "stage_mappings", &p)?["ready"], true);
+    run(&mut c, "cancel_checkout", &p)?;
+    assert!(!c.file("task")?.exists());
+    assert_eq!(before, fs::read(gitdir.join("index"))?);
+    assert_eq!(head, fs::read(gitdir.join("HEAD"))?);
+    let mut other = p.clone();
+    other["task_id"] = json!("next");
+    assert_eq!(run(&mut c, "stage_mappings", &other)?["ready"], true);
     Ok(())
 }

@@ -115,6 +115,7 @@ class ReceiveReview(Fence):
 
 
 class DeliveryTarget(BaseModel):
+    input_receipt: bool = False
     binding_id: str = Field(min_length=1, max_length=128)
     snapshot_id: str = Field(min_length=1, max_length=128)
 

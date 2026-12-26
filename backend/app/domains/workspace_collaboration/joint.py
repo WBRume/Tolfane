@@ -56,6 +56,9 @@ def prepare(db, task, job, backend, token):
     if not manifest:
         raise ValueError("Execution input is unavailable")
     state = service._state(db, task.id)
+    # A cold author checkout can outlast the lease while the execution
+    # transaction holds the state row and prevents desktop heartbeats.
+    reservation = service._reserve_driver_lease(state)
     execution = {"job": job.id, "epoch": state.execution_epoch}
     inventory = identity(manifest["repositories"])
     path = call(
@@ -69,6 +72,7 @@ def prepare(db, task, job, backend, token):
         generation=state.session_generation,
         rules=rules,
     )
+    service._renew_reserved_lease(state, reservation)
     save(task, dict(**execution, directory=path, running=True, inventory=inventory))
     return bool(job.session_id and (not current or current["directory"] != path))
 

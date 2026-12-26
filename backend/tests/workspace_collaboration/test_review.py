@@ -356,3 +356,18 @@ def test_diagnosis_remains_excluded(environment):
     with pytest.raises(service.CollaborationError) as error:
         review.diff(db, task, "viewer")
     assert error.value.code == "TASK_TYPE_UNSUPPORTED"
+
+
+@pytest.mark.parametrize("scope", ["cumulative", "round"])
+def test_busy_review_reports_contention_before_reading_snapshots(environment, monkeypatch, scope):
+    db, task, _ = environment
+
+    def locked(_db, task_id, *, nowait=False):
+        assert nowait and task_id == task.id
+        service._fail("TASK_BUSY", "Task is being updated")
+
+    monkeypatch.setattr(service, "_state", locked)
+    with pytest.raises(service.CollaborationError) as failure:
+        review.diff(db, task, "viewer", scope)
+    assert failure.value.code == "TASK_BUSY"
+    assert failure.value.status_code == 409

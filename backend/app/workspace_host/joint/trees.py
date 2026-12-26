@@ -159,18 +159,18 @@ def _clone_blob(task, base, key, oid, executable):
     output = base / check_name(key)
     _copy_input(task, base, key)
     if not output.exists():
-        return False
+        return None
     raw = output.read_bytes()
     digest = hashlib.new({40: "sha1", 64: "sha256"}[len(oid)], usedforsecurity=False)
     digest.update(b"blob %d\0" % len(raw))
     digest.update(raw)
     if digest.hexdigest().encode() != oid:
-        return False
+        return None
     output.chmod(0o755 if executable else 0o644)
-    return True
+    return [hashlib.sha256(raw).hexdigest(), executable]
 
 
-def checkout(task, repo, base):
+def checkout(task, repo, base, inventory):
     root = inside(task, task / relative(repo["rel_path"]), equal=True)
     commit = repo["base_commit_sha"]
     raw = git(root, "ls-tree", "-r", "-z", commit)
@@ -189,8 +189,16 @@ def checkout(task, repo, base):
             links.add(key)
         if mode not in (b"100644", b"100755", b"120000") or kind != b"blob":
             raise ValueError("Linked repositories or symbolic links require review")
-        if key in links or not _clone_blob(task, base, key, oid, mode == b"100755"):
-            blobs.append((oid, key, mode == b"100755"))
+        # This is a private, freshly allocated tree. Hash the exact bytes checked
+        # against the pinned Git OID, before they leave the page cache.
+        if key in inventory:
+            raise ValueError("Overlapping repository entries")
+        executable = mode == b"100755"
+        proof = None if key in links else _clone_blob(task, base, key, oid, executable)
+        if proof is None:
+            blobs.append((oid, key, executable))
+        else:
+            inventory[key] = proof
     if not blobs:
         return links
     # Only dirty, missing, filtered or symbolic entries need the Git bytes.
@@ -222,6 +230,7 @@ def checkout(task, repo, base):
                 ):
                     raise ValueError("Changed link requires review")
             replace(base, key, (data, executable))
+            inventory[key] = [hashlib.sha256(data).hexdigest(), executable]
     return links
 
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { serverDate } from '@/utils/serverTime'
 import { computed, onUnmounted, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -56,8 +57,7 @@ const resolveVisual = (item: AppNotificationItem): { icon: Component; tone: Noti
 
 const formatTime = (iso: string | null): string => {
   if (!iso) return ''
-  // Notification timestamps without an offset are stored in UTC.
-  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`)
+  const date = serverDate(iso)
   if (!Number.isFinite(date.getTime())) return ''
   const diffMin = Math.floor((now.value - date.getTime()) / 60000)
   if (diffMin < 1) return t('notification.just_now')

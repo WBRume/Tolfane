@@ -47,3 +47,14 @@ it('discards a late response when a different historical record is opened', asyn
   expect(wrapper.findComponent(CodeComparison).props('path')).toBe('api/same.txt')
   wrapper.unmount()
 })
+
+it.each(['2026-10-12T17:48:49', '2026-10-12T17:48:49Z', '2026-10-13T01:48:49+08:00'])(
+  'shows the same local time for equivalent handoffs at %s', async created_at => {
+    api.humanChange.mockResolvedValueOnce({ ...detail, created_at })
+    const wrapper = open('record')
+    await flushPromises()
+    const expected = new Date('2026-10-12T17:48:49Z').toLocaleString('zh', { hour12: false })
+    expect(wrapper.get('time').text()).toBe(expected)
+    wrapper.unmount()
+  },
+)

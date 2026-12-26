@@ -142,6 +142,7 @@ function onTransitionEnd() { isTransitioning.value = false }
       v-show="show"
       v-bind="$attrs"
       class="side-drawer-overlay"
+      :data-open="show"
       @click.self="handleOverlayClick"
     >
       <aside

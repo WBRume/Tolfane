@@ -72,8 +72,59 @@ fn http_authentication_identity_roots_lookup_and_close() -> Result<()> {
         post("roots/grant", json!({"roots":["relative"]}))?.status(),
         400
     );
+    for path in [
+        "/",
+        "/dashboard",
+        "/v1/status",
+        "/v1/system/open-folder",
+        "/v1/system/shutdown",
+        "/v1/collaboration",
+    ] {
+        let url = format!("{}{path}", base.trim_end_matches("/v1"));
+        let req = || {
+            if path.starts_with("/v1/") && path != "/v1/status" {
+                client.post(&url)
+            } else {
+                client.get(&url)
+            }
+        };
+        assert_eq!(req().send()?.status(), 401, "{path}");
+        assert_eq!(req().bearer_auth(token).send()?.status(), 404, "{path}");
+    }
     let root = tmp.path().join("repo");
-    assert_eq!(post("roots/grant", json!({"roots":[root]}))?.status(), 200);
+    fs::create_dir(&root)?;
+    let inspect = || {
+        post(
+            "repositories/inspect",
+            json!({"workspace_root":root,"repositories":[]}),
+        )
+    };
+    assert_eq!(inspect()?.status(), 409);
+    let volume = root.ancestors().last().unwrap();
+    assert_eq!(
+        post("roots/grant", json!({"roots":[volume]}))?.status(),
+        400
+    );
+    let dir = state(tmp.path(), "opencode");
+    let config = dir.join("host.json");
+    let mut next = cfg.clone();
+    next["allowed_roots"] = json!([root]);
+    save(&config, &next)?;
+    assert_eq!(inspect()?.status(), 200);
+    assert_eq!(identity().bearer_auth(token).send()?.json::<Value>()?, host);
+    save(&config, &cfg)?;
+    assert_eq!(inspect()?.status(), 409);
+    let granted = post("roots/grant", json!({"roots":[root]}))?.json::<Value>()?;
+    assert_eq!(
+        granted["allowed_roots"],
+        json!([dunce::canonicalize(&root)?])
+    );
+    assert_eq!(read(&config)?["allowed_roots"], granted["allowed_roots"]);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| assert_eq!(inspect().unwrap().status(), 200));
+        }
+    });
     let p = command(
         "provision",
         json!({"workspace_root":root,"repositories":[]}),

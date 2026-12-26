@@ -1,3 +1,4 @@
+import { taskBusy, timedOut } from './requestErrors'
 import { computed, onScopeDispose, shallowReactive, shallowReadonly, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { collaborationApi, decodeCollaborationText } from '@/services/collaborationApi'
@@ -54,7 +55,7 @@ export function useCollaborationReview(options: {
     delete requests[scope]
   }
 
-  function load(scope: Scope, force = false): Promise<void> {
+  function load(scope: Scope, force = false, attempt = 0): Promise<void> {
     const current = version.value
     const pending = requests[scope]
     if (!opened || !options.workspaceId() || !options.taskId() || !options.userId()
@@ -75,7 +76,15 @@ export function useCollaborationReview(options: {
         // the writer can still be releasing its lock when the event arrives.
         if (diff.running && !executionActive.value) retries[scope] = setTimeout(() => { void load(scope) }, 1000)
       } catch (reason) {
-        if (isCurrent()) results[scope] = { ...results[scope], error: formatApiError(reason, t('task_deliverables.review_failed')) }
+        if (!isCurrent()) return
+        const busy = taskBusy(reason)
+        if ((busy || timedOut(reason)) && attempt < 4) {
+          retries[scope] = setTimeout(() => { void load(scope, false, attempt + 1) }, 1000 * 2 ** attempt)
+          return
+        }
+        const error = busy ? t('collaboration.busy') : timedOut(reason) ? t('collaboration.timeout')
+          : formatApiError(reason, t('task_deliverables.review_failed'))
+        results[scope] = { ...results[scope], error }
       } finally {
         if (requests[scope]?.abort === abort) delete requests[scope]
       }

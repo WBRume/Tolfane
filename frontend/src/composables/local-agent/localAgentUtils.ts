@@ -25,6 +25,9 @@ export const createPatchBranchName = (taskId: string, patchSetNo: number): strin
 export const createRepoPatchBranchName = (taskId: string, patchSetNo: number, repoSlug: string): string =>
   `sdd/${taskId}/v${patchSetNo}-${repoSlug}`
 
+export const patchBranch = (taskId: string, patchSetNo: number, slug?: string): string =>
+  slug && slug !== 'repo' ? createRepoPatchBranchName(taskId, patchSetNo, slug) : createPatchBranchName(taskId, patchSetNo)
+
 export const redactLog = (value: string): string =>
   String(value || '')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')

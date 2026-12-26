@@ -22,6 +22,7 @@ import {
 import api from '@/utils/api'
 import BaseSelect from '@/components/BaseSelect.vue'
 import LocalGitRemoteSelect from '@/components/local-agent/LocalGitRemoteSelect.vue'
+import { isNetworkGitRemote } from '@/composables/local-agent/localGitRemotes'
 import { getSddDesktop } from '@/utils/runtime'
 import { useLocalServiceConnectionsStore } from '@/stores/localServiceConnections'
 import { useAuthStore } from '@/stores/auth'
@@ -174,6 +175,13 @@ function edit() {
 async function persist() {
   if (!desktop.value || currentStep.value !== 2 || busy.value || starting.value || !connectionChecked.value) return
 
+  for (const mapping of form.repositories) {
+    if (!independentRepos.value[mapping.repository_id]) repoMappings.reuse(mapping)
+    if (mapping.local_path.trim() && !isNetworkGitRemote(mapping.configured_git_url)) {
+      error.value = '请填写有效的 Git 远端地址，例如 HTTPS 地址或 git@主机:仓库路径。'
+      return
+    }
+  }
   const defaultName = form.name?.trim() || (selected.value ? '' : '我的本地服务')
   let profileName = ''
   try {
@@ -195,9 +203,6 @@ async function persist() {
 
   form.name = profileName
 
-  for (const mapping of form.repositories) {
-    if (!independentRepos.value[mapping.repository_id]) repoMappings.reuse(mapping)
-  }
   try {
     await desktop.value?.resources?.configureRoots?.({
       backend: form.backend,
@@ -512,7 +517,7 @@ const steps = [
                 <span>选择目录</span>
               </button>
             </div>
-            <p class="form-hint">任务执行时将在此目录下创建独立的 worktree 副本，保存时将自动向同机资源服务授权此工作区目录 (allowed_roots)。</p>
+            <p class="form-hint">任务执行时将在此目录下创建独立的 worktree 副本，保存后会授权本机资源服务访问该目录。</p>
           </div>
 
         </div>
@@ -574,7 +579,7 @@ const steps = [
 
               <div class="form-group">
                 <label class="form-label">
-                  <span>本机仓库目录 (Local Path)</span>
+                  <span>本机仓库目录</span>
                   <span class="required-mark">*</span>
                 </label>
                 <div class="input-with-action">

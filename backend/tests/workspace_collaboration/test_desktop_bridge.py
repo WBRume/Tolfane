@@ -165,8 +165,10 @@ def test_real_desktop_multi_repository_round_trip_preserves_parallel_edits(envir
         source_indexes[str(mapped)] = git(mapped, "diff", "--cached", "--binary", "--full-index")
         local_repositories.append({**repo, "local_path": str(mapped), "configured_git_url": fork_url})
 
-    def authorize(target):
-        request = SimpleNamespace(snapshot_id=target["snapshot_id"], binding_id=state["binding_id"])
+    def authorize(target, *, input_receipt=False):
+        request = SimpleNamespace(
+            snapshot_id=target["snapshot_id"], binding_id=state["binding_id"], input_receipt=input_receipt
+        )
         grant = permit.issue(db, task, "u", request)
         if grant["purpose"] == "stage":
             desktop("stage_delivery", {"task_id": task.id, "target": target, "permit": grant})
@@ -267,7 +269,7 @@ def test_real_desktop_multi_repository_round_trip_preserves_parallel_edits(envir
             "task_id": task.id,
             "operation_id": "handoff:desktop-submission",
             "target": accepted,
-            "permit": authorize(accepted),
+            "permit": authorize(accepted, input_receipt=True),
         },
     )
     assert (paths["api"] / "same.txt").read_bytes() == b"human after input cut"

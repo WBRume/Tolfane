@@ -9,7 +9,7 @@ import OwnResourceApply from '@/components/local-resource/OwnResourceApply.vue'
 import AppSideDrawer from '@/components/AppSideDrawer.vue'
 import DiffViewer from '@/components/diff/DiffViewer.vue'
 import { applyProposalPatch, applyProposalRepoPatches, type ApplyPatchProgress } from '@/composables/local-agent/useLocalAgentApplyPatch'
-import { normalizeRemoteUrl } from '@/composables/local-agent/localAgentUtils'
+import { normalizeRemoteUrl, patchBranch } from '@/composables/local-agent/localAgentUtils'
 import { useAuthStore } from '@/stores/auth'
 import { useLocalAgentStore } from '@/stores/localAgent'
 import type { AgentTask } from '@/types/agent'
@@ -175,10 +175,13 @@ const handleApply = async () => {
     return
   }
 
+  const taskId = agentTask.value.id, version = proposal.value.patch_set_no
+  const branches = repoPatches.value.length
+    ? repoPatches.value.map(repo => patchBranch(taskId, version, repo.repo_slug))
+    : [patchBranch(taskId, version)]
   await ElMessageBox.confirm(
     t('chat.change_apply_confirm_message', {
-      taskId: agentTask.value.id,
-      patchSetNo: proposal.value.patch_set_no,
+      branches: branches.join(', '),
     }),
     t('chat.change_apply_confirm_title'),
     {

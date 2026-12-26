@@ -34,11 +34,13 @@ watch(() => props.repoPath, async repoPath => {
     return
   }
 
+  const initial = props.modelValue
   loading.value = true
   try {
     const available = await getLocalGitRemotes(repoPath)
     if (current !== generation) return
     remotes.value = available
+    if (initial !== props.modelValue && props.modelValue.trim()) return
     const selected = chooseGitRemote(available, {
       currentUrl: props.modelValue,
       preferredUrl: props.preferredUrl,

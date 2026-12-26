@@ -250,6 +250,7 @@ fn patch_worktree_fetches_missing_commit_from_fork_without_touching_dirty_source
         json!({"repoPath":src,"baseBranch":"main","branch":"sdd/task/v3","baseSha":"a".repeat(40)});
     assert!(git::execute(t.path(), "prepare-patch-worktree", &args).is_err());
     assert!(git(&src, &["rev-parse", "--verify", "refs/heads/sdd/task/v3"]).is_err());
+    assert!(!t.path().join(".workspace-patch-worktrees").exists());
     args["baseSha"] = json!(sha);
     let out = git::execute(t.path(), "prepare-patch-worktree", &args)?;
     let result = Path::new(s(&out["path"]));

@@ -1,3 +1,4 @@
+import { taskBusy, timedOut } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -24,6 +25,11 @@ function clientId() {
 function createController(options: { workspaceId: () => string; task: () => Record<string, any> | null }, t: ReturnType<typeof useI18n>['t'], auth: ReturnType<typeof useAuthStore>) {
   const desktop = getSddDesktop()
   const state = shallowRef<CollaborationState | null>(null), local = shallowRef<LocalCollaborationStatus | null>(null)
+  function describeError(reason: unknown) {
+    if (taskBusy(reason)) return t('collaboration.busy')
+    if (timedOut(reason)) return t('collaboration.timeout')
+    return formatApiError(reason, t('collaboration.failed'))
+  }
   const input = shallowRef<CollaborationManifest | null>(null), cloud = shallowRef<CollaborationManifest | null>(null)
   const previewConflicts = shallowRef<CollaborationConflict[]>([])
   const error = shallowRef(''), busy = shallowRef(false), loading = shallowRef(true)
@@ -72,8 +78,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       : kind === 'prepare' && payload.initial_delivery ? payload.snapshot_id
       : kind === 'accept_input' || (kind === 'reconcile' && (!payload.preview || payload.progressive)) ? target?.snapshot_id : null
     const token = generation
-    const request = { snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id }
-    type Grant = { purpose: 'stage' | 'apply'; version: string }
+    const request = { ...(kind === 'accept_input' ? { input_receipt: true } : {}), snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id }
+    type Grant = { purpose: 'stage' | 'apply' | 'input'; version: string }
     let permit = snapshotId ? await remote().post<Grant>('permit', request) : undefined
     check(token)
     if (permit?.purpose === 'stage') {
@@ -107,16 +113,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const renew = async () => {
     if ((participating.value || establishing.value) && !leaving.value && enabled.value && driver.value && state.value?.driver_connected !== false && Date.now() >= leaseRetryAt && Date.now() - lastLease > 20000) {
       try {
-        await remote().post('lease', { ...identity, lease_epoch: state.value!.lease_epoch })
+        const token = generation, epoch = state.value!.lease_epoch
+        const renewed = await remote().post('lease', { ...identity, lease_epoch: epoch })
+        if (disposed || leaving.value || token !== generation || epoch !== state.value?.lease_epoch) return
         lastLease = Date.now(); leaseRetryAt = 0
+        // The writer can be served by another API process. Use the version
+        // already returned by the heartbeat to recover a missed socket event.
+        if (renewed?.state_version > observedVersion) onEvent({ task_id: options.task()?.id, state_version: renewed.state_version })
       } catch (reason) {
-        const response = (reason as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response
-        if (response?.status !== 409 || response.data?.detail?.code !== 'TASK_BUSY') throw reason
+        if (!taskBusy(reason) && !timedOut(reason)) throw reason
         // A held task row is not a renewed lease. Keep the last success and retry on the next heartbeat.
         leaseRetryAt = Date.now() + 10000
       }
     }
   }
+  let retryAt = 0
   let probingBranch = false
   const refreshDelivery = async () => {
     const current = state.value, joint = current?.joint
@@ -143,6 +154,10 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   window.addEventListener('focus', refreshDelivery)
   const heartbeat = setInterval(() => {
     const current = state.value
+    if (retryAt && retryAt <= Date.now() && !busy.value && !refreshing) {
+      retryAt = 0
+      void refresh()
+    }
     if (available && !participating.value && !busy.value && current?.enabled && current.driver_connected
       && current.driver_user_id === auth.user?.id && current.lease_expires_at
       && Date.parse(current.lease_expires_at) <= Date.now()) {
@@ -150,7 +165,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       return
     }
     void renew().catch(reason => {
-      error.value = formatApiError(reason, t('collaboration.failed'))
+      error.value = describeError(reason)
       void refresh()
     })
   }, 10000)
@@ -216,7 +231,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const token = generation
     busy.value = true; error.value = ''
     try { await loadMappings(); check(token); if (!(local.value?.baseline && (!local.value.released || local.value.suspended))) await inspectMappings(token) }
-    catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally { if (token === generation) busy.value = false }
   }
 
@@ -239,7 +254,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       saveRepoPreferences(options.workspaceId(), String(auth.user?.id || ''), [...preferences, { repository_id: repo.repository_id, configured_git_url: remote, local_path: selected.path }])
       mappingChecks.value = []; await loadMappings(); check(token)
       if (state.value?.repositories.every(row => mappings.value[row.task_repository_id])) await inspectMappings(token)
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally { if (token === generation) busy.value = false }
   }
 
@@ -386,7 +401,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         check(token); state.value = current
         return
       }
-      if (token === generation) deliveryRetryRequired.value = true
+      if (token === generation && !taskBusy(reason)) deliveryRetryRequired.value = true
       throw reason
     } finally { if (ownedBusy && token === generation) busy.value = false }
   }
@@ -421,6 +436,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
 
   async function refreshOnce() {
     const token = generation
+    retryAt = 0
     let preparingId: string | null | undefined
     try {
       const next = await remote().state(); check(token)
@@ -500,7 +516,14 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       error.value = ''
     } catch (reason) {
       if (token === generation) {
-        error.value = formatApiError(reason, t('collaboration.failed')); loading.value = false
+        // A lock refusal has not consumed a write. A handoff timeout may have
+        // committed it. Observe the authoritative submission before retrying
+        // with the same frozen operation ID, never mark either as a failed cut.
+        if (taskBusy(reason) || (timedOut(reason) && (preparingId || loading.value))) {
+          retryAt = Date.now() + 1000
+          return
+        }
+        error.value = describeError(reason); loading.value = false
         if (preparingId && !failedPreparation) {
           failedPreparation = { submission_id: preparingId, operation_id: `preparation-failed:${preparingId}`, error_message: error.value.slice(0, 1000) }
           try { await reportPreparationFailure(token) } catch { /* Retain the report until a socket/state refresh can confirm it. */ }
@@ -546,8 +569,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       check(token)
       try { return await remote().enable(payload) }
       catch (error) {
-        const code = (error as {response?: {data?: {detail?: {code?: string}}}})?.response?.data?.detail?.code
-        if (code !== 'TASK_BUSY' || attempt >= 2) throw error
+        if (!taskBusy(error) || attempt >= 2) throw error
         await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)))
       }
     }
@@ -600,7 +622,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       performance.measure('collaboration.first-connect.total', { start: started, end: performance.now() })
     } catch (reason) {
       if (token === generation) {
-        const message = formatApiError(reason, t('collaboration.failed'))
+        const message = describeError(reason)
         if (acquiredLeaseEpoch !== undefined) await releaseUnpreparedSession(acquiredLeaseEpoch)
         else { participating.value = false; preparationRequired.value = false }
         error.value = message
@@ -620,9 +642,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       if (!participating.value) await resumeForDownload(token)
       local.value = await native<LocalCollaborationStatus>('restore', { task_id: String(options.task()?.id), operation_id: crypto.randomUUID(), conflict_set_id: conflictSetId, decision, selected: selected.map(row => ({ task_repository_id: row.task_repository_id, path: row.path, expected_sha256: row.expected_sha256 ?? row.local?.sha256 ?? null })) })
       check(token); if (participating.value) await receipt(state.value!.snapshot_id!, local.value, token)
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally {
-      try { if (!participating.value) await suspendLocal() } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')) }
+      try { if (!participating.value) await suspendLocal() } catch (reason) { error.value = describeError(reason) }
       if (token === generation) busy.value = false
     }
   }
@@ -649,7 +671,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         const preview = await native<LocalCollaborationStatus>('reconcile', { task_id: String(options.task()?.id), operation_id: `compare-${cloud.value.snapshot_id}`, target: cloud.value, preview: true, progressive: false })
         check(token); previewConflicts.value = preview.preview_conflicts || []
       }
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
   }
   async function handoffLocalChanges() {
     if (busy.value || !participating.value || !driver.value || state.value?.driver_connected === false || local.value?.state === 'RECOVERY_REQUIRED' || phase.value !== 'READY') return
@@ -663,7 +685,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const manifest = await snapshot(accepted.input_snapshot_id!); check(token)
       const advanced = await native<LocalCollaborationStatus>('accept_input', { task_id: manifest.task_id, operation_id: operationId, target: manifest }); check(token)
       local.value = advanced; input.value = manifest; cloud.value = manifest; lastTarget = manifest.snapshot_id; localStorage.removeItem(standaloneKey)
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally { if (token === generation) busy.value = false }
   }
   async function listBackups() {
@@ -681,7 +703,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (!desktop || !backup.sha256) return
     const object = await native<{ content: string }>('read_object', { sha256: backup.sha256 })
     const blob = new Blob([base64Bytes(object.content)], { type: 'application/octet-stream' })
-    downloadTaskExport(blob, `${backup.task_repository_id}-${backup.path.replace(/[\\/]/g, '_')}`)
+    await downloadTaskExport(blob, `${backup.task_repository_id}-${backup.path.replace(/[\\/]/g, '_')}`)
   }
   async function claimDriver() {
     if (!state.value?.enabled || busy.value || !available) return
@@ -708,7 +730,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       participating.value = true; receivedOnce.value = false; ready = true
     } catch (reason) {
       if (token === generation) {
-        const message = formatApiError(reason, t('collaboration.failed'))
+        const message = describeError(reason)
         if (acquiredLeaseEpoch !== undefined) await releaseUnpreparedSession(acquiredLeaseEpoch)
         else { participating.value = false; preparationRequired.value = false }
         error.value = message
@@ -731,6 +753,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         const id = state.value.progress_snapshot_id
         await reconcile(await snapshot(id), token, true); lastProgress = id
       }
+      else if (['PREPARING', 'RUNNING', 'WAITING_HITL', 'SETTLING'].includes(current.sync_phase)) {
+        // No new output exists yet. Rejoin the regular observer instead of
+        // trying to deliver the previous snapshot as this round's output.
+        retryAt = Date.now()
+      }
       else if (current.checkout_delivery_pending && current.snapshot_id) {
         local.value = await readBinding()
         check(token)
@@ -744,7 +771,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         lastTarget = ''; await reconcile(await snapshot(state.value.snapshot_id), token)
       }
       deliveryRetryRequired.value = false; error.value = ''
-    } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { error.value = describeError(reason) }
     finally { busy.value = false }
   }
   function setProgressive(value: boolean) {
@@ -775,7 +802,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
           : await remote().post('release-driver', lease)
       }
       participating.value = false; error.value = ''; return true
-    } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')); return false }
+    } catch (reason) { error.value = describeError(reason); return false }
     finally { leaving.value = false; busy.value = false }
   }
   async function resumeForDownload(token: number) {
@@ -800,7 +827,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       busy.value = false
       await refresh()
     } catch (reason) {
-      if (token === generation) error.value = formatApiError(reason, t('collaboration.failed'))
+      if (token === generation) error.value = describeError(reason)
     } finally { if (token === generation) busy.value = false }
   }
   async function receiveOnce() {
@@ -820,9 +847,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       check(token)
       if (local.value.errors?.length || local.value.state === 'RECOVERY_REQUIRED') throw new Error(local.value.errors?.join('\n') || t('collaboration.failed'))
       receivedOnce.value = true
-    } catch (reason) { if (token === generation) error.value = formatApiError(reason, t('collaboration.failed')) }
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally {
-      try { await suspendLocal() } catch (reason) { error.value = formatApiError(reason, t('collaboration.failed')) }
+      try { await suspendLocal() } catch (reason) { error.value = describeError(reason) }
       if (token === generation) busy.value = false
     }
   }
@@ -881,7 +908,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   watch(() => [options.workspaceId(), options.task()?.id], () => {
     generation++; transportStatus = null; state.value = null; local.value = null; input.value = null; cloud.value = null; error.value = ''; busy.value = false; establishing.value = false; loading.value = supported.value
     lastTarget = ''; lastProgress = ''; lastHandoff = ''; lastLease = 0; leaseRetryAt = 0; failedPreparation = null; mappings.value = {}; preparationRequired.value = false; deliveryRetryRequired.value = false
-    refreshQueued = false; localRefreshQueued = false; eventVersion = 0; observedVersion = 0; mappingsDirty = true; directories.value = null
+    retryAt = 0; refreshQueued = false; localRefreshQueued = false; eventVersion = 0; observedVersion = 0; mappingsDirty = true; directories.value = null
     void refresh()
   }, { immediate: true })
   onScopeDispose(() => {

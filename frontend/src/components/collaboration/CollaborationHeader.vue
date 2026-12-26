@@ -52,7 +52,7 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
         <span v-if="repositoryCount" class="repo-count-pill">{{ t('collaboration.ui.repositoryCount', { count: repositoryCount }) }}</span>
       </div>
       <div class="collaboration-status" role="status">
-        <span class="status-dot" aria-hidden="true" />
+        <span class="collaboration-status-dot" aria-hidden="true" />
         <ElPopover v-if="errors.length" v-model:visible="errorOpen" placement="bottom-start" trigger="click" :hide-after="0" :width="360" popper-class="collaboration-error-popover">
           <template #reference><button class="error-trigger" type="button" :aria-label="t('collaboration.ui.errorDetails')" :title="errors.join('\n')"><span>{{ errors[0] }}</span><span class="error-more">详情</span></button></template>
           <div class="header-errors"><strong>{{ t('collaboration.ui.errorDetails') }}</strong><p v-for="problem in errors" :key="problem">{{ problem }}</p></div>
@@ -68,12 +68,12 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
 </template>
 
 <style scoped>
-.collaboration-header { --status-color: #94a3b8; display: flex; align-items: center; gap: 10px; min-width: 0; }
-.collaboration-header.working { --status-color: #0ea5e9; }
-.collaboration-header.success { --status-color: #10b981; }
-.collaboration-header.warning { --status-color: #d97706; }
+.collaboration-header { --collaboration-status-color: #94a3b8; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.collaboration-header.working { --collaboration-status-color: #0ea5e9; }
+.collaboration-header.success { --collaboration-status-color: #10b981; }
+.collaboration-header.warning { --collaboration-status-color: #d97706; }
 .collab-badge-icon { width: 32px; height: 32px; border-radius: 12px; background: linear-gradient(135deg, rgba(14, 165, 233, .15), rgba(2, 132, 199, .25)); color: #0284c7; display: grid; place-items: center; flex-shrink: 0; position: relative; }
-.collab-badge-icon::after { content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--status-color); right: -2px; top: -2px; border: 2px solid #fff; }
+.collab-badge-icon::after { content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--collaboration-status-color); right: -2px; top: -2px; border: 2px solid #fff; }
 .collab-header-titles { display: flex; flex-direction: column; min-width: 0; }
 .collaboration-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .collaboration-title-line h2 { font-size: 14px; font-weight: 600; color: #0f172a; margin: 0; }
@@ -109,8 +109,8 @@ const status = computed(() => props.reviewRunning && !c.value.participating ? t(
 .header-errors { font-size: 12px; color: #92400e; max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
 .header-errors p { margin: 8px 0 0; line-height: 1.6; white-space: pre-wrap; }
 :global(.collaboration-error-popover) { max-width: calc(100vw - 32px); }
-.status-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--status-color); }
-.is-active .status-dot, .is-active .collab-badge-icon::after { animation: status-pulse 1.8s ease-in-out infinite; }
+.collaboration-status-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--collaboration-status-color); }
+.is-active .collaboration-status-dot, .is-active .collab-badge-icon::after { animation: status-pulse 1.8s ease-in-out infinite; }
 @keyframes status-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .is-active .status-dot, .is-active .collab-badge-icon::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .is-active .collaboration-status-dot, .is-active .collab-badge-icon::after { animation: none; } }
 </style>

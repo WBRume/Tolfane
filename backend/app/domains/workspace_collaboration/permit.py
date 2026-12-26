@@ -61,6 +61,37 @@ def finalize(db, task, user_id, request):
     return issue(db, task, user_id, request, prepared=request.version)
 
 
+def _input_receipt(task, state, target, user_id, request):
+    from . import service
+
+    # Only a receipt may refer to the cut immediately preceding execution.
+    # The signed purpose cannot be replayed as a checkout or file write.
+    if not service.managed(state) or not state.enabled:
+        service._fail("INPUT_REQUIRED", "No active local handoff")
+    if (
+        request.snapshot_id != state.input_snapshot_id
+        or target["source"] != "HUMAN_HANDOFF"
+        or state.input_cut_seq is None
+        or target["repository_set_digest"] != state.repository_set_digest
+    ):
+        service._fail("SNAPSHOT_CHANGED", "Input is no longer current")
+    if (
+        user_id != state.driver_user_id
+        or request.binding_id != state.binding_id
+        or state.lease_expires_at <= datetime.utcnow()
+    ):
+        service._fail("DRIVER_REQUIRED", "Input receipt belongs to the active driver")
+    current = (task.session_generation, task.session_revision)
+    capture = (target["session_generation"], target["session_revision"])
+    if capture != current and not (
+        state.input_submission_id
+        and capture[1] + 1 == current[1]
+        and (capture[0] == current[0] or (capture[0], current[0]) == (0, 1))
+    ):
+        service._fail("SESSION_CHANGED", "Input belongs to a different turn")
+    return _sign(target, request.binding_id, "input", "", [])
+
+
 def issue(db, task, user_id, request, *, prepared=None):
     from . import service
 
@@ -68,11 +99,17 @@ def issue(db, task, user_id, request, *, prepared=None):
     target = service.get_snapshot(db, task.id, request.snapshot_id)
     version = ""
     projections = []
-    if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
-        service._fail("SESSION_CHANGED", "Session changed")
-    if service.managed(state):
+    managed = service.managed(state)
+    if managed:
         service._check_session(state, task)
         service._check_repositories(db, state, task)
+    if getattr(request, "input_receipt", False):
+        if prepared is not None:
+            service._fail("INPUT_REQUIRED", "Cannot stage an input receipt")
+        return _input_receipt(task, state, target, user_id, request)
+    if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
+        service._fail("SESSION_CHANGED", "Session changed")
+    if managed:
         latest = (
             state.progress_snapshot_id if state.sync_phase in service.ACTIVE_PHASES else None
         ) or state.snapshot_id
@@ -105,10 +142,15 @@ def issue(db, task, user_id, request, *, prepared=None):
     stage = bool(projections) or target["source"] in {"AGENT_OUTPUT", "PROGRESS", "RESTORE", "DOWNLOAD"}
     if stage and not version:
         version = service.content.digest([task.id, request.snapshot_id, request.binding_id])
-    grant = {"binding_id": request.binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
     if prepared is not None and (not stage or prepared != version):
         service._fail("JOINT_CHANGED", "Prepared delivery no longer matches the branch or review")
-    grant["purpose"] = "stage" if stage and prepared is None else "apply"
+    purpose = "stage" if stage and prepared is None else "apply"
+    return _sign(target, request.binding_id, purpose, version, projections)
+
+
+def _sign(target, binding_id, purpose, version, projections):
+    grant = {"binding_id": binding_id, "expires": int(time.time() * 1000) + 30000, "version": version}
+    grant["purpose"] = purpose
     grant["projections"] = projections
     grant["signature"] = base64.b64encode(_key().sign(message(target, grant))).decode()
     return grant

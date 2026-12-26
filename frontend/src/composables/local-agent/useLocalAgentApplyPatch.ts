@@ -2,8 +2,7 @@ import { createConflictReport, submitApplyResult } from '@/services/agentApi'
 import type { AgentTask, ChangeProposal, ChangeProposalRepoPatch } from '@/types/agent'
 import type { SddDesktopApi } from '@/types/sddDesktop'
 import {
-  createPatchBranchName,
-  createRepoPatchBranchName,
+  patchBranch,
   excerptText,
   normalizeRemoteUrl,
 } from './localAgentUtils'
@@ -74,10 +73,7 @@ const applySingleRepoPatch = async (options: {
   const repoValidation = await desktop.git.validateGitRepo(repoPath)
   ensure(repoValidation.ok, repoValidation.stderr || '所选目录不是 Git 仓库')
 
-  const isLegacySingleRepo = repo.repo_slug === 'repo'
-  const branchName = isLegacySingleRepo
-    ? createPatchBranchName(task.id, proposal.patch_set_no)
-    : createRepoPatchBranchName(task.id, proposal.patch_set_no, repo.repo_slug)
+  const branchName = patchBranch(task.id, proposal.patch_set_no, repo.repo_slug)
   ensure(Boolean(desktop.git.preparePatchWorktree), '当前客户端不支持独立补丁 worktree，请更新客户端后重试')
   emit(options, { step: 'create-branch', repoName: repo.repo_name, detail: '检查基准 commit 并创建独立补丁 worktree' })
   repoPath = (await desktop.git.preparePatchWorktree!({ repoPath, remoteUrl: expectedRemote, baseSha: repo.base_commit_sha, baseBranch: repo.base_branch, branch: branchName })).path

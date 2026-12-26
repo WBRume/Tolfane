@@ -340,7 +340,11 @@ impl Collaboration {
                 let saved = read(self.capture_path(&t, s(&p["operation_id"])))?;
                 let captured = saved.get("manifest").unwrap_or(&saved);
                 let m = &p["target"];
-                delivery::authorize(&b, m, &p["permit"], "apply")?;
+                delivery::authorize(&b, m, &p["permit"], "input")?;
+                ensure!(
+                    m["source"] == "HUMAN_HANDOFF",
+                    "COLLABORATION_INPUT_RECEIPT_MISMATCH"
+                );
                 self.validate(&b, m, captured)?;
                 ensure!(
                     arr(&captured["repositories"]).len() == arr(&m["repositories"]).len()

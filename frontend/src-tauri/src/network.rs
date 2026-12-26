@@ -170,6 +170,35 @@ mod tests {
         Ok(url)
     }
     #[test]
+    fn webhook_posts_the_request_id_and_json_to_a_real_listener() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/notify", listener.local_addr()?);
+        let listener_thread = std::thread::spawn(move || -> Result<()> {
+            use std::io::{BufRead, BufReader};
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut reader = BufReader::new(&stream);
+            let mut lines = String::new();
+            while reader.read_line(&mut lines)? != 0 && !lines.ends_with("\r\n\r\n") {}
+            let mut data = [0u8; 11];
+            reader.read_exact(&mut data)?;
+            assert!(lines.starts_with("POST /notify "));
+            let lower = lines.to_lowercase();
+            assert!(lower.contains("\r\nx-webhook-event-id: event-7\r\n"));
+            assert!(lower.contains("\r\ncontent-type: application/json\r\n"));
+            assert_eq!(&data, br#"{"event":1}"#);
+            write!(
+                stream,
+                "HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )?;
+            Ok(())
+        });
+        let res = webhook(&json!({"url":url,"event_id":"event-7","body":{"event":1}}));
+        listener_thread.join().unwrap()?;
+        assert_eq!(res["ok"], true);
+        Ok(())
+    }
+    #[test]
     fn webhook_refuses_redirects_and_large_bodies() -> Result<()> {
         for (status, expected) in [
             ("204 No Content", true),

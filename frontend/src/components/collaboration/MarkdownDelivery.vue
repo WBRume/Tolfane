@@ -79,7 +79,7 @@ async function download() {
   try {
     const bytes = await remote.value.downloadDocument(target.value, result.value.version)
     if (request === revision) {
-      downloadTaskExport(
+      await downloadTaskExport(
         new Blob([bytes], { type: 'text/markdown;charset=utf-8' }),
         props.path.split('/').pop()!,
       )

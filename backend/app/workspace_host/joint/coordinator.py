@@ -71,24 +71,40 @@ class Coordinator:
                 raise ValueError("Task files changed since approval")
         else:
             task = self.layout.task(task_id)
-            base = store / "baseline"
-            if base.exists():
-                shutil.rmtree(base)
-            base.mkdir()
-            links = set()
-            for repo in repositories:
-                links.update(trees.checkout(task, repo, base))
+            if (
+                previous
+                and not previous.get("document")
+                and previous["workspace"] == workspace
+                and previous["generation"] == generation
+                and previous["repositories"] == repositories
+            ):
+                # Reuse only this task's sealed Git base. An IDE edit changes
+                # the input delta, not the pinned commit. Verify both trees.
+                anchor, parent = previous["base"], previous["head"]
+                base, pinned = trees.version(store, anchor)
+                if trees.files(base) != pinned:
+                    raise ValueError("Pinned repository contents changed")
+                links = set(previous["links"])
+            else:
+                anchor, links = self._repository_anchor(store, task_id, task, repositories)
+                parent = anchor
             inputs = trees.installed(task, repositories, links)
             if trees.digest(inputs) != inventory:
                 raise ValueError("Input is different from the authorized collaboration snapshot")
-            anchor = trees.seal(store, base, None, task_id, "git")
-            parent = (
-                previous["head"]
-                if previous and previous["base"] == anchor and previous["generation"] == generation
-                else anchor
-            )
             head = trees.seal(store, task, parent, task_id, "input:" + input_id, inputs)
         return anchor, parent, head, links, inputs
+
+    @staticmethod
+    def _repository_anchor(store, task_id, task, repositories):
+        base = store / "baseline"
+        if base.exists():
+            shutil.rmtree(base)
+        base.mkdir(mode=0o700)
+        baseline = {}
+        links = set()
+        for repo in repositories:
+            links.update(trees.checkout(task, repo, base, baseline))
+        return trees.seal(store, base, None, task_id, "git", baseline), links
 
     def _document_input(self, store, task_id, previous, workspace, document, generation):
         if not markdown.supported(trees.check_name(document)) or "/" in document or document.startswith("."):

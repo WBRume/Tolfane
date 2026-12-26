@@ -135,6 +135,14 @@ const handleDismiss = async (job: ProvisionJobView) => {
   store.dismiss(job.jobId)
 }
 
+function progressMessage(job: ProvisionJobView) {
+  if (job.message === 'Task provisioning queued') return t('provisioning.stage_queued')
+  if (job.message === 'Waiting for provision execution slot') return t('provisioning.stage_waiting_queue')
+  if (job.message === 'Preparing local workspace') return t('provisioning.stage_preparing_local')
+  if (job.message === 'Task is ready') return t('provisioning.stage_completed')
+  return job.message || t('provisioning.task_provision_waiting')
+}
+
 const stageText = (job: ProvisionJobView) => {
   if (isPreviewJob(job) || job.kind === 'skill_analysis') return previewStageText(job)
   if (job.ready) return t('provisioning.stage_completed')
@@ -296,7 +304,7 @@ const openSkillAnalysis = (job: ProvisionJobView) => {
             />
             <div class="widget-job-meta">
               <span class="widget-job-percent">{{ job.progress }}%</span>
-              <span class="widget-job-message">{{ job.message || t('provisioning.task_provision_waiting') }}</span>
+              <span v-if="progressMessage(job) !== stageText(job)" class="widget-job-message">{{ progressMessage(job) }}</span>
             </div>
           </div>
 
@@ -397,6 +405,13 @@ const openSkillAnalysis = (job: ProvisionJobView) => {
 </template>
 
 <style scoped>
+/* A task drawer is modal. Keep the pending jobs, but leave the editor and
+   recovery controls unobstructed until the drawer closes. */
+body:has(.side-drawer-overlay[data-open="true"]) .provision-widget {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .provision-widget {
   position: fixed;
   right: 20px;

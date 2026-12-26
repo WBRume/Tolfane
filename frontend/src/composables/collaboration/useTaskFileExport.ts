@@ -1,3 +1,4 @@
+import { getSddDesktop } from '@/utils/runtime'
 import { computed, shallowRef, watch, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -15,7 +16,17 @@ type ExportOptions = {
   cloud: (file: CollaborationReviewFile) => CollaborationFile | null | undefined
 }
 
-export function downloadTaskExport(blob: Blob, name: string) {
+export async function downloadTaskExport(blob: Blob, name: string) {
+  const desktop = getSddDesktop()
+  if (desktop) {
+    const result = await desktop.download.save({
+      suggestedName: name,
+      data: await blob.arrayBuffer(),
+      mimeType: blob.type || undefined,
+    })
+    if (!result.saved && !result.canceled) throw new Error(result.error)
+    return
+  }
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -58,7 +69,7 @@ export function useTaskFileExport(options: ExportOptions) {
   async function withDownload(load: () => Promise<Blob>, name: string) {
     if (pending.value) return
     pending.value = true
-    try { downloadTaskExport(await load(), name) }
+    try { await downloadTaskExport(await load(), name) }
     catch (error) { ElMessage.error(formatApiError(error, t('task_deliverables.download_failed'))) }
     finally { pending.value = false }
   }

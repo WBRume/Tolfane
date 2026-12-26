@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
+import { serverDate } from '@/utils/serverTime'
 import { useI18n } from 'vue-i18n'
 import type { CollaborationBackup } from '@/types/collaboration'
 import type { LocalCollaboration } from '@/composables/collaboration/useLocalCollaboration'
@@ -24,8 +25,11 @@ watch([
 }, { immediate: true })
 const repositoryName = (id: string) => props.controller.state.value?.repositories.find(repo => repo.task_repository_id === id)?.repo_slug || id
 const rounds = computed(() => groupCollaborationBackups(entries.value, repositoryName))
-const formatTime = (value?: string) => value && Number.isFinite(Date.parse(value))
-  ? new Date(value).toLocaleString(locale.value, { hour12: false }) : t('collaboration.backupGroups.unknownTime')
+const formatTime = (value?: string) => {
+  const date = value && serverDate(value)
+  return date && Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value, { hour12: false })
+    : t('collaboration.backupGroups.unknownTime')
+}
 async function exportFile(backup: CollaborationBackup) {
   try { await props.controller.exportBackup(backup) } catch (reason) { error.value = String(reason) }
 }

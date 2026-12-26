@@ -87,7 +87,7 @@ afterEach(async () => {
 describe('local collaboration coordinator', () => {
   it('reuses the operation ID when the first attach races an Agent capture', async () => {
     setup(); await flushPromises()
-    mocks.api.enable.mockRejectedValueOnce({ response: { data: { detail: { code: 'TASK_BUSY' } } } })
+    mocks.api.enable.mockRejectedValueOnce({ response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } })
     const joining = controller.enable()
     await flushPromises(); await vi.advanceTimersByTimeAsync(251); await joining
     expect(controller.participating.value).toBe(true)
@@ -897,6 +897,44 @@ describe('local collaboration coordinator', () => {
     failure = { response: { status: 500, data: { detail: { code: 'TASK_BUSY', message: 'Unexpected server failure' } } } }
     await controller.refresh()
     expect(controller.error.value).toContain('Unexpected server failure')
+  })
+  it('prepares the same submission exactly once when only the lease reports a new version', async () => {
+    setup(); await flushPromises(); await controller.enable(); await controller.refresh()
+    mocks.native.mockClear()
+    state = { ...state, sync_phase: 'PREPARING', state_version: state.state_version + 1, pending_submission_id: 'missed' }
+    await vi.advanceTimersByTimeAsync(40000)
+    await flushPromises()
+    expect(mocks.api.post.mock.calls.filter(([a]) => a === 'handoff')).toHaveLength(1)
+    expect(mocks.native.mock.calls.filter(([q]) => q.kind === 'capture')).toHaveLength(1)
+  })
+
+  it('observes an accepted handoff after a timeout without reporting or replaying the input', async () => {
+    setup(); await flushPromises(); await controller.enable(); await controller.refresh()
+    const post = mocks.api.post.getMockImplementation()!
+    state = { ...state, sync_phase: 'PREPARING', pending_submission_id: 'submission1' }
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action === 'handoff') {
+        state = { ...state, sync_phase: 'RUNNING', input_submission_id: 'submission1' }
+        throw { code: 'ECONNABORTED' }
+      }
+      return post(action, body)
+    })
+    await controller.refresh()
+    expect(controller.error.value).toBe('')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(controller.state.value?.sync_phase).toBe('RUNNING')
+    expect(mocks.api.post.mock.calls.filter(([a]) => a === 'handoff')).toHaveLength(1)
+    expect(mocks.api.post.mock.calls.some(([a]) => a === 'fail-preparation')).toBe(false)
+  })
+  it('observes again after task contention without inventing a failed delivery', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    mocks.api.state.mockRejectedValueOnce({ response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } })
+    await controller.refresh()
+    const before = mocks.api.state.mock.calls.length
+    expect(controller.error.value).toBe('')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.api.state.mock.calls.length).toBeGreaterThan(before)
+    expect(controller.blocked.value).toBe(false)
   })
   it('captures only after a persisted PREPARING request and checks server objects again', async () => {
     setup(); await flushPromises(); await controller.enable(); await controller.refresh()

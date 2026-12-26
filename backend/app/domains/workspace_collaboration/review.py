@@ -253,7 +253,10 @@ def diff(db, task, user_id, scope: str = "cumulative"):
             "files": files,
             "running": running,
         }
-    state = service._state(db, task.id)
+    # Settlement owns this row while sealing the final immutable snapshot.
+    # Report contention through the existing 409 contract instead of waiting
+    # for PostgreSQL's statement timeout (and consuming a request thread).
+    state = service._state(db, task.id, nowait=True)
     if scope == "cumulative":
         baseline = committed_baseline(db, task, user_id)
         cloud = session.latest_snapshot(db, task, user_id, None)

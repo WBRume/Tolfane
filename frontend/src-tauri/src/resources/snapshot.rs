@@ -1,3 +1,4 @@
+mod blobs;
 use super::provider;
 use crate::{
     common::*,
@@ -66,37 +67,32 @@ fn partition(
     root: &Path,
     files: &[String],
     reference: &str,
+    modes: &mut Value,
 ) -> Result<Value> {
     let dir = child(store, &format!("shadow/{}", &sha(key)[..24]))?;
     fs::create_dir_all(&dir)?;
-    if !dir.join("HEAD").exists() {
+    let cold = !dir.join("HEAD").exists();
+    if cold {
         git(&dir, &["init", "--bare", "--quiet"])?;
     }
     shadow(&dir, &["read-tree", "--empty"], None)?;
-    let mut paths = String::new();
     let mut states = vec![];
     for name in files {
         let path = data_path(root, name)?;
         let m = path.symlink_metadata()?;
         ensure!(m.is_file() && !link(&m), "SNAPSHOT_UNSUPPORTED_FILE");
-        let pathstr = path.to_string_lossy().replace('\\', "/");
-        ensure!(!pathstr.contains(['\r', '\n']), "INVALID_SNAPSHOT_PATH");
-        paths.push_str(&pathstr);
-        paths.push('\n');
+        let leaf = if key == "." {
+            name.clone()
+        } else {
+            format!("{key}/{name}")
+        };
+        modes[&leaf] = json!(permissions(&m));
         states.push((path, m));
     }
     if !files.is_empty() {
-        let output = String::from_utf8(shadow(
-            &dir,
-            &["hash-object", "-w", "--no-filters", "--stdin-paths"],
-            Some(paths.as_bytes()),
-        )?)?;
+        let ids = blobs::store(&dir, &states, cold)?;
         let mut updates = String::new();
-        ensure!(
-            output.lines().count() == files.len(),
-            "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE"
-        );
-        for ((name, (path, m)), oid) in files.iter().zip(states).zip(output.lines()) {
+        for ((name, (path, m)), oid) in files.iter().zip(states).zip(ids) {
             let after = path.symlink_metadata()?;
             ensure!(
                 !link(&after) && after.len() == m.len() && after.modified()? == m.modified()?,
@@ -246,7 +242,6 @@ fn capture(
     }
     let mut modes = json!({});
     for name in leaves {
-        modes[&name] = json!(permissions(&data_path(root, &name)?.metadata()?));
         let (key, files) = parts
             .iter_mut()
             .filter(|(k, _)| k.as_str() == "." || name.starts_with(&format!("{k}/")))
@@ -267,6 +262,7 @@ fn capture(
             &repo_path(root, &key)?,
             &files,
             &reference,
+            &mut modes,
         )?)
     }
     let saved = json!({"task_root":root,"object_store":store,"policy":policy,"directory_links":[],"directories":directories,"modes":modes,"tracked":tracked,"partitions":partitions,"repositories":repos});

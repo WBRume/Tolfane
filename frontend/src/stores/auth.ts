@@ -106,7 +106,8 @@ export const useAuthStore = defineStore('auth', () => {
       boundProviders.value = (res.data as AuthUser).bound_providers ?? []
       return res.data
     } catch (e) {
-      if (token.value === currentToken) clearSession()
+      // A transport error is not a revocation. The router still requires a verified user.
+      if (token.value === currentToken && (e as { response?: { status?: number } } | null)?.response?.status === 401) clearSession()
       return null
     }
   }

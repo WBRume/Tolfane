@@ -252,7 +252,11 @@ pub fn download(w: &WebviewWindow, name: &str, bytes: &[u8]) -> Result<Value> {
         "svg" => dialog.add_filter("SVG 矢量图", &["svg"]),
         "png" => dialog.add_filter("PNG 图片", &["png"]),
         "zip" => dialog.add_filter("ZIP 压缩包", &["zip"]),
-        _ => dialog.add_filter("Markdown", &["md", "markdown"]),
+        "md" | "markdown" => dialog.add_filter("Markdown", &["md", "markdown"]),
+        ext if !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            dialog.add_filter(format!("{} 文件", ext.to_ascii_uppercase()), &[ext])
+        }
+        _ => dialog,
     };
     dialog = dialog.add_filter("所有文件", &["*"]);
     let Some(file) = dialog.blocking_save_file() else {
@@ -272,6 +276,17 @@ fn ide_paths_and_positions() -> Result<()> {
     let (path, line, column) = target(root, &json!({"path":"code a.java","line":9}))?;
     assert!(path.is_file());
     assert_eq!((line, column), (9, 1));
+    for repo in ["第一 仓", "第二 仓"] {
+        let dir = temp.path().join(repo);
+        fs::create_dir(&dir)?;
+        atomic(dir.join("同名 A.java"), repo)?;
+    }
+    let (path, line, column) = target(
+        &temp.path().join("第二 仓").to_string_lossy(),
+        &json!({"path":"同名 A.java","line":11,"column":7}),
+    )?;
+    assert_eq!(fs::read_to_string(path)?, "第二 仓");
+    assert_eq!((line, column), (11, 7));
     for v in [
         json!({"path":"../other"}),
         json!({"path":".git/config"}),

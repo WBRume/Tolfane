@@ -205,3 +205,23 @@ def test_terminating_job_cannot_be_downgraded_by_engine_error(monkeypatch):
 
     assert result["broadcast"] is False
     assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.TERMINATING
+
+
+@pytest.mark.parametrize("queue", ["TASK_CHAT:task-1", "DOMAIN_JOB:PROVISION:task-1"])
+def test_only_intranet_worker_claims_local_task(monkeypatch, queue):
+    from app.domains.task.models.task import SddTask
+
+    factory = _session_factory()
+    patch_ai_job_db(monkeypatch, factory)
+    with factory() as db:
+        db.add(SddTask(id="task-1", workspace_id="ws-1", creator_id="user-1", name="local", execution_location="LOCAL"))
+        job = _job(db)
+        job.task_id = "task-1"
+        job.queue_key = queue
+        db.commit()
+    monkeypatch.setattr(ai_store.settings, "LOCAL_RESOURCES_MODE", "disabled")
+    assert queue not in ai_store.list_pending_queue_keys_sync()
+    assert ai_store.take_next_pending_job_id_sync(queue) is None
+    monkeypatch.setattr(ai_store.settings, "LOCAL_RESOURCES_MODE", "intranet")
+    assert queue in ai_store.list_pending_queue_keys_sync()
+    assert ai_store.take_next_pending_job_id_sync(queue) == "reliability-job"

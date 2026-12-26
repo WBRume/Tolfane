@@ -370,12 +370,13 @@ watch(
         <div v-if="joint.checks.length || !showDeliveryInTask" class="standalone-joint-card">
           <div class="standalone-joint-head">
             <div class="standalone-head-left">
-              <span class="standalone-shield-icon" :class="{ 'is-failed': checksSummary.failed > 0 }">
+              <span class="standalone-shield-icon" :class="{ 'is-failed': joint.status === 'unfinished' || checksSummary.failed > 0 }">
                 <ShieldCheck :size="15" />
               </span>
               <div class="standalone-head-copy">
-                <strong>{{ joint.delivery ? '合并检查' : jointLabel || '联合校验待核对' }}</strong>
-                <span>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
+                <strong>{{ joint.status === 'unfinished' ? '独立改动未完成' : joint.delivery ? '合并检查' : jointLabel || '联合校验待核对' }}</strong>
+                <span v-if="joint.status === 'unfinished'">本轮改动未完整保留，暂不能接收。请在会话中继续处理。</span>
+                <span v-else>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
               </div>
             </div>
 
@@ -383,7 +384,7 @@ watch(
               <span v-if="checksSummary.failed > 0" class="summary-chip is-failed">
                 {{ checksSummary.failed }} 项未通过
               </span>
-              <span v-else-if="checksSummary.total > 0" class="summary-chip is-passed">
+              <span v-else-if="joint.status !== 'unfinished' && checksSummary.total > 0" class="summary-chip is-passed">
                 {{ checksSummary.passed }}/{{ checksSummary.total }} 通过
               </span>
               <button
@@ -400,7 +401,7 @@ watch(
             </div>
           </div>
 
-          <div v-if="joint.checks.length && showStandaloneChecksExpanded" class="checks-list-box">
+          <div v-if="joint.checks.length && showStandaloneChecksExpanded && (joint.status !== 'unfinished' || checksSummary.failed > 0)" class="checks-list-box">
             <div v-for="(check, idx) in joint.checks" :key="idx" class="check-row">
               <span class="check-name-group">
                 <i class="check-dot" :class="checkTone(check.status)" aria-hidden="true" />

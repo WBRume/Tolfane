@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session, object_session
 
 from app.agents import (
@@ -774,6 +774,13 @@ def is_task_queue_paused(db: Session, queue_key: str) -> bool:
 _DOMAIN_JOB_QUEUE_PREFIXES = ("DOMAIN_JOB:SKILL_ANALYSIS:", "DOMAIN_JOB:PROVISION:")
 
 
+def _worker_can_run_task():
+    """Only intranet workers can reach the user's local resources in a shared queue."""
+    if settings.LOCAL_RESOURCES_MODE == "intranet":
+        return True
+    return ~exists().where(SddTask.id == SddAiJob.task_id, SddTask.execution_location == "LOCAL")
+
+
 def take_next_pending_job_id_sync(queue_key: str) -> str | None:
     is_domain_queue = queue_key.startswith("DOMAIN_JOB:")
     if is_domain_queue and not queue_key.startswith(_DOMAIN_JOB_QUEUE_PREFIXES):
@@ -807,6 +814,7 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
                 SddAiJob.status == AiJobStatus.PENDING,
                 SddAiJob.execution_backend == "durable",
                 can_claim,
+                _worker_can_run_task(),
             )
             .order_by(SddAiJob.created_at.asc())
             .first()
@@ -847,6 +855,7 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
                 SddAiJob.id == job_id,
                 SddAiJob.status == AiJobStatus.PENDING,
                 can_claim,
+                _worker_can_run_task(),
             )
             .update(
                 {
@@ -911,7 +920,9 @@ def list_pending_queue_keys_sync() -> list[str]:
     try:
         rows = (
             db.query(SddAiJob.queue_key)
-            .filter(SddAiJob.status == AiJobStatus.PENDING, SddAiJob.execution_backend == "durable")
+            .filter(
+                SddAiJob.status == AiJobStatus.PENDING, SddAiJob.execution_backend == "durable", _worker_can_run_task()
+            )
             .distinct()
             .all()
         )

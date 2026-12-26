@@ -1,3 +1,4 @@
+import api from '@/utils/api'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
@@ -46,6 +47,22 @@ describe('auth store logout', () => {
     store.setToken('token-abc')
     expect(localStorage.getItem('sdd_token')).toBe('token-abc')
   }
+
+  it('keeps the saved session across network outages but rejects an invalid credential', async () => {
+    const store = useAuthStore()
+    seedSession(store)
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('timeout'))
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockRejectedValueOnce({ response: { status: 401 } })
+    expect(await store.fetchCurrentUser()).toBeNull()
+    expect(await store.fetchCurrentUser()).toBeNull()
+    expect(store.user).toBeNull()
+    expect(store.token).toBe('token-abc')
+    expect(desktopMock.config.setConfig).not.toHaveBeenCalled()
+    await store.fetchCurrentUser()
+    expect(store.token).toBeNull()
+    expect(desktopMock.config.setConfig).toHaveBeenCalledWith({ token: null })
+  })
 
   it('logout clears localStorage token and the persisted desktop token', async () => {
     const store = useAuthStore()

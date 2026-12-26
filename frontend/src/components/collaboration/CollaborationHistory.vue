@@ -4,11 +4,12 @@ import { useI18n } from 'vue-i18n'
 import BaseSelect from '@/components/BaseSelect.vue'
 import CodeComparison from './CodeComparison.vue'
 import { collaborationApi } from '@/services/collaborationApi'
+import { serverDate } from '@/utils/serverTime'
 import { formatApiError } from '@/utils/error'
 import type { CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
 
 const props = defineProps<{ workspaceId: string; taskId: string; handoffId?: string }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const page = ref(1), selected = ref(''), fileKey = ref('')
 const list = shallowRef<CollaborationHumanChangePage | null>(null), detail = shallowRef<CollaborationHumanChangeDetail | null>(null)
 const loading = ref(false), detailLoading = ref(false), error = ref(''), retry = ref(0)
@@ -18,7 +19,10 @@ const active = computed(() => detail.value?.files.find(file => key(file) === fil
 const groups = computed(() => [...new Set(detail.value?.files.map(file => file.task_repository_id))].map(id => ({
   id, files: detail.value!.files.filter(file => file.task_repository_id === id),
 })))
-const time = (value: string) => value.replace('T', ' ').replace(/\.\d+$/, '')
+const time = (value: string) => {
+  const date = serverDate(value)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value, { hour12: false }) : ''
+}
 const options = computed(() => (list.value?.items || []).map(row => ({ value: row.id,
   label: `${time(row.created_at)} · ${row.actor_name || t('collaboration.humanHistory.localUser')} · ${t('collaboration.humanHistory.fileCount', { count: row.changed_files_count })}`,
 })))
