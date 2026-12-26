@@ -11,16 +11,39 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-shell = "2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+sha1 = "0.10"
+percent-encoding = "2"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+regex = "1"
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+jsonschema = { version = "0.33", default-features = false }
+zstd = "0.13"
+subtle = "2"
+axum = "0.8"
+notify = "8"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+parking_lot = "0.12"
+chrono = "0.4"
+if-addrs = "0.14"
+libc = "0.2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-http = "2"
 tauri-plugin-global-shortcut = "2"
 dunce = "1"
 serde_json = "1"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "net", "macros"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_IO"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]

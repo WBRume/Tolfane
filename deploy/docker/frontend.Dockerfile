@@ -3,9 +3,7 @@
 #   docker build -f deploy/docker/frontend.Dockerfile -t workspace-web .
 FROM node:22 AS build
 
-ENV ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
-    ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
-    npm_config_registry=https://registry.npmmirror.com
+ENV npm_config_registry=https://registry.npmmirror.com
 
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initializeDesktopRuntime } from '../initialize'
-import { getSddDesktop, isDesktop, isElectron, isTauri } from '../../utils/runtime'
+import { getSddDesktop, isDesktop, isTauri } from '../../utils/runtime'
 import axios from 'axios'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), fetch: vi.fn() }))
@@ -27,15 +27,14 @@ describe('desktop runtime initialization', () => {
   })
   const tauriWindow = () => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {} }
 
-  it('keeps the web runtime and existing Electron preload untouched', async () => {
+  it('keeps the web runtime and an initialized desktop untouched', async () => {
     await initializeDesktopRuntime()
     expect(getSddDesktop()).toBeNull()
     expect(mocks.invoke).not.toHaveBeenCalled()
-    const electron = { runtime: 'electron' as const } as NonNullable<Window['sddDesktop']>
-    window.sddDesktop = electron
+    const existing = { runtime: 'tauri' as const } as NonNullable<Window['sddDesktop']>
+    window.sddDesktop = existing
     await initializeDesktopRuntime()
-    expect(window.sddDesktop).toBe(electron)
-    expect(isElectron()).toBe(true)
+    expect(window.sddDesktop).toBe(existing)
   })
 
   it('installs Tauri only after event listening is ready', async () => {
@@ -49,19 +48,18 @@ describe('desktop runtime initialization', () => {
     await initializing
     expect(isDesktop()).toBe(true)
     expect(isTauri()).toBe(true)
-    expect(isElectron()).toBe(false)
     expect(window.sddDesktop?.platform).toBe('win32')
     expect(axios.defaults.adapter).toBe('fetch')
     await axios.defaults.env!.fetch!('https://server.example/api/status')
     expect(mocks.fetch).toHaveBeenCalledWith('https://server.example/api/status', undefined)
   })
 
-  it('preserves sliced binary data and command errors across JSON IPC', async () => {
+  it('preserves sliced binary data and command errors across raw IPC', async () => {
     tauriWindow()
     await initializeDesktopRuntime()
     await window.sddDesktop!.download.save({ suggestedName: 'data.bin', data: new Uint8Array([9, 0, 255, 8]).subarray(1, 3) })
-    expect(mocks.invoke).toHaveBeenLastCalledWith('desktop_invoke', {
-      channel: 'sdd:download:save', payload: { suggestedName: 'data.bin', data: [0, 255] },
+    expect(mocks.invoke).toHaveBeenLastCalledWith('desktop_save', new Uint8Array([0, 255]), {
+      headers: { 'x-save-name': 'data.bin' },
     })
     mocks.invoke.mockRejectedValueOnce(new Error('Git unavailable'))
     await expect(window.sddDesktop!.git.getStatus('/repo')).rejects.toThrow('Git unavailable')
@@ -74,11 +72,11 @@ describe('desktop runtime initialization', () => {
     const listener = vi.fn()
     const unsubscribe = window.sddDesktop!.process.onCommandOutput(listener)
     const output = { runId: 'run', text: 'hello', stream: 'stdout', at: 'now' }
-    dispatch({ payload: { channel: 'sdd:process:output', payload: output } })
+    dispatch({ payload: { channel: 'process:output', payload: output } })
     expect(listener).toHaveBeenCalledTimes(1)
     expect(listener).toHaveBeenCalledWith(output)
     unsubscribe()
-    dispatch({ payload: { channel: 'sdd:process:output', payload: output } })
+    dispatch({ payload: { channel: 'process:output', payload: output } })
     expect(listener).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('beforeunload'))
     expect(mocks.unlisten).toHaveBeenCalledTimes(1)

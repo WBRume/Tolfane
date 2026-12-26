@@ -25,7 +25,7 @@ export async function initializeDesktopRuntime(): Promise<void> {
   ])
   if (navigator.platform.startsWith('Win')) {
     window.addEventListener('app:ready', () => {
-      void invoke('desktop_invoke', { channel: 'sdd:workspace-window:ready', payload: null }).catch(console.error)
+      void invoke('desktop_invoke', { channel: 'workspace-window:ready', payload: null }).catch(console.error)
     }, { once: true })
   }
   const listeners = new Map<string, Set<(payload: any) => void>>()
@@ -40,12 +40,7 @@ export async function initializeDesktopRuntime(): Promise<void> {
     platform,
     secondaryWorkspaceWindow: getCurrentWindow().label !== 'main',
     invoke: (channel, payload) => {
-      // Tauri JSON IPC cannot carry ArrayBuffer/Uint8Array directly.
-      if (channel === 'sdd:download:save') {
-        const request = payload as DesktopSaveRequest
-        const bytes = request.data instanceof Uint8Array ? request.data : new Uint8Array(request.data)
-        payload = { ...request, data: Array.from(bytes) }
-      }
+      if (channel === 'download:save') return saveBinary(invoke, payload as DesktopSaveRequest)
       return invoke('desktop_invoke', { channel, payload: payload ?? null })
     },
     subscribe: (channel, listener) => {
@@ -54,5 +49,12 @@ export async function initializeDesktopRuntime(): Promise<void> {
       channelListeners.add(listener)
       return () => { channelListeners.delete(listener) }
     },
+  })
+}
+
+export function saveBinary<T>(invoke: typeof import('@tauri-apps/api/core').invoke, request: DesktopSaveRequest) {
+  const bytes = request.data instanceof Uint8Array ? request.data : new Uint8Array(request.data)
+  return invoke<T>('desktop_save', bytes, {
+    headers: { 'x-save-name': encodeURIComponent(request.suggestedName || 'download.bin') },
   })
 }

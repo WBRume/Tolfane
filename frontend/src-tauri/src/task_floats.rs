@@ -234,7 +234,7 @@ pub fn on_destroyed(window: &tauri::Window) {
             "main",
             "desktop-event",
             json!({
-                "channel": "sdd:task-float:closed",
+                "channel": "task-float:closed",
                 "payload": payload
             }),
         );

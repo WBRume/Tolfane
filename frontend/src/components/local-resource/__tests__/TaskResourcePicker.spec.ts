@@ -10,7 +10,7 @@ describe('TaskResourcePicker', () => {
   let enabled: boolean
   beforeEach(() => {
     vi.clearAllMocks()
-    window.sddDesktop = { runtime: 'electron' } as NonNullable<Window['sddDesktop']>
+    window.sddDesktop = { runtime: 'tauri' } as NonNullable<Window['sddDesktop']>
     enabled = true
     vi.mocked(api.get).mockImplementation(async (url: string) => ({
       data: url.endsWith('/agent-backends')
@@ -23,7 +23,7 @@ describe('TaskResourcePicker', () => {
   })
   afterEach(() => { delete window.sddDesktop })
 
-  it.each(['electron', 'tauri'] as const)('allows %s to select a local resource with its profile revision', async (runtime) => {
+  it.each(['tauri'] as const)('allows %s to select a local resource with its profile revision', async (runtime) => {
     window.sddDesktop = { runtime } as NonNullable<Window['sddDesktop']>
     const wrapper = mount(TaskResourcePicker, { props: { workspaceId: 'ws' } })
     await flushPromises()

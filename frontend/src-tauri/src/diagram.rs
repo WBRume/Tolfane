@@ -46,10 +46,7 @@ fn normalize(input: &str) -> Option<String> {
 }
 
 fn path(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|path| path.join("diagram-shortcut"))
-        .map_err(|error| error.to_string())
+    Ok(app.state::<crate::Profile>().home.join("diagram-shortcut"))
 }
 
 async fn open(app: &AppHandle) -> Result<(), String> {
@@ -121,13 +118,13 @@ pub fn initialize(app: &AppHandle) {
 }
 
 pub async fn command(app: &AppHandle, channel: &str, payload: &Value) -> Result<Value, String> {
-    if channel == "sdd:diagram:open" {
+    if channel == "diagram:open" {
         open(app).await?;
         return Ok(Value::Null);
     }
     let diagram = app.state::<Diagram>();
     let mut state = diagram.shortcut.lock().map_err(|error| error.to_string())?;
-    if channel == "sdd:diagram:set-shortcut" {
+    if channel == "diagram:set-shortcut" {
         let next = payload
             .as_str()
             .and_then(normalize)
@@ -148,7 +145,7 @@ pub async fn command(app: &AppHandle, channel: &str, payload: &Value) -> Result<
             }
             *state = (next, true);
         }
-    } else if channel != "sdd:diagram:shortcut" {
+    } else if channel != "diagram:shortcut" {
         return Err("Unknown diagram command".into());
     }
     Ok(json!({ "accelerator": state.0, "registered": state.1 }))

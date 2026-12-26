@@ -25,7 +25,7 @@ vi.mock('@/router', () => ({
 }))
 
 /**
- * 回归：登出必须同步清理 Electron 桌面端持久化 token（config.json），
+ * 回归：登出必须同步清理 Tauri 桌面端持久化 token（config.json），
  * 否则刷新 / 重启（initializeApiFromDesktopConfig）与 loadLocalConfig
  * 会把旧 token 恢复回来 —— 表现为"点击登出没有用，刷新又登录"。
  */

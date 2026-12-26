@@ -1,7 +1,8 @@
-"""Exercise the Python coordinator and actual TypeScript desktop through their wire DTOs."""
+"""Exercise the Python coordinator and actual Rust desktop through their wire DTOs."""
 
 import base64
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -24,68 +25,50 @@ environment = shared.environment
 @pytest.fixture
 def desktop(tmp_path, environment):
     repository_root = Path(__file__).resolve().parents[3]
-    frontend = repository_root / "frontend"
-    executable = shutil.which("node")
-    bundler = frontend / "desktop" / "bundle-node.mjs"
-    if not executable or not (frontend / "node_modules" / "vite" / "package.json").is_file():
-        pytest.skip("Node and installed frontend dependencies are required for native collaboration integration")
-    runtime_path = (frontend / "desktop/local-resource/collaboration.ts").as_posix()
-    bridge = tmp_path / "desktop-bridge.ts"
-    bridge.write_text(
-        f"import {{ CollaborationRuntime }} from {json.dumps(runtime_path)};\n"
-        "import fs from 'node:fs';\n"
-        "const input = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
-        "const runtime = new CollaborationRuntime(input.state, () => input.roots);\n"
-        "try { process.stdout.write(JSON.stringify(runtime.execute(input.kind, input.payload))); }\n"
-        "finally { await runtime.close(); }\n",
-        encoding="utf-8",
-    )
-    # Electron runs this same runtime in Node. Compile TypeScript once, retaining
-    # a fresh OS process per request for the persistence/recovery assertions.
-    bundle = tmp_path / "desktop-bridge.mjs"
+    cargo = shutil.which("cargo")
+    if not cargo:
+        pytest.skip("Cargo is required for native collaboration integration")
     build = subprocess.run(
-        [
-            executable,
-            str(bundler),
-            str(bridge),
-            str(bundle),
-        ],
+        [cargo, "test", "--locked", "--no-run", "--message-format=json", "-j", "3"],
+        cwd=repository_root / "frontend" / "src-tauri",
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=1200,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    assert build.returncode == 0, build.stderr
+    assert build.returncode == 0, build.stderr + build.stdout[-4000:]
+    executable = next(
+        entry["executable"]
+        for entry in map(json.loads, build.stdout.splitlines())
+        if entry.get("executable") and entry["target"]["name"] == "workspace-desktop" and entry["profile"]["test"]
+    )
 
     def execute(kind, payload):
-        # Each request starts a new runtime to prove binding, input and recovery persistence.
+        # Restart the native runtime on every request to exercise durable state.
+        (tmp_path / "command.json").write_text(json.dumps({"kind": kind, "payload": payload}), encoding="utf-8")
         process = subprocess.Popen(
-            [executable, str(bundle)],
-            stdin=subprocess.PIPE,
+            [executable, "--exact", "python_collaboration_contract", "--nocapture"],
+            env={**os.environ, "TOLFANE_CONTRACT_DIR": str(tmp_path)},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             encoding="utf-8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        request = json.dumps(
-            {"state": str(tmp_path / "desktop-state"), "roots": [str(tmp_path)], "kind": kind, "payload": payload}
-        )
         deadline = time.monotonic() + 120
         try:
             while True:
                 try:
-                    output, error = process.communicate(request, timeout=min(10, max(0.1, deadline - time.monotonic())))
+                    output, error = process.communicate(timeout=min(10, max(0.1, deadline - time.monotonic())))
                     break
                 except subprocess.TimeoutExpired:
-                    request = None
                     if time.monotonic() >= deadline:
                         raise
                     # Desktop heartbeat continues independently while its file worker is busy.
                     db, task, _root = environment
                     renew(environment, service.get_state(db, task))
-            assert process.returncode == 0, error
-            return json.loads(output)
+            assert process.returncode == 0, error + output
+            return json.loads((tmp_path / "response.json").read_text(encoding="utf-8"))
         finally:
             if process.poll() is None:
                 process.kill()

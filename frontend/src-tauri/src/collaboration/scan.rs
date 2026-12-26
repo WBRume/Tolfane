@@ -1,0 +1,579 @@
+use super::{
+    metadata::{inventory, Stamp},
+    objects::{file, Objects},
+    *,
+};
+use crate::git::{git, raw};
+use notify::{RecursiveMode, Watcher};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tauri::Manager;
+pub fn private(name: &str) -> bool {
+    static TEMP: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"-sync-(barrier-[a-z0-9-]+|[a-f0-9-]{36}-(old|new)(\.[a-f0-9-]{36}\.tmp)?)$",
+        )
+        .unwrap()
+    });
+    let n = name.to_lowercase();
+    n == ".git"
+        || n == ".sdd"
+        || n.starts_with(".tf-write-")
+        || n.starts_with('.')
+            && (n.ends_with("-sync") || n.ends_with("-collaboration") || TEMP.is_match(&n))
+}
+pub fn env(name: &str) -> bool {
+    name.split('/')
+        .any(|p| p == ".env" || p.starts_with(".env."))
+}
+pub fn safe(name: &str) -> Result<&str> {
+    static DEVICE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)").unwrap()
+    });
+    ensure!(
+        name.len() <= 2048
+            && !name.contains(['\\', '<', '>', ':', '"', '|', '?', '*'])
+            && !name.chars().any(|c| c.is_ascii_control())
+            && !name.split('/').any(|p| p.is_empty()
+                || p.ends_with(['.', ' '])
+                || private(p)
+                || DEVICE.is_match(p)),
+        "INVALID_COLLABORATION_PATH"
+    );
+    Ok(name)
+}
+pub fn identity(r: &Value) -> Result<()> {
+    let root = path(r);
+    absolute(root)?;
+    let v = git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "HEAD",
+            "--abbrev-ref",
+            "HEAD",
+            "--git-common-dir",
+            "--absolute-git-dir",
+        ],
+    )?;
+    let f: Vec<_> = v.lines().collect();
+    ensure!(
+        f.len() == 4
+            && f[0] == r["base_commit_sha"]
+            && f[1] == r["task_branch"]
+            && dunce::canonicalize(f[2])? == Path::new(s(&r["common_git_dir"]))
+            && (r["directory_mode"] != "MAPPED"
+                || dunce::canonicalize(f[3])? == Path::new(s(&r["git_dir"]))),
+        "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
+    );
+    Ok(())
+}
+pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, String)>> {
+    let mut index: Modes = BTreeMap::new();
+    let data = raw(root, &["ls-files", "--stage", "-v", "-z"], &[], None)?;
+    for row in std::str::from_utf8(&data)?.split_terminator('\0') {
+        let (meta, name) = row
+            .split_once('\t')
+            .context("COLLABORATION_INDEX_CONFLICT")?;
+        let f: Vec<_> = meta.split_whitespace().collect();
+        ensure!(f.len() == 4 && f[3] == "0", "COLLABORATION_INDEX_CONFLICT");
+        ensure!(
+            !clean || f[0] == "H",
+            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+        );
+        if name.split('/').any(private) {
+            continue;
+        }
+        ensure!(
+            matches!(f[1], "100644" | "100755" | "120000"),
+            "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+        );
+        index.insert(safe(name)?.into(), (f[1].into(), f[2].into()));
+    }
+    let head = raw(root, &["ls-tree", "-r", "-z", "HEAD"], &[], None)?;
+    let mut links = BTreeSet::new();
+    for row in std::str::from_utf8(&head)?.split_terminator('\0') {
+        if let Some((meta, name)) = row.split_once('\t') {
+            if meta.starts_with("120000 ") && !name.split('/').any(private) {
+                links.insert(name);
+            }
+        }
+    }
+    if !links.is_empty() || index.values().any(|(m, _)| m == "120000") {
+        ensure!(
+            git(root, &["config", "--bool", "core.symlinks"]).is_ok_and(|x| x == "false"),
+            "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+        );
+        for (name, (mode, _)) in &index {
+            ensure!(
+                (mode == "120000") == links.contains(name.as_str()),
+                "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
+            )
+        }
+        for name in links {
+            let f = child(root, safe(name)?)?;
+            if f.exists() {
+                ensure!(f.is_file(), "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED");
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    ensure!(
+                        f.metadata()?.nlink() == 1,
+                        "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+                    )
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::io::AsRawHandle;
+                    use windows_sys::Win32::Storage::FileSystem::*;
+                    let handle = fs::File::open(f)?;
+                    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                    ensure!(
+                        unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) }
+                            != 0
+                            && info.nNumberOfLinks == 1,
+                        "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+                    )
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
+    safe(name)?;
+    let path = match child(root, name) {
+        Ok(path) => path,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|x| x.kind() == std::io::ErrorKind::NotADirectory) =>
+        {
+            return Ok(Value::Null)
+        }
+        Err(e) => return Err(e),
+    };
+    if !path.is_file() {
+        return Ok(Value::Null);
+    }
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = open.open(&path)?;
+    let before = f.metadata()?;
+    ensure!(
+        before.is_file() && !link(&before),
+        "COLLABORATION_SYMLINK_UNSUPPORTED"
+    );
+    ensure!(
+        before.len() <= 64 * 1024 * 1024,
+        "COLLABORATION_FILE_TOO_LARGE"
+    );
+    let mut data = vec![];
+    f.read_to_end(&mut data)?;
+    let after = path.symlink_metadata()?;
+    ensure!(
+        !link(&after)
+            && before.len() == data.len() as u64
+            && before.modified()? == after.modified()?
+            && after.len() == before.len(),
+        "LOCAL_FILE_CHANGING: {name}"
+    );
+    let mode = if mode.is_empty() { "100644" } else { mode };
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        if mode == "120000" {
+            mode
+        } else if after.permissions().mode() & 0o111 != 0 {
+            "100755"
+        } else {
+            "100644"
+        }
+    };
+    let v = file(name, mode, &data)?;
+    objects.put(&v, data)?;
+    Ok(v)
+}
+#[derive(Default)]
+struct Cache {
+    stamps: BTreeMap<String, Stamp>,
+    files: BTreeMap<String, Value>,
+    ready: bool,
+}
+#[derive(Default)]
+pub struct Index {
+    cache: HashMap<String, Cache>,
+    watch: HashMap<String, notify::RecommendedWatcher>,
+    dirty: Arc<Mutex<HashMap<String, BTreeSet<String>>>>,
+    pub metrics: Vec<Value>,
+    pub app: Option<tauri::AppHandle>,
+}
+impl Index {
+    pub fn close(&mut self, t: &str, retain: bool) {
+        let prefix = format!("{t}:");
+        self.watch.retain(|k, _| !k.starts_with(&prefix));
+        self.dirty.lock().retain(|k, _| !k.starts_with(&prefix));
+        if !retain {
+            self.cache.retain(|k, _| !k.starts_with(&prefix))
+        }
+    }
+    fn watch(&mut self, t: &str, key: &str, root: &Path) {
+        if self.watch.contains_key(key) {
+            return;
+        }
+        let app = self.app.clone();
+        let task = t.to_owned();
+        let dirty = self.dirty.clone();
+        let k = key.to_owned();
+        let dir = root.to_owned();
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let mut changes = dirty.lock();
+            let rows = changes.entry(k.clone()).or_default();
+            let mut hit = false;
+            if let Ok(e) = event {
+                if e.kind.is_access() {
+                    return;
+                }
+                for path in e.paths {
+                    let Ok(rel) = path.strip_prefix(&dir) else {
+                        continue;
+                    };
+                    let name = rel.to_string_lossy().replace('\\', "/");
+                    if name.split('/').any(private)
+                        && !matches!(name.as_str(), ".git/index" | ".git/HEAD" | ".git/config")
+                    {
+                        continue;
+                    }
+                    rows.insert(name);
+                    hit = true
+                }
+            } else {
+                rows.insert("*".into());
+                hit = true
+            }
+            drop(changes);
+            if hit {
+                if let Some(app) = &app {
+                    for (k, w) in app.webview_windows() {
+                        if k == "main" || k.starts_with("workspace-") {
+                            emit(&w, "collaboration:changed", json!({"task_id":task}))
+                        }
+                    }
+                }
+            }
+        });
+        if let Ok(mut w) = watcher {
+            if w.watch(root, RecursiveMode::Recursive).is_ok() {
+                self.watch.insert(key.into(), w);
+            }
+        }
+    }
+    pub fn scan(
+        &mut self,
+        b: &Value,
+        objects: &mut Objects,
+        clean: bool,
+        force: bool,
+    ) -> Result<Value> {
+        self.metrics.clear();
+        let mut total = 0;
+        let mut m = if b["target"].is_object() {
+            b["target"].clone()
+        } else if b["baseline"].is_object() {
+            b["baseline"].clone()
+        } else {
+            b["metadata"].clone()
+        };
+        let mut repos = vec![];
+        let t = s(&b["task_id"]);
+        for r in arr(&b["repositories"]) {
+            let started = Instant::now();
+            let root = path(r);
+            identity(r)?;
+            let key = format!("{t}:{}:{}", rid(r), root.display());
+            self.watch(t, &key, root);
+            let dirty = self.dirty.lock().remove(&key).unwrap_or_default();
+            let mut list = tracked(root, clean)?;
+            if !clean {
+                let others = raw(
+                    root,
+                    &["ls-files", "--others", "--exclude-standard", "-z"],
+                    &[],
+                    None,
+                )?;
+                for name in std::str::from_utf8(&others)?.split_terminator('\0') {
+                    if !name.split('/').any(private) && !env(name) {
+                        list.entry(safe(name)?.into())
+                            .or_insert(("100644".into(), String::new()));
+                    }
+                }
+            } else {
+                verify_clean(root, &list)?
+            }
+            ensure!(list.len() <= 100000, "COLLABORATION_SNAPSHOT_LIMIT");
+            let mut folded = BTreeSet::new();
+            for name in list.keys() {
+                ensure!(
+                    folded.insert(name.to_lowercase()),
+                    "COLLABORATION_CASE_COLLISION"
+                )
+            }
+            let stamps = inventory(root, list.keys())?;
+            let index = self.cache.entry(key.clone()).or_default();
+            let mut files = BTreeMap::new();
+            let mut new = 0;
+            let mut bytes = 0;
+            let mut count = 0;
+            let old = files_of(repo(&b["baseline"], rid(r)));
+            let mut hit = false;
+            if clean {
+                let (entries, n, size, cached) = commit(root, r, &list, objects)?;
+                ensure!(
+                    stamps.len() == list.len(),
+                    "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE"
+                );
+                files = entries;
+                new = n;
+                bytes = size;
+                count = list.len();
+                hit = cached;
+            } else {
+                let full = force || !index.ready || dirty.contains("*");
+                for (name, stamp) in &stamps {
+                    let mode = &list[name].0;
+                    let prev = b["applied"]
+                        .get(format!("{}:{name}", rid(r)))
+                        .or_else(|| old.get(name.as_str()).copied());
+                    if let Some(prev) = prev.filter(|v| v.is_object()) {
+                        ensure!(
+                            (mode == "120000") == (prev["mode"] == "120000"),
+                            "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
+                        )
+                    }
+                    let mode = if cfg!(windows) {
+                        prev.and_then(|v| v["mode"].as_str()).unwrap_or(mode)
+                    } else {
+                        mode
+                    };
+                    let value = if !full
+                        && !dirty.contains(name)
+                        && index.stamps.get(name) == Some(stamp)
+                        && index.files.get(name).is_some_and(|v| v["mode"] == mode)
+                    {
+                        index.files[name].clone()
+                    } else {
+                        count += 1;
+                        let v = observe(root, name, mode, objects)?;
+                        ensure!(!v.is_null(), "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE");
+                        new += 1;
+                        bytes += stamp.size;
+                        v
+                    };
+                    files.insert(name.clone(), value);
+                }
+            }
+            total += files
+                .values()
+                .map(|v| v["size"].as_u64().unwrap_or(0))
+                .sum::<u64>();
+            ensure!(
+                b["large_manifest"] == true || total <= 512 * 1024 * 1024,
+                "COLLABORATION_SNAPSHOT_LIMIT"
+            );
+            let kind = if clean {
+                "git-commit"
+            } else if force {
+                "git-forced"
+            } else if !index.ready {
+                "git"
+            } else if count == 0 && files == index.files {
+                "cached"
+            } else {
+                "git-delta"
+            };
+            self.metrics.push(json!({"task_repository_id":rid(r),"kind":kind,"full_inventory":if clean{!hit}else{!index.ready||force},"paths_checked":count,"files_read":new,"bytes_read":bytes,"new_blobs":new,"new_blob_bytes":bytes,"files_reused":files.len().saturating_sub(new),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":u8::from(force)}));
+            let mut snapshot = json!({"files":files.values().collect::<Vec<_>>()});
+            for key in REPO_FIELDS {
+                snapshot[key] = r[key].clone()
+            }
+            repos.push(snapshot);
+            *index = Cache {
+                files,
+                stamps,
+                ready: true,
+            };
+        }
+        objects.flush()?;
+        m["repositories"] = json!(repos);
+        m["source"] = json!(if clean { "INITIAL" } else { "HUMAN_HANDOFF" });
+        Ok(m)
+    }
+    pub fn verify_cut(&self, b: &Value) -> Result<()> {
+        for r in arr(&b["repositories"]) {
+            identity(r)?;
+            let root = path(r);
+            let key = format!("{}:{}:{}", s(&b["task_id"]), rid(r), root.display());
+            let cache = self
+                .cache
+                .get(&key)
+                .context("COLLABORATION_CHECKOUT_REQUIRED")?;
+            ensure!(
+                self.dirty.lock().get(&key).is_none_or(|x| x.is_empty())
+                    && inventory(root, cache.files.keys())? == cache.stamps
+                    && raw(
+                        root,
+                        &[
+                            "--no-optional-locks",
+                            "status",
+                            "--porcelain",
+                            "--untracked-files=all"
+                        ],
+                        &[],
+                        None
+                    )?
+                    .is_empty(),
+                "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE"
+            );
+        }
+        Ok(())
+    }
+}
+type Modes = BTreeMap<String, (String, String)>;
+type Commit = (BTreeMap<String, Value>, usize, u64, bool);
+fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
+    for (key, invalid) in [
+        ("core.ignorestat", "true"),
+        ("core.sparsecheckout", "true"),
+        ("core.trustctime", "false"),
+    ] {
+        ensure!(
+            !git(root, &["config", "--bool", key]).is_ok_and(|v| v == invalid),
+            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+        )
+    }
+    inventory(root, list.keys())?;
+    let input = list.keys().map(|x| format!("{x}\0")).collect::<String>();
+    let attrs = raw(
+        root,
+        &[
+            "check-attr",
+            "-z",
+            "--stdin",
+            "filter",
+            "ident",
+            "working-tree-encoding",
+        ],
+        &[],
+        Some(input.as_bytes()),
+    )?;
+    for row in std::str::from_utf8(&attrs)?
+        .split_terminator('\0')
+        .collect::<Vec<_>>()
+        .chunks_exact(3)
+    {
+        ensure!(
+            matches!(row[2], "unset" | "unspecified"),
+            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+        )
+    }
+    for links in [false, true] {
+        let names: Vec<_> = list
+            .iter()
+            .filter(|(_, v)| (v.0 == "120000") == links)
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let input = names
+            .iter()
+            .map(|(x, _)| format!("./{x}\n"))
+            .collect::<String>();
+        let mut args = vec!["hash-object", "--stdin-paths"];
+        if links {
+            args.push("--no-filters")
+        }
+        let out = String::from_utf8(raw(root, &args, &[], Some(input.as_bytes()))?)?;
+        ensure!(
+            out.lines().eq(names.iter().map(|(_, v)| v.1.as_str())),
+            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+        );
+    }
+    Ok(())
+}
+fn commit(root: &Path, r: &Value, list: &Modes, objects: &mut Objects) -> Result<Commit> {
+    let key = sha(json!([2, r["repo_url"], r["git_base_tree"]]).to_string());
+    let inventory = objects
+        .directory()
+        .join("commit-checkouts")
+        .join(key)
+        .join("files.json");
+    let mut files = BTreeMap::new();
+    if inventory.exists() {
+        let data = read(&inventory)?;
+        for f in arr(&data) {
+            let name = s(&f["path"]);
+            ensure!(
+                list.get(name).is_some_and(|v| v.0 == f["mode"]),
+                "COLLABORATION_CHECKOUT_BASE_MISMATCH"
+            );
+            files.insert(name.to_owned(), f.clone());
+        }
+        if files.len() == list.len() && objects.missing(arr(&data))?.is_empty() {
+            return Ok((files, 0, 0, true));
+        }
+        files.clear();
+    }
+    let mut bytes = 0;
+    let mut count = 0;
+    let rows = list.iter().collect::<Vec<_>>();
+    let mut offset = 0;
+    while offset < rows.len() {
+        let mut end = offset;
+        let mut size = 0;
+        while end < rows.len() && end - offset < 2048 && size < 32 * 1024 * 1024 {
+            size += root.join(rows[end].0).metadata()?.len();
+            end += 1
+        }
+        let query = rows[offset..end]
+            .iter()
+            .map(|(_, v)| format!("{}\n", v.1))
+            .collect::<String>();
+        let buf = raw(root, &["cat-file", "--batch"], &[], Some(query.as_bytes()))?;
+        let mut data = &buf[..];
+        for (name, (mode, oid)) in &rows[offset..end] {
+            let n = data
+                .iter()
+                .position(|v| *v == 10)
+                .context("CORRUPT_LOCAL_CONTENT_OBJECT")?;
+            let len = std::str::from_utf8(&data[..n])?
+                .strip_prefix(&format!("{oid} blob "))
+                .context("CORRUPT_LOCAL_CONTENT_OBJECT")?
+                .parse::<usize>()?;
+            ensure!(
+                len <= 64 * 1024 * 1024 && data.get(n + len + 1) == Some(&10),
+                "CORRUPT_LOCAL_CONTENT_OBJECT"
+            );
+            let raw = &data[n + 1..n + 1 + len];
+            let meta = file(name, mode, raw)?;
+            if objects.put(&meta, raw.to_vec())? {
+                count += 1;
+                bytes += len as u64
+            }
+            files.insert(name.to_string(), meta);
+            data = &data[n + len + 2..];
+        }
+        offset = end;
+    }
+    objects.flush()?;
+    save(inventory, &json!(files.values().collect::<Vec<_>>()))?;
+    Ok((files, count, bytes, false))
+}

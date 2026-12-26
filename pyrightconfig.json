@@ -1,0 +1,77 @@
+{
+  "include": [
+    "backend/app",
+    "backend/tests",
+    "backend/alembic",
+    "backend/benchmarks",
+    "backend/scripts",
+    "backend/check_file_lines.py"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "**/.mypy_cache",
+    "**/.ropeproject",
+    "**/node_modules",
+    "**/dist",
+    "**/build",
+    "**/*.egg-info",
+    "**/.eggs",
+
+    ".venv",
+    "backend/venv",
+    "backend/.venv",
+
+    ".agents",
+    ".claude",
+    ".github",
+    ".idea",
+    ".openidea",
+    ".playwright-cli",
+    ".vite",
+    ".vscode",
+    ".verify",
+    ".verify-smoke",
+    ".workbuddy",
+    ".zcode",
+    ".trae",
+    ".atomcode",
+
+    "frontend",
+    "output",
+    "tmp",
+    "data",
+    "docs",
+    "examples",
+    "test",
+    "backups",
+    "deploy",
+    "integrations",
+    "uploads",
+
+    "backend/.ropeproject",
+    "backend/logs",
+    "backend/storage",
+    "backend/tmp",
+    "backend/data",
+    "backend/uploads",
+    "backend/scratch",
+    "backend/app/logs",
+    "backend/app/skills_store",
+    "backend/app/assets_store",
+    "backend/app/uploads"
+  ],
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "basic",
+  "venvPath": ".",
+  "venv": ".venv",
+  "executionEnvironments": [
+    {
+      "root": "backend",
+      "extraPaths": [
+        "backend"
+      ]
+    }
+  ]
+}

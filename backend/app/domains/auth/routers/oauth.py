@@ -94,7 +94,7 @@ def authorize(
     provider: str,
     params: AuthorizeParams = Depends(),
     loopback_port: int | None = Query(
-        default=None, ge=1, le=65535, description="Electron 本地回环端口（client_type=desktop）"
+        default=None, ge=1, le=65535, description="Tauri 本地回环端口（client_type=desktop）"
     ),
     current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),

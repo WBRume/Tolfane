@@ -108,7 +108,7 @@ const saveBlobViaFilePicker = async (blob: Blob, filename: string): Promise<Save
 
 /**
  * 将文件字节保存到本地磁盘：
- * 1. Electron 桌面端：原生「另存为」对话框，用户确认保存位置、写盘完成后才返回；
+ * 1. Tauri 桌面端：原生「另存为」对话框，用户确认保存位置、写盘完成后才返回；
  * 2. 浏览器（Chromium）：showSaveFilePicker，同样在写盘完成后返回；
  * 3. 其他浏览器（Firefox/Safari 等）：降级为 <a download>，无法感知保存结果（尽力而为）。
  *
@@ -128,7 +128,7 @@ export const saveBlobToDisk = async (
       })
       return { saved: Boolean(result.saved), canceled: Boolean(result.canceled) }
     } finally {
-      /* Electron 主进程负责写盘；渲染进程无需额外处理 */
+      /* Tauri 主进程负责写盘；渲染进程无需额外处理 */
     }
   }
 

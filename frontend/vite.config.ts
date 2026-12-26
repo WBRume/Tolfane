@@ -39,9 +39,9 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       watch: {
-        ignored: ['**/src-tauri/target/**', '**/src-tauri/binaries/**', '**/release/**', '**/dist-electron/**', '**/dist-desktop-host/**'],
+        ignored: ['**/src-tauri/target/**', '**/release/**'],
       },
-      // Prepare the application modules while the Electron main process builds.
+      // Prepare the application modules for desktop startup.
       warmup: desktopMode ? {
         clientFiles: ['./src/main.ts', './src/views/PortalView.vue', './src/views/ChatView.vue'],
       } : undefined,

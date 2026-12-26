@@ -9,9 +9,9 @@ import { common as commonEn, desktop_tabs as desktopTabsEn } from './locales/en.
 import type { DiagramWindowApi } from './types/diagramDesktop'
 
 async function diagramRuntime(): Promise<DiagramWindowApi | undefined> {
-  if (window.sddDiagram) return window.sddDiagram
   if (!('__TAURI_INTERNALS__' in window)) return
   const [{ invoke }, { getCurrentWindow }] = await Promise.all([import('@tauri-apps/api/core'), import('@tauri-apps/api/window')])
+  const { saveBinary } = await import('./desktop/initialize')
   const nativeWindow = getCurrentWindow()
   if (nativeWindow.label !== 'diagram') return
   const platform = await invoke<string>('desktop_platform')
@@ -23,10 +23,7 @@ async function diagramRuntime(): Promise<DiagramWindowApi | undefined> {
         return nativeWindow.close()
       },
     } : undefined,
-    save: request => invoke('desktop_invoke', {
-      channel: 'sdd:download:save',
-      payload: { ...request, data: Array.from(request.data instanceof Uint8Array ? request.data : new Uint8Array(request.data)) },
-    }),
+    save: request => saveBinary(invoke, request),
   }
 }
 

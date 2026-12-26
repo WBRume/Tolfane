@@ -1,5 +1,5 @@
 """
-Agent-facing APIs for local Electron clients.
+Agent-facing APIs for local Tauri clients.
 """
 
 from __future__ import annotations

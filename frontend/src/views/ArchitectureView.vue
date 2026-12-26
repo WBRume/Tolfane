@@ -32,7 +32,7 @@ const router = useRouter()
         <div class="layer-header">
           <div class="layer-badge badge-presentation">LAYER 1</div>
           <Monitor class="w-4 h-4 text-sky-600" />
-          <span>多端交互与业务工作台层 (WEB · ELECTRON · TAURI 2 / VUE 3 + PINIA)</span>
+          <span>多端交互与业务工作台层 (WEB · TAURI 2 / VUE 3 + PINIA)</span>
         </div>
         <div class="workbench-grid">
           <div class="node-card card-workbench">
@@ -105,7 +105,7 @@ const router = useRouter()
           </div>
           <div class="node-card card-gateway">
             <div class="card-title"><Laptop class="w-4 h-4 text-violet-600" /> 桌面内置资源与纯 IPC 通道</div>
-            <div class="card-desc">Electron / Tauri 2 共用原生协议 · 内置 Node 本地资源服务 · 零端口占用纯 IPC 执行</div>
+            <div class="card-desc">Tauri 2 · Rust 内置资源服务 · 本地协同使用进程内通信</div>
           </div>
           <div class="node-card card-gateway">
             <div class="card-title"><Bell class="w-4 h-4 text-emerald-600" /> 站内通知与双通道 Webhook</div>
@@ -229,7 +229,7 @@ const router = useRouter()
           </div>
           <div class="node-card card-infra">
             <div class="card-title"><Cpu class="w-4 h-4 text-purple-600" /> 多引擎与双桌面运行时</div>
-            <div class="card-desc">Claude Code / OpenCode / DSH · Electron & Tauri 2 · 内置 Node 资源服务与离线 ASR</div>
+            <div class="card-desc">Claude Code / OpenCode / DSH · Tauri 2 · 内置 Rust 资源服务与离线 ASR</div>
           </div>
         </div>
       </div>

@@ -2,13 +2,12 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import { OfflineSpeechService } from './service.ts'
 
 const execute = promisify(execFile)
 const runtime = 'sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts'
@@ -75,8 +74,11 @@ async function main() {
     ]
     await Promise.all(copies.map(([source, target]) => copyFile(source, join(assets, target))))
     // Real inference, including DLL loading, before publishing a usable asset directory.
-    const service = new OfflineSpeechService({ available: true, temp: scratch, bundledAssets: assets })
-    const result = await service.transcribe({ id: 'prepare', wavBase64: (await readFile(join(modelRoot, 'test_wavs', 'zh.wav'))).toString('base64') })
+    const { stdout, stderr } = await execute(join(assets, 'bin', 'sherpa-onnx-offline.exe'), [
+      '--tokens=tokens.txt', '--sense-voice-model=model.int8.onnx', '--sense-voice-use-itn=1',
+      '--num-threads=2', '--provider=cpu', '--debug=0', join(modelRoot, 'test_wavs', 'zh.wav'),
+    ], { cwd: assets, windowsHide: true, timeout: 120000 })
+    const result = { text: stdout + stderr }
     if (!result.text.includes('早上9点至下午5点')) throw new Error(`Model verification failed: ${result.text}`)
     const manifest = {
       model: 'SenseVoice-Small', quantization: 'int8', runtime: 'sherpa-onnx 1.13.8', platform: process.platform, arch: process.arch,

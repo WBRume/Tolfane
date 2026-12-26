@@ -15,7 +15,7 @@ export type OAuthTicketStatus =
 /** 授权意图：login = 登录/注册；bind = 已登录加绑 */
 export type OAuthIntent = 'login' | 'bind'
 
-/** 客户端类型：web 浏览器 302 回调 / desktop Electron 本地回环（T05 适配） */
+/** 客户端类型：web 浏览器 302 回调 / desktop Tauri 本地回环（T05 适配） */
 export type OAuthClientType = 'web' | 'desktop'
 
 /** 接口 1：GET /auth/oauth/providers 返回的 provider 条目 */

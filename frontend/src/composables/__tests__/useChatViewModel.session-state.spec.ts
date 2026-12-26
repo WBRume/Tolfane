@@ -23,7 +23,10 @@ const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 
 vi.mock('@/utils/api', () => ({ default: apiMock, getApiServerUrl: () => 'http://test' }))
 vi.mock('vue-router', () => ({ useRoute: () => routeMock, useRouter: () => routerMock, onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async original => ({
+  ...await original<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string) => key }),
+}))
 vi.mock('element-plus', () => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
@@ -254,14 +257,14 @@ describe('useChatViewModel session state single flight', () => {
     wrapper = null
   })
 
-  it('loads history, session-state and pre-input once, only after the first subscription is ready', async () => {
+  it('reuses early history and loads session-state and pre-input once after the subscription is ready', async () => {
     await mountViewModel()
     await vm.selectTask(task('t1', ['s1', 's2']))
     const socket = lastSocket()
     socket.open()
     expect(countCalls('/ai-jobs')).toBe(0)
     expect(countCalls('/pre-input/active')).toBe(0)
-    expect(countCalls('/history')).toBe(0)
+    expect(countCalls('/history')).toBe(1)
     expect(countCalls('/session-state')).toBe(0)
 
     socket.receive({ type: 'resume_ok', epoch: 'e', to_sequence: 0, high_watermark: 0 })
@@ -313,19 +316,20 @@ describe('useChatViewModel session state single flight', () => {
     expect(countCalls('/agent-session-status')).toBe(1)
   })
 
-  it('restores the snapshot through the resync barrier without a second history request', async () => {
+  it('refreshes early history inside the resync barrier and reuses the result on resync_ok', async () => {
     await mountViewModel()
     await vm.selectTask(task('t1'))
+    expect(countCalls('/history')).toBe(1)
     const socket = await readySocket({
       type: 'resync_required', epoch: 'e', barrier_sequence: 0, high_watermark: 0, reason: 'initial_sync',
     })
-    expect(countCalls('/history')).toBe(1)
+    expect(countCalls('/history')).toBe(2)
     expect(countCalls('/session-state')).toBe(1)
     expect(countCalls('/pre-input/active')).toBe(1)
 
     socket.receive({ type: 'resync_ok', epoch: 'e', to_sequence: 0, high_watermark: 0 })
     await flushPromises()
-    expect(countCalls('/history')).toBe(1)
+    expect(countCalls('/history')).toBe(2)
     expect(countCalls('/session-state')).toBe(1)
     expect(countCalls('/pre-input/active')).toBe(1)
   })

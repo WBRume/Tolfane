@@ -4,7 +4,7 @@
   "description": "Save drawings and control the standalone diagram window",
   "windows": ["diagram"],
   "permissions": [
-    "allow-desktop-bridge",
+    "allow-diagram-files",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-is-maximized",

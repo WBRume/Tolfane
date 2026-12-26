@@ -1,16 +1,13 @@
 import { TASK_FLOAT_ROUTE } from './types/taskFloat'
 
 async function startApp(): Promise<void> {
-  if (window.sddTaskFloat || ('__TAURI_INTERNALS__' in window && location.hash.startsWith(`#${TASK_FLOAT_ROUTE}?`))) {
-    if (!window.sddTaskFloat) {
-      const { initializeTaskFloatRuntime } = await import('./desktop/initialize')
-      await initializeTaskFloatRuntime()
-    }
+  if ('__TAURI_INTERNALS__' in window && location.hash.startsWith(`#${TASK_FLOAT_ROUTE}?`)) {
+    const { initializeTaskFloatRuntime } = await import('./desktop/initialize')
+    await initializeTaskFloatRuntime()
     await import('./desktop/taskFloatApp')
     return
   }
-  // Electron's preload is already installed. Only Tauri needs asynchronous IPC
-  // and HTTP setup before router/API module constants are evaluated.
+  // Initialize native IPC and HTTP before the router evaluates its API constants.
   if (!window.sddDesktop && '__TAURI_INTERNALS__' in window) {
     const { initializeDesktopRuntime } = await import('./desktop/initialize')
     await initializeDesktopRuntime()

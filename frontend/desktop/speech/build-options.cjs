@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto')
 const { readFileSync, statSync } = require('node:fs')
 const { resolve, join } = require('node:path')
 
@@ -20,12 +21,18 @@ function validateSpeechAssets(options, platform = process.platform, arch = proce
     try { const info = statSync(path); valid = info.isFile() && info.size > 0 } catch {}
     if (!valid) throw new Error(`Missing offline speech asset: ${path}`)
   }
-  let manifest
-  try { manifest = JSON.parse(readFileSync(join(options.assetsDirectory, 'manifest.json'), 'utf8')) }
-  catch (error) { if (error.code !== 'ENOENT') throw error }
-  if (manifest && (manifest.model !== 'SenseVoice-Small' || manifest.quantization !== 'int8'
-    || manifest.platform !== platform || manifest.arch !== arch)) {
-    throw new Error(`Offline speech assets must be SenseVoice-Small INT8 for ${platform}/${arch}`)
+  const manifest = JSON.parse(readFileSync(join(options.assetsDirectory, 'manifest.json'), 'utf8'))
+  if (manifest.model !== 'SenseVoice-Small' || manifest.quantization !== 'int8'
+    || manifest.platform !== platform || manifest.arch !== arch) {
+    throw new Error('Incorrect offline speech assets for ' + platform + '/' + arch)
+  }
+  for (const name of required) {
+    if (!manifest.files?.[name.replaceAll('\\', '/')]) throw new Error('Missing checksum for ' + name)
+  }
+  for (const [file, expected] of Object.entries(manifest.files)) {
+    if (file.split('/').some(part => !part || part === '..' || /[\\:]/.test(part))) throw new Error('Invalid asset path')
+    const actual = createHash('sha256').update(readFileSync(join(options.assetsDirectory, file))).digest('hex')
+    if (actual !== expected) throw new Error('Invalid checksum for ' + file)
   }
 }
 

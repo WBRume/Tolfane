@@ -128,7 +128,7 @@ class Settings(BaseSettings):
     OAUTH_GITHUB_CLIENT_SECRET: str = ""
     # Web 端回调地址，如 https://api.example.internal/api/auth/oauth/github/callback
     OAUTH_GITHUB_REDIRECT_URI_WEB: str = ""
-    # Electron 端回调模板；运行时由后端按 loopback_port 替换为 http://127.0.0.1:{port}/callback（RFC 8252）
+    # Tauri 端回调模板；运行时由后端按 loopback_port 替换为 http://127.0.0.1:{port}/callback（RFC 8252）
     OAUTH_GITHUB_REDIRECT_URI_DESKTOP: str = "http://127.0.0.1/callback"
     # 最小权限 Scope（NFR-S8）
     OAUTH_GITHUB_SCOPE: str = "read:user,user:email"
@@ -142,7 +142,7 @@ class Settings(BaseSettings):
     OAUTH_STUB_CLIENT_SECRET: str = "stub-demo-secret"
     # Web 端回调（Demo）：后端不在 127.0.0.1:8000 时请在 .env 覆盖为实际地址
     OAUTH_STUB_REDIRECT_URI_WEB: str = "http://127.0.0.1:8000/api/auth/oauth/stub/callback"
-    # Electron 端回调模板（Demo 占位，本演示不使用桌面端）
+    # Tauri 端回调模板（Demo 占位，本演示不使用桌面端）
     OAUTH_STUB_REDIRECT_URI_DESKTOP: str = "http://127.0.0.1/callback"
     # state 有效期 10 min（NFR-S4）
     OAUTH_STATE_TTL_SECONDS: int = 600

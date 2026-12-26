@@ -203,7 +203,7 @@ def _frontend_redirect(
     """构造回调 302 目标。
 
     - web：``{FRONTEND_BASE_URL}/oauth/callback?...``
-    - desktop：Electron 本地回环服务地址（state 中快照的 redirect_uri）
+    - desktop：Tauri 本地回环服务地址（state 中快照的 redirect_uri）
 
     🔴 URL 中只允许 ticket / status / error，**严禁出现 JWT**（C-2 / AC-S8）。
     """
@@ -257,7 +257,7 @@ def build_authorize_url(
 
     - ``redirect_after`` 仅做防开放重定向校验后由 router 决定去留；
       T01 的 ``oauth_states`` 表无对应列，本实现不持久化（偏离已报备）。
-    - ``loopback_port``：desktop（Electron RFC 8252）本地回环端口。
+    - ``loopback_port``：desktop（Tauri RFC 8252）本地回环端口。
     """
     _cleanup_expired(db, include_states=True, include_tickets=False)
     db.commit()

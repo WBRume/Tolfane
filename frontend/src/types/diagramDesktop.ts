@@ -13,12 +13,6 @@ export interface DiagramLauncher {
 }
 
 export interface DiagramWindowApi {
-  chrome?: 'overlay' | Pick<DesktopWorkspaceWindowsApi, 'control'>
+  chrome?: Pick<DesktopWorkspaceWindowsApi, 'control'>
   save(request: DesktopSaveRequest): Promise<DesktopSaveResult>
-}
-
-declare global {
-  interface Window {
-    sddDiagram?: DiagramWindowApi
-  }
 }

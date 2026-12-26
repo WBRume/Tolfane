@@ -7,6 +7,8 @@ const apiMock = vi.hoisted(() => ({
   post: vi.fn(),
 }))
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_admin: true } }) }))
+
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }))

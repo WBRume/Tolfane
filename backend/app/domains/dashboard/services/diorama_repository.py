@@ -64,8 +64,6 @@ _SKIP_DIRS = frozenset(
         ".venv",
         "__pycache__",
         "dist",
-        "dist-electron",
-        "dist-desktop-host",
         "build",
         "target",
         "release",

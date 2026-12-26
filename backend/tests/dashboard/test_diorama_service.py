@@ -113,7 +113,7 @@ def test_infer_module_name_handles_nested_containers():
     assert diorama_service.infer_module_name("README.py") == "(root)"
     assert diorama_service.infer_module_name("src/components/chat/Bubble.vue") == "components/chat"
     assert diorama_service.infer_module_name("app/domains/task/service.py") == "domains/task"
-    assert diorama_service.infer_module_name("electron/main.ts") == "electron"
+    assert diorama_service.infer_module_name("desktop/main.ts") == "desktop"
     assert (
         diorama_service.infer_module_name("backend/app/config.py") == "backend/config.py"
         or diorama_service.infer_module_name("backend/app/config.py") == "backend"

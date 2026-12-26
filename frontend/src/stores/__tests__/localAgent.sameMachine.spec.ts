@@ -122,7 +122,7 @@ describe('localAgent store same machine environment auto-reuse', () => {
     expect(reloaded?.gitRemoteUrl).toBe('https://github.com/my-fork/repo-c.git')
   })
 
-  it('syncs mapping from desktop config into local preferences when running on electron', async () => {
+  it('syncs mapping from desktop config into local preferences when running on tauri', async () => {
     mockEnv.isDesktop = true
     const store = useLocalAgentStore()
     const workspaceId = 'ws-same-machine-3'

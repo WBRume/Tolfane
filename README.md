@@ -32,7 +32,7 @@
 
 Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平台，将需求审阅、资产白板、多人任务会话、本地 IDE 协同、多人并行验收与排障沉淀整合在同一套工作流中。
 
-支持 **Web、Electron、Tauri 2**；统一接入 **Claude Code、OpenCode、DSH**（支持扩展新 Agent）。
+支持 **Web 和 Tauri 2 桌面端**；统一接入 **Claude Code、OpenCode、DSH**（支持扩展新 Agent）。
 
 > **项目状态**：当前为开发中的内部预览项目，适合小团队试用与功能验证，尚不保证生产环境的完整性和稳定性。
 >
@@ -93,7 +93,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 3. 访问 [http://localhost:5173](http://localhost:5173) 注册登录（首个账号为管理员），在系统配置完成 Agent 连接校验即可使用。
 
-> 使用本机 Agent 资源、本地协同、任务浮窗或绘图板时，将 `npm run dev` 换为 `npm run dev:electron`。更多构建与语音模式配置见[前端与桌面指南](frontend/README.md)。
+> 使用本机 Agent 资源、本地协同、任务浮窗或绘图板时，将 `npm run dev` 换为 `npm run dev:tauri`。桌面端使用系统 WebView，文件、窗口、Git、离线识别调度和本地协同由 Rust 执行。打包执行 `npm run build:tauri -- --bundles nsis`。构建与验收见[前端与桌面指南](frontend/README.md)。
 
 ### Docker 部署
 
@@ -106,7 +106,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 | 文档 | 什么时候看 |
 | --- | --- |
 | [后端启动与开发](backend/README.md) | 首次安装、Agent 配置与扩展、托管存储、远程节点、并行协同 OpenCode 插件部署与排错 |
-| [前端与桌面客户端](frontend/README.md) | Web / Electron / Tauri 2 开发、本地协同、桌面打包与语音输入 |
+| [前端与桌面客户端](frontend/README.md) | Web 和 Tauri 2 开发、本地协同、桌面打包与语音输入 |
 | [Docker 部署](deploy/docker/README.md) | 容器编排、Agent 连接、数据持久化与更新排错 |
 | [全局搜索部署](deploy/search/README.md) | PostgreSQL 混合检索、Elasticsearch 配置与回填 |
 | [诊断规程](backend/app/domains/diagnosis_playbook/README.md) | 案例晋升、分析指引与分阶段审批流程 |
@@ -125,6 +125,6 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 ---
 
-**技术栈**：FastAPI · SQLAlchemy · Alembic · Vue 3 · TypeScript · Pinia · Electron · Tauri 2 · PostgreSQL 18 · Redis
+**技术栈**：FastAPI · SQLAlchemy · Alembic · Vue 3 · TypeScript · Pinia · Tauri 2 · Rust · PostgreSQL 18 · Redis
 
 **许可证**：[Apache License 2.0](LICENSE)

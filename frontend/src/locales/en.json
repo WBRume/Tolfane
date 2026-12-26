@@ -364,7 +364,7 @@
     },
     "showcase_bottom": {
       "items": [
-        { "kicker": "CROSS-PLATFORM", "value": "Web · Electron · Tauri 2" },
+        { "kicker": "CROSS-PLATFORM", "value": "Web · Tauri 2" },
         { "kicker": "MULTI-ENGINE", "value": "Claude Code · OpenCode · DSH" },
         { "kicker": "LOCAL RUNTIME", "value": "Pure IPC · Zero Port Binding" },
         { "kicker": "TOOLCHAIN", "value": "MCP · OpenAPI · SenseVoice" }

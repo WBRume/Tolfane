@@ -36,10 +36,7 @@ describe('application bootstrap', () => {
     history.replaceState(null, '', location.pathname)
   })
 
-  it.each(['web', 'electron'] as const)('loads %s without evaluating Tauri initialization', async runtime => {
-    if (runtime === 'electron') {
-      window.sddDesktop = { runtime: 'electron' } as NonNullable<Window['sddDesktop']>
-    }
+  it('loads Web without evaluating Tauri initialization', async () => {
     await import('../../bootstrap')
     await vi.dynamicImportSettled()
     expect(loadApp).toHaveBeenCalledOnce()
@@ -47,7 +44,7 @@ describe('application bootstrap', () => {
   })
 
   it('waits for Tauri IPC and HTTP initialization before evaluating application modules', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
     let complete!: () => void
     initializeRuntime.mockReturnValue(new Promise<void>(resolve => { complete = resolve }))
     await import('../../bootstrap')
@@ -58,20 +55,19 @@ describe('application bootstrap', () => {
     expect(loadApp).toHaveBeenCalledOnce()
   })
 
-  it.each(['electron', 'tauri'] as const)('mounts only the standalone preview in a %s task float', async runtime => {
+  it('mounts only the standalone preview in a task float', async () => {
     history.replaceState(null, '', '#/task-float?id=float-1&workspaceId=w1&taskId=t1')
-    if (runtime === 'electron') window.sddTaskFloat = { close: vi.fn(), returnToClient: vi.fn(), drag: vi.fn() }
-    else (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
     await import('../../bootstrap')
     await vi.dynamicImportSettled()
     expect(loadApp).not.toHaveBeenCalled()
     expect(initializeRuntime).not.toHaveBeenCalled()
-    expect(initializeFloatRuntime).toHaveBeenCalledTimes(runtime === 'tauri' ? 1 : 0)
+    expect(initializeFloatRuntime).toHaveBeenCalledTimes(1)
     expect(loadFloatApp).toHaveBeenCalledOnce()
   })
 
   it('shows initialization failure without loading a partially configured Tauri application', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
     const error = new Error('IPC unavailable')
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const ready = vi.fn()

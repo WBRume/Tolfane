@@ -1,57 +1,27 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+struct Profile {
+    home: std::path::PathBuf,
+    resources: std::path::PathBuf,
+}
+mod collaboration;
+mod common;
 mod diagram;
+mod git;
+#[cfg(windows)]
+mod layout;
+mod network;
+mod process;
+mod resources;
+mod speech;
+mod system;
 mod task_floats;
 #[cfg(windows)]
 mod workspace_windows;
-
 use serde_json::{json, Value};
-use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
-};
-use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_shell::{
-    process::{CommandChild, CommandEvent},
-    ShellExt,
-};
-use tokio::sync::oneshot;
-
 type Reply = Result<Value, String>;
-
-#[derive(Default)]
-struct Bridge {
-    child: Mutex<Option<CommandChild>>,
-    pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
-    sequence: AtomicU64,
-}
-
-impl Bridge {
-    fn write(&self, message: &Value) -> Result<(), String> {
-        let mut bytes = serde_json::to_vec(message).map_err(|e| e.to_string())?;
-        bytes.push(b'\n');
-        self.child
-            .lock()
-            .map_err(|e| e.to_string())?
-            .as_mut()
-            .ok_or("Desktop service is unavailable")?
-            .write(&bytes)
-            .map_err(|e| e.to_string())
-    }
-
-    fn fail_pending(&self, reason: &str) {
-        if let Ok(mut pending) = self.pending.lock() {
-            for (_, reply) in pending.drain() {
-                let _ = reply.send(Err(reason.to_owned()));
-            }
-        }
-    }
-}
 
 #[tauri::command]
 fn desktop_platform() -> &'static str {
@@ -63,267 +33,108 @@ fn desktop_platform() -> &'static str {
 }
 
 #[tauri::command]
-async fn desktop_invoke(
-    window: tauri::WebviewWindow,
-    bridge: tauri::State<'_, Bridge>,
-    channel: String,
-    payload: Value,
-) -> Reply {
+async fn desktop_invoke(window: tauri::WebviewWindow, channel: String, payload: Value) -> Reply {
     let label = window.label();
     #[cfg(windows)]
     let allowed_window = workspace_windows::is_workspace(label);
     #[cfg(not(windows))]
     let allowed_window = label == "main";
-    if !(allowed_window && channel.starts_with("sdd:")
-        || label == diagram::WINDOW && channel == "sdd:download:save")
-    {
+    if !allowed_window {
         return Err("Desktop command is not allowed".into());
     }
-    if label != "main" && channel.starts_with("sdd:task-float:") {
+    if label != "main" && channel.starts_with("task-float:") {
         return Err("The task float command requires the main window".into());
     }
     match channel.as_str() {
-        channel if channel.starts_with("sdd:diagram:") => {
+        channel if channel.starts_with("diagram:") => {
             return diagram::command(window.app_handle(), channel, &payload).await;
         }
-        "sdd:task-float:prepare" => return task_floats::prepare(window.app_handle(), &payload).await,
-        "sdd:task-float:place" => return task_floats::place(&window, payload).await,
-        "sdd:task-float:close" => return task_floats::close(window.app_handle(), &payload),
-        #[cfg(windows)]
-        "sdd:attention:set" => {
+        "task-float:prepare" => return task_floats::prepare(window.app_handle(), &payload).await,
+        "task-float:place" => return task_floats::place(&window, payload).await,
+        "task-float:close" => return task_floats::close(window.app_handle(), &payload),
+        "attention:set" => {
             set_attention(&window, &payload)?;
             return Ok(json!({ "ok": true }));
         }
         #[cfg(windows)]
-        "sdd:workspace-window:control" => return workspace_windows::control(&window, &payload),
+        "workspace-window:control" => return workspace_windows::control(&window, &payload),
         #[cfg(windows)]
-        "sdd:workspace-window:move" => return workspace_windows::move_window(&window, &payload),
+        "workspace-window:move" => return workspace_windows::move_window(&window, &payload),
         #[cfg(windows)]
-        "sdd:workspace-window:ready" => return workspace_windows::ready(&window),
+        "workspace-window:ready" => return workspace_windows::ready(&window),
         _ => {}
     }
-    let id = bridge.sequence.fetch_add(1, Ordering::Relaxed).to_string();
-    let (reply, receiver) = oneshot::channel();
-    bridge
-        .pending
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(id.clone(), reply);
-    if let Err(error) =
-        bridge.write(&json!({ "id": id, "window": label, "channel": channel, "payload": payload }))
-    {
-        bridge
-            .pending
-            .lock()
-            .map_err(|e| e.to_string())?
-            .remove(&id);
-        return Err(error);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch(window, &channel, &payload).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn dispatch(w: tauri::WebviewWindow, channel: &str, p: &Value) -> anyhow::Result<Value> {
+    let profile = w.state::<Profile>();
+    let home = &profile.home;
+    let (domain, name) = channel
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("Unknown command"))?;
+    #[cfg(windows)]
+    if domain == "workspace-window" && matches!(name, "command" | "strip" | "drag") {
+        return w
+            .state::<layout::Windows>()
+            .command(w.label(), name, p.clone());
     }
-    // OAuth can wait five minutes and Git can wait five minutes.
-    match tokio::time::timeout(std::time::Duration::from_secs(360), receiver).await {
-        Ok(result) => result.map_err(|_| "Desktop service closed".to_owned())?,
-        Err(_) => {
-            bridge
-                .pending
-                .lock()
-                .map_err(|e| e.to_string())?
-                .remove(&id);
-            Err("Desktop command timed out".into())
+    if channel == "git:select-directory" {
+        return Ok(system::folder(&w));
+    }
+    let _work = process::Work::start()?;
+    match domain {
+        "git" => git::execute(&profile.resources, name, p),
+        "process" => process::execute(w, name, p),
+        "config" => system::config(home, name, p),
+        "system" => system::execute(&w, home, name, p),
+        "oauth" if name == "start" => network::oauth(&w, home, p),
+        "webhooks" if name == "send" => Ok(network::webhook(p)),
+        "speech" => speech::execute(dunce::simplified(&w.path().resource_dir()?), name, p),
+        "resources" => w
+            .state::<resources::Services>()
+            .execute(&profile.resources, name, p),
+        "collaboration" if name == "execute" => {
+            w.state::<resources::Services>()
+                .collaborate(w.app_handle(), &profile.resources, p)
         }
+        _ => anyhow::bail!("Unknown desktop command"),
     }
 }
-
-fn native_request(app: &tauri::AppHandle, method: &str, payload: &Value) -> Reply {
-    match method {
-        #[cfg(windows)]
-        "workspace-window" => workspace_windows::request(app, payload),
-        "attention" => {
-            let window = app
-                .get_webview_window("main")
-                .ok_or("Main window is unavailable")?;
-            set_attention(&window, payload)?;
-            Ok(json!({ "ok": true }))
-        }
-        "select-directory" => {
-            let path = app
-                .dialog()
-                .file()
-                .set_title("Select local repository")
-                .blocking_pick_folder();
-            let path = path.map(|p| p.to_string());
-            Ok(
-                json!({ "canceled": path.is_none(), "filePaths": path.into_iter().collect::<Vec<_>>() }),
-            )
-        }
-        "save-file" => {
-            let mut dialog = app.dialog().file().set_title("保存文件");
-            if let Some(path) = payload["defaultPath"].as_str() {
-                let path = std::path::Path::new(path);
-                if let Some(parent) = path.parent() {
-                    dialog = dialog.set_directory(parent);
-                }
-                if let Some(name) = path.file_name() {
-                    dialog = dialog.set_file_name(name.to_string_lossy());
-                }
-            }
-            if let Some(filters) = payload["filters"].as_array() {
-                for filter in filters {
-                    if let (Some(name), Some(extensions)) =
-                        (filter["name"].as_str(), filter["extensions"].as_array())
-                    {
-                        let extensions: Vec<&str> = extensions
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .filter(|e| *e != "*")
-                            .collect();
-                        if !extensions.is_empty() {
-                            dialog = dialog.add_filter(name, &extensions);
-                        }
-                    }
-                }
-            }
-            let path = dialog.blocking_save_file().map(|p| p.to_string());
-            Ok(json!({ "canceled": path.is_none(), "filePath": path }))
-        }
-        "open-external" => {
-            let url = payload["url"].as_str().ok_or("URL is required")?;
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Err("Only http(s) URLs can be opened externally".into());
-            }
-            app.opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| e.to_string())?;
-            Ok(Value::Null)
-        }
-        "open-ide-url" => {
-            let url = payload["url"].as_str().ok_or("URL is required")?;
-            if !url.starts_with("vscode://file/") {
-                return Err("Invalid IDE URL".into());
-            }
-            app.opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| e.to_string())?;
-            Ok(Value::Null)
-        }
-        "open-path" => {
-            let path = payload["path"].as_str().ok_or("Path is required")?;
-            app.opener()
-                .open_path(path, None::<&str>)
-                .map_err(|e| e.to_string())?;
-            Ok(Value::Null)
-        }
-        _ => Err("Unknown native operation".into()),
+#[tauri::command]
+async fn desktop_save(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Reply {
+    let label = window.label();
+    #[cfg(windows)]
+    let allowed = workspace_windows::is_workspace(label);
+    #[cfg(not(windows))]
+    let allowed = label == "main";
+    if !(allowed || label == diagram::WINDOW) {
+        return Err("Desktop command is not allowed".into());
     }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("invalid-data".into());
+    };
+    let name = request
+        .headers()
+        .get("x-save-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("download.bin");
+    let name = percent_encoding::percent_decode_str(name)
+        .decode_utf8_lossy()
+        .into_owned();
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(system::download(&window, &name, &bytes).unwrap_or_else(
+            |e| json!({"saved":false,"canceled":false,"savedPath":null,"error":e.to_string()}),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
-
-fn start_bridge(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let state_root = app.path().app_config_dir()?;
-    std::fs::create_dir_all(&state_root)?;
-    let downloads = app.path().download_dir()?;
-    let resources = app.path().resource_dir()?;
-    let host_script = resources.join("desktop-host").join("host.js");
-    if !host_script.is_file() {
-        return Err(format!("Desktop Node host is missing: {}", host_script.display()).into());
-    }
-    let (mut events, child) = app
-        .shell()
-        .sidecar("workspace-node")?
-        .args([
-            "--disable-warning=ExperimentalWarning".to_owned(),
-            // Node resolves its entry point itself and needs an ordinary Win32 path.
-            dunce::simplified(&host_script)
-                .to_string_lossy()
-                .into_owned(),
-            dunce::simplified(&state_root)
-                .to_string_lossy()
-                .into_owned(),
-            dunce::simplified(&downloads).to_string_lossy().into_owned(),
-            dunce::simplified(&resources).to_string_lossy().into_owned(),
-        ])
-        .spawn()?;
-    *app.state::<Bridge>().child.lock().unwrap() = Some(child);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = events.recv().await {
-            match event {
-                CommandEvent::Stdout(bytes) => {
-                    let message: Value = match serde_json::from_slice(&bytes) {
-                        Ok(message) => message,
-                        Err(_) => {
-                            app.state::<Bridge>()
-                                .fail_pending("Invalid desktop service response");
-                            continue;
-                        }
-                    };
-                    let id = message["id"].as_str().unwrap_or_default().to_owned();
-                    match message["kind"].as_str() {
-                        Some("result") => {
-                            if let Some(reply) =
-                                app.state::<Bridge>().pending.lock().unwrap().remove(&id)
-                            {
-                                let result = message["error"].as_str().map_or_else(
-                                    || Ok(message["result"].clone()),
-                                    |error| Err(error.to_owned()),
-                                );
-                                let _ = reply.send(result);
-                            }
-                        }
-                        Some("event") => {
-                            let event = json!({ "channel": message["channel"], "payload": message["payload"] });
-                            if message["channel"] == "sdd:collaboration:changed" {
-                                for label in app
-                                    .webview_windows()
-                                    .keys()
-                                    .filter(|label| !label.starts_with("task-float-"))
-                                {
-                                    let _ = app.emit_to(label.as_str(), "desktop-event", &event);
-                                }
-                            } else {
-                                let target = message["window"].as_str().unwrap_or("main");
-                                let _ = app.emit_to(target, "desktop-event", event);
-                            }
-                        }
-                        Some("native") => {
-                            let app = app.clone();
-                            tauri::async_runtime::spawn_blocking(move || {
-                                let result = native_request(
-                                    &app,
-                                    message["method"].as_str().unwrap_or_default(),
-                                    &message["payload"],
-                                );
-                                let response = match result {
-                                    Ok(result) => {
-                                        json!({ "kind": "native-result", "id": id, "result": result })
-                                    }
-                                    Err(error) => {
-                                        json!({ "kind": "native-result", "id": id, "error": error })
-                                    }
-                                };
-                                if let Err(error) = app.state::<Bridge>().write(&response) {
-                                    app.state::<Bridge>().fail_pending(&error);
-                                }
-                            });
-                        }
-                        _ => app
-                            .state::<Bridge>()
-                            .fail_pending("Unknown desktop service response"),
-                    }
-                }
-                CommandEvent::Stderr(bytes) => eprintln!("{}", String::from_utf8_lossy(&bytes)),
-                CommandEvent::Error(error) => app.state::<Bridge>().fail_pending(&error),
-                CommandEvent::Terminated(_) => {
-                    app.state::<Bridge>().child.lock().unwrap().take();
-                    app.state::<Bridge>().fail_pending("Desktop service exited");
-                    break;
-                }
-                _ => {}
-            }
-        }
-        app.state::<Bridge>().fail_pending("Desktop service closed");
-    });
-    Ok(())
-}
-
 fn set_attention(window: &tauri::WebviewWindow, payload: &Value) -> Result<(), String> {
     let background = !window.is_focused().map_err(|e| e.to_string())?
         || window.is_minimized().map_err(|e| e.to_string())?;
@@ -381,16 +192,16 @@ fn attention_dot() -> tauri::image::Image<'static> {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .manage(Bridge::default())
+        .manage(resources::Services::default())
         .manage(diagram::Diagram::default())
         .manage(task_floats::DetachedFloats::default())
         .invoke_handler(tauri::generate_handler![
             desktop_platform,
             desktop_invoke,
+            desktop_save,
             task_floats::task_float_finish,
             task_floats::task_float_drag
         ])
@@ -416,7 +227,24 @@ fn main() {
             }
         })
         .setup(|app| {
-            start_bridge(app.handle())?;
+            let (home, resources) = match std::env::var_os("TOLFANE_DESKTOP_PROFILE") {
+                Some(dir) => {
+                    let home = common::absolute(std::path::Path::new(&dir))?;
+                    std::fs::create_dir_all(&home)?;
+                    (home.clone(), home)
+                }
+                None => {
+                    let home = dunce::simplified(&app.path().app_config_dir()?).to_owned();
+                    let resources = system::migrate(&home)?;
+                    (home, resources)
+                }
+            };
+            app.manage(Profile {
+                home: home.clone(),
+                resources,
+            });
+            #[cfg(windows)]
+            app.manage(layout::Windows::start(app.handle().clone(), home));
             diagram::initialize(app.handle());
             let opener = app.handle().clone();
             let builder = tauri::WebviewWindowBuilder::from_config(
@@ -449,18 +277,37 @@ fn main() {
         .expect("Failed to build Tolfane desktop")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // Wait for the host to terminate inference and remove its recording.
-                let _ = app.state::<Bridge>().write(&json!({ "kind": "shutdown" }));
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while app.state::<Bridge>().child.lock().unwrap().is_some()
-                    && std::time::Instant::now() < deadline
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                if let Some(child) = app.state::<Bridge>().child.lock().unwrap().take() {
-                    let _ = child.kill();
-                }
-                app.state::<Bridge>().fail_pending("Application closed");
+                process::shutdown();
+                app.state::<resources::Services>().close();
+                #[cfg(windows)]
+                app.state::<layout::Windows>().close();
             }
         });
 }
+
+#[cfg(test)]
+#[test]
+fn python_collaboration_contract() -> anyhow::Result<()> {
+    use common::*;
+    let temp = tempfile::tempdir()?;
+    let request = std::env::var_os("TOLFANE_CONTRACT_DIR").map(PathBuf::from);
+    let root = request.as_deref().unwrap_or(temp.path());
+    let home = root.join("desktop-state");
+    resources::configure(&home, "collaboration")?;
+    let mut runtime = collaboration::Collaboration::new(&home, None)?;
+    if request.is_some() {
+        let result = runtime.execute(&read(root.join("command.json"))?)?;
+        save(root.join("response.json"), &result)?;
+    } else {
+        let first = runtime.execute(&json!({"kind":"describe","payload":{}}))?;
+        drop(runtime);
+        let mut runtime = collaboration::Collaboration::new(&home, None)?;
+        let next = runtime.execute(&json!({"kind":"describe","payload":{}}))?;
+        assert_eq!(first["client_id"], next["client_id"]);
+        assert_ne!(first["instance_id"], next["instance_id"]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

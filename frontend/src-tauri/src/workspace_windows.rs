@@ -1,4 +1,4 @@
-use crate::{task_floats, Bridge, Reply};
+use crate::{layout::Windows, task_floats, Reply};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -63,7 +63,7 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     }
     let app = window.app_handle();
-    let bridge = app.state::<Bridge>();
+    let bridge = app.state::<Windows>();
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } if label == "main" => {
             api.prevent_close();
@@ -71,9 +71,7 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             app.exit(0);
         }
         tauri::WindowEvent::Destroyed if is_secondary(label) => {
-            let _ = bridge.write(
-                &json!({ "kind": "workspace-window-event", "event": "closed", "window": label }),
-            );
+            bridge.event(label, "closed", Value::Null);
         }
         tauri::WindowEvent::Moved(_)
         | tauri::WindowEvent::Resized(_)
@@ -82,7 +80,7 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 .get_webview_window(label)
                 .and_then(|window| placement(&window))
             {
-                let _ = bridge.write(&json!({ "kind": "workspace-window-event", "event": "geometry", "window": label, "placement": bounds }));
+                bridge.event(label, "geometry", bounds);
             }
         }
         _ => {}
@@ -96,9 +94,9 @@ pub fn ready(window: &WebviewWindow) -> Reply {
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     if let Some(bounds) = placement(window) {
-        let _ = window.app_handle().state::<Bridge>().write(&json!({
-            "kind": "workspace-window-event", "event": "geometry", "window": window.label(), "placement": bounds,
-        }));
+        window
+            .state::<Windows>()
+            .event(window.label(), "geometry", bounds);
     }
     Ok(Value::Null)
 }

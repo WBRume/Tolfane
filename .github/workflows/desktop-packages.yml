@@ -28,25 +28,21 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: frontend/src-tauri
       - run: npm ci
-      - name: Test desktop integration
-        run: npm run test:run -- src/desktop/__tests__ src/utils/__tests__/runtime-api-ws.spec.ts electron/ipc/__tests__/localResources.spec.ts desktop/speech/__tests__ src/utils/speech/__tests__ src/components/chat/__tests__/SpeechInputButton.spec.ts
-      - name: Test embedded local resources
-        run: npm run test:desktop:resources
+      - run: npm run check:native
+      - run: npm run test:native
+      - run: npm run test:run -- --maxWorkers=3 --minWorkers=1
       - name: Build Tauri NSIS
         run: npm run build:tauri -- --bundles nsis
-      - name: Smoke test compiled host
-        run: node --test desktop/tests/host.smoke.mjs
-      - name: Build Electron NSIS
-        run: npm run build:electron -- --win --x64
-      - name: Smoke test Electron local resources
-        run: npx electron electron/tests/localResourceService.smoke.cjs
+      - name: Verify native-only installer
+        run: ./scripts/verify-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: Tolfane-desktop-windows-x64
-          path: |
-            frontend/release/electron/*Setup*.exe
-            frontend/release/tauri/*setup.exe
+          if-no-files-found: error
+          path: frontend/release/tauri/*setup.exe

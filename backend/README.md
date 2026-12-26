@@ -122,7 +122,7 @@ register_backend(
 
 ### 本机 Agent 资源
 
-本机资源任务由 Electron / Tauri 客户端创建，使用桌面内置资源服务。服务器必须能访问客户端所在内网，需要配置：
+本机资源任务由 Tauri 2 客户端创建，使用桌面内置资源服务。服务器必须能访问客户端所在内网，需要配置：
 
 ```dotenv
 LOCAL_RESOURCES_MODE=intranet

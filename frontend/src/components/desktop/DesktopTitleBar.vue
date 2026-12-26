@@ -9,7 +9,6 @@ import UserMenu from '@/components/user/UserMenu.vue'
 import { useDesktopTabs } from '@/desktop/workspaceTabs'
 import { useAuthStore } from '@/stores/auth'
 import { useGlobalSearchStore } from '@/stores/globalSearch'
-import { getSddDesktop } from '@/utils/runtime'
 import { WORKSPACE_HOME } from '@/types/workspaceWindows'
 import DesktopCaptionButtons from './DesktopCaptionButtons.vue'
 import DesktopTabStrip from './DesktopTabStrip.vue'
@@ -17,7 +16,6 @@ import DesktopWorkspacePicker from './DesktopWorkspacePicker.vue'
 import { describeDesktopTab } from './desktopTabLabels'
 
 const emit = defineEmits<{ login: [] }>()
-const desktop = getSddDesktop()
 const windows = useDesktopTabs()!
 const { state, active, enabled, failed } = windows
 const route = useRoute()
@@ -127,8 +125,7 @@ onScopeDispose(() => {
       <span class="titlebar-login-avatar" aria-hidden="true"><User /></span>
       <span class="titlebar-login-label">{{ t('common.login') }}</span>
     </button>
-    <DesktopCaptionButtons v-if="desktop?.runtime === 'tauri'" :api="windows.api" @error="error" />
-    <div v-else class="caption-reserve" aria-hidden="true"></div>
+    <DesktopCaptionButtons :api="windows.api" @error="error" />
   </header>
 </template>
 

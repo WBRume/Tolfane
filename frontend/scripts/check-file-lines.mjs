@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 export const MAX_FILE_LINES = 1500
 export const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url))
 const SOURCE_EXTENSIONS = new Set([
-  '.vue', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs',
+  '.rs', '.vue', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs',
   '.css', '.scss', '.sass', '.less', '.html',
 ])
 

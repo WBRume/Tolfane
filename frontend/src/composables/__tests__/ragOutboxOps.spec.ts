@@ -25,7 +25,7 @@ vi.mock('@/utils/runtime', () => ({
   getSddDesktop: () => desktopMock.desktop,
 }))
 
-// jsdom 的 Blob 未实现 arrayBuffer()，而桌面保存分支依赖它（真实 Chromium/Electron 均有）。
+// jsdom 的 Blob 未实现 arrayBuffer()，而桌面保存分支依赖它（真实 Chromium/Tauri 均有）。
 // 用 FileReader 补一个最小 polyfill（直接 await 时可以正常推进）。
 if (typeof Blob.prototype.arrayBuffer !== 'function') {
   Blob.prototype.arrayBuffer = function (this: Blob) {
@@ -52,7 +52,7 @@ describe('ragOutboxOps / 下载-保存-确认标记 流程', () => {
     desktopMock.desktop = null
   })
 
-  it('Electron 保存对话框取消 → { saved:false, canceled:true }（不标记）', async () => {
+  it('Tauri 保存对话框取消 → { saved:false, canceled:true }（不标记）', async () => {
     desktopMock.desktop = {
       download: {
         save: vi.fn().mockResolvedValue({ saved: false, canceled: true, savedPath: null }),
@@ -62,7 +62,7 @@ describe('ragOutboxOps / 下载-保存-确认标记 流程', () => {
     expect(result).toEqual({ saved: false, canceled: true })
   })
 
-  it('Electron 保存成功（已写盘）→ { saved:true, canceled:false }（可标记）', async () => {
+  it('Tauri 保存成功（已写盘）→ { saved:true, canceled:false }（可标记）', async () => {
     desktopMock.desktop = {
       download: {
         save: vi.fn().mockResolvedValue({
@@ -76,7 +76,7 @@ describe('ragOutboxOps / 下载-保存-确认标记 流程', () => {
     expect(result).toEqual({ saved: true, canceled: false })
   })
 
-  it('saveBlobToDisk 把 Blob 字节与建议文件名交给 Electron 主进程', async () => {
+  it('saveBlobToDisk 把 Blob 字节与建议文件名交给 Tauri 主进程', async () => {
     const save = vi.fn().mockResolvedValue({ saved: true, canceled: false, savedPath: '/x' })
     desktopMock.desktop = { download: { save } }
     const blob = new Blob(['hello'], { type: 'text/markdown' })

@@ -22,8 +22,7 @@ function showWindowError(error: unknown) {
     </div>
     <span class="tool-title desktop-drag-region" data-tauri-drag-region>{{ t('diagram.title') }}</span>
     <div class="desktop-drag-region empty-titlebar" data-tauri-drag-region aria-hidden="true"></div>
-    <DesktopCaptionButtons v-if="chrome !== 'overlay'" :api="chrome" @error="showWindowError" />
-    <div v-else class="caption-reserve" aria-hidden="true"></div>
+    <DesktopCaptionButtons :api="chrome" @error="showWindowError" />
   </header>
 </template>
 

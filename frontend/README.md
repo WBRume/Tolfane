@@ -1,28 +1,20 @@
-# Tolfane 前端和双桌面构建
+# Tolfane Web 与桌面端
 
-[项目首页](../README.md) · [全部文档](../README.md#文档导航) · [后端启动](../backend/README.md) · [Docker 部署](../deploy/docker/README.md)
+[项目首页](../README.md) · [后端启动](../backend/README.md) · [Docker 部署](../deploy/docker/README.md)
 
-同一套 Vue 3 + TypeScript 页面运行于 Web、Electron 和 Tauri 2。浏览器使用服务器资源；本机资源任务、本地服务配置和本地协同在桌面客户端使用。客户端内置文件、Git、快照、Skills 和文档服务，无需另外安装资源服务或 IDE 插件。
-
-[开发](#开发) · [本地协同](#本地协同) · [Windows 打包](#windows-x64-安装包) · [开发检查](#适配边界和检查) · [语音输入](#语音输入构建时选择-api--离线--关闭)
+Vue 3 页面在浏览器和 Tauri 2 的系统 WebView 里运行。浏览器保留分享、邀请、登录和远端任务。桌面客户端还支持本机 Agent、仓库映射、本地协同、绘图和任务浮窗。
 
 ## 开发
 
-需要 Node.js 22.12+；先按[后端指南](../backend/README.md#首次启动)启动 API。以下命令均在 `frontend/` 目录执行：
+在 `frontend/` 使用 Node.js 22.12+ 安装前端构建工具。Windows 桌面开发还需要 Rust stable、Visual Studio C++ Build Tools 和 WebView2。运行已发布客户端只需系统 WebView。Git 和所选的本机 Agent 由开发者自行安装。
 
 ```powershell
 npm ci
-npm run dev             # 浏览器
-npm run dev:electron    # Electron 桌面端，不需要 Rust
+npm run dev           # Web
+npm run dev:tauri     # 桌面端
 ```
 
-两种启动命令任选其一。Web 默认访问 [localhost:5173](http://localhost:5173)，Vite 将 `/api` 和 `/ws` 代理到 `http://localhost:8000`；后端地址不同时，在 `frontend/.env.local` 设置 `VITE_DEV_API_TARGET`。桌面端通过客户端的服务器配置选择后端。
-
-Electron 开发沿用快速启动流程，预热入口和首页，在初始路由完成渲染后显示窗口。Vite 仅扫描 `index.html`，不把 Tauri 编译缓存或安装包内的 HTML 当作入口，文件监听也排除这些构建产物。Electron 使用已有 preload，仅 Tauri 等待异步桥接和原生 HTTP 初始化。桌面开发使用系统字体，避免外部字体网络请求。开发端口固定为 `127.0.0.1:5173`，端口占用会直接报错。
-
-开发工具按需打开，按 `F12` 切换。设置 `DESKTOP_DEVTOOLS=1` 可恢复启动时自动打开。
-
-Tauri 开发另外需要 Rust stable 和系统构建工具。Windows 安装 Visual Studio C++ Build Tools 和 WebView2，然后执行 `npm run dev:tauri`。Bun 由 npm 开发依赖提供，不要求全局安装。桌面用户无需安装 Node、Bun 或 Rust；本地 Agent 和 Git 的要求与原 Electron 相同。
+两种启动命令任选其一。开发端口为 `127.0.0.1:5173`。浏览器开发代理通过 `VITE_DEV_API_TARGET` 指定后端，默认连接本机 8000 端口。桌面端在客户端内填写远端服务地址即可使用，无需启动本地业务服务。桌面使用 hash 路由和原生 HTTP，浏览器保留 Web 路由和原有 Docker 镜像构建方式。
 
 ## Windows 标签页与窗口
 
@@ -51,49 +43,31 @@ Tauri 开发另外需要 Rust stable 和系统构建工具。Windows 安装 Visu
 ## Windows x64 安装包
 
 ```powershell
-npm run build:electron -- --win --x64
 npm run build:tauri -- --bundles nsis
+./scripts/verify-installer.ps1
 ```
 
-两种桌面应用均以 `Tolfane` 作为应用名称、窗口标题和主程序名（Windows 为 `Tolfane.exe`）。npm 包名为 `tolfane`。
-
-桌面端使用各自的固定应用标识定位默认配置和浏览器数据目录。
-
-两种安装包按桌面运行时分目录输出：Electron 为 `release/electron/Tolfane Setup <版本>.exe`，Tauri 为 `release/tauri/Tolfane_<版本>_x64-setup.exe`。CI 上传时保留 `electron/` 和 `tauri/` 目录。Electron 使用安装向导，支持选择安装目录。Tauri 的 `target/` 保留编译缓存和原始打包文件。
-
-Tauri 的业务 HTTP 请求使用原生 HTTP 通道，支持已配置的 HTTP/HTTPS 后端地址，避免 WebView 来源导致的 CORS 拒绝；Axios 的认证头、错误拦截器和超时行为继续生效。
-
-Tauri 包含编译后的桌面服务和内置本地资源 Worker，使用系统 WebView2；系统缺少 WebView2 时，安装器会联网下载，安装包体积不包含该下载大小。两轨共享版本号，安装标识和配置目录各自独立，允许并存。默认构建未签名。
-
-桌面构建使用相对资源路径和 hash 路由，并用系统字体回退避免远程字体失败阻断页面加载。Web 构建继续使用原有根路径和字体设置。Windows CI 会构建两种 NSIS 包、运行桥接和可执行文件测试、上传安装包。
+发布目录为 `release/tauri/Tolfane_<版本>_x64-setup.exe`。安装程序在缺少 WebView2 时下载系统运行库。CI 检查 NSIS 内容与解压完整性，校验脚本需要完整版 7-Zip，支持 `-SevenZip` 指定程序路径。默认未签名。
 
 ## 适配边界和检查
 
-`desktop/api.ts` 维护统一命令和事件协议。Electron preload 与 `src/desktop/initialize.ts` 的 Tauri 适配器复用它。Vue 入口在加载路由和 API 模块前安装适配器。`desktop/native.ts` 定义原生依赖边界，Tauri 端通过 `tauri-native.ts` 复用 `electron/ipc/` 中的业务实现。Rust 为本地工作区窗口提供原生对话框、外部打开和服务生命周期管理。主窗口管理会话浮窗，工作区标签布局由两个运行时共用的 `desktop/workspaceWindows.ts` 管理。
-
-本地资源实现位于 `desktop/local-resource/`。请求拦截器按原生桥接设置 `X-Client-Platform: desktop` 或 `web`；创建 API 拒绝没有桌面标识的 `LOCAL` 请求，返回 `403 / LOCAL_TASK_DESKTOP_REQUIRED`，不会创建任务或资源准备作业。
-
-常规 Web 检查：
+- `desktop/api.ts` 维护 Vue 接口。命令按域命名，例如 `git:get-status`。主窗口和工作区副窗通过 `src/desktop/initialize.ts` 连接 Rust。下载使用二进制 IPC。任务浮窗与绘图窗各有专用权限。
+- `src-tauri/src/` 实现窗口、配置、进程、网络与语音。 `resources/` 提供带令牌鉴权的资源服务，使用 `shared/contracts/schemas` 的命令和回执校验。 `collaboration/` 负责仓库检查、文件观察、内容索引、许可验证和按文件恢复。
+- 浏览器和桌面分别发送 `X-Client-Platform` 的 `web` 与 `desktop` 值。本机任务仍由服务端校验桌面权限。
+- 默认沿用原生应用标识和配置目录。首次运行只导入缺失的配置、快捷键和窗口布局。已有资源服务的身份、任务、SQLite 和 Git 索引沿用原目录以保留绝对路径。验收可将 `TOLFANE_DESKTOP_PROFILE` 设为独立的绝对目录，此时跳过导入。WebView2 的浏览器数据可用 `WEBVIEW2_USER_DATA_FOLDER` 单独隔离。请勿提交登录凭证和服务令牌。
 
 ```powershell
 npm run check:file-lines
-npm run test:run
+npm run typecheck
+npm run test:run -- --maxWorkers=3 --minWorkers=1
 npm run build
-npm run preview
+npm run check:native
+npm run test:native
 ```
 
-桌面相关检查：
+跨端验收在 `backend/` 执行 `python -m pytest tests/workspace_collaboration/test_desktop_bridge.py -q`，需要 Python 测试依赖、Git、Rust 和系统构建工具。测试会多次重启 Rust 测试程序，验证签名、交接、冲突恢复和持久化。
 
-```powershell
-npm run test:run -- src/desktop/__tests__ electron/ipc/__tests__/localResources.spec.ts
-npm run test:desktop:resources
-npx vue-tsc -b --pretty false
-npm run build:desktop:host
-node --test desktop/tests/host.smoke.mjs
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
-```
-
-Tauri 的当前 CI 发布目标是 Windows x64，其他平台的安装器尚未验证。
+桌面验收使用测试账号和专用克隆。连接远端后检查工作区、标签拆分与重启恢复，核对本地仓库 HEAD，执行交接和接收，用同一文件制造冲突并核对备份。退出后检查本地监听端口和受控子进程已经关闭。
 
 ## 语音输入：构建时选择 API / 离线 / 关闭
 
@@ -101,7 +75,7 @@ Tauri 的当前 CI 发布目标是 Windows x64，其他平台的安装器尚未�
 
 `SPEECH_BUILD_MODE` 在**前端构建进程的环境变量**中配置，修改后需要重新构建前端及桌面主进程：
 
-| 值 | 浏览器 | Electron / Tauri | 附加资源 |
+| 值 | 浏览器 | Tauri 2 | 附加资源 |
 | --- | --- | --- | --- |
 | `api`（默认） | 所选语音插件 | 所选语音插件 | 无本地模型或 Sherpa 依赖 |
 | `offline` | 不显示录音入口 | Sherpa-ONNX + SenseVoice-Small INT8 | 本地准备资源，可选随包携带 |
@@ -111,7 +85,6 @@ Tauri 的当前 CI 发布目标是 Windows x64，其他平台的安装器尚未�
 $env:SPEECH_BUILD_MODE = 'api'  # 也可为 offline / off
 $env:SPEECH_BUNDLE_ASSETS = '0'
 npm run build                       # Web
-npm run build:electron -- --win --x64
 npm run build:tauri -- --bundles nsis
 ```
 
@@ -182,7 +155,7 @@ npm run speech:prepare
 $env:SPEECH_BUILD_MODE = 'offline'
 $env:SPEECH_ASSETS_DIR = (Resolve-Path './offline-speech').Path
 $env:SPEECH_BUNDLE_ASSETS = '0'  # 外置资源，保持客户端安装包体积
-npm run dev:electron                # 或 npm run dev:tauri
+npm run dev:tauri
 ```
 
 准备脚本固定 Sherpa-ONNX 1.13.8（Windows x64 shared-MT/no-tts）和官方 SenseVoice-Small INT8 2024-07-17 模型，校验下载文件 SHA-256，只保留识别需要的可执行文件、DLL、模型、词表和许可证。**实际识别官方中文样例成功后**才生成最终资源目录及 `manifest.json`。下载失败、校验失败、DLL/模型无法加载都会报错，不留下半成品资源目录。目标目录已存在时不会覆盖；更换版本请指定新的 `SPEECH_ASSETS_DIR`。
@@ -202,21 +175,12 @@ offline-speech/
   manifest.json              # 准备脚本生成的来源、版本、平台、文件 SHA-256
 ```
 
-`SPEECH_BUILD_MODE=offline`、`SPEECH_BUNDLE_ASSETS=0` 可在没有资源的构建机上打包。运行时通过环境变量 `SPEECH_ASSETS_DIR` 指定本地目录，或将资源放到应用资源目录下的 `offline-speech/`（Electron 开发默认 `frontend/offline-speech/`）。缺失资源时录音按钮不可用，并提供缺失提示。
+`SPEECH_BUILD_MODE=offline`、`SPEECH_BUNDLE_ASSETS=0` 可在没有资源的构建机上打包。运行时通过环境变量 `SPEECH_ASSETS_DIR` 指定本地目录，或将资源放到应用资源目录下的 `offline-speech/`。缺失资源时录音按钮不可用，并提供缺失提示。
 
 只有显式设置 `SPEECH_BUNDLE_ASSETS=1` 才将 `SPEECH_ASSETS_DIR`（默认 `frontend/offline-speech/`）复制到安装包；仅允许与 `offline` 模式组合，资源或 Windows ONNX DLL 缺失、manifest 标注了不匹配的模型/平台/架构时会终止打包。关闭此选项时不会检测/下载/携带模型，构建机无需安装 Sherpa-ONNX。不要把整个上游开发包、测试音频或其他模型放入打包目录。
 
-离线音频通过桌面 IPC 传递，校验为 16 kHz 单声道 PCM16 WAV，并在独立临时目录识别；完成或取消后清理音频。识别进程有 120 秒超时，应用正常退出时等待识别进程终止和临时音频删除。
+离线音频使用 16 kHz 单声道 PCM16 WAV。Rust 校验资源哈希和 WAV 头，创建独立临时目录，限制识别进程运行 120 秒。退出和取消会终止受控进程并回收临时目录。
 
-真实桌面服务回归命令（需要本地资源，独立于不带模型的普通 CI）：
+### 真实离线样例
 
-```powershell
-$env:SPEECH_BUILD_MODE = 'offline'
-npm run build:desktop:host
-$env:SPEECH_TEST_WAV = 'C:\path\to\test_wavs\zh.wav'
-npm run test:desktop:speech
-```
-
-该检查直接调用编译后的 Tauri sidecar，使用官方样例执行真实识别、取消、再次识别、退出中断和临时音频清理。默认验证 `frontend/offline-speech/` 资源路径；设 `SPEECH_TEST_RESOURCE_ROOT` 可验证打包产物中包含 `offline-speech/` 的资源父目录。
-
-2026-10-06 Windows x64 验收：Electron 实际打包程序通过样例麦克风输入，断网完成「录音按钮 → AudioWorklet → preload IPC → 包内 Sherpa → 草稿追加」，同时验证草稿保留、不自动发送、取消和麦克风释放；Tauri 通过编译服务的真实推理/取消/退出清理，并完成携带资源的 NSIS 构建。Tauri WebView 前台录音及物理麦克风/系统授权仍需人工验收，不能用样例注入或服务测试替代。
+设置 `SPEECH_TEST_WAV` 为准备脚本使用的官方中文 WAV 的绝对路径，设置 `SPEECH_ASSETS_DIR` 后执行 `npm run test:native -- offline_sample_when_supplied`。不设置样例路径时常规测试不启动模型。麦克风权限、实体录音与输入框回填需要另行在客户端验收。

@@ -3,24 +3,18 @@
   "productName": "Tolfane",
   "private": true,
   "version": "0.0.0",
-  "description": "Tolfane Electron and Tauri desktop client",
+  "description": "Tolfane Web and Tauri 2 desktop client",
   "author": "Tolfane",
   "type": "module",
-  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "check:file-lines": "node scripts/check-file-lines.mjs",
     "prebuild": "npm run check:file-lines",
     "build": "vue-tsc -b && vite build",
-    "build:electron:main": "vite build --config vite.electron.config.ts",
-    "build:electron": "npm run build:desktop:frontend && npm run build:electron:main && electron-builder --config desktop/electron-builder.config.cjs",
     "build:desktop:frontend": "cross-env DESKTOP_BUILD=1 npm run build",
     "tauri": "tauri",
     "dev:tauri": "cross-env DESKTOP_BUILD=1 tauri dev",
     "build:tauri": "node desktop/build-tauri.mjs",
-    "build:tauri:frontend": "npm run build:desktop:frontend && npm run build:desktop:host",
-    "build:desktop:host": "tsc -p tsconfig.desktop-host.json && vite build --config vite.desktop-host.config.ts && node desktop/prepare-node.mjs",
-    "dev:electron": "concurrently -k \"cross-env DESKTOP_BUILD=1 vite --host 127.0.0.1 --strictPort\" \"vite build --config vite.electron.config.ts --watch\" \"wait-on http-get://127.0.0.1:5173 dist-electron/main.js && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "preview": "vite preview",
     "pretest": "npm run check:file-lines",
     "test": "vitest",
@@ -28,10 +22,10 @@
     "test:watch": "vitest --watch",
     "pretest:run": "npm run check:file-lines",
     "test:run": "vitest run",
-    "test:desktop:resources": "npm run build:desktop:host && vitest run --config vitest.resources.config.ts",
     "speech:prepare": "node desktop/speech/prepare.ts",
-    "test:desktop:speech": "node --test desktop/tests/speech.smoke.mjs",
-    "test:desktop:host": "node --test desktop/tests/host.smoke.mjs desktop/tests/stdio.smoke.mjs"
+    "typecheck": "vue-tsc -b",
+    "test:native": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
+    "check:native": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings"
   },
   "dependencies": {
     "@adnsistemas/upng": "1.0.4",
@@ -45,7 +39,6 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "axios": "^1.13.6",
-    "cross-spawn": "^7.0.6",
     "docx-preview": "^0.4.1",
     "echarts": "^6.0.0",
     "element-plus": "^2.13.6",
@@ -74,52 +67,17 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.1",
-    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^24.12.0",
     "@types/omggif": "1.0.5",
     "@vitejs/plugin-vue": "^6.0.5",
     "@vue/test-utils": "^2.4.6",
     "@vue/tsconfig": "^0.9.0",
-    "concurrently": "^9.2.1",
     "cross-env": "^10.1.0",
-    "electron": "^39.2.7",
-    "electron-builder": "^26.0.12",
     "jsdom": "^26.1.0",
     "json-schema-to-typescript": "^15.0.4",
     "typescript": "~5.9.3",
     "vite": "^8.0.1",
     "vitest": "^2.1.9",
-    "vue-tsc": "^3.2.5",
-    "wait-on": "^9.0.3"
-  },
-  "build": {
-    "appId": "com.sddnative.desktop",
-    "productName": "Tolfane",
-    "icon": "src-tauri/icons/icon.png",
-    "directories": {
-      "output": "release/electron"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "package.json"
-    ],
-    "win": {
-      "target": "nsis",
-      "icon": "src-tauri/icons/icon.ico",
-      "signAndEditExecutable": true,
-      "forceCodeSigning": false,
-      "verifyUpdateCodeSignature": false
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "mac": {
-      "target": "dmg"
-    },
-    "linux": {
-      "target": "AppImage"
-    }
+    "vue-tsc": "^3.2.5"
   }
 }

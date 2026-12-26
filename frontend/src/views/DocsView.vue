@@ -128,7 +128,7 @@ watch(activeTab, async (newTab) => {
             <h1>Tolfane — 开发态资产管理 + AI 可追溯协作平台</h1>
             <p class="lead">
               Tolfane 旨在彻底改变传统“把需求丢给 AI 然后开盲盒”的不可控模式。
-              平台以同一套前端能力贯通 <strong>Web、Electron 与 Tauri 2 双桌面端</strong>，统一调度 <strong>Claude Code、OpenCode 与 DSH</strong> 多引擎协作，
+              平台以同一套前端能力贯通 <strong>Web、Tauri 2 桌面端</strong>，统一调度 <strong>Claude Code、OpenCode 与 DSH</strong> 多引擎协作，
               将需求白板、原文审阅、代码沙盘、本地协同、人机差异与执行证据转化为结构化数字资产，
               构建从<strong>需求建模 → 契约隔离 → 多引擎协同 → 差异归因 → 过程收尾 → 知识晋升</strong>的确定性工程闭环。
             </p>
@@ -282,7 +282,7 @@ watch(activeTab, async (newTab) => {
                 桌面本地协同、基线三方合并与产物在线预览导出
               </h3>
               <p class="mt-2 text-slate-600">
-                Electron 与 Tauri 2 桌面客户端内置 Node 本地资源运行时，本地协同通过纯 IPC 通道执行、不占用监听端口：
+                Tauri 2 桌面客户端内置 Rust 本地资源运行时，本地协同通过纯 IPC 通道执行、不占用监听端口：
               </p>
               <ul class="mt-3">
                 <li><strong>本地协同与 IDE 直达</strong>：服务端跑 AI 任务的同时，开发者可在本机编辑器改代码；本地文件变更自动驱动界面刷新并按对话轮次保留备份；Diff 工具栏与行号旁提供一键跳转 <strong>VS Code、IntelliJ IDEA 或 PyCharm</strong> 精确定位。</li>
@@ -427,7 +427,7 @@ watch(activeTab, async (newTab) => {
             <div class="stack-grid">
               <div class="stack-item">
                 <div class="stack-label">前端视图与双桌面端</div>
-                <div class="stack-value">Vue 3.5 + Vite + TypeScript + Pinia + Monaco + Electron / Tauri 2</div>
+                <div class="stack-value">Vue 3.5 + Vite + TypeScript + Pinia + Monaco + Tauri 2</div>
               </div>
               <div class="stack-item">
                 <div class="stack-label">中枢调度与跨端契约</div>

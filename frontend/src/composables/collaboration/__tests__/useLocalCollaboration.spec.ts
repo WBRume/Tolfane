@@ -221,7 +221,7 @@ describe('local collaboration coordinator', () => {
     mocks.native.mockClear()
     mocks.native.mockImplementation(async ({ kind, payload }) => {
       expect(kind).toBe('read_object'); expect(payload.optional).toBe(true)
-      if (legacy) throw new Error("Error invoking remote method 'sdd:collaboration:execute': Error: LOCAL_CONTENT_OBJECT_MISSING")
+      if (legacy) throw new Error("Error invoking remote method 'collaboration:execute': Error: LOCAL_CONTENT_OBJECT_MISSING")
       return null
     })
     mocks.api.object.mockResolvedValue(new TextEncoder().encode('cloud text').buffer)
@@ -262,7 +262,7 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.post).not.toHaveBeenCalled()
   })
   it.each([
-    "Error invoking remote method 'sdd:collaboration:execute': Error: ENOENT: no such file or directory, open 'C:\\profile\\collaboration\\bindings\\TASK.json'",
+    "Error invoking remote method 'collaboration:execute': Error: ENOENT: no such file or directory, open 'C:\\profile\\collaboration\\bindings\\TASK.json'",
     "ENOENT: no such file or directory, open '/profile/collaboration/bindings/TASK.json'",
     'COLLABORATION_BINDING_MISSING',
   ])('treats only the missing local task binding as an empty backup list on older hosts: %s', async message => {
@@ -796,7 +796,7 @@ describe('local collaboration coordinator', () => {
     let exists = false
     mocks.native.mockImplementation(async request => {
       if (request.kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories, client_id: state.client_id, instance_id: state.instance_id }
-      if (['status', 'binding'].includes(request.kind) && !exists) throw new Error(`Error invoking remote method 'sdd:collaboration:execute': ENOENT: no such file or directory, open 'C:/profile/collaboration/bindings/${manifest.task_id}.json'`)
+      if (['status', 'binding'].includes(request.kind) && !exists) throw new Error(`Error invoking remote method 'collaboration:execute': ENOENT: no such file or directory, open 'C:/profile/collaboration/bindings/${manifest.task_id}.json'`)
       if (request.kind === 'prepare') exists = true
       return nativeImplementation(request)
     })

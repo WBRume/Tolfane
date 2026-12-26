@@ -118,7 +118,7 @@ class OAuthProvider(abc.ABC):
 
         - ``web`` → ``OAUTH_{NAME}_REDIRECT_URI_WEB``
         - ``desktop`` → ``OAUTH_{NAME}_REDIRECT_URI_DESKTOP`` 模板，
-          运行时将 ``127.0.0.1`` 的端口替换为 Electron 本地回环服务的实际端口
+          运行时将 ``127.0.0.1`` 的端口替换为 Tauri 本地回环服务的实际端口
           （RFC 8252 / 拍板 #10：``http://127.0.0.1:{port}/callback``）。
         """
         if client_type == "desktop":

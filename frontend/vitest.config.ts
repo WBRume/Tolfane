@@ -8,12 +8,11 @@ export default defineConfig({
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
       '@harmonyos-sans': fileURLToPath(new URL('./node_modules/harmonyos-sans-sc-webfont-splitted/dist', import.meta.url)),
-      'node:sqlite': fileURLToPath(new URL('./desktop/local-resource/tests/sqlite.ts', import.meta.url)),
     },
   },
   test: {
-    exclude: [...configDefaults.exclude, 'desktop/local-resource/tests/**', 'desktop/tests/ide.test.ts'],
     environment: 'jsdom',
+    exclude: [...configDefaults.exclude, 'output/**'],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     clearMocks: true,

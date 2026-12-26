@@ -113,7 +113,7 @@ export type SddDesktopApi = {
   speech?: import('./offlineSpeech').OfflineSpeechApi
   attention?: { set: (payload: { flash: boolean; hitlCount: number }) => Promise<{ ok: boolean }> }
   webhooks?: { send: (payload: import('./taskAwareness').WebhookRequest) => Promise<{ ok: boolean; error?: string }> }
-  runtime?: 'electron' | 'tauri'
+  runtime?: 'tauri'
   resources?: {
     configureRoots?: (payload: { backend: string; resourceServiceUrl: string; workspaceRoot: string; repoRoots: string[] }) => Promise<{ managed: boolean }>
     ensure: (payload: { backend: string }) => Promise<{ resource_service_url: string; host_token: string }>

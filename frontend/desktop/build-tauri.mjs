@@ -19,7 +19,6 @@ try {
   const speechConfig = {
     bundle: {
       resources: {
-        '../dist-desktop-host/': 'desktop-host/',
         ...(speech.bundled ? { [`${speech.assetsDirectory.replaceAll('\\', '/')}/`]: 'offline-speech/' } : {}),
       },
       ...(speech.mode !== 'off' ? { macOS: { infoPlist: 'Info.speech.plist' } } : {}),

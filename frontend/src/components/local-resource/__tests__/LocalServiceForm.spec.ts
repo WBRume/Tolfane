@@ -361,7 +361,7 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
     wrapper.unmount()
   })
 
-  it('prefers Electron mappings over browser preferences', async () => {
+  it('prefers Tauri mappings over browser preferences', async () => {
     saveRepoPreferences('ws-123', '', [{ repository_id: 'repo-1', configured_git_url: 'git@github.com:owner/repo.git', local_path: 'G:/browser/repo' }])
     const spy = vi.spyOn(useLocalAgentStore(), 'mappingFor').mockReturnValue({ localPath: 'G:/desktop/repo' } as any)
     const wrapper = mount(LocalServiceForm, { props: { workspaceId: 'ws-123' } })
@@ -373,7 +373,7 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
     spy.mockRestore()
   })
 
-  it('synchronizes Electron mappings through the validated desktop store', async () => {
+  it('synchronizes Tauri mappings through the validated desktop store', async () => {
     const config = desktopMock.config as typeof desktopMock.config & { setRepoMapping?: ReturnType<typeof vi.fn> }
     config.setRepoMapping = vi.fn()
     const store = useLocalAgentStore()

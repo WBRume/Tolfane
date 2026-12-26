@@ -148,7 +148,7 @@ const submitAdminConfirm = async (): Promise<void> => {
   }
 }
 
-/* Electron 桌面端：本地回环服务在主进程解析回调（T05），
+/* Tauri 桌面端：本地回环服务在主进程解析回调（T05），
    浏览器侧本页仅处理 web 回调；client_type=desktop 仅作预留标识 */
 const isDesktopCallback = (): boolean => route.query.client_type === 'desktop'
 void isDesktopCallback

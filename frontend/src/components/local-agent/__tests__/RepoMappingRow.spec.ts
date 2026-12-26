@@ -152,7 +152,7 @@ describe('RepoMappingRow Component', () => {
     wrapper.unmount()
   })
 
-  it('supports typing path and saving mapping in web environment without electron', async () => {
+  it('supports typing path and saving mapping in web environment without tauri', async () => {
     mockEnv.isDesktop = false
     const store = useLocalAgentStore()
     await store.setWorkspaceContext({ id: 'ws-web', git_repo_url: 'git@github.com:owner/web-repo.git' })

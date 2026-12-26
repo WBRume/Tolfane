@@ -311,7 +311,7 @@ async def test_stop_by_run_token_discovery_kills_exact_token_target():
     # 排除，普通工具子进程（无 marker）仍会被精确匹配。
     not_before = datetime.now(timezone.utc)
     target = subprocess.Popen(
-        [sys.executable, "-c", _SLEEP_SOURCE, "workspace-node"],
+        [sys.executable, "-c", _SLEEP_SOURCE, "task-worker"],
         start_new_session=True,
         env={**os.environ, "AGENT_RUN_TOKEN": token},
     )

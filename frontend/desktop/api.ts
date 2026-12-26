@@ -1,16 +1,16 @@
 import type { SddDesktopApi } from '../src/types/sddDesktop'
 
 export type DesktopBridge = {
-  runtime: 'electron' | 'tauri'
+  runtime: 'tauri'
   platform: string
   secondaryWorkspaceWindow?: boolean
   invoke<T>(channel: string, payload?: unknown): Promise<T>
   subscribe(channel: string, listener: (payload: any) => void): () => void
 }
 
-/** One command and event contract for both desktop shells. */
+/** Keep Vue call sites independent of the native transport. */
 export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
-  const invoke = <T>(name: string, payload?: unknown) => bridge.invoke<T>(`sdd:${name}`, payload)
+  const invoke = <T>(name: string, payload?: unknown) => bridge.invoke<T>(name, payload)
   const repo = <T>(name: string, repoPath: string, extra = {}) => invoke<T>(`git:${name}`, { repoPath, ...extra })
   return {
     runtime: bridge.runtime,
@@ -27,14 +27,14 @@ export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
       drag: (tabId, phase) => invoke('workspace-window:drag', { tabId, phase }),
       moveWindow: grab => invoke('workspace-window:move', grab),
       control: action => invoke('workspace-window:control', action),
-      onUpdate: listener => bridge.subscribe('sdd:workspace-window:update', listener),
-      onDropHint: listener => bridge.subscribe('sdd:workspace-window:drop-hint', listener),
+      onUpdate: listener => bridge.subscribe('workspace-window:update', listener),
+      onDropHint: listener => bridge.subscribe('workspace-window:drop-hint', listener),
     } : undefined,
     taskFloats: bridge.secondaryWorkspaceWindow ? undefined : {
       prepare: request => invoke('task-float:prepare', request),
       place: request => invoke('task-float:place', request),
       close: id => invoke('task-float:close', { id }),
-      onClosed: listener => bridge.subscribe('sdd:task-float:closed', listener),
+      onClosed: listener => bridge.subscribe('task-float:closed', listener),
     },
     speech: {
       status: () => invoke('speech:status'),
@@ -50,7 +50,7 @@ export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
     },
     collaboration: {
       execute: payload => invoke('collaboration:execute', payload),
-      onChanged: listener => bridge.subscribe('sdd:collaboration:changed', listener),
+      onChanged: listener => bridge.subscribe('collaboration:changed', listener),
     },
     download: { save: payload => invoke('download:save', payload) },
     git: {
@@ -70,8 +70,8 @@ export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
     process: {
       runCommand: payload => invoke('process:run-command', payload),
       cancelCommand: runId => invoke('process:cancel-command', { runId }),
-      onCommandOutput: listener => bridge.subscribe('sdd:process:output', listener),
-      onCommandExit: listener => bridge.subscribe('sdd:process:exit', listener),
+      onCommandOutput: listener => bridge.subscribe('process:output', listener),
+      onCommandExit: listener => bridge.subscribe('process:exit', listener),
     },
     config: {
       getConfig: () => invoke('config:get'),
@@ -87,7 +87,7 @@ export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
     },
     oauth: {
       start: payload => invoke('oauth:start', payload),
-      onTicket: listener => bridge.subscribe('sdd:oauth:ticket', listener),
+      onTicket: listener => bridge.subscribe('oauth:ticket', listener),
     },
   }
 }

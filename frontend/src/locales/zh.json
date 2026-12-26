@@ -364,7 +364,7 @@
     },
     "showcase_bottom": {
       "items": [
-        { "kicker": "全端支持", "value": "Web · Electron · Tauri 2" },
+        { "kicker": "全端支持", "value": "Web · Tauri 2" },
         { "kicker": "多引擎调度", "value": "Claude Code · OpenCode · DSH" },
         { "kicker": "桌面运行时", "value": "纯 IPC 通道 · 无端口占用" },
         { "kicker": "可信工具链", "value": "MCP · OpenAPI · SenseVoice" }
