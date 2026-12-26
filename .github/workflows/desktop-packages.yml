@@ -3,7 +3,7 @@ name: Desktop packages
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['frontend/**', '.github/workflows/desktop-packages.yml']
+    paths: ['apps/**', 'contracts/**', 'crates/**', 'tools/**', 'Cargo.*', 'package*.json', '.github/workflows/desktop-packages.yml']
   push:
     tags: ['v*']
 
@@ -18,7 +18,6 @@ jobs:
       SPEECH_BUNDLE_ASSETS: '0'
     defaults:
       run:
-        working-directory: frontend
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
@@ -26,23 +25,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: frontend/src-tauri
       - run: npm ci
-      - run: npm run check:native
-      - run: npm run test:native
-      - run: npm run test:run -- --maxWorkers=3 --minWorkers=1
+      - run: cargo clippy --locked -p workspace-desktop --all-targets -- -D warnings
+      - run: cargo test --locked -p workspace-desktop
+      - run: npm test -- --maxWorkers=3 --minWorkers=1
       - name: Build Tauri NSIS
-        run: npm run build:tauri -- --bundles nsis
+        run: npm run build:desktop -- --bundles nsis
       - name: Verify native-only installer
-        run: ./scripts/verify-installer.ps1
+        run: ./apps/desktop/scripts/verify-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: Tolfane-desktop-windows-x64
           if-no-files-found: error
-          path: frontend/release/tauri/*setup.exe
+          path: apps/desktop/release/tauri/*setup.exe

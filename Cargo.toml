@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["apps/desktop", "crates/workspace-core", "services/workspace-agent", "integrations/workspace-joint/shell"]
+default-members = ["crates/workspace-core", "services/workspace-agent", "integrations/workspace-joint/shell"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+hex = "0.4"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "serde"] }
+subtle = "2"
+workspace-core = { path = "crates/workspace-core" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[profile.node]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "unwind"

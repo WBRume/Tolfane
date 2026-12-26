@@ -1,0 +1,52 @@
+[package]
+name = "workspace-agent"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+workspace-core.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+hex.workspace = true
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+tokio = { version = "1", features = ["full"] }
+tokio-util = {version = "0.7",features=["io"]}
+axum = { version = "0.8", features = ["ws"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+parking_lot = "0.12"
+libc = "0.2"
+chrono = "0.4"
+regex = "1"
+url = "2"
+walkdir = "2"
+zstd = "0.13"
+futures-util = "0.3"
+rayon = "1"
+tree-sitter = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-php = "0.24"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-kotlin-ng = "1.1"
+
+sha1 = "0.10"
+fs2 = "0.4"
+similar = "2"
+unicode-normalization = "0.1"
+reqwest = {version="0.12",default-features=false,features=["blocking","json","rustls-tls"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Security","Win32_System_JobObjects","Win32_System_Threading","Win32_Foundation"]}
+
+[build-dependencies]
+serde_json.workspace = true

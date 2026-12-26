@@ -1,6 +1,6 @@
 # Tolfane 全局搜索部署
 
-[项目首页](../../README.md) · [后端配置](../../backend/README.md) · [Docker 部署](../docker/README.md)
+[项目首页](../../README.md) · [后端配置](../../services/control/README.md) · [Docker 部署](../docker/README.md)
 
 ## PostgreSQL
 
@@ -16,7 +16,7 @@ SEARCH_EMBEDDING_MODEL=BAAI/bge-m3
 SEARCH_EMBEDDING_API_KEY=
 ```
 
-复制配置到本机 `backend/.env` 或部署目录的 `.env`，也可在系统配置的全局搜索页面设置向量服务。密钥只保存在服务端。PostgreSQL 向量索引接受 1024 维向量。
+复制配置到本机 `services/control/.env` 或部署目录的 `.env`，也可在系统配置的全局搜索页面设置向量服务。密钥只保存在服务端。PostgreSQL 向量索引接受 1024 维向量。
 
 只需要全文检索时，在全局搜索配置中选择「PostgreSQL 全文检索」，或设置 `SEARCH_BACKEND=postgresql_lexical`。此模式无需向量模型或 API Key，已有的向量配置会保留供切换时使用。
 
@@ -24,7 +24,7 @@ SEARCH_EMBEDDING_API_KEY=
 
 向量候选在融合前须满足余弦相似度门槛。默认模型实测采用 0.58，单个西文词及最多四字的中文短词采用 0.70。关键词路径独立返回全文命中。
 
-业务写入与变更事件在同一事务内提交。搜索 worker 回填和更新 PostgreSQL 投影，再由向量 worker 异步计算。正文更新时删除旧向量，检索回表复核权限、来源版本和删除状态。更换向量模型会使用新的向量空间并回填。默认由 API 启动两个 worker；使用 Compose 独立 worker 时，在部署 `.env` 设置 `SEARCH_WORKERS_ENABLED=false`，启动 `search` profile。API 和 worker 使用同一业务库、Redis 和密钥。
+业务写入与变更事件在同一事务内提交。搜索 worker 回填和更新 PostgreSQL 投影，再由向量 worker 异步计算。正文更新时删除旧向量，检索回表复核权限、来源版本和删除状态。更换向量模型会使用新的向量空间并回填。默认由 API 启动两个 worker；使用 Compose 独立 worker 时，在部署 `.env` 设置 `SEARCH_WORKERS_ENABLED=false`，启动 `search` profile。使用 Compose 自带的执行节点时保留 `node`，例如 `COMPOSE_PROFILES=node,search`。API 和 worker 使用同一业务库、Redis 和密钥。
 
 ```powershell
 python -m app.domains.search.cli status

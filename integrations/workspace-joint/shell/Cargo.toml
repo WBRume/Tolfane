@@ -1,0 +1,8 @@
+[package]
+name = "joint-bash"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+anyhow.workspace = true

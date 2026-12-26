@@ -1,11 +1,11 @@
 {
   "include": [
-    "backend/app",
-    "backend/tests",
-    "backend/alembic",
-    "backend/benchmarks",
-    "backend/scripts",
-    "backend/check_file_lines.py"
+    "services/control/app",
+    "services/control/tests",
+    "services/control/alembic",
+    "services/control/benchmarks",
+    "services/control/scripts",
+    "services/control/check_file_lines.py"
   ],
   "exclude": [
     "**/__pycache__",
@@ -18,11 +18,9 @@
     "**/build",
     "**/*.egg-info",
     "**/.eggs",
-
     ".venv",
-    "backend/venv",
-    "backend/.venv",
-
+    "services/control/venv",
+    "services/control/.venv",
     ".agents",
     ".claude",
     ".github",
@@ -37,8 +35,7 @@
     ".zcode",
     ".trae",
     ".atomcode",
-
-    "frontend",
+    "apps",
     "output",
     "tmp",
     "data",
@@ -49,18 +46,17 @@
     "deploy",
     "integrations",
     "uploads",
-
-    "backend/.ropeproject",
-    "backend/logs",
-    "backend/storage",
-    "backend/tmp",
-    "backend/data",
-    "backend/uploads",
-    "backend/scratch",
-    "backend/app/logs",
-    "backend/app/skills_store",
-    "backend/app/assets_store",
-    "backend/app/uploads"
+    "services/control/.ropeproject",
+    "services/control/logs",
+    "services/control/storage",
+    "services/control/tmp",
+    "services/control/data",
+    "services/control/uploads",
+    "services/control/scratch",
+    "services/control/app/logs",
+    "services/control/app/skills_store",
+    "services/control/app/assets_store",
+    "services/control/app/uploads"
   ],
   "pythonVersion": "3.10",
   "typeCheckingMode": "basic",
@@ -68,9 +64,9 @@
   "venv": ".venv",
   "executionEnvironments": [
     {
-      "root": "backend",
+      "root": "services/control",
       "extraPaths": [
-        "backend"
+        "services/control"
       ]
     }
   ]

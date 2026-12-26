@@ -66,34 +66,49 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 ### 功能开发与并行交付
 1. **需求审阅**：创建工作区并上传需求文档，团队在原文画布讨论修订、完成拆分评审并指派责任人。
 2. **协作推进**：关联需求创建任务，多人通过协作预输入、引导、分享链接与决策标记共同推进。
-3. **本机协同与验收**：在桌面端开启**本地协同**于 IDE 调试改代码；多人并行改动遇分歧时由专家裁决并自动对齐，最终仍由开发者在本地 `git push` 并通过 GitLab / GitHub MR 与外部 CI 合入。[本地协同](frontend/README.md#本地协同) · [并行协同部署](backend/README.md#并行开发协同与-opencode-插件部署)
+3. **本机协同与验收**：在桌面端开启**本地协同**于 IDE 调试改代码；多人并行改动遇分歧时由专家裁决并自动对齐，最终仍由开发者在本地 `git push` 并通过 GitLab / GitHub MR 与外部 CI 合入。[本地协同](apps/web/README.md#本地协同) · [并行协同部署](services/control/README.md#并行开发协同与-opencode-插件部署)
 4. **审阅收尾**：查看计划文档与人机差异、预览/导出交付产物，上传结项证据完成需求验收。
 
 ### 问题定位与沉淀
 1. **匹配规程**：创建问题定位任务并提交日志或异常现象，平台推荐匹配的分析指引型诊断规程。
 2. **分阶段排查**：按探针采证、假说实验、症状复现与补丁回归分阶段推进，并由人工审批关键结论。
-3. **案例复用**：沉淀结构化排障案例，并通过后台提炼新规程草案持续复用。[诊断规程说明](backend/app/domains/diagnosis_playbook/README.md)
+3. **案例复用**：沉淀结构化排障案例，并通过后台提炼新规程草案持续复用。[诊断规程说明](services/control/app/domains/diagnosis_playbook/README.md)
 
 ---
 
+## 工程目录
+
+| 位置 | 用途 |
+| --- | --- |
+| [apps/web](apps/web/README.md) | 浏览器和桌面共用的 Vue 界面 |
+| [apps/desktop](apps/desktop/README.md) | 原生窗口、本机资源与本地协同 |
+| [services/control](services/control/README.md) | Python API、业务数据、审批和 Agent 调度 |
+| [services/workspace-agent](services/workspace-agent/README.md) | Rust 执行节点，管理 Git、工作区、联合开发和独立交付 |
+| [crates/workspace-core](crates/workspace-core) | 桌面和节点共用的文件路径、技能与会话处理 |
+| [contracts](contracts) | 跨端数据结构、校验规则和节点命令 |
+| [integrations/workspace-joint](integrations/workspace-joint) | OpenCode 插件和静态命令包装器 |
+
+[执行节点重构与实机验收](docs/architecture/workspace-agent-delivery.md) 收录模块边界、构建检查、XFS 实测和客户端验收记录。
+
 ## 快速开始
+
+根目录管理 Cargo 和 npm 工作区。使用稳定版 Rust 和 Node.js 22.12 以上版本。控制面的 MockJS 单独安装，运行 `npm ci --prefix services/control`。在 Windows 可用 `powershell -File tools/dev.ps1 check` 检查命令入口。准备好数据库、Redis 和开发配置后，`start.bat` 默认启动节点、控制面和 Web，`close.bat` 按记录的 PID 与启动时间关闭对应进程。也可按需使用 `start.bat desktop`、`start.bat node control` 或 `close.bat web`。桌面开发会自行启动 Vite。连接远程环境时只启动桌面端。
 
 ### 本机开发
 
 准备 **Python 3.10+、Node.js 22.12+、PostgreSQL 18（`pg_jieba`、`pgvector`）、Redis、Git**，以及至少一个可用 Agent（Claude Code / OpenCode / DSH）。
 
-1. 按[后端启动指南](backend/README.md#首次启动)准备数据库与 Redis、执行迁移并启动单进程 API。
+1. 按[后端启动指南](services/control/README.md#首次启动)准备数据库与 Redis、执行迁移并启动单进程 API。
 2. 在新终端启动前端：
 
    ```powershell
-   cd frontend
    npm ci
    npm run dev
    ```
 
 3. 访问 [http://localhost:5173](http://localhost:5173) 注册登录（首个账号为管理员），在系统配置完成 Agent 连接校验即可使用。
 
-> 使用本机 Agent 资源、本地协同、任务浮窗或绘图板时，将 `npm run dev` 换为 `npm run dev:tauri`。桌面端使用系统 WebView，文件、窗口、Git、离线识别调度和本地协同由 Rust 执行。打包执行 `npm run build:tauri -- --bundles nsis`。构建与验收见[前端与桌面指南](frontend/README.md)。
+> 使用本机 Agent 资源、本地协同、任务浮窗或绘图板时，将 `npm run dev` 换为 `npm run dev:desktop`。桌面端使用系统 WebView，文件、窗口、Git、离线识别调度和本地协同由 Rust 执行。打包执行 `npm run build:desktop -- --bundles nsis`。构建与验收见[前端与桌面指南](apps/web/README.md)。
 
 ### Docker 部署
 
@@ -105,23 +120,23 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 | 文档 | 什么时候看 |
 | --- | --- |
-| [后端启动与开发](backend/README.md) | 首次安装、Agent 配置与扩展、托管存储、远程节点、并行协同 OpenCode 插件部署与排错 |
-| [前端与桌面客户端](frontend/README.md) | Web 和 Tauri 2 开发、本地协同、桌面打包与语音输入 |
+| [后端启动与开发](services/control/README.md) | 首次安装、Agent 配置与扩展、托管存储、远程节点、并行协同 OpenCode 插件部署与排错 |
+| [前端与桌面客户端](apps/web/README.md) | Web 和 Tauri 2 开发、本地协同、桌面打包与语音输入 |
 | [Docker 部署](deploy/docker/README.md) | 容器编排、Agent 连接、数据持久化与更新排错 |
 | [全局搜索部署](deploy/search/README.md) | PostgreSQL 混合检索、Elasticsearch 配置与回填 |
-| [诊断规程](backend/app/domains/diagnosis_playbook/README.md) | 案例晋升、分析指引与分阶段审批流程 |
-| [OpenCode 真实恢复验收](backend/tests/live_opencode/README.md) | 断流恢复与进程重启回归验证 |
-| [数据库迁移](backend/alembic/README.md) | 升级数据库结构或编写迁移脚本 |
+| [诊断规程](services/control/app/domains/diagnosis_playbook/README.md) | 案例晋升、分析指引与分阶段审批流程 |
+| [OpenCode 真实恢复验收](services/control/tests/live_opencode/README.md) | 断流恢复与进程重启回归验证 |
+| [数据库迁移](services/control/alembic/README.md) | 升级数据库结构或编写迁移脚本 |
 
 ---
 
 ## 当前边界
 
-- **本地协同与本机资源依赖桌面端**：浏览器支持服务端任务、差异审阅与冲突验收；本地协同仅适用于服务器研发任务，本机 Agent 资源需在桌面端配合内网配置启用，见[本机 Agent 资源](backend/README.md#本机-agent-资源)。
-- **并行开发协同部署要求**：需配置独立的 Linux 执行节点并启用 OpenCode 插件，详见[并行开发协同与 OpenCode 插件部署](backend/README.md#并行开发协同与-opencode-插件部署)。
+- **本地协同与本机资源依赖桌面端**：浏览器支持服务端任务、差异审阅与冲突验收；本地协同仅适用于服务器研发任务，本机 Agent 资源需在桌面端配合内网配置启用，见[本机 Agent 资源](services/control/README.md#本机-agent-资源)。
+- **并行开发协同部署要求**：需配置独立的 Linux 执行节点并启用 OpenCode 插件，详见[并行开发协同与 OpenCode 插件部署](services/control/README.md#并行开发协同与-opencode-插件部署)。
 - **诊断规程仅保留分析指引**：仅提供分析指引与分阶段人工审批，不包含独立物理实验执行器。
 - **部分知识页面仍在建设**：工作区资产「知识库」及知识中心部分子页面目前为占位页。
-- **API 需单进程运行**：请勿直接增加 API worker 或容器副本；分离仓库与执行负载请部署独立执行节点，见[服务端工作区存储](backend/README.md#服务端工作区存储)。
+- **API 需单进程运行**：请勿直接增加 API worker 或容器副本；分离仓库与执行负载请部署独立执行节点，见[服务端工作区存储](services/control/README.md#服务端工作区存储)。
 
 ---
 

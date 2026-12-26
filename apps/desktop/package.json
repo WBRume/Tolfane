@@ -1,0 +1,17 @@
+{
+  "name": "@tolfane/desktop",
+  "productName": "Tolfane",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cross-env DESKTOP_BUILD=1 tauri dev",
+    "build": "node scripts/build-tauri.mjs",
+    "tauri": "tauri",
+    "speech:prepare": "node scripts/speech/prepare.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.1",
+    "cross-env": "^10.1.0"
+  }
+}

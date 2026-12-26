@@ -1,0 +1,195 @@
+use super::*;
+use crate::{storage::git, Settings};
+use std::time::{Duration, Instant};
+use trees::Body;
+mod delivery_trials;
+mod documents;
+mod permissions;
+mod projections;
+mod recovery;
+mod workflow;
+fn body(text: &str) -> Body {
+    Some((text.as_bytes().to_vec(), false))
+}
+fn author(name: &str) -> Author {
+    Author {
+        id: name.to_owned(),
+        ..Default::default()
+    }
+}
+fn setup() -> Result<(tempfile::TempDir, Node)> {
+    let dir = tempfile::tempdir()?;
+    let node = Node::open(Settings::testing(dir.path().to_owned(), "worktree"))?;
+    Ok((dir, node))
+}
+const SOURCE: &str = "def price(x):\n    return x * 1 + 0\n";
+const FILE: &str = "shop/price.py";
+struct Lab {
+    node: Node,
+    source: PathBuf,
+    _dir: tempfile::TempDir,
+}
+impl Lab {
+    fn new(content: &str) -> Result<Self> {
+        let (dir, node) = setup()?;
+        let source = dir.path().join("imports/shop");
+        fs::create_dir_all(&source)?;
+        git(&node, &source, &["init", "-b", "main"])?;
+        git(&node, &source, &["config", "core.autocrlf", "false"])?;
+        git(
+            &node,
+            &source,
+            &["config", "user.email", "lab@test.invalid"],
+        )?;
+        git(&node, &source, &["config", "user.name", "Lab"])?;
+        fs::write(source.join("price.py"), content)?;
+        git(&node, &source, &["add", "price.py"])?;
+        git(&node, &source, &["commit", "-m", "first"])?;
+        crate::storage::dispatch(
+            &node,
+            "workspace.create",
+            &json!({"workspace_path":node.root.join("workspaces/space"),"workspace_id":"space"}),
+        )?;
+        Ok(Self {
+            node,
+            source,
+            _dir: dir,
+        })
+    }
+    fn task(&self, name: &str) -> PathBuf {
+        self.node.root.join("tasks").join(name)
+    }
+    fn work(&self, name: &str) -> PathBuf {
+        self.node.root.join("joint-work").join(name)
+    }
+    fn register(&self, name: &str, repositories: Value) -> Result<()> {
+        crate::storage::dispatch(
+            &self.node,
+            "task.register",
+            &json!({"task_id":name,"workspace_path":self.node.root.join("workspaces/space"),"repositories":repositories}),
+        )?;
+        crate::storage::dispatch(&self.node, "task.materialize", &json!({"task_id":name}))?;
+        Ok(())
+    }
+    fn input(&self, name: &str, job: &str) -> Result<Value> {
+        let path = self.task(name).join("shop");
+        if !path.exists() {
+            self.register(
+                name,
+                json!([{"relative":"shop","url":self.source,"ref":"main"}]),
+            )?;
+        }
+        let repo = Repo {
+            repository_id: Some("shop".into()),
+            task_repository_id: format!("r{name}"),
+            rel_path: "shop".into(),
+            branch_name: "main".into(),
+            base_commit_sha: git(&self.node, &path, &["rev-parse", "HEAD"])?,
+            repo_url: self.source.to_string_lossy().to_string(),
+        };
+        let mut a = author(name);
+        a.repositories = vec![repo];
+        let inventory = trees::installed(&self.node, &a)?;
+        Ok(
+            json!({"job":job,"epoch":1,"workspace":"space","repositories":a.repositories,"inventory":digest(&inventory),"input_id":"input","generation":1}),
+        )
+    }
+    fn prepare(&self, name: &str, job: &str, rules: &[Value]) -> Result<()> {
+        let mut value = self.input(name, job)?;
+        value["rules"] = json!(rules);
+        dispatch(&self.node, name, "prepare", &value)?;
+        dispatch(
+            &self.node,
+            name,
+            "bind",
+            &json!({"job":job,"epoch":1,"session":format!("{name}{job}")}),
+        )?;
+        Ok(())
+    }
+    fn start(&self, names: &str) -> Result<()> {
+        for ch in names.chars() {
+            self.prepare(&ch.to_string(), "first", &[])?;
+        }
+        Ok(())
+    }
+    fn begin(&self, name: &str, kind: &str, args: Value) -> Result<(Value, Value)> {
+        let a = Author::lookup(&self.node, name)?;
+        let call = json!({"call":uuid::Uuid::new_v4().simple().to_string(),"sid":a.session,"tool":kind,"input":args});
+        let result = tool(&self.node, "begin", &call)?;
+        Ok((call, result))
+    }
+    fn finish(&self, call: &Value) -> Result<Value> {
+        tool(&self.node, "end", call)
+    }
+    fn read(&self, name: &str, key: &str) -> Result<String> {
+        let (call, _) = self.begin(name, "read", json!({"filePath":key}))?;
+        let content = fs::read_to_string(self.work(name).join(key))?;
+        self.finish(&call)?;
+        Ok(content)
+    }
+    fn write(&self, name: &str, key: &str, content: &str) -> Result<Value> {
+        let (call, _) = self.begin(name, "write", json!({"filePath":key}))?;
+        fs::write(self.work(name).join(key), content)?;
+        self.finish(&call)
+    }
+    fn edit(&self, name: &str, old: &str, new: &str) -> Result<Value> {
+        let original = self.read(name, FILE)?;
+        ensure!(original.contains(old), "Missing selection");
+        let (call, _) = self.begin(name, "edit", json!({"filePath":FILE}))?;
+        fs::write(self.work(name).join(FILE), original.replacen(old, new, 1))?;
+        self.finish(&call)
+    }
+    fn cut(&self, name: &str) -> Result<Value> {
+        let a = Author::lookup(&self.node, name)?;
+        dispatch(
+            &self.node,
+            name,
+            "checkpoint",
+            &json!({"job":a.job,"epoch":a.epoch,"stop":true}),
+        )
+    }
+    fn facts(&self, name: &str) -> Result<Value> {
+        dispatch(&self.node, name, "evidence", &Value::Null)
+    }
+}
+
+#[test]
+#[ignore = "manual CPU throughput measurement"]
+fn benchmark() {
+    use rayon::prelude::*;
+    use std::hint::black_box;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let count = 20_000usize;
+    let start = Instant::now();
+    let done = pool.install(|| {
+        (0..count)
+            .into_par_iter()
+            .map(|i| {
+                let path = [
+                    "timeout.ts",
+                    "price.py",
+                    "Quote.java",
+                    "Price.cs",
+                    "price.js",
+                ][i % 5];
+                let suffix = if matches!(i % 5, 2 | 3) { ";" } else { "" };
+                let row = |expr: &str| format!("    return {expr}{suffix}\n");
+                let result = syntax::merge(
+                    path,
+                    &row("amount - tax + 1"),
+                    &row("(amount * 2) - tax + 1"),
+                    &row("amount - (tax / 2) + 1"),
+                )
+                .unwrap();
+                assert_eq!(black_box(result), row("(amount * 2) - (tax / 2) + 1"));
+                1usize
+            })
+            .sum::<usize>()
+    });
+    let elapsed = start.elapsed().as_secs_f64();
+    assert_eq!(done, count);
+    println!("2 workers, {done} three-way merges, {} tree-sitter parses, {elapsed:.3} seconds, {:.0} merges/s, {:.0} parses/s",done*4,done as f64/elapsed,(done*4) as f64/elapsed);
+}

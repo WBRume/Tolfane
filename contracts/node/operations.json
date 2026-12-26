@@ -1,0 +1,197 @@
+{
+  "workspace.create": {
+    "workspace_path": "str",
+    "url?": "str?",
+    "workspace_id?": "str?",
+    "exclusive?": "bool"
+  },
+  "workspace.baselines": {
+    "workspace_path": "str",
+    "workspace_id": "str"
+  },
+  "workspace.existing_dirs": {
+    "names": "list[str]"
+  },
+  "workspace.prepare": {
+    "workspace_path": "str",
+    "repository": "RepositorySpec"
+  },
+  "workspace.prepare_batch": {
+    "workspace_path": "str",
+    "workspace_id": "str",
+    "repositories": "list[RepositorySpec]",
+    "exclusive?": "bool"
+  },
+  "workspace.rollback_creation": {
+    "workspace_path": "str",
+    "workspace_id": "str"
+  },
+  "workspace.archive": {
+    "workspace_path": "str",
+    "workspace_id": "str",
+    "restore?": "bool"
+  },
+  "workspace.preview_prepare": {
+    "workspace_path": "str",
+    "preview_id": "str",
+    "repositories": "list[RepositorySpec]",
+    "pins": "dict[str, str]"
+  },
+  "workspace.preview_release": {
+    "preview_id": "str"
+  },
+  "workspace.scan_repository": {
+    "workspace_path": "str",
+    "repository": "RepositorySpec",
+    "since": "int",
+    "pinned?": "str?",
+    "known_commit?": "str?",
+    "known_shallow?": "str"
+  },
+  "task.register": {
+    "task_id": "str",
+    "workspace_path": "str",
+    "repositories": "list[RepositorySpec]"
+  },
+  "task.materialize": {
+    "task_id": "str"
+  },
+  "task.activate": {
+    "task_id": "str"
+  },
+  "task.hibernate": {
+    "task_id": "str",
+    "idle_seconds?": "float"
+  },
+  "task.release": {
+    "task_id": "str"
+  },
+  "node.collect": {
+    "bound_urls?": "list[str]?",
+    "asset_refs?": "list[str]?",
+    "repo_pins?": "dict[str, list[str]]?",
+    "references_at?": "int?"
+  },
+  "node.stats": {
+    "refresh_usage?": "bool"
+  },
+  "node.purge_expired": {},
+  "workspace.refs": {
+    "url": "str"
+  },
+  "task.inspect": {
+    "task_id": "str"
+  },
+  "task.snapshot_create": {
+    "task_id": "str",
+    "workspace_id": "str",
+    "workspace_name": "str",
+    "task_name": "str",
+    "provider": "opencode|none|claude|dsh",
+    "session_id?": "str?",
+    "initial?": "str?",
+    "pinned?": "dict?",
+    "seed_initial?": "bool"
+  },
+  "task.snapshot": {
+    "task_id": "str",
+    "action": "exists|cleanup|restore|restore_provider|backup_provider|restore_backup|fork_dsh|cleanup_dsh",
+    "checkpoint": "str",
+    "provider?": "opencode|none|claude|dsh",
+    "session_id?": "str?",
+    "backup?": "str?",
+    "preserve_backup?": "bool"
+  },
+  "task.documents": {
+    "task_id": "str",
+    "action": "list|read|save",
+    "roots": "list[str]",
+    "initial?": "str?",
+    "section?": "str?",
+    "path?": "str?",
+    "content?": "str?"
+  },
+  "task.patch": {
+    "task_id": "str",
+    "path": "str",
+    "url": "str?",
+    "branch": "str",
+    "baseline?": "str?"
+  },
+  "task.initialize": {
+    "task_id": "str",
+    "action": "verify|fetch|reset|clean",
+    "repositories": "list[str]",
+    "protected": "list[str]",
+    "repository?": "dict?"
+  },
+  "task.skills": {
+    "task_id": "str",
+    "root": "str",
+    "files": "list[dict[str, str]]",
+    "preserve": "bool"
+  },
+  "task.skill_file": {
+    "task_id": "str",
+    "root": "str",
+    "action": "manifest|tree|read|write",
+    "folder?": "str?",
+    "path?": "str?",
+    "content?": "str"
+  },
+  "task.rules": {
+    "task_id": "str",
+    "entries": "list[str]"
+  },
+  "task.archive_snapshots": {
+    "task_id": "str",
+    "workspace_id": "str"
+  },
+  "task.asset_remove": {
+    "task_id": "str",
+    "asset_id": "str",
+    "version_id": "str",
+    "name": "str"
+  },
+  "task.spec_materialize": {
+    "task_id": "str",
+    "asset_id": "str",
+    "version_id": "str",
+    "name": "str"
+  },
+  "task.human_delta": {
+    "task_id": "str",
+    "repository": "str",
+    "source_type": "COMMIT|MR|FILE_PATH",
+    "baseline": "str",
+    "source_ref?": "str",
+    "paths?": "list[str]?"
+  },
+  "task.claude_catalog": {
+    "task_id": "str"
+  },
+  "task.prune": {
+    "task_id": "str",
+    "workspace_id": "str",
+    "keep": "list[str]",
+    "update_id?": "str?"
+  },
+  "task.repository_update": {
+    "task_id": "str",
+    "action": "prepare|compare|list|detail|resolve|conflicts|finish|install|discard|adapt_create|adapt_check|adapt_inspect",
+    "operation_id": "UUID",
+    "candidate?": "str",
+    "repository?": "dict?",
+    "options?": "dict?"
+  },
+  "task.collaboration": {
+    "task_id": "str",
+    "action": "bind|capture|capture_initial|committed|checkpoint|workspace_review|tracked|apply|attach_content|record|has|describe|validate|input_journals|read_journal|write_journal",
+    "data": "dict"
+  },
+  "task.joint": {
+    "task_id": "str",
+    "action": "prepare|bind|evidence|checkpoint|delivery|withdraw|document",
+    "data": "dict"
+  }
+}

@@ -1,0 +1,270 @@
+"""The author tree is the only writer. Joint candidates never enter the snapshot store."""
+
+from pathlib import PurePosixPath
+
+from app.workspace_node import client
+from app.workspace_node.identity import digest
+
+
+def context(task):
+    return (getattr(task, "task_meta_json", None) or {}).get("joint")
+
+
+def save(task, value):
+    meta = dict(task.task_meta_json or {})
+    if value:
+        meta["joint"] = value
+    else:
+        meta.pop("joint", None)
+    task.task_meta_json = meta
+
+
+def directory(task):
+    state = context(task)
+    if state and state["running"]:
+        return state["directory"]
+    return str(task.project_path or "").strip() or "."
+
+
+def call(task, action, **data):
+    return client.task_call(task, "task.joint", action=action, data=data)
+
+
+def prepare(db, task, job, backend, token):
+    from . import documents, followup, service
+
+    profile = client.task_profile(task)
+    current = context(task)
+    collaboration = (job.context_json or {}).get("collaboration")
+    submission = (job.context_json or {}).get("submission_id") or (collaboration or {}).get("submission_id")
+    rules = followup.rules(db, task, submission) if submission else []
+    if not collaboration and profile:
+        document = documents.requested(db, task, job, submission, current)
+        if document:
+            if profile["strategy"] != "xfs_reflink" or backend != "opencode":
+                raise ValueError("文档共写需要 XFS 节点和 OpenCode")
+            return documents.prepare(db, task, job, document, current, rules)
+    if not profile or profile["strategy"] != "xfs_reflink" or backend != "opencode" or not collaboration:
+        if rules:
+            raise ValueError("An approved continuation requires its original joint workspace")
+        if current and current["running"]:
+            raise ValueError("Workspace owned by another execution")
+        if current:
+            withdraw(task)
+        return bool(current)
+    manifest = service.validate_execution(db, task, job.id, expected_run_token=token)
+    if not manifest:
+        raise ValueError("Execution input is unavailable")
+    state = service._state(db, task.id)
+    # A cold author checkout can outlast the lease while the execution
+    # transaction holds the state row and prevents desktop heartbeats.
+    reservation = service._reserve_driver_lease(state)
+    execution = {"job": job.id, "epoch": state.execution_epoch}
+    inventory = identity(manifest["repositories"])
+    path = call(
+        task,
+        "prepare",
+        **execution,
+        workspace=task.workspace_id,
+        repositories=service.repository_metadata(db, task),
+        input_id=state.input_snapshot_id,
+        inventory=inventory,
+        generation=state.session_generation,
+        rules=rules,
+    )
+    service._renew_reserved_lease(state, reservation)
+    save(task, dict(**execution, directory=path, running=True, inventory=inventory))
+    return bool(job.session_id and (not current or current["directory"] != path))
+
+
+def bind(task, job, session):
+    current = context(task)
+    if current and current["running"]:
+        if current["job"] != job.id:
+            raise ValueError("Author job changed")
+        call(task, "bind", job=job.id, epoch=current["epoch"], session=session)
+
+
+def withdraw(task):
+    if context(task):
+        call(task, "withdraw")
+        save(task, None)
+
+
+def checkpoint(task, job, stop=False, cancel=False):
+    current = context(task)
+    if not current or current["job"] != job:
+        return None
+    return call(task, "checkpoint", job=job, epoch=current["epoch"], stop=stop, cancel=cancel)
+
+
+def identity(repositories):
+    return digest(
+        {
+            (PurePosixPath(repo["rel_path"]) / f["path"]).as_posix(): [f["sha256"], f["mode"] == "100755"]
+            for repo in repositories
+            for f in repo["files"]
+        }
+    )
+
+
+def publish(task, manifest, cut, *, stop):
+    if not cut:
+        return
+    current = context(task)
+    if not current or current["job"] != manifest["run_id"]:
+        raise ValueError("Author changed")
+    inventory = identity(manifest["repositories"])
+    save(
+        task,
+        dict(
+            **{k: current[k] for k in ("job", "epoch", "directory")},
+            running=not stop,
+            snapshot=manifest["snapshot_id"],
+            revision=cut["revision"],
+            inventory=inventory,
+            matches=inventory == cut["inventory"],
+            cancelled=cut["cancelled"],
+        ),
+    )
+
+
+def assessment(db, task, state, *, issue=False):
+    from . import expert, followup
+
+    if active := followup.hold(db, task, state):
+        return active
+
+    current = context(task)
+    if not current or not current.get("snapshot"):
+        return None
+    if current["snapshot"] not in (state.snapshot_id, state.progress_snapshot_id):
+        return None
+    result = call(task, "evidence")
+    status = result["status"]
+    if not current["matches"] or result["revision"] != current["revision"]:
+        status = "source_changed"
+    if current["cancelled"]:
+        status = "cancelled"
+    authority = expert.gate(db, task, result)
+    version = result["key"]
+    if authority:
+        version = digest([version, authority["version"]])
+        if status not in {"source_changed", "cancelled"}:
+            status = authority["status"]
+    if not authority and result.get("aligned"):
+        authority = {"status": "expert_aligned", "version": result["aligned"][0]}
+        if status == "covered":
+            status = "review"
+    plan = None
+    if status in {"verified", "review"} and not current["running"] and not current.get("document") and result["paths"]:
+        from app.domains.task.models.task import Task
+
+        plan = call(task, "delivery", vector=result["key"], issue=issue)
+        version = digest([version, plan["version"]])
+        peers = {p for repo in plan["repositories"] for p in repo["order"]}
+        plan["names"] = (
+            dict(db.query(Task.id, Task.name).filter(Task.workspace_id == task.workspace_id, Task.id.in_(peers)).all())
+            if peers
+            else {}
+        )
+        plan["task"] = task.id
+        if plan["status"] != "ready":
+            status = "delivery_" + plan["status"]
+        elif any(repo["limited"] or repo["base"] != repo["target"] for repo in plan["repositories"]):
+            status = "review"
+    accepted = (
+        status == "review"
+        and state.enabled
+        and current.get("accepted")
+        == [
+            version,
+            state.driver_user_id,
+            state.binding_id,
+            state.lease_epoch,
+        ]
+    )
+    return {
+        "status": status,
+        "version": version,
+        "expert": authority,
+        "delivery": plan,
+        "snapshot_id": current["snapshot"],
+        "accepted": accepted,
+        "allow": status == "verified" or accepted,
+        "participants": len(result["members"]),
+        "paths": result["paths"],
+        "checks": [{k: r[k] for k in ("label", "status", "count")} for r in result["runs"][:24]],
+    }
+
+
+def accept(db, task, user_id, request):
+    from . import service
+
+    state = service._state(db, task.id)
+    if not state or not state.enabled:
+        service._fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
+    service._check_fence(state, task, user_id, request)
+    service._check_repositories(db, state, task)
+    review = assessment(db, task, state)
+    if (
+        not review
+        or review["status"] != "review"
+        or state.sync_phase not in {"DELIVERY_PENDING", "READY"}
+        or (state.snapshot_id, review["version"]) != (request.snapshot_id, request.version)
+    ):
+        service._fail("JOINT_CHANGED", "Reopen the current independent changes before receiving")
+    save(task, {**context(task), "accepted": [request.version, user_id, state.binding_id, state.lease_epoch]})
+    service._bump(state)
+    db.flush()
+    return service.get_state(db, task)
+
+
+def rework(db, task, user_id, request):
+    """Restore this task's pinned pre-turn input. The rejected snapshot stays in history."""
+    from pathlib import Path
+
+    from . import content, service
+    from . import identity as files
+
+    state = service._state(db, task.id)
+    if not state or not state.enabled:
+        service._fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
+    service._check_fence(state, task, user_id, request)
+    service._check_repositories(db, state, task)
+    service._assert_no_writer(db, task.id)
+    review = assessment(db, task, state)
+    if (
+        not review
+        or review["status"] != "unfinished"
+        or state.sync_phase != "DELIVERY_PENDING"
+        or context(task)["running"]
+        or (state.snapshot_id, review["version"]) != (request.snapshot_id, request.version)
+    ):
+        service._fail("JOINT_CHANGED", "Reopen the current independent changes")
+    baseline = service.get_snapshot(db, task.id, state.snapshot_id)
+    original = service.get_snapshot(db, task.id, state.input_snapshot_id)
+    target = {**baseline, "repositories": original["repositories"], "joint_rework": True}
+    store = content.ObjectStore(task)
+    service._validate_manifest(db, task, state, target, store)
+    operation_id = "rework-" + digest([request.snapshot_id, request.version])
+    try:
+        content.apply_manifest(Path(task.project_path), baseline, target, store, operation_id)
+        restored = service._capture(db, task, state, "JOINT_REWORK", stable=True)
+        if not files.same_repositories(restored["repositories"], target["repositories"]):
+            raise ValueError("Input verification failed")
+        withdraw(task)
+        service._complete_driver_operation(state, user_id, request)
+    except (OSError, ValueError) as exc:
+        state.sync_phase = "RECOVERY_REQUIRED"
+        state.recovery_kind = "SERVER_INPUT"
+        state.recovery_message = str(exc)[:1000]
+        state.recovery_operation_id = operation_id
+        service._bump(state)
+        raise service.CollaborationError("RECOVERY_REQUIRED", str(exc)) from exc
+    service._publish(state, restored)
+    state.input_snapshot_id = restored["snapshot_id"]
+    state.progress_snapshot_id = None
+    state.sync_phase = "DELIVERY_PENDING"
+    db.flush()
+    return service.get_state(db, task)

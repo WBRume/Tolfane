@@ -1,6 +1,6 @@
 # 内部部署编排
 # 用法：
-#   cp .env.example .env && 修改其中的密钥 / 域名（模板由 backend/.env.example 派生）
+#   cp .env.example .env && 修改其中的密钥 / 域名（模板由 services/control/.env.example 派生）
 #   docker compose up -d --build
 #
 # 拓扑：PostgreSQL + Redis + API（单副本）+ Web（Nginx）+ 一次性迁移
@@ -58,7 +58,7 @@ services:
   migrate:
     build:
       context: ../..
-      dockerfile: deploy/docker/backend.Dockerfile
+      dockerfile: deploy/docker/control.Dockerfile
     command: ["alembic", "upgrade", "head"]
     working_dir: /app
     env_file:
@@ -68,10 +68,31 @@ services:
         condition: service_healthy
     restart: "no"
 
+  workspace-agent:
+    profiles: ["node"]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/workspace-agent.Dockerfile
+    restart: unless-stopped
+    environment:
+      WORKSPACE_AGENT_BIND: 0.0.0.0:8098
+      WORKSPACE_DATA_ROOT: /var/lib/workspace-agent
+      WORKSPACE_NODE_ID: ${WORKSPACE_NODE_ID:-default}
+      WORKSPACE_AGENT_TOKEN: ${WORKSPACE_AGENT_TOKEN:?Set WORKSPACE_AGENT_TOKEN}
+      WORKSPACE_AGENT_TOOL_URL: ${WORKSPACE_AGENT_TOOL_URL:-http://workspace-agent:8098}
+      WORKSPACE_GIT_HOSTS: ${WORKSPACE_GIT_HOSTS:-github.com,gitee.com,gitlab.com}
+    volumes:
+      - workspace:/var/lib/workspace-agent
+      # 私有仓库可单独挂载节点的 SSH 凭据，目录属主为 UID 10001
+      # - ./volumes/node-ssh:/home/worker/.ssh:ro
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    stop_grace_period: 45s
+
   api:
     build:
       context: ../..
-      dockerfile: deploy/docker/backend.Dockerfile
+      dockerfile: deploy/docker/control.Dockerfile
     restart: unless-stopped
     env_file:
       - .env
@@ -87,7 +108,7 @@ services:
       - ./volumes/logs:/app/logs
       # Claude CLI 登录态。若改用 API Key，删除此挂载并在 .env 配 ANTHROPIC_API_KEY
       - ./volumes/claude:/root/.claude
-      # git 凭据（工作区 clone / skill 导入需要）：SSH 方式用下面这行
+      # 控制面独立的 Skill 导入凭据
       # - ./volumes/ssh:/root/.ssh:ro
     depends_on:
       postgres:
@@ -109,7 +130,7 @@ services:
     profiles: ["search"]
     build:
       context: ../..
-      dockerfile: deploy/docker/backend.Dockerfile
+      dockerfile: deploy/docker/control.Dockerfile
     command: ["python", "-m", "app.domains.search.worker", "--kind", "search"]
     env_file: [.env]
     volumes:
@@ -130,7 +151,7 @@ services:
     profiles: ["search"]
     build:
       context: ../..
-      dockerfile: deploy/docker/backend.Dockerfile
+      dockerfile: deploy/docker/control.Dockerfile
     command: ["python", "-m", "app.domains.search.worker", "--kind", "embedding"]
     env_file: [.env]
     restart: unless-stopped
@@ -166,7 +187,7 @@ services:
   web:
     build:
       context: ../..
-      dockerfile: deploy/docker/frontend.Dockerfile
+      dockerfile: deploy/docker/web.Dockerfile
       args:
         SPEECH_BUILD_MODE: ${SPEECH_BUILD_MODE:-api}
     restart: unless-stopped
@@ -175,3 +196,6 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+volumes:
+  workspace:

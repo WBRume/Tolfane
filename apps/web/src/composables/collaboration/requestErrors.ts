@@ -1,0 +1,40 @@
+type RequestFailure = {
+  code?: string
+  response?: { status: number; data?: { detail?: { code?: string } } }
+}
+
+export function taskBusy(error: unknown) {
+  const response = (error as RequestFailure | null)?.response
+  return response?.status === 409 && response.data?.detail?.code === 'TASK_BUSY'
+}
+
+export function timedOut(error: unknown) {
+  const code = (error as RequestFailure | null)?.code
+  return code === 'ECONNABORTED' || code === 'ETIMEDOUT'
+}
+
+export function connectionFailed(reason: unknown) {
+  const error = reason as RequestFailure | null
+  if (error?.response) return false
+  const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+  return error?.code === 'ERR_NETWORK' || /^error sending request for url\b/i.test(message)
+}
+
+// Tauri rejects failed commands with a string. Map only known codes and
+// never render raw Git diagnostics, repository paths or serialized payloads.
+const localErrors = new Map([
+  ['SNAPSHOT_FILE_CHANGED_DURING_CAPTURE', 'checkoutChanged'],
+  ['COLLABORATION_CHECKOUT_BASE_MISMATCH', 'checkoutMismatch'],
+  ['COLLABORATION_COMMIT_CHECKOUT_REQUIRED', 'checkoutMismatch'],
+  ['COLLABORATION_REPOSITORY_IDENTITY_CHANGED', 'checkoutMismatch'],
+  ['COLLABORATION_MAPPING_CHECK_FAILED', 'mappingCheckFailed'],
+  ['COLLABORATION_PERMIT_REQUIRED', 'grantExpired'],
+  ['COLLABORATION_INVALID_PERMIT', 'grantRejected'],
+  ['COLLABORATION_DIRECTORY_IN_USE', 'directoryOccupied'],
+])
+
+export function localErrorKey(reason: unknown) {
+  const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+  const code = /^(?:Error: )?([A-Z][A-Z0-9_]+)(?=[:\s]|$)/.exec(message)?.[1]
+  return code && localErrors.get(code)
+}

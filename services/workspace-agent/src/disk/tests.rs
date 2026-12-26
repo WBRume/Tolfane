@@ -1,0 +1,550 @@
+use super::*;
+struct Fixture {
+    node: Node,
+    root: PathBuf,
+    upstream: PathBuf,
+    repo: PathBuf,
+    baseline: String,
+    _dir: tempfile::TempDir,
+}
+fn commit(n: &Node, dir: &Path) -> Result<String> {
+    storage::git(n, dir, &["add", "-A"])?;
+    storage::git(
+        n,
+        dir,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "baseline",
+        ],
+    )?;
+    storage::git(n, dir, &["rev-parse", "HEAD"])
+}
+impl Fixture {
+    fn new(git: bool) -> Result<Self> {
+        Self::open(tempfile::tempdir()?, "worktree", git)
+    }
+    fn open(dir: tempfile::TempDir, strategy: &str, git: bool) -> Result<Self> {
+        let node = Node::open(crate::Settings::testing(dir.path().join("node"), strategy))?;
+        let upstream = node.root.join("imports/origin");
+        let root = node.root.join("tasks/task");
+        let repo = root.join("app");
+        let mut repos = vec![];
+        let mut baseline = String::new();
+        if git {
+            fs::create_dir_all(&upstream)?;
+            storage::git(&node, &upstream, &["init", "-b", "main"])?;
+            fs::write(upstream.join("README.md"), b"baseline\n")?;
+            fs::write(upstream.join(".gitignore"), b"ignored/\n")?;
+            fs::write(upstream.join(".gitattributes"), b"*.md text eol=lf\n")?;
+            baseline = commit(&node, &upstream)?;
+            repos.push(json!({"relative":"app","url":upstream,"ref":"main","ref_type":"BRANCH"}));
+        }
+        let p = json!({"task_id":"task","workspace_path":node.root.join("workspaces/demo"),"repositories":repos});
+        storage::dispatch(&node, "task.register", &p)?;
+        storage::dispatch(&node, "task.materialize", &p)?;
+        Ok(Self {
+            node,
+            root,
+            repo,
+            upstream,
+            baseline,
+            _dir: dir,
+        })
+    }
+    fn call(&self, op: &str, mut p: Value) -> Result<Value> {
+        p["task_id"] = json!("task");
+        dispatch(&self.node, &format!("task.{op}"), &p)
+    }
+    fn collab(&self, action: &str, data: Value) -> Result<Value> {
+        self.call("collaboration", json!({"action":action,"data":data}))
+    }
+    fn snapshot(&self) -> Result<Value> {
+        self.call(
+            "snapshot_create",
+            json!({"workspace_id":"workspace","provider":"none","seed_initial":true}),
+        )
+    }
+    fn repositories(&self) -> Value {
+        json!([{"task_repository_id":"repo","base_commit_sha":self.baseline,"rel_path":"app"}])
+    }
+    fn put(&self, path: &str, bytes: &[u8]) -> Result<Value> {
+        let id = sha(bytes);
+        atomic(binary::object(&self.node, "task", &id)?, bytes)?;
+        let hash = blobs::process(bytes, std::io::sink(), "", blobs::MAX)?;
+        Ok(
+            json!({"path":path,"sha256":id,"content_sha256":hash.content,"size":hash.size,"mode":"100644"}),
+        )
+    }
+}
+#[test]
+fn private_turn_and_compensation_preserve_repository_free_files() -> Result<()> {
+    let f = Fixture::new(false)?;
+    atomic(f.root.join("docs/a.md"), "draft")?;
+    atomic(f.root.join(".env"), "secret")?;
+    let snap = f.snapshot()?;
+    let checkpoint = required(&snap, "root")?;
+    let path = Path::new(checkpoint);
+    let apply = |p: &Path| f.call("snapshot", json!({"action":"restore","checkpoint":p}));
+    assert!(apply(&path.join("recovery-worktree-invalid")).is_err());
+    assert!(apply(&path.join("../other")).is_err());
+    atomic(f.root.join("docs/a.md"), "finished")?;
+    atomic(f.root.join("docs/new.txt"), "temporary")?;
+    fs::remove_file(f.root.join(".env"))?;
+    apply(path)?;
+    assert_eq!(fs::read(f.root.join(".env"))?, b"secret");
+    assert_eq!(fs::read(f.root.join("docs/a.md"))?, b"draft");
+    assert!(!f.root.join("docs/new.txt").exists());
+    f.call("snapshot",json!({"action":"restore","checkpoint":path.join("current-worktree"),"backup":path.join("current-recovery-worktree")}))?;
+    assert_eq!(fs::read(f.root.join("docs/a.md"))?, b"finished");
+    assert!(!f.root.join(".env").exists());
+    assert!(f.call("snapshot_create",json!({"provider":"none","workspace_id":"workspace","pinned":{"key":sha("forged"),"task_root":f.root}})).is_err());
+    f.call("prune", json!({"workspace_id":"workspace","keep":[path]}))?;
+    assert_eq!(
+        f.call("snapshot", json!({"action":"exists","checkpoint":path}))?,
+        true
+    );
+    f.call("snapshot", json!({"action":"cleanup","checkpoint":path}))?;
+    assert_eq!(
+        f.call("snapshot", json!({"action":"exists","checkpoint":path}))?,
+        false
+    );
+    f.node.delete("tasks", "task")?;
+    f.call("archive_snapshots", json!({"workspace_id":"workspace"}))?;
+    assert!(!f.node.root.join("snapshots/blobs/task").exists());
+    Ok(())
+}
+#[test]
+fn changed_documents_scope_and_workspace_review() -> Result<()> {
+    let f = Fixture::new(false)?;
+    atomic(f.root.join("docs/old.md"), "old")?;
+    let snap = f.snapshot()?;
+    let documents = |action: &str, path: &str, section: &str| {
+        f.call("documents",json!({"action":action,"roots":["docs","docs/specs"],"initial":snap["root"],"path":path,"section":section,"content":"# spec"}))
+    };
+    let spec = "docs/specs/one.markdown";
+    documents("save", spec, "specs")?;
+    assert_eq!(documents("read", spec, "specs")?["content"], "# spec");
+    assert!(documents("read", spec, "plans").is_err());
+    assert!(documents("read", "else/foo.md", "plans").is_err());
+    assert!(documents("save", "docs/../x.md", "plans").is_err());
+    assert!(documents("save", "docs/file.bin", "plans").is_err());
+    let docs = documents("list", "", "")?;
+    assert_eq!(docs["specs"].as_array().unwrap().len(), 1);
+    assert_eq!(docs["plans"], json!([]));
+    let rules = f.call("rules", json!({"entries":["docs","docs/specs"]}))?;
+    assert_eq!(rules.as_array().unwrap().len(), 2);
+    atomic(f.root.join("dist/demo.html"), "demo")?;
+    atomic(f.root.join(".env"), "secret")?;
+    let review = |running, generation| {
+        f.collab("workspace_review",json!({"checkpoint":snap["root"],"generation":generation,"revision":3,"running":running,"repository_paths":[]}))
+    };
+    let rows = review(false, 1)?;
+    assert_eq!(rows[0].as_array().unwrap().len(), 2);
+    fs::remove_file(f.root.join(spec))?;
+    assert_eq!(review(true, 1)?[0], rows[0]);
+    assert_eq!(review(true, 2)?, json!([[], true]));
+    assert_eq!(review(false, 2)?[0].as_array().unwrap().len(), 1);
+    Ok(())
+}
+#[test]
+fn spec_version_is_immutable_and_task_scoped() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let source = binary::asset(&f.node, "task", "asset", "v1", "plan.md")?;
+    atomic(&source, "v1")?;
+    let request = json!({"asset_id":"asset","version_id":"v1","name":"plan.md"});
+    let path = f.call("spec_materialize", request.clone())?;
+    assert_eq!(f.call("spec_materialize", request.clone())?, path);
+    atomic(&source, "v2")?;
+    assert!(f.call("spec_materialize", request.clone()).is_err());
+    f.call("asset_remove", request)?;
+    assert_eq!(fs::read(path.as_str().unwrap())?, b"v1");
+    assert!(!source.exists());
+    Ok(())
+}
+#[test]
+fn runtime_skills_preserved_and_rejected_writes_are_atomic() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let entry = |path: &str, bytes: &[u8]| json!({"path":format!(".agents/skills/{path}"),"sha256":sha(bytes),"content":STANDARD.encode(bytes)});
+    let manifest = |items: Value| {
+        entry(
+            ".workspace-runtime-skills.json",
+            json!({"version":1,"items":items}).to_string().as_bytes(),
+        )
+    };
+    let item = json!({"skill_id":"one","materialized_dir":"demo","name":"Demo"});
+    let replace = |files: Value| {
+        f.call(
+            "skills",
+            json!({"root":".agents/skills","preserve":true,"files":files}),
+        )
+    };
+    let view = || {
+        f.call(
+            "skill_file",
+            json!({"root":".agents/skills","action":"manifest"}),
+        )
+    };
+    replace(json!([
+        manifest(json!([item])),
+        entry("demo/SKILL.md", b"local knowledge")
+    ]))?;
+    assert_eq!(view()?, json!({"folders":["demo"],"items":[item]}));
+    assert!(replace(json!([entry("../escape", b"bad")])).is_err());
+    replace(json!([manifest(json!([]))]))?;
+    assert_eq!(view()?["items"][0]["skill_id"], "one");
+    assert_eq!(
+        fs::read(f.root.join(".agents/skills/demo/SKILL.md"))?,
+        b"local knowledge"
+    );
+    Ok(())
+}
+#[test]
+fn captured_delivery_excludes_private_files_and_undo_restores_index_after_hibernation() -> Result<()>
+{
+    let f = Fixture::new(true)?;
+    let readme = f.repo.join("README.md");
+    atomic(&readme, "staged\n")?;
+    storage::git(&f.node, &f.repo, &["add", "README.md"])?;
+    atomic(&readme, "working\n")?;
+    for path in [
+        "ignored/secret",
+        ".env.local",
+        ".workspace-meta/restricted",
+        ".foo-sync/excluded",
+    ] {
+        atomic(f.repo.join(path), "secret")?;
+    }
+    atomic(f.root.join("only.txt"), "private")?;
+    let data = json!({"repositories":f.repositories(),"snapshot_id":"one"});
+    let delivery = f.collab("capture_initial", data.clone())?;
+    let raw = zstd::decode_all(&STANDARD.decode(required(&delivery, "packed")?)?[..])?;
+    assert_eq!(sha(&raw), delivery["digest"]);
+    assert_eq!(delivery["changes"][0]["files"].as_array().unwrap().len(), 1);
+    let files: Value = serde_json::from_slice(&raw)?;
+    assert_eq!(files[0]["files"].as_array().unwrap().len(), 3);
+    let descriptor = f.collab("record", json!({"snapshot_id":"one"}))?;
+    let snap = f.call(
+        "snapshot_create",
+        json!({"workspace_id":"workspace","provider":"none","pinned":descriptor["worktree"]}),
+    )?;
+    let before = f.collab(
+        "checkpoint",
+        json!({"repositories":f.repositories(),"checkpoint":snap["root"]}),
+    )?;
+    assert_eq!(files, before);
+    let committed = f.collab("committed", data.clone())?;
+    assert_eq!(committed, f.collab("committed", data)?);
+    let id = &committed[0]["files"][2]["sha256"];
+    atomic(&readme, "changed\n")?;
+    fs::remove_file(f.root.join("only.txt"))?;
+    storage::git(&f.node, &f.repo, &["reset", "--hard", "HEAD"])?;
+    storage::dispatch(&f.node, "task.hibernate", &json!({"task_id":"task"}))?;
+    assert!(!f.repo.exists());
+    assert_eq!(
+        fs::read(binary::object(&f.node, "task", string(id))?)?,
+        b"baseline\n"
+    );
+    assert!(!f.repo.exists());
+    storage::dispatch(&f.node, "task.activate", &json!({"task_id":"task"}))?;
+    f.call(
+        "snapshot",
+        json!({"action":"restore","checkpoint":snap["root"]}),
+    )?;
+    assert_eq!(fs::read(&readme)?, b"working\n");
+    assert_eq!(fs::read(f.root.join("only.txt"))?, b"private");
+    assert_eq!(
+        storage::git(&f.node, &f.repo, &["show", ":README.md"])?,
+        "staged"
+    );
+    Ok(())
+}
+#[test]
+fn handoff_checks_entire_input_before_install_and_replays_once() -> Result<()> {
+    let f = Fixture::new(true)?;
+    let before = f.put("README.md", b"baseline\r\n")?;
+    let after = f.put("README.md", b"updated\r\n")?;
+    let new = f.put("a/b.txt", b"new")?;
+    let manifest = |files: Value| json!({"task_id":"task","submission_id":"submission","repositories":[{"rel_path":"app","task_repository_id":"repo","files":files}]});
+    let baseline = manifest(json!([before]));
+    let target = manifest(json!([after, new]));
+    let apply = |target: &Value, recover: bool| {
+        f.collab(
+            "apply",
+            json!({"baseline":baseline,"target":target,"operation_id":"handoff","recover":recover}),
+        )
+    };
+    let readme = f.repo.join("README.md");
+    atomic(&readme, "external edit")?;
+    assert!(apply(&target, false).is_err());
+    assert!(!f.repo.join("a/b.txt").exists());
+    atomic(&readme, "baseline\n")?;
+    let mut bad = target.clone();
+    bad["repositories"][0]["files"][1]["sha256"] = json!(sha("missing"));
+    assert!(apply(&bad, false).is_err());
+    assert_eq!(fs::read(&readme)?, b"baseline\n");
+    apply(&target, false)?;
+    assert_eq!(fs::read(&readme)?, b"updated\n");
+    let journal = f.collab("read_journal", json!({"operation_id":"handoff"}))?;
+    assert_eq!(journal["status"], "COMPLETED");
+    let mut interrupted = journal.clone();
+    interrupted["status"] = json!("APPLYING");
+    f.node.put("disk:task:journals", "handoff", &interrupted)?;
+    fs::remove_file(f.repo.join("a/b.txt"))?;
+    assert!(apply(&target, false).is_err());
+    apply(&target, true)?;
+    assert_eq!(fs::read(f.repo.join("a/b.txt"))?, b"new");
+    assert!(apply(&baseline, true).is_err());
+    assert_eq!(
+        f.collab("input_journals", json!({"submission_id":"submission"}))?,
+        json!([journal])
+    );
+    Ok(())
+}
+#[test]
+fn patch_evidence_and_initialization_leave_index_untouched() -> Result<()> {
+    let f = Fixture::new(true)?;
+    let p = json!({"path":"app","branch":"main","baseline":f.baseline});
+    assert!(f.call("patch", p.clone())?.is_null());
+    atomic(f.repo.join("README.md"), "my edits\n")?;
+    atomic(f.repo.join("bin.dat"), [0, 1, 2])?;
+    atomic(f.repo.join(".workspace-meta/state"), "not delivered")?;
+    let patch = f.call("patch", p)?;
+    assert_eq!(patch["changed_files_count"], 2);
+    assert!(patch["patch_text"]
+        .as_str()
+        .unwrap()
+        .contains("GIT binary patch"));
+    assert_eq!(storage::git(&f.node, &f.repo, &["diff", "--cached"])?, "");
+    let evidence=f.call("human_delta",json!({"repository":"app","source_type":"FILE_PATH","baseline":f.baseline,"paths":["README.md"]}))?;
+    assert!(evidence.as_str().unwrap().contains("+my edits"));
+    assert_eq!(
+        f.call("inspect", json!({}))?["app"]["head"]["sha"],
+        f.baseline
+    );
+    let init = |action: &str| {
+        f.call("initialize",json!({"action":action,"repositories":["app"],"protected":["docs/keep"],"repository":{"rel_path":"app","target":f.baseline,"url":f.upstream,"branch":"main"}}))
+    };
+    atomic(f.root.join("docs/keep"), "pin")?;
+    atomic(f.root.join("docs/remove"), "delete")?;
+    init("clean")?;
+    assert!(f.root.join("docs/keep").is_file() && !f.root.join("docs/remove").exists());
+    assert_eq!(init("fetch")?["target"], f.baseline);
+    init("reset")?;
+    assert_eq!(fs::read(f.repo.join("README.md"))?, b"baseline\n");
+    Ok(())
+}
+#[test]
+fn linked_conflict_review_and_adaptation_install_only_after_confirmation() -> Result<()> {
+    let f = Fixture::new(true)?;
+    atomic(f.repo.join("README.md"), "task\n")?;
+    atomic(f.upstream.join("README.md"), "remote\n")?;
+    let head = commit(&f.node, &f.upstream)?;
+    let id = uuid::Uuid::new_v4();
+    let update = |action: &str, r: &Value, name: &str, options: Value| {
+        f.call("repository_update",json!({"operation_id":id,"candidate":name,"action":action,"repository":r,"options":options}))
+    };
+    let mut r = json!({"rel_path":"app","url":f.upstream,"branch":"main","baseline":f.baseline});
+    let prepared = update("prepare", &r, "candidate", json!({}))?;
+    assert_eq!(prepared["target"], head);
+    r.as_object_mut()
+        .unwrap()
+        .extend(prepared.as_object().unwrap().clone());
+    let review = |action: &str, r: &Value| {
+        update(
+            action,
+            r,
+            "candidate",
+            json!({"path":"README.md","choice":"edit","text":"combined\n"}),
+        )
+    };
+    assert_eq!(review("list", &r)?[0]["conflict"], true);
+    let versions = review("detail", &r)?;
+    assert_eq!(versions["versions"]["task"]["text"], "task\n");
+    assert_eq!(versions["versions"]["remote"]["text"], "remote\n");
+    assert!(review("finish", &r).is_err());
+    let name = format!("a-{}", uuid::Uuid::new_v4().simple());
+    let path = update("adapt_create", &r, &name, json!({}))?;
+    assert_eq!(update("adapt_inspect", &r, &name, json!({}))?, path);
+    update("adapt_check", &r, &name, json!({}))?;
+    r = review("resolve", &r)?;
+    assert_eq!(review("conflicts", &r)?, false);
+    r["candidate"] = review("finish", &r)?;
+    assert_eq!(fs::read(f.repo.join("README.md"))?, b"task\n");
+    assert_eq!(review("compare", &r)?, true);
+    review("install", &r)?;
+    assert_eq!(fs::read(f.repo.join("README.md"))?, b"combined\n");
+    assert_eq!(
+        storage::git(&f.node, &f.repo, &["rev-parse", "HEAD"])?,
+        head
+    );
+    review("discard", &r)?;
+    assert!(!Path::new(path.as_str().unwrap()).exists());
+    Ok(())
+}
+#[test]
+fn private_names_and_portability_guards() {
+    for name in [
+        "../escape",
+        ".git/HEAD",
+        "data/.workspace-meta/state",
+        "CON.txt",
+        "folder/a.",
+        ".app-sync/cache",
+        ".app-sync-barrier-123",
+        "link\\file",
+    ] {
+        assert!(inventory::safe(name).is_err(), "{name}");
+    }
+    assert!(inventory::safe("docs/方案.md").is_ok());
+}
+
+#[test]
+fn cancelled_request_does_not_cancel_compensation() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let path = f.root.join("partial.md");
+    atomic(&path, "original")?;
+    let mut cancelled = f.node.clone();
+    cancelled.job = Some(std::sync::Arc::new(crate::state::Job {
+        cancel: true.into(),
+        events: tokio::sync::watch::channel(Value::Null).0,
+    }));
+    let task = Task {
+        id: "task",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("state")?,
+    };
+    let before = inventory::scan(&task, false)?;
+    atomic(&path, "partial mutation")?;
+    let interrupted = Task {
+        node: &cancelled,
+        ..task
+    };
+    assert!(inventory::scan(&interrupted, false).is_err());
+    snapshot::compensate(&interrupted, &before)?;
+    assert_eq!(fs::read(path)?, b"original");
+    assert!(interrupted.node.cancelled());
+    Ok(())
+}
+
+#[test]
+fn batch_isolation_recovery_and_immutable_names() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let t = Task {
+        id: "task",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("state")?,
+    };
+    let stage = t.snapshots()?.join("pending/task");
+    // Simulate an abrupt stop with an incomplete file still on the volume.
+    atomic(stage.join("partial"), "incomplete")?;
+    let file = f.root.join("report");
+    fs::write(&file, "first")?;
+    let digest = sha(b"first");
+    let dest = blobs::private(&t, &digest)?;
+    {
+        let mut pending = batch::Batch::new(&t, batch::Store::Private)?;
+        assert!(!stage.join("partial").exists());
+        pending.capture(&t, &file)?;
+        pending.ingest(&t, &b"first"[..])?;
+        assert_eq!(fs::read_dir(&stage)?.count(), 1);
+        assert!(!dest.exists());
+        // Drop the uncommitted batch during error unwinding.
+    }
+    assert!(!stage.exists() && !dest.exists());
+    let mut pending = batch::Batch::new(&t, batch::Store::Private)?;
+    pending.capture(&t, &file)?;
+    fs::write(&file, "second")?;
+    pending.finish(&t)?;
+    assert_eq!(fs::read(&dest)?, b"first");
+    assert!(!stage.exists());
+    let mut pending = batch::Batch::new(&t, batch::Store::Private)?;
+    let second = pending.capture(&t, &file)?;
+    let conflict = blobs::private(&t, &second.raw)?;
+    fs::write(&conflict, "corrupted at publication")?;
+    assert!(pending.finish(&t).is_err());
+    assert_eq!(fs::read(&conflict)?, b"corrupted at publication");
+    assert!(f.snapshot().is_err());
+    assert!(t.node.get(&t.namespace("inventory"), "stamp")?.is_none());
+    fs::remove_file(conflict)?;
+    f.snapshot()?;
+    assert!(!stage.exists());
+    Ok(())
+}
+
+#[test]
+fn batched_snapshot_deduplicates_and_restores() -> Result<()> {
+    fn exercise(f: Fixture) -> Result<()> {
+        let dir = f.root.join("notes");
+        fs::create_dir(&dir)?;
+        for i in 0..96 {
+            fs::write(
+                dir.join(format!("{i}.md")),
+                format!("Report {}\r\n", i % 48),
+            )?;
+        }
+        let first = f.snapshot()?;
+        let second = f.snapshot()?;
+        assert_eq!(first["worktree"]["key"], second["worktree"]["key"]);
+        let store = f.node.root.join("snapshots/blobs/task");
+        assert_eq!(
+            walkdir::WalkDir::new(store)
+                .into_iter()
+                .filter(|e| e.as_ref().is_ok_and(|f| f.file_type().is_file()))
+                .count(),
+            48
+        );
+        fs::write(dir.join("1.md"), b"changed")?;
+        fs::remove_file(dir.join("49.md"))?;
+        f.call(
+            "snapshot",
+            json!({"action":"restore","checkpoint":first["root"]}),
+        )?;
+        for i in 0..96 {
+            assert_eq!(
+                fs::read_to_string(dir.join(format!("{i}.md")))?,
+                format!("Report {}\r\n", i % 48)
+            );
+        }
+        Ok(())
+    }
+    exercise(Fixture::new(false)?)?;
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("TEST_XFS_ROOT") {
+        exercise(Fixture::open(
+            tempfile::tempdir_in(path)?,
+            "xfs_reflink",
+            false,
+        )?)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_redirected_blob_shard_at_publication() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let t = Task {
+        id: "task",
+        node: &f.node,
+        root: f.root.clone(),
+        state: f.node.get("tasks", "task")?.context("task")?,
+    };
+    let mut batch = batch::Batch::new(&t, batch::Store::Private)?;
+    let hash = batch.ingest(&t, &b"private"[..])?;
+    let dest = blobs::private(&t, &hash.raw)?;
+    let shard = dest.parent().context("shard")?;
+    fs::remove_dir(shard)?;
+    std::os::unix::fs::symlink(&f.root, shard)?;
+    assert!(batch.finish(&t).is_err());
+    assert!(!f.root.join(hash.raw).exists());
+    Ok(())
+}
