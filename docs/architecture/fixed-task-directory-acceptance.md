@@ -1,6 +1,6 @@
 # B 先合入，A 能否在原 IDE 目录独立提交
 
-2026-12-27 · Windows x64 Tolfane 客户端、VS Code、远端 XFS 执行节点、OpenCode · [实现说明](fixed-task-directory.md)
+2026-12-27 · Windows x64 Tolfane 客户端、VS Code、远端 XFS 执行节点、OpenCode · [实现说明](fixed-task-directory.md) · [大仓库增量核对实测](fixed-task-directory-performance.md)
 
 ## 如何复看
 

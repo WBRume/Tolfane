@@ -395,6 +395,7 @@ impl Collaboration {
                 )?
             }
             projection::initialize(&mut b)?;
+            self.index.seed_checkout(&self.dir, &b);
             self.persist(&b)?;
             let mut result = if changed {
                 let mut request = p.clone();

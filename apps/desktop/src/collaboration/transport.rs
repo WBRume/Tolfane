@@ -6,12 +6,20 @@ pub fn same(a: &Value, b: &Value) -> bool {
         a["content_sha256"] == b["content_sha256"] && a["mode"] == b["mode"]
     }
 }
+fn without(v: &Value, keys: &[&str]) -> Value {
+    let Some(fields) = v.as_object() else {
+        return v.clone();
+    };
+    Value::Object(
+        fields
+            .iter()
+            .filter(|(key, _)| !keys.contains(&key.as_str()))
+            .map(|(key, x)| (key.clone(), x.clone()))
+            .collect(),
+    )
+}
 pub fn metadata(v: &Value) -> Value {
-    let mut m = v.clone();
-    if let Some(obj) = m.as_object_mut() {
-        obj.remove("repositories");
-    }
-    m
+    without(v, &["repositories"])
 }
 pub fn expand(base: &Value, mut v: Value) -> Result<Value> {
     if v["delta"].is_null() {
@@ -67,9 +75,16 @@ pub fn delta(base: &Value, v: &Value) -> Value {
     out["delta"] = json!({"base_snapshot_id":base["snapshot_id"]});
     let mut repos = vec![];
     for r in arr(&v["repositories"]) {
-        let prev = files_of(repo(base, rid(r)));
+        let prior = repo(base, rid(r));
+        let mut item = without(r, &["files"]);
+        if prior["files"] == r["files"] {
+            item["files"] = json!([]);
+            item["deleted"] = json!([]);
+            repos.push(item);
+            continue;
+        }
+        let prev = files_of(prior);
         let current = files_of(r);
-        let mut item = r.clone();
         item["files"] = json!(current
             .iter()
             .filter(|(k, f)| !same(prev.get(*k).copied().unwrap_or(&Value::Null), f))
@@ -95,9 +110,13 @@ pub fn status(cache: &mut HashMap<String, Value>, p: &Value, status: &mut Value)
     let token = id();
     let mut wire = json!({"token":token,"bases":{}});
     let mut current = vec![];
-    let mut out = status.clone();
-    for k in ["baseline", "manifest", "target", "received", "preview"] {
+    let keys = ["baseline", "manifest", "target", "received", "preview"];
+    let mut out = without(status, &keys);
+    for k in keys {
         if status[k].is_null() {
+            if status.get(k).is_some() {
+                out[k] = Value::Null;
+            }
             continue;
         }
         if let Some(prev) = previous {
@@ -105,10 +124,14 @@ pub fn status(cache: &mut HashMap<String, Value>, p: &Value, status: &mut Value)
             if prev[key].is_object() {
                 out[k] = delta(&prev[key], &status[k]);
                 wire["bases"][k] = json!(key)
+            } else {
+                out[k] = status[k].clone()
             }
         } else if k != "baseline" && status["baseline"].is_object() {
             out[k] = delta(&status["baseline"], &status[k]);
             current.push(k)
+        } else {
+            out[k] = status[k].clone()
         }
     }
     if previous.is_some() {

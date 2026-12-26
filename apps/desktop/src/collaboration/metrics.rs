@@ -46,3 +46,30 @@ pub fn measure(dir: &Path, kind: &str, run: impl FnOnce() -> Result<Value>) -> R
     }
     result
 }
+
+// A bounded pair, never a worker per file or repository. Join on every
+// exit, including failure, and charge both lanes to the originating command.
+pub fn parallel<A: Send, B>(
+    worker: impl FnOnce() -> Result<A> + Send,
+    current: impl FnOnce() -> Result<B>,
+) -> Result<(A, B)> {
+    std::thread::scope(|scope| {
+        let measuring = SAMPLES.with(|s| s.borrow().is_some());
+        let thread = std::thread::Builder::new().spawn_scoped(scope, move || {
+            if measuring {
+                SAMPLES.set(Some(BTreeMap::new()));
+            }
+            (worker(), SAMPLES.take())
+        })?;
+        let b = current();
+        let (a, timers) = thread
+            .join()
+            .map_err(|_| anyhow::anyhow!("协同核对线程异常"))?;
+        if let Some(timers) = timers {
+            for (key, n) in timers {
+                count(key, n);
+            }
+        }
+        Ok((a?, b?))
+    })
+}

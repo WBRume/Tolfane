@@ -118,14 +118,11 @@ fn remote(r: &Value, tip: &str) -> Result<String> {
     );
     Ok(name)
 }
-pub fn stage(
-    b: &Value,
-    m: &Value,
-    g: &Value,
-    local: Value,
-    objects: &mut objects::Objects,
-) -> Result<Value> {
-    let mut entries = json!({});
+// A moving target may fetch and create an advance journal. Keep that
+// path serialized. For a stable baseline proof uses a private Git index.
+fn preflight(b: &Value, g: &Value, dir: &Path) -> Result<Value> {
+    let _span = metrics::phase("preflight");
+    let mut plans = json!({});
     for projection in arr(&g["projections"]) {
         let (key, tip, tree) = (s(&projection[0]), s(&projection[1]), s(&projection[2]));
         let r = repo(b, key);
@@ -158,9 +155,41 @@ pub fn stage(
             )?;
         }
         prove(cwd, tip, tree, &patch)?;
-        let plan = advance::prepare(r, tip, tree, objects.directory())?;
-        let files = projection::overlay(cwd, s(&r["base_commit_sha"]), tree, objects)?;
+        let plan = advance::prepare(r, tip, tree, dir)?;
+        plans[key] = plan;
+    }
+    Ok(plans)
+}
+
+pub fn stage(client: &mut Collaboration, b: &Value, m: &Value, g: &Value) -> Result<Value> {
+    let _span = metrics::phase("stage");
+    let dir = client.dir.clone();
+    let (plans, local) = if !arr(&g["projections"]).is_empty()
+        && arr(&g["projections"])
+            .iter()
+            .all(|row| row[1] == projection::head(repo(b, s(&row[0]))))
+    {
+        metrics::parallel(|| preflight(b, g, &dir), || client.scan(b, false))?
+    } else {
+        let local = client.scan(b, false)?;
+        (preflight(b, g, &dir)?, local)
+    };
+    let _span = metrics::phase("overlays");
+    let objects = &mut client.objects;
+    let mut entries = json!({});
+    for projection in arr(&g["projections"]) {
+        let (key, tip, tree) = (s(&projection[0]), s(&projection[1]), s(&projection[2]));
+        let r = repo(b, key);
+        let cwd = path(r);
+        let plan = &plans[key];
+        // All three views use immutable object ids. Avoid a second diff and
+        // blob read when the task still rests on its creation commit.
         let owner = projection::overlay(cwd, tip, tree, objects)?;
+        let files = if r["base_commit_sha"] == tip {
+            owner.clone()
+        } else {
+            projection::overlay(cwd, s(&r["base_commit_sha"]), tree, objects)?
+        };
         let parent = projection::overlay(cwd, tree, tip, objects)?;
         entries[key] = json!({"owner":owner,"parent":parent,"plan":plan,"files":files,"target":tip,"tree":tree,"path":cwd,"branch":r["task_branch"],"generation":r["generation"],"snapshot":m["snapshot_id"]});
     }

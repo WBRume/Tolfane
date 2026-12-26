@@ -388,6 +388,34 @@ impl Collaboration {
             }
             b["installing"] = entries.clone();
             self.persist(b)?;
+            let no_writes = changes.is_empty()
+                && arr(&b["repositories"]).iter().all(|r| {
+                    let entry = &entries[rid(r)];
+                    entry["target"] == projection::head(r)
+                        && entry["tree"] == r["owner_tree"]
+                        && b["deliveries"][rid(r)]["files"] == entry["files"]
+                });
+            if no_writes {
+                for r in arr(&b["repositories"]) {
+                    let key = rid(r);
+                    // Local drafts remain local. Read task-owned files directly
+                    // even if directory metadata and notifications agree.
+                    if let Some(owner) = entries[key]["owner"].as_object() {
+                        let checked = files_of(repo(&local, key));
+                        for (name, file) in owner {
+                            let mode = file["mode"].as_str().unwrap_or("100644");
+                            let v = scan::observe(path(r), name, mode, &mut self.objects)?;
+                            ensure!(
+                                checked.get(name.as_str()).copied().unwrap_or(&Value::Null) == &v,
+                                "本地文件在核对后发生变化，请重新接收 {name}"
+                            );
+                        }
+                        metrics::count("n_verified", owner.len() as u64);
+                    }
+                }
+                self.objects.flush()?;
+                delivery::authorize(b, m, &p["permit"], "apply")?;
+            }
         }
         if issues.is_empty() && !changes.is_empty() && writing {
             self.apply(b, m, &mut local, p, &changes)?

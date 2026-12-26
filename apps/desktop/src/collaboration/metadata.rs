@@ -1,31 +1,98 @@
 use crate::common::*;
 use std::collections::BTreeMap;
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     pub size: u64,
     write: u64,
     change: u64,
     created: u64,
+    pub file_id: u64,
+}
+impl Stamp {
+    pub fn reliable(&self) -> bool {
+        self.file_id != 0 && self.change != 0 && self.write != 0
+    }
+}
+// Hold the ancestor chain while descending. A directory handle without
+// SHARE_DELETE prevents an IDE rename from substituting another parent.
+// OPEN_REPARSE_POINT and the handle metadata check apply to every level.
+#[cfg(windows)]
+pub struct Directories {
+    root: PathBuf,
+    stack: Vec<(PathBuf, fs::File)>,
 }
 #[cfg(windows)]
-fn enumerate(dir: &Path) -> Result<BTreeMap<String, Option<Stamp>>> {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+impl Directories {
+    pub fn new(root: &Path) -> Result<Self> {
+        let root = absolute(root)?;
+        Ok(Self {
+            root,
+            stack: Vec::new(),
+        })
+    }
+    pub fn enter(&mut self, relative: &str) -> Result<Option<&fs::File>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        let target = self.root.join(relative);
+        while self
+            .stack
+            .last()
+            .is_some_and(|(p, _)| !target.starts_with(p))
+        {
+            self.stack.pop();
+        }
+        loop {
+            let next = match self.stack.last() {
+                Some((p, _)) if p == &target => break,
+                Some((p, _)) => {
+                    let Some(std::path::Component::Normal(name)) =
+                        target.strip_prefix(p)?.components().next()
+                    else {
+                        bail!("INVALID_RELATIVE_PATH")
+                    };
+                    p.join(name)
+                }
+                None => self.root.clone(),
+            };
+            let handle = match fs::OpenOptions::new()
+                .access_mode(FILE_LIST_DIRECTORY)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&next)
+            {
+                Ok(v) => v,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Ok(None)
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let m = handle.metadata()?;
+            ensure!(!link(&m), "COLLABORATION_SYMLINK_UNSUPPORTED");
+            if !m.is_dir() {
+                return Ok(None);
+            }
+            self.stack.push((next, handle));
+        }
+        Ok(self.stack.last().map(|v| &v.1))
+    }
+}
+#[cfg(windows)]
+fn enumerate(handle: &fs::File) -> Result<BTreeMap<String, Option<Stamp>>> {
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
-    let handle = fs::OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY)
-        .share_mode(7)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)?;
-    let m = handle.metadata()?;
-    ensure!(m.is_dir() && !link(&m), "COLLABORATION_SYMLINK_UNSUPPORTED");
     let mut out = BTreeMap::new();
     let mut buffer = vec![0u64; 8192];
     loop {
-        // FILE_FULL_DIR_INFO records have 8-byte alignment, a variable UTF-16 name and a zero tail offset.
+        // FILE_ID_BOTH_DIR_INFO records have 8-byte alignment, a variable UTF-16 name and a zero tail offset.
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 handle.as_raw_handle(),
-                FileFullDirectoryInfo,
+                FileIdBothDirectoryInfo,
                 buffer.as_mut_ptr().cast(),
                 65536,
             )
@@ -40,12 +107,12 @@ fn enumerate(dir: &Path) -> Result<BTreeMap<String, Option<Stamp>>> {
         let mut offset = 0usize;
         loop {
             ensure!(
-                offset % 8 == 0 && offset + std::mem::size_of::<FILE_FULL_DIR_INFO>() <= 65536,
+                offset % 8 == 0 && offset + std::mem::size_of::<FILE_ID_BOTH_DIR_INFO>() <= 65536,
                 "INVALID_CHECKOUT_METADATA"
             );
-            const NAME: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
+            const NAME: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
             let ptr = unsafe { buffer.as_ptr().cast::<u8>().add(offset) };
-            let entry = unsafe { &*ptr.cast::<FILE_FULL_DIR_INFO>() };
+            let entry = unsafe { &*ptr.cast::<FILE_ID_BOTH_DIR_INFO>() };
             let len = entry.FileNameLength as usize;
             ensure!(
                 len % 2 == 0 && offset + NAME + len <= 65536,
@@ -64,6 +131,7 @@ fn enumerate(dir: &Path) -> Result<BTreeMap<String, Option<Stamp>>> {
                         change: entry.ChangeTime as u64,
                         write: entry.LastWriteTime as u64,
                         created: entry.CreationTime as u64,
+                        file_id: entry.FileId as u64,
                     }),
                 );
             }
@@ -90,9 +158,14 @@ fn enumerate(dir: &Path) -> Result<BTreeMap<String, Option<Stamp>>> {
             e.file_name().to_string_lossy().into_owned(),
             (!link(&m)).then_some(Stamp {
                 size: m.len(),
-                write: m.mtime() as u64 ^ m.mtime_nsec() as u64,
-                change: m.ctime() as u64 ^ m.ctime_nsec() as u64,
-                created: m.ino(),
+                write: (m.mtime() as u64)
+                    .wrapping_mul(1_000_000_000)
+                    .wrapping_add(m.mtime_nsec() as u64),
+                change: (m.ctime() as u64)
+                    .wrapping_mul(1_000_000_000)
+                    .wrapping_add(m.ctime_nsec() as u64),
+                created: m.dev(),
+                file_id: m.ino(),
             }),
         );
     }
@@ -108,22 +181,32 @@ pub fn inventory<'a>(
         let (dir, leaf) = name.rsplit_once('/').unwrap_or(("", name));
         groups.entry(dir).or_default().push((leaf, name));
     }
+    #[cfg(windows)]
+    let mut parents = Directories::new(root)?;
     for (dir, files) in groups {
-        let path = root.join(dir);
-        let path = match absolute(&path) {
-            Ok(p) => p,
-            Err(e)
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotADirectory) =>
-            {
-                continue
-            }
-            Err(_) => bail!("COLLABORATION_SYMLINK_UNSUPPORTED"),
+        #[cfg(windows)]
+        let mut entries = match parents.enter(dir)? {
+            Some(handle) => enumerate(handle)?,
+            None => continue,
         };
-        if !path.is_dir() {
-            continue;
-        }
-        let mut entries = enumerate(&path)?;
+        #[cfg(unix)]
+        let mut entries = {
+            let path = root.join(dir);
+            let path = match absolute(&path) {
+                Ok(p) => p,
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotADirectory) =>
+                {
+                    continue
+                }
+                Err(_) => bail!("COLLABORATION_SYMLINK_UNSUPPORTED"),
+            };
+            if !path.is_dir() {
+                continue;
+            }
+            enumerate(&path)?
+        };
         for (leaf, name) in files {
             if let Some(m) = entries.remove(leaf) {
                 out.insert(

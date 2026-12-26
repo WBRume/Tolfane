@@ -55,12 +55,11 @@ fn index(r: &Value) -> Result<PathBuf> {
     Ok(file)
 }
 pub fn prepare(r: &Value, target: &str, owner: &str, dir: &Path) -> Result<Value> {
-    scan::identity(r)?;
+    let current = scan::verified_head(r)?;
     let root = path(r);
     projection::available(Path::new(s(&r["git_dir"])))?;
     let bytes = fs::read(index(r)?)?;
     let mut info = json!({"from":head(r),"target":target,"generation":r["generation"],"index":sha(&bytes),"branch":r["task_branch"]});
-    let current = git(root, &["rev-parse", "HEAD"])?;
     info["actual"] = json!(current);
     if current != head(r) {
         ensure!(
@@ -121,9 +120,8 @@ fn journal(dir: &Path, plan: &Value) -> Result<PathBuf> {
     inside(s(&plan["journal"]), &[dir.join("advances")])
 }
 pub fn lock(r: &Value, plan: &Value, dir: &Path) -> Result<Lock> {
-    scan::identity(r)?;
     ensure!(
-        git(path(r), &["rev-parse", "HEAD"])? == plan["actual"]
+        scan::verified_head(r)? == plan["actual"]
             && plan["generation"] == r["generation"]
             && plan["branch"] == r["task_branch"]
             && head(r) == plan["from"],
@@ -157,10 +155,9 @@ pub fn lock(r: &Value, plan: &Value, dir: &Path) -> Result<Lock> {
 }
 
 pub fn install(r: &mut Value, plan: &Value, lock: &Lock) -> Result<()> {
-    scan::identity(r)?;
     let idx = index(r)?;
     ensure!(
-        git(path(r), &["rev-parse", "HEAD"])? == plan["actual"]
+        scan::verified_head(r)? == plan["actual"]
             && sha(fs::read(&idx)?) == plan["index"]
             && sha(fs::read(&lock.file)?) == lock.digest,
         "暂存区已变化"
@@ -183,8 +180,9 @@ pub fn install(r: &mut Value, plan: &Value, lock: &Lock) -> Result<()> {
         fs::rename(&lock.file, &idx)?;
         ensure!(sha(fs::read(idx)?) == plan["next_index"], "暂存区核对失败");
         r["installed_head"] = plan["target"].clone();
+        scan::identity(r)?;
     }
-    scan::identity(r)
+    Ok(())
 }
 
 impl Collaboration {

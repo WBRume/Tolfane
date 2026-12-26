@@ -120,6 +120,44 @@ describe('local collaboration coordinator', () => {
     expect(controller.state.value?.joint?.version).toBe('new')
     expect(mocks.native).not.toHaveBeenCalled()
   })
+  it.each([true, false])('reconfirms a snapshot in a new lease, bound grant succeeds=%s', async valid => {
+    local = { ...local, target: undefined }
+    setup(); await flushPromises(); await controller.enable()
+    expect(state.sync_phase).toBe('READY')
+    await controller.leave()
+    local = { ...local, suspended: true, released: true }
+    state = { ...state, driver_connected: true, joint: { snapshot_id: manifest.snapshot_id, status: 'review', version: 'signed',
+      participants: 2, paths: [], checks: [], accepted: false, allow: false } }
+    const post = mocks.api.post.getMockImplementation()!
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action === 'review/receive') {
+        state = { ...state, joint: { ...state.joint!, accepted: true, allow: true } }
+        return state
+      }
+      if (action === 'permit') return { purpose: 'stage', version: 'signed' }
+      if (action === 'permit/apply') {
+        if (!valid) throw { response: { status: 409, data: { detail: { code: 'JOINT_CHANGED' } } } }
+        return { purpose: 'apply', version: 'signed' }
+      }
+      return post(action, body)
+    })
+    const native = mocks.native.getMockImplementation()!
+    mocks.native.mockImplementation(async req => {
+      if (req.kind === 'prepare') local = { ...local, released: false, suspended: false }
+      return native(req)
+    })
+    await controller.enable(); await flushPromises()
+    expect(state.sync_phase).toBe('DELIVERY_PENDING')
+    mocks.api.post.mockClear(); mocks.native.mockClear(); mocks.api.snapshot.mockClear()
+    await controller.receiveReviewed()
+    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual([
+      'review/receive', 'permit', 'permit/apply', ...(valid ? ['receipt'] : []),
+    ])
+    expect(mocks.api.snapshot).not.toHaveBeenCalled()
+    expect(mocks.native.mock.calls.some(([cmd]) => cmd.kind === 'stage_delivery')).toBe(true)
+    expect(mocks.native.mock.calls.some(([cmd]) => cmd.kind === 'reconcile')).toBe(valid)
+    expect(state.sync_phase).toBe(valid ? 'READY' : 'DELIVERY_PENDING')
+  })
   it('stages a one-off download before requesting the bound write grant', async () => {
     const post = mocks.api.post.getMockImplementation()!
     const order: string[] = []

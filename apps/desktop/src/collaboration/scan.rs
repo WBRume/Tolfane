@@ -1,4 +1,5 @@
 mod checkout;
+mod checkpoint;
 use super::{
     metadata::{inventory, Stamp},
     objects::{file, Objects},
@@ -43,6 +44,9 @@ pub fn safe(name: &str) -> Result<&str> {
     Ok(name)
 }
 pub fn identity(r: &Value) -> Result<()> {
+    verified_head(r).map(drop)
+}
+pub fn verified_head(r: &Value) -> Result<String> {
     let root = path(r);
     absolute(root)?;
     let v = git(
@@ -51,6 +55,7 @@ pub fn identity(r: &Value) -> Result<()> {
             "rev-parse",
             "--path-format=absolute",
             "HEAD",
+            "HEAD^{tree}",
             "--abbrev-ref",
             "HEAD",
             "--git-common-dir",
@@ -58,28 +63,28 @@ pub fn identity(r: &Value) -> Result<()> {
         ],
     )?;
     let f: Vec<_> = v.lines().collect();
-    let committed = f.len() == 4
+    let committed = f.len() == 5
         && f[0] != projection::head(r)
         && r["owner_tree"].is_string()
-        && git(root, &["rev-parse", "HEAD^{tree}"])? == r["owner_tree"]
+        && f[1] == r["owner_tree"]
         && git(
             root,
             &["merge-base", "--is-ancestor", projection::head(r), f[0]],
         )
         .is_ok();
-    if f.len() == 4 && f[1] == r["task_branch"] && f[0] != projection::head(r) && !committed {
+    if f.len() == 5 && f[2] == r["task_branch"] && f[0] != projection::head(r) && !committed {
         bail!("本机已有提交或分支历史发生变化，请在原 IDE 核对并整合最新基线。客户端未改写提交")
     }
     ensure!(
-        f.len() == 4
+        f.len() == 5
             && (f[0] == projection::head(r) || committed)
-            && f[1] == r["task_branch"]
-            && dunce::canonicalize(f[2])? == Path::new(s(&r["common_git_dir"]))
+            && f[2] == r["task_branch"]
+            && dunce::canonicalize(f[3])? == Path::new(s(&r["common_git_dir"]))
             && (r["directory_mode"] != "MAPPED"
-                || dunce::canonicalize(f[3])? == Path::new(s(&r["git_dir"]))),
+                || dunce::canonicalize(f[4])? == Path::new(s(&r["git_dir"]))),
         "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
     );
-    Ok(())
+    Ok(f[0].into())
 }
 pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, String)>> {
     let mut index: Modes = BTreeMap::new();
@@ -165,6 +170,9 @@ pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Re
         }
         Err(e) => return Err(e),
     };
+    observe_path(&path, name, mode, objects)
+}
+fn observe_path(path: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
     if !path.is_file() {
         return Ok(Value::Null);
     }
@@ -180,7 +188,7 @@ pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Re
         use std::os::unix::fs::OpenOptionsExt;
         open.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut f = open.open(&path)?;
+    let mut f = open.open(path)?;
     let before = f.metadata()?;
     ensure!(
         before.is_file() && !link(&before),
@@ -337,44 +345,19 @@ impl Index {
             let key = format!("{t}:{}:{}", rid(r), root.display());
             self.watch(t, &key, root);
             let dirty = self.dirty.lock().remove(&key).unwrap_or_default();
-            let list_timer = metrics::phase("git_list");
-            let mut list = tracked(root, clean)?;
-            if !clean {
-                let others = raw(
-                    root,
-                    &["ls-files", "--others", "--exclude-standard", "-z"],
-                    &[],
-                    None,
-                )?;
-                for name in std::str::from_utf8(&others)?.split_terminator('\0') {
-                    if !name.split('/').any(private) && !env(name) {
-                        list.entry(safe(name)?.into())
-                            .or_insert(("100644".into(), String::new()));
-                    }
-                }
-            }
-            ensure!(list.len() <= 100000, "COLLABORATION_SNAPSHOT_LIMIT");
-            let mut folded = BTreeSet::new();
-            for name in list.keys() {
-                ensure!(
-                    folded.insert(name.to_lowercase()),
-                    "COLLABORATION_CASE_COLLISION"
-                )
-            }
-            drop(list_timer);
-            let stamps = {
-                let _span = metrics::phase("inventory");
-                inventory(root, list.keys())?
-            };
+            let index = self.cache.entry(key.clone()).or_default();
+            let (list, stamps) = collect_paths(root, clean, index)?;
             metrics::count("n_files", list.len() as u64);
             let content_timer = metrics::phase("content");
-            let index = self.cache.entry(key.clone()).or_default();
             let mut files = BTreeMap::new();
             let mut new = 0;
             let mut bytes = 0;
             let mut count = 0;
             let old = files_of(repo(&b["baseline"], rid(r)));
             let mut hit = false;
+            let mut checkpoint = checkpoint::Checkpoint::new(objects.directory(), t, r);
+            let mut restored = 0usize;
+            let mut needs_save = false;
             if clean {
                 // Pin metadata before reading contents. An edit during hashing
                 // must not become the expected stamp of the clean checkout.
@@ -390,7 +373,15 @@ impl Index {
                 count = list.len();
                 hit = cached;
             } else {
-                let full = force || !index.ready || dirty.contains("*");
+                let full = force || dirty.contains("*");
+                if !full && !index.ready {
+                    if let Some(c) = &mut checkpoint {
+                        c.load()
+                    }
+                }
+                let projection = &b["deliveries"][rid(r)]["files"];
+                #[cfg(windows)]
+                let mut reader = metadata::Directories::new(root)?;
                 for (name, stamp) in &stamps {
                     let mode = &list[name].0;
                     let prev = b["applied"]
@@ -407,15 +398,40 @@ impl Index {
                     } else {
                         mode
                     };
+                    let expected = projection
+                        .get(name)
+                        .or_else(|| old.get(name.as_str()).copied())
+                        .unwrap_or(&Value::Null);
                     let value = if !full
                         && !dirty.contains(name)
+                        && stamp.reliable()
                         && index.stamps.get(name) == Some(stamp)
                         && index.files.get(name).is_some_and(|v| v["mode"] == mode)
                     {
                         index.files[name].clone()
+                    } else if !index.ready
+                        && !full
+                        && !dirty.contains(name)
+                        && checkpoint
+                            .as_ref()
+                            .is_some_and(|c| c.matches(stamp, mode, expected))
+                    {
+                        restored += 1;
+                        expected.clone()
                     } else {
                         count += 1;
+                        #[cfg(windows)]
+                        let v = {
+                            let parent = name.rsplit_once('/').map(|x| x.0).unwrap_or("");
+                            ensure!(
+                                reader.enter(parent)?.is_some(),
+                                "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE"
+                            );
+                            observe_path(&root.join(name), name, mode, objects)?
+                        };
+                        #[cfg(not(windows))]
                         let v = observe(root, name, mode, objects)?;
+                        needs_save |= mode != "120000" && stamp.reliable() && v == *expected;
                         ensure!(!v.is_null(), "SNAPSHOT_FILE_CHANGED_DURING_CAPTURE");
                         new += 1;
                         bytes += stamp.size;
@@ -425,6 +441,7 @@ impl Index {
                 }
             }
             drop(content_timer);
+            metrics::count("n_restored", restored as u64);
             metrics::count("n_read", count as u64);
             metrics::count("n_bytes", bytes);
             total += files
@@ -439,6 +456,8 @@ impl Index {
                 "git-commit"
             } else if force {
                 "git-forced"
+            } else if restored != 0 {
+                "restored"
             } else if !index.ready {
                 "git"
             } else if count == 0 && files == index.files {
@@ -446,7 +465,7 @@ impl Index {
             } else {
                 "git-delta"
             };
-            self.metrics.push(json!({"task_repository_id":rid(r),"kind":kind,"full_inventory":if clean{!hit}else{!index.ready||force},"paths_checked":count,"files_read":new,"bytes_read":bytes,"new_blobs":new,"new_blob_bytes":bytes,"files_reused":files.len().saturating_sub(new),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":u8::from(force)}));
+            self.metrics.push(json!({"task_repository_id":rid(r),"kind":kind,"full_inventory":if clean{!hit}else{!index.ready||force},"paths_checked":count,"restored":restored,"files_read":new,"bytes_read":bytes,"new_blobs":new,"new_blob_bytes":bytes,"files_reused":files.len().saturating_sub(new),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":u8::from(force)}));
             let mut snapshot = json!({"files":files.values().collect::<Vec<_>>()});
             for key in REPO_FIELDS {
                 snapshot[key] = r[key].clone()
@@ -458,6 +477,12 @@ impl Index {
                 ready: true,
                 sealed: clean,
             };
+            if !clean && (needs_save || count == list.len() && count > 0) {
+                if let Some(cp) = checkpoint {
+                    let _span = metrics::phase("checkpoint");
+                    cp.save(index)
+                }
+            }
         }
         objects.flush()?;
         m["repositories"] = json!(repos);
@@ -467,6 +492,59 @@ impl Index {
 }
 type Modes = BTreeMap<String, (String, String)>;
 type Commit = (BTreeMap<String, Value>, usize, u64, bool);
+fn collect_paths(
+    root: &Path,
+    clean: bool,
+    cache: &Cache,
+) -> Result<(Modes, BTreeMap<String, Stamp>)> {
+    let names = || {
+        let _timer = metrics::phase("git_list");
+        let mut list = tracked(root, clean)?;
+        if !clean {
+            let others = raw(
+                root,
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+                &[],
+                None,
+            )?;
+            for name in std::str::from_utf8(&others)?.split_terminator('\0') {
+                if !name.split('/').any(private) && !env(name) {
+                    list.entry(safe(name)?.into())
+                        .or_insert(("100644".into(), String::new()));
+                }
+            }
+        }
+        ensure!(list.len() <= 100000, "COLLABORATION_SNAPSHOT_LIMIT");
+        let mut folded = BTreeSet::new();
+        for name in list.keys() {
+            ensure!(
+                folded.insert(name.to_lowercase()),
+                "COLLABORATION_CASE_COLLISION"
+            )
+        }
+        Ok(list)
+    };
+    if clean || !cache.ready || cache.files.len() < 1024 {
+        let list = names()?;
+        let _timer = metrics::phase("inventory");
+        let stamps = inventory(root, list.keys())?;
+        return Ok((list, stamps));
+    }
+    // Previous keys only schedule directory reads. Git is still authoritative
+    // for deletions, new paths, ignore rules, modes and unmerged entries.
+    let (list, mut stamps) = metrics::parallel(names, || {
+        let _timer = metrics::phase("inventory");
+        inventory(root, cache.files.keys())
+    })?;
+    let _timer = metrics::phase("inventory");
+    stamps.retain(|k, _| list.contains_key(k));
+    stamps.extend(inventory(
+        root,
+        list.keys().filter(|k| !cache.files.contains_key(*k)),
+    )?);
+    Ok((list, stamps))
+}
+
 fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
     for (key, invalid) in [
         ("core.ignorestat", "true"),

@@ -350,9 +350,7 @@ impl Collaboration {
                 let g = &p["permit"];
                 delivery::authorize(&b, m, g, "stage")?;
                 self.validate(&b, m, &b["baseline"])?;
-                let local = self.scan(&b, false)?;
-                let _span = metrics::phase("stage");
-                let stage = delivery::stage(&b, m, g, local, &mut self.objects)?;
+                let stage = delivery::stage(self, &b, m, g)?;
                 b["stagedDelivery"] = stage;
                 self.persist(&b)?;
                 Ok(json!({"version":g["version"]}))

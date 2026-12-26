@@ -114,6 +114,27 @@ fn real_git_keeps_branch_folder_partial_index_and_private_file() -> Result<()> {
         c.objects.get(s(&v["sha256"]))?,
         owner.replace("header", "draft").as_bytes()
     );
+    // Even a zero-write delivery must not issue a receipt for owner bytes
+    // that changed between stage and apply, with no watcher to protect us.
+    let draft = fs::read(&file)?;
+    assert_eq!(receive(&mut c)?["state"], "READY");
+    run(
+        &mut c,
+        "stage_delivery",
+        &json!({"task_id":"task","target":m,"permit":proof(&m,"stage",&tip,&tree,&patch)}),
+    )?;
+    fs::write(&file, "saved by the IDE")?;
+    let race = run(&mut c, "reconcile",
+        &json!({"task_id":"task","operation_id":id(),"target":m,"permit":proof(&m,"apply",&tip,&tree,&patch)}))
+        .unwrap_err();
+    assert!(
+        race.to_string().contains("本地文件在核对后发生变化"),
+        "{race}"
+    );
+    assert_eq!(fs::read(&file)?, b"saved by the IDE");
+    assert!(!root.join(".git/index.lock").exists());
+    fs::write(&file, draft)?;
+    assert_eq!(receive(&mut c)?["state"], "READY");
     git(&root, &["commit", "-m", "developer"])?;
     let user = git(&root, &["rev-parse", "HEAD"])?;
     assert!(receive(&mut c).is_err());

@@ -652,6 +652,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const { initial_delivery: delivery, ...accepted } = await attach({ ...identity, operation_id: operationId,
         checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) }, token)
       check(token); state.value = accepted
+      // The same snapshot can require a new receipt under a new lease.
+      lastTarget = ''; lastProgress = ''; lastLease = 0; leaseRetryAt = 0
+      deliveryRetryRequired.value = false
       acquiredLeaseEpoch = accepted.lease_epoch
       const enabledAt = performance.now()
       preparationRequired.value = true
@@ -876,6 +879,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const next = await remote().post(`review/${action}`, { ...fence(), snapshot_id: assessment.snapshot_id, version: assessment.version })
       check(token)
       state.value = next
+      if (action === 'receive') {
+        lastTarget = ''
+        // The acceptance response is the fenced state for this driver. A
+        // local copy of this exact snapshot can go straight to the signed
+        // stage. Both grants still cover the full expanded manifest.
+        const base = local.value?.baseline
+        if (participating.value && driver.value && next.driver_connected !== false &&
+          next.joint?.accepted && next.joint.allow && next.joint.version === assessment.version &&
+          next.sync_phase === 'DELIVERY_PENDING' && next.input_snapshot_id === input.value?.snapshot_id &&
+          base && base.snapshot_id === next.snapshot_id && !local.value?.target && !local.value?.conflicts?.length &&
+          !refreshing && !preparationRequired.value) {
+          await reconcile(base, token)
+          return
+        }
+      }
       busy.value = false
       await refresh()
     } catch (reason) {
