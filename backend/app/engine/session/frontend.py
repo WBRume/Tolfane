@@ -16,7 +16,7 @@ from app.core.offload import run_db
 from app.core.server_paths import redact_server_paths
 from app.core.timestamps import utc_isoformat
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.schemas.websocket import (
     WSChatPayload,
     WSMessage,
@@ -27,7 +27,7 @@ from app.domains.ai.schemas.websocket import (
     WSToolUsePayload,
 )
 from app.domains.auth.models.user import User, WorkspaceMember
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import context_token_service, task_confirmation_service, task_event_publisher
 from app.domains.task.services.conversation import messages as task_conversation_messages
 from app.domains.task.services.conversation import notifications
@@ -340,13 +340,8 @@ class FrontendFeed:
             task, job = None, None
             if (key or confirmation_event) and owner.current_job_id:
                 # Serialize replay dedupe with ownership claims on the same job.
-                task = db.query(SddTask).filter(SddTask.id == owner.task_id).with_for_update(key_share=True).first()
-                job = (
-                    db.query(SddAiJob)
-                    .filter(SddAiJob.id == owner.current_job_id)
-                    .with_for_update(key_share=True)
-                    .first()
-                )
+                task = db.query(Task).filter(Task.id == owner.task_id).with_for_update(key_share=True).first()
+                job = db.query(AiJob).filter(AiJob.id == owner.current_job_id).with_for_update(key_share=True).first()
             # 关键写入兜底 fence：job 未撤销/取消且 session_revision 未变
             gate = owner.gate
             if gate is not None and not gate.fence_sync(db):
@@ -368,7 +363,7 @@ class FrontendFeed:
 
             generation = owner.session_generation
             if generation is None:
-                row = db.query(SddTask.session_generation).filter(SddTask.id == owner.task_id).scalar()
+                row = db.query(Task.session_generation).filter(Task.id == owner.task_id).scalar()
                 generation = int(row) if row is not None else None
 
             saved_message = task_conversation_messages.save_chat_message(
@@ -456,10 +451,10 @@ class FrontendFeed:
         db = SessionLocal()
         try:
             row = (
-                db.query(SddTask.session_generation, SddTask.execution_location, User.is_admin)
-                .select_from(SddTask)
+                db.query(Task.session_generation, Task.execution_location, User.is_admin)
+                .select_from(Task)
                 .outerjoin(User, User.id == self._owner.user_id)
-                .filter(SddTask.id == self._owner.task_id)
+                .filter(Task.id == self._owner.task_id)
                 .first()
             )
             if row is None:

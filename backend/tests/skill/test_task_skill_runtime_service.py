@@ -18,6 +18,19 @@ class TaskSkillRuntimeServiceTest(unittest.TestCase):
             created_at=datetime.utcnow(),
         )
 
+    def test_runtime_manifest_prefers_rebuilt_inventory_over_previous_layout(self):
+        from app.domains.skill.services.runtime.materialization import TASK_SKILLS_MANIFEST, read_runtime_manifest
+
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.path.join(directory, ".sdd-runtime-skills.json")
+            with open(previous, "w", encoding="utf-8") as source:
+                source.write('{"items":[{"skill_id":"original"}]}')
+            self.assertEqual(read_runtime_manifest(directory), [{"skill_id": "original"}])
+            with open(os.path.join(directory, TASK_SKILLS_MANIFEST), "w", encoding="utf-8") as current:
+                current.write('{"items":[]}')
+            self.assertEqual(read_runtime_manifest(directory), [])
+            self.assertTrue(os.path.isfile(previous))
+
     def test_manifest_runtime_skill_survives_config_skill_deletion(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             task = self._task(tmpdir)
@@ -26,7 +39,7 @@ class TaskSkillRuntimeServiceTest(unittest.TestCase):
             os.makedirs(skill_root, exist_ok=True)
             with open(os.path.join(skill_root, "SKILL.md"), "w", encoding="utf-8") as file:
                 file.write("# Git Commit\n")
-            with open(os.path.join(root, ".sdd-runtime-skills.json"), "w", encoding="utf-8") as file:
+            with open(os.path.join(root, ".workspace-runtime-skills.json"), "w", encoding="utf-8") as file:
                 file.write(
                     '{"version":1,"items":[{"skill_id":"deleted-skill","name":"git-commit",'
                     '"dimension":"WORKSPACE","materialized_dir":"git-commit"}]}'

@@ -22,18 +22,18 @@ class TaskSessionOperationStatus(str, PyEnum):
 
 
 class TaskSessionTurn(Base):
-    __tablename__ = "sdd_task_session_turns"
+    __tablename__ = "task_session_turns"
     __table_args__ = (
         UniqueConstraint("task_id", "session_generation", "turn_index", name="uq_task_session_turn_index"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     user_message_id = Column(
         String(36), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, unique=True
     )
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, unique=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, unique=True)
     session_generation = Column(Integer, nullable=False, index=True)
     turn_index = Column(Integer, nullable=False)
     session_revision = Column(Integer, nullable=False, index=True)
@@ -55,21 +55,21 @@ class TaskSessionTurn(Base):
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="session_turns")
+    task = relationship("Task", back_populates="session_turns")
 
 
 class TaskSessionOperation(Base):
-    __tablename__ = "sdd_task_session_operations"
+    __tablename__ = "task_session_operations"
     __table_args__ = (
         UniqueConstraint("task_id", "operation_id", name="uq_task_session_operation_task_id"),
         Index("ix_task_session_undo_finalization", "finalize_after", "id"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     operation_id = Column(String(80), nullable=False)
-    target_turn_id = Column(String(36), ForeignKey("sdd_task_session_turns.id", ondelete="SET NULL"), nullable=True)
+    target_turn_id = Column(String(36), ForeignKey("task_session_turns.id", ondelete="SET NULL"), nullable=True)
     status = Column(
         Enum(TaskSessionOperationStatus, values_callable=lambda values: [value.value for value in values]),
         nullable=False,
@@ -85,7 +85,7 @@ class TaskSessionOperation(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     finished_at = Column(DateTime, nullable=True)
 
-    task = relationship("SddTask", back_populates="session_operations")
+    task = relationship("Task", back_populates="session_operations")
     target_turn = relationship("TaskSessionTurn", foreign_keys=[target_turn_id])
 
 

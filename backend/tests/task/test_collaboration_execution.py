@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.subprocess_runner import run_git
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import store as job_store
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState
 from app.domains.task.services import chat_submission_service as submissions
 from app.domains.task.services import task_session_service as turns
 from app.domains.workspace_collaboration import content, hooks, manifest_store, service
@@ -26,7 +26,7 @@ def collaboration_db(db):
     db.add(User(id="u", email="collaboration-execution@test.local", hashed_password="x", display_name="User"))
     db.add(Workspace(id="w", name="Workspace", owner_id="u"))
     db.add(WorkspaceMember(workspace_id="w", user_id="u", role=WorkspaceRole.OWNER))
-    task = SddTask(
+    task = Task(
         id="t",
         workspace_id="w",
         creator_id="u",
@@ -39,7 +39,7 @@ def collaboration_db(db):
     )
     db.add(task)
     db.add(
-        SddTaskRepository(
+        TaskRepository(
             id="api",
             task_id="t",
             repo_url="https://example.test/api.git",
@@ -123,12 +123,12 @@ def test_message_is_durable_while_waiting_for_actual_input(collaboration_db):
     receipt = accept(db)
     assert submissions._load_preparation(db, receipt.id) is None
     assert receipt.status == "PREPARING"
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
     assert db.get(CollaborationState, "t").pending_submission_id == receipt.id
     fixed_input(db, receipt)
     prepared = submissions._load_preparation(db, receipt.id)
     assert prepared["context_json"]["submission_id"] == receipt.id
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
 
 
 @pytest.mark.parametrize("phase", ["PREPARING", "RECOVERY_REQUIRED"])
@@ -151,7 +151,7 @@ def test_interrupt_cancels_preparing_message_without_an_agent_job(collaboration_
     assert state.sync_phase == ("RECOVERY_REQUIRED" if phase == "RECOVERY_REQUIRED" else "READY")
     assert result["status"] == "INTERRUPTED"
     assert result["submission"]["status"] == "FAILED"
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
 
 
 def test_another_desktop_cannot_submit_using_same_user(collaboration_db):
@@ -178,20 +178,20 @@ def test_cloud_message_uses_fixed_server_code_without_a_desktop_lease(collaborat
     assert submissions._load_preparation(db, result["id"]) is not None
     assert state.input_snapshot_id == "input"
     assert state.input_submission_id == result["id"]
-    assert service.get_state(db, db.get(SddTask, "t"))["input_mode"] == "CLOUD"
+    assert service.get_state(db, db.get(Task, "t"))["input_mode"] == "CLOUD"
     # Reconnection must not cancel an already prepared cloud-only message.
     service.claim_driver(
         db,
-        db.get(SddTask, "t"),
+        db.get(Task, "t"),
         "u",
         DriverOperation(operation_id="connect", client_id="desktop", instance_id="instance"),
     )
     assert db.get(TaskChatSubmission, result["id"]).status == "PREPARING"
     state.lease_expires_at = datetime.utcnow() - timedelta(minutes=5)
-    accepted = service.authorize_execution(db, db.get(SddTask, "t"), result["id"], "cloud-job")
+    accepted = service.authorize_execution(db, db.get(Task, "t"), result["id"], "cloud-job")
     assert accepted["snapshot_id"] == "input"
     assert state.sync_phase == "RUNNING"
-    assert service.validate_execution(db, db.get(SddTask, "t"), "cloud-job")["snapshot_id"] == "input"
+    assert service.validate_execution(db, db.get(Task, "t"), "cloud-job")["snapshot_id"] == "input"
     assert db.query(CollaborationHandoff).count() == 0
 
 
@@ -214,7 +214,7 @@ def test_job_creation_cannot_bypass_input_barrier(collaboration_db):
             db, workspace_id="w", task_id="t", creator_id="u", prompt_text="bypass", commit=False
         )
     db.rollback()
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
 
 
 def test_browser_request_waits_for_bound_desktop_input(collaboration_db):
@@ -230,7 +230,7 @@ def test_browser_request_waits_for_bound_desktop_input(collaboration_db):
     db.commit()
     assert submissions._load_preparation(db, result["id"]) is None
     assert db.get(CollaborationState, "t").sync_phase == "PREPARING"
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
 
 
 def test_browser_request_cannot_reuse_old_binding(collaboration_db):
@@ -257,7 +257,7 @@ def test_fixed_input_is_bound_to_one_job_after_checkpoint_preparation(
     from app.domains.task.services import task_session_snapshot_service as snapshots
 
     db = collaboration_db
-    task = db.get(SddTask, "t")
+    task = db.get(Task, "t")
     task.session_generation = initial_generation
     root = tmp_path / "task"
     (root / "api").mkdir(parents=True)
@@ -295,7 +295,7 @@ def test_fixed_input_is_bound_to_one_job_after_checkpoint_preparation(
         client_message_id="message",
     )
     state = db.get(CollaborationState, "t")
-    job = db.get(SddAiJob, created.job_id)
+    job = db.get(AiJob, created.job_id)
     assert state.sync_phase == "RUNNING"
     assert state.run_id == job.id
     assert state.session_revision == job.session_revision == 1
@@ -306,7 +306,7 @@ def test_fixed_input_is_bound_to_one_job_after_checkpoint_preparation(
     turn = db.query(TaskSessionTurn).filter_by(ai_job_id=job.id).one()
     monkeypatch.setattr(content, "ObjectStore", lambda _: SimpleNamespace(root=tmp_path))
     for source in ("PROGRESS", "AGENT_OUTPUT"):
-        manifest = service._snapshot(db, db.get(SddTask, "t"), state, source, [])
+        manifest = service._snapshot(db, db.get(Task, "t"), state, source, [])
         assert manifest["session_turn_id"] == turn.id
         assert manifest["turn_index"] == turn.turn_index
         assert manifest["turn_title"] == "Update login"
@@ -315,7 +315,7 @@ def test_fixed_input_is_bound_to_one_job_after_checkpoint_preparation(
         # duplicate repositories. Compare through the public snapshot reader.
         assert service.get_snapshot(db, "t", manifest["snapshot_id"]) == manifest
     state.run_id = "missing-historical-job"
-    assert "turn_index" not in service._snapshot(db, db.get(SddTask, "t"), state, "AGENT_OUTPUT", [])
+    assert "turn_index" not in service._snapshot(db, db.get(Task, "t"), state, "AGENT_OUTPUT", [])
 
 
 def test_preparation_failure_keeps_already_accepted_input(collaboration_db):
@@ -338,7 +338,7 @@ def test_stale_job_delivery_cannot_change_current_round(collaboration_db, status
     state = db.get(CollaborationState, "t")
     state.sync_phase, state.run_id = "RUNNING", "new"
     db.add(
-        SddAiJob(
+        AiJob(
             id="old",
             task_id="t",
             workspace_id="w",
@@ -360,7 +360,7 @@ def test_unconfirmed_stop_never_publishes_final_code(collaboration_db):
     state = db.get(CollaborationState, "t")
     state.sync_phase, state.run_id = "RUNNING", "orphan"
     db.add(
-        SddAiJob(
+        AiJob(
             id="orphan",
             task_id="t",
             workspace_id="w",
@@ -451,8 +451,8 @@ def test_start_is_preparation_not_an_immediate_job(collaboration_db, initial_gen
     from app.domains.task.services.task_session_control_service import start_task_session_sync
 
     db = collaboration_db
-    db.get(SddTask, "t").status = TaskStatus.INITIALIZED
-    db.get(SddTask, "t").session_generation = initial_generation
+    db.get(Task, "t").status = TaskStatus.INITIALIZED
+    db.get(Task, "t").session_generation = initial_generation
     db.get(CollaborationState, "t").session_generation = initial_generation
     db.commit()
     result = start_task_session_sync(
@@ -461,8 +461,8 @@ def test_start_is_preparation_not_an_immediate_job(collaboration_db, initial_gen
     db.commit()
     assert result["job_id"] is None
     assert result["submission"]["status"] == "PREPARING"
-    assert db.get(SddTask, "t").session_generation == db.get(CollaborationState, "t").session_generation == 1
-    assert db.query(SddAiJob).count() == 0
+    assert db.get(Task, "t").session_generation == db.get(CollaborationState, "t").session_generation == 1
+    assert db.query(AiJob).count() == 0
     receipt = db.get(TaskChatSubmission, result["submission"]["id"])
     fixed_input(db, receipt)
     prepared = submissions._load_preparation(db, receipt.id)
@@ -474,10 +474,10 @@ def test_resume_receipt_is_idempotent_and_preserves_pre_input_metadata(collabora
     from app.domains.workspace_collaboration.control import existing_resume, resume_submission
 
     db = collaboration_db
-    task = db.get(SddTask, "t")
+    task = db.get(Task, "t")
     task.status = TaskStatus.INTERRUPTED
     db.add(
-        SddAiJob(
+        AiJob(
             id="interrupted",
             task_id="t",
             workspace_id="w",
@@ -507,4 +507,4 @@ def test_resume_receipt_is_idempotent_and_preserves_pre_input_metadata(collabora
     assert row.metadata_json["resumed_from_job_id"] == "interrupted"
     assert task.status == TaskStatus.RUNNING
     assert task.session_id == "interrupted-provider-session"
-    assert db.query(SddAiJob).count() == 1
+    assert db.query(AiJob).count() == 1

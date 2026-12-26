@@ -3,25 +3,25 @@ from collections import defaultdict
 from sqlalchemy import or_
 from sqlalchemy.orm import aliased
 
-from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
-from app.domains.case_center.models.case import SddCase
+from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, Asset
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.task.models.task import Task, TaskType
+from app.domains.workspace_asset.models.requirement_document import RequirementDocumentLink
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 
-PARENT_MODELS = {"requirement": SddRequirement, "task": SddTask, "case": SddCase}
+PARENT_MODELS = {"requirement": Requirement, "task": Task, "case": Case}
 
 
 def _requirement_queries(db, workspace_id, identifier, dates):
-    child = aliased(SddRequirement)
+    child = aliased(Requirement)
     yield (
         "requirement",
         child.id,
         db.query(child).filter(child.workspace_id == workspace_id, child.parent_requirement_id == identifier),
     )
     if dates:
-        source, previous = aliased(SddRequirement), aliased(SddRequirement)
+        source, previous = aliased(Requirement), aliased(Requirement)
         start, end = dates.utc_bounds
         yield (
             "requirement",
@@ -36,20 +36,20 @@ def _requirement_queries(db, workspace_id, identifier, dates):
                 or_(previous.created_at < start, previous.created_at >= end),
             ),
         )
-    link = SddTaskRequirement
+    link = TaskRequirement
     yield (
         "task",
         link.task_id,
         db.query(link).filter(link.workspace_id == workspace_id, link.requirement_id == identifier),
     )
-    document = SddRequirementDocumentLink
+    document = RequirementDocumentLink
     links = db.query(document).filter(document.requirement_id == identifier)
     yield "requirement_document", document.document_id, links
     yield (
         "document",
         document.task_asset_id,
-        links.join(SddAsset, SddAsset.id == document.task_asset_id).filter(
-            SddAsset.workspace_id == workspace_id, SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES)
+        links.join(Asset, Asset.id == document.task_asset_id).filter(
+            Asset.workspace_id == workspace_id, Asset.asset_type.in_(DOCUMENT_ASSET_TYPES)
         ),
     )
 
@@ -57,15 +57,15 @@ def _requirement_queries(db, workspace_id, identifier, dates):
 def _task_queries(db, workspace_id, identifier, dates, diagnosis):
     yield (
         "document",
-        SddAsset.id,
-        db.query(SddAsset).filter(
-            SddAsset.workspace_id == workspace_id,
-            SddAsset.task_id == identifier,
-            SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES),
+        Asset.id,
+        db.query(Asset).filter(
+            Asset.workspace_id == workspace_id,
+            Asset.task_id == identifier,
+            Asset.asset_type.in_(DOCUMENT_ASSET_TYPES),
         ),
     )
     if dates:
-        link, req = SddTaskRequirement, SddRequirement
+        link, req = TaskRequirement, Requirement
         start, end = dates.utc_bounds
         yield (
             "requirement",
@@ -84,10 +84,10 @@ def _task_queries(db, workspace_id, identifier, dates, diagnosis):
         return
     yield (
         "case",
-        SddCase.id,
-        db.query(SddCase).filter(SddCase.workspace_id == workspace_id, SddCase.source_task_id == identifier),
+        Case.id,
+        db.query(Case).filter(Case.workspace_id == workspace_id, Case.source_task_id == identifier),
     )
-    owner = aliased(SddTask)
+    owner = aliased(Task)
     guide = owner.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string()
     yield (
         "playbook",

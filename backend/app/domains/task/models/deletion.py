@@ -6,7 +6,7 @@ from app.database import Base
 
 
 class TaskDeletionCleanup(Base):
-    __tablename__ = "sdd_task_deletion_cleanup"
+    __tablename__ = "task_deletion_cleanup"
 
     task_id = Column(String(36), primary_key=True)
     workspace_id = Column(String(36), nullable=False)

@@ -143,13 +143,13 @@ export function createDesktopTabs(api: DesktopWorkspaceWindowsApi, router: Route
   })
   const onServerChange = () => { server.value = getApiServerUrl() }
   const onStorage = (event: StorageEvent) => {
-    if (event.key === 'sdd_server_url' && event.newValue && event.newValue !== getApiServerUrl()) setApiServerUrl(event.newValue, false)
-    if (event.key !== 'sdd_token' || auth.token === event.newValue) return
+    if (event.key === 'api.serverUrl' && event.newValue && event.newValue !== getApiServerUrl()) setApiServerUrl(event.newValue, false)
+    if (event.key !== 'auth.token' || auth.token === event.newValue) return
     auth.adoptToken(event.newValue)
     if (auth.token) void auth.fetchCurrentUser()
     else void router.replace('/').catch(report)
   }
-  window.addEventListener('sdd-server-changed', onServerChange)
+  window.addEventListener('api:server-changed', onServerChange)
   window.addEventListener('storage', onStorage)
 
   return {
@@ -170,7 +170,7 @@ export function createDesktopTabs(api: DesktopWorkspaceWindowsApi, router: Route
       stopUpdate()
       stopScope()
       stopRoute()
-      window.removeEventListener('sdd-server-changed', onServerChange)
+      window.removeEventListener('api:server-changed', onServerChange)
       window.removeEventListener('storage', onStorage)
     },
   }

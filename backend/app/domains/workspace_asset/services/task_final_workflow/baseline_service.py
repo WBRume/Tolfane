@@ -8,16 +8,16 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import (
     ClarificationBlockingLevel,
     ClarificationStatus,
+    Evidence,
     EvidenceStatus,
+    HumanReview,
     HumanReviewStatus,
-    SddEvidence,
-    SddHumanReview,
-    SddTaskBaseline,
+    TaskBaseline,
     TaskFinalStatus,
     TaskProcessAuditAction,
     TaskProcessRecordType,
@@ -41,7 +41,7 @@ TERMINAL_CLARIFICATION_STATUSES = {
 }
 
 
-def ensure_task_mutable(task: SddTask) -> None:
+def ensure_task_mutable(task: Task) -> None:
     ensure_task_not_baselined(task)
 
 
@@ -55,16 +55,11 @@ def ensure_collaboration_ready(db: Session, task_id: str) -> None:
         raise WorkspaceAssetError(str(exc), status_code=exc.status_code) from exc
 
 
-def latest_baseline(db: Session, task_id: str) -> SddTaskBaseline | None:
-    return (
-        db.query(SddTaskBaseline)
-        .filter(SddTaskBaseline.task_id == task_id)
-        .order_by(SddTaskBaseline.version.desc())
-        .first()
-    )
+def latest_baseline(db: Session, task_id: str) -> TaskBaseline | None:
+    return db.query(TaskBaseline).filter(TaskBaseline.task_id == task_id).order_by(TaskBaseline.version.desc()).first()
 
 
-def baseline_response(baseline: SddTaskBaseline | None) -> TaskBaselineResponse | None:
+def baseline_response(baseline: TaskBaseline | None) -> TaskBaselineResponse | None:
     if not baseline:
         return None
     return TaskBaselineResponse(
@@ -83,11 +78,11 @@ def baseline_response(baseline: SddTaskBaseline | None) -> TaskBaselineResponse 
 
 def _confirmed_evidence_count(db: Session, workspace_id: str, task_id: str) -> int:
     return int(
-        db.query(func.count(SddEvidence.id))
+        db.query(func.count(Evidence.id))
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.status == EvidenceStatus.CONFIRMED,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.status == EvidenceStatus.CONFIRMED,
         )
         .scalar()
         or 0
@@ -104,24 +99,24 @@ def _active_job_count(db: Session, workspace_id: str, task_id: str) -> int:
         AiJobStatus.ORPHANED,
     }
     return int(
-        db.query(func.count(SddAiJob.id))
+        db.query(func.count(AiJob.id))
         .filter(
-            SddAiJob.workspace_id == workspace_id,
-            SddAiJob.task_id == task_id,
-            SddAiJob.status.in_(active_statuses),
+            AiJob.workspace_id == workspace_id,
+            AiJob.task_id == task_id,
+            AiJob.status.in_(active_statuses),
         )
         .scalar()
         or 0
     )
 
 
-def _expert_reviews(task: SddTask) -> list[SddHumanReview]:
+def _expert_reviews(task: Task) -> list[HumanReview]:
     from app.domains.workspace_asset.services.task_final_workflow import review_service
 
     return [item for item in (task.human_reviews or []) if item.review_type == review_service.EXPERT_REVIEW_TYPE]
 
 
-def _has_unresolved_blocking_clarification(task: SddTask) -> bool:
+def _has_unresolved_blocking_clarification(task: Task) -> bool:
     return any(
         enum_value(item.blocking_level) == ClarificationBlockingLevel.BLOCKING.value
         and enum_value(item.status) not in TERMINAL_CLARIFICATION_STATUSES
@@ -129,16 +124,16 @@ def _has_unresolved_blocking_clarification(task: SddTask) -> bool:
     )
 
 
-def _all_reviews_closed(task: SddTask) -> bool:
+def _all_reviews_closed(task: Task) -> bool:
     reviews = _expert_reviews(task)
     return bool(reviews) and all(enum_value(review.status) == HumanReviewStatus.CLOSED.value for review in reviews)
 
 
-def _expert_reviews_clear(task: SddTask) -> bool:
+def _expert_reviews_clear(task: Task) -> bool:
     return bool(_expert_reviews(task)) and not _has_unresolved_blocking_clarification(task)
 
 
-def build_baseline_checklist(db: Session, task: SddTask) -> list[BaselineCheckItem]:
+def build_baseline_checklist(db: Session, task: Task) -> list[BaselineCheckItem]:
     confirmed_evidence_count = _confirmed_evidence_count(db, task.workspace_id, task.id)
     coverage_status = task_coverage_status(task)
     active_job_count = _active_job_count(db, task.workspace_id, task.id)
@@ -214,7 +209,7 @@ def build_baseline_checklist(db: Session, task: SddTask) -> list[BaselineCheckIt
     ]
 
 
-def ensure_baseline_allowed(db: Session, task: SddTask) -> None:
+def ensure_baseline_allowed(db: Session, task: Task) -> None:
     blockers = [item for item in build_baseline_checklist(db, task) if item.blocking]
     if blockers:
         first = blockers[0]
@@ -224,7 +219,7 @@ def ensure_baseline_allowed(db: Session, task: SddTask) -> None:
         )
 
 
-def close_resolved_reviews(task: SddTask) -> None:
+def close_resolved_reviews(task: Task) -> None:
     from app.domains.workspace_asset.services.task_final_workflow import review_service
 
     for review in _expert_reviews(task):
@@ -236,7 +231,7 @@ def _snapshot_record(item: Any, fields: list[str]) -> dict[str, Any]:
     return {field: getattr(item, field, None) for field in fields}
 
 
-def build_baseline_snapshot(task: SddTask, *, version: int) -> dict[str, Any]:
+def build_baseline_snapshot(task: Task, *, version: int) -> dict[str, Any]:
     summary = task.final_summary
     return {
         "version": version,
@@ -271,7 +266,7 @@ def build_baseline_snapshot(task: SddTask, *, version: int) -> dict[str, Any]:
     }
 
 
-def baseline_task(db: Session, task: SddTask, actor_id: str | None) -> SddTaskBaseline:
+def baseline_task(db: Session, task: Task, actor_id: str | None) -> TaskBaseline:
     if task.baselined_at is not None:
         existing = latest_baseline(db, task.id)
         if existing:
@@ -283,7 +278,7 @@ def baseline_task(db: Session, task: SddTask, actor_id: str | None) -> SddTaskBa
 
     version = int(task.baseline_version or 0) + 1
     snapshot = build_baseline_snapshot(task, version=version)
-    baseline = SddTaskBaseline(
+    baseline = TaskBaseline(
         workspace_id=task.workspace_id,
         task_id=task.id,
         summary_id=task.final_summary.id if task.final_summary else None,

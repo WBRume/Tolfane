@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.workspace_collaboration import router, service
 from app.domains.workspace_collaboration.schemas import DeliveryReceipt
 from tests.workspace_collaboration.test_service import enabled, fence
@@ -56,7 +56,7 @@ def test_frozen_snapshot_download_is_read_only_for_workspace_reader(environment,
     assert response.json()["snapshot_id"] == state["snapshot_id"]
     assert len(response.json()["repositories"]) == 2
     assert {str(p.relative_to(root)): p.read_bytes() for p in root.glob("*/same.txt")} == before
-    task = db.get(SddTask, "t")
+    task = db.get(Task, "t")
     assert service.get_state(db, task) == state
     assert task.status == TaskStatus.COMPLETED
     assert client.post(PATH + "/lease", json=fence(state)).status_code == 403
@@ -109,4 +109,4 @@ def test_frozen_task_rejects_upload_and_handoff_and_can_disconnect(environment, 
     response = client.post(PATH + "/disable", json={**fence(state), "operation_id": "disconnect"})
     assert response.status_code == 200, response.text
     assert response.json()["enabled"] is False
-    assert db.get(SddTask, "t").status == TaskStatus.COMPLETED
+    assert db.get(Task, "t").status == TaskStatus.COMPLETED

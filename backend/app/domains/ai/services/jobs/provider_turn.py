@@ -99,11 +99,11 @@ async def _persist_turn_process(identity: AgentProcessIdentity, *, current_attem
 def _persist_turn_locator_sync(attempt, backend_name, session_id=None):
     """Persist the stop locator before continuing, fenced to the owning attempt."""
     from app.database import SessionLocal
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
     from app.domains.ai.services.ai_job_convergence_service import AttemptFencedError
 
     with SessionLocal.begin() as db:
-        job = db.query(SddAiJob).filter_by(id=attempt.job_id).with_for_update().one()
+        job = db.query(AiJob).filter_by(id=attempt.job_id).with_for_update().one()
         if (
             job.run_token != attempt.run_token
             or job.worker_boot_id != attempt.worker_boot_id

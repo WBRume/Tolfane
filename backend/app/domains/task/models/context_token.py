@@ -36,17 +36,17 @@ class ContextTokenCategory(str, PyEnum):
 THINKING_JOB_INDEX_PREDICATE = text("category = 'THINKING' AND ai_job_id IS NOT NULL")
 
 
-class SddContextTokenSnapshot(Base):
-    __tablename__ = "sdd_context_token_snapshots"
+class ContextTokenSnapshot(Base):
+    __tablename__ = "context_token_snapshots"
     __table_args__ = (
-        Index("ix_sdd_context_token_snapshots_task_created", "task_id", "created_at"),
-        Index("ix_sdd_context_token_snapshots_workspace_task", "workspace_id", "task_id"),
+        Index("ix_context_token_snapshots_task_created", "task_id", "created_at"),
+        Index("ix_context_token_snapshots_workspace_task", "workspace_id", "task_id"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
     session_id = Column(String(120), nullable=True, index=True)
     model = Column(String(120), nullable=True)
     status = Column(String(40), nullable=False, default="PENDING", index=True)
@@ -66,23 +66,23 @@ class SddContextTokenSnapshot(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     workspace = relationship("Workspace")
-    task = relationship("SddTask")
-    ai_job = relationship("SddAiJob")
+    task = relationship("Task")
+    ai_job = relationship("AiJob")
     segments = relationship(
-        "SddContextTokenSegment",
+        "ContextTokenSegment",
         back_populates="snapshot",
         cascade="all, delete-orphan",
     )
 
 
-class SddContextTokenSegment(Base):
-    __tablename__ = "sdd_context_token_segments"
+class ContextTokenSegment(Base):
+    __tablename__ = "context_token_segments"
     __table_args__ = (
-        Index("ix_sdd_context_token_segments_snapshot_category", "snapshot_id", "category"),
-        Index("ix_sdd_context_token_segments_snapshot_category_created", "snapshot_id", "category", "created_at"),
-        Index("ix_sdd_context_token_segments_task_job", "task_id", "ai_job_id"),
+        Index("ix_context_token_segments_snapshot_category", "snapshot_id", "category"),
+        Index("ix_context_token_segments_snapshot_category_created", "snapshot_id", "category", "created_at"),
+        Index("ix_context_token_segments_task_job", "task_id", "ai_job_id"),
         Index(
-            "uq_sdd_context_token_segments_thinking_job",
+            "uq_context_token_segments_thinking_job",
             "ai_job_id",
             unique=True,
             postgresql_where=THINKING_JOB_INDEX_PREDICATE,
@@ -93,13 +93,13 @@ class SddContextTokenSegment(Base):
     id = Column(String(36), primary_key=True, default=generate_uuid)
     snapshot_id = Column(
         String(36),
-        ForeignKey("sdd_context_token_snapshots.id", ondelete="CASCADE"),
+        ForeignKey("context_token_snapshots.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
     category = Column(
         Enum(ContextTokenCategory, values_callable=lambda values: [v.value for v in values]),
         nullable=False,
@@ -114,13 +114,13 @@ class SddContextTokenSegment(Base):
     source_kind = Column(String(80), nullable=False, index=True)
     source_ref_id = Column(String(120), nullable=True, index=True)
     chat_message_id = Column(String(36), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True)
-    asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     asset_version_id = Column(
-        String(36), ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"), nullable=True, index=True
+        String(36), ForeignKey("asset_versions.id", ondelete="SET NULL"), nullable=True, index=True
     )
     skill_runtime_event_id = Column(
         String(36),
-        ForeignKey("sdd_skill_runtime_events.id", ondelete="SET NULL"),
+        ForeignKey("skill_runtime_events.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -133,11 +133,11 @@ class SddContextTokenSegment(Base):
     metadata_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False, index=True)
 
-    snapshot = relationship("SddContextTokenSnapshot", back_populates="segments")
+    snapshot = relationship("ContextTokenSnapshot", back_populates="segments")
     workspace = relationship("Workspace")
-    task = relationship("SddTask")
-    ai_job = relationship("SddAiJob")
+    task = relationship("Task")
+    ai_job = relationship("AiJob")
     chat_message = relationship("ChatMessage")
-    asset = relationship("SddAsset", foreign_keys=[asset_id])
-    asset_version = relationship("SddAssetVersion", foreign_keys=[asset_version_id])
-    skill_runtime_event = relationship("SddSkillRuntimeEvent")
+    asset = relationship("Asset", foreign_keys=[asset_id])
+    asset_version = relationship("AssetVersion", foreign_keys=[asset_version_id])
+    skill_runtime_event = relationship("SkillRuntimeEvent")

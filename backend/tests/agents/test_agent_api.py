@@ -19,7 +19,7 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.task.models.task import (
-    SddTask,
+    Task,
     TaskStatus,
 )
 from app.domains.workflow.services import change_proposal_service
@@ -75,7 +75,7 @@ def _build_db(repo_path: str):
         permissions_json="[]",
         is_expert=True,
     )
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -171,10 +171,10 @@ def test_agent_api_latest_change_proposal_empty_returns_null(monkeypatch):
         engine, SessionLocal, user, _other, _proposal_id, _base_sha = _build_db(repo_path)
         db = SessionLocal()
         try:
-            from app.domains.workflow.models.task_change import SddTaskChangeProposal, SddTaskChangeProposalFile
+            from app.domains.workflow.models.task_change import TaskChangeProposal, TaskChangeProposalFile
 
-            db.query(SddTaskChangeProposalFile).delete()
-            db.query(SddTaskChangeProposal).delete()
+            db.query(TaskChangeProposalFile).delete()
+            db.query(TaskChangeProposal).delete()
             db.commit()
         finally:
             db.close()

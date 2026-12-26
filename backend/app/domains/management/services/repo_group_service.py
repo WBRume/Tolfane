@@ -5,8 +5,8 @@ Repository group service: a plain tree grouping repositories.
 from sqlalchemy.orm import Session
 
 from app.domains.management.models.management import (
-    SddManagementRepoGroup,
-    SddManagementRepository,
+    ManagementRepoGroup,
+    ManagementRepository,
 )
 
 
@@ -16,8 +16,8 @@ class RepoGroupServiceError(ValueError):
         self.status_code = status_code
 
 
-def get_group(db: Session, group_id: str) -> SddManagementRepoGroup | None:
-    return db.query(SddManagementRepoGroup).filter(SddManagementRepoGroup.id == group_id).first()
+def get_group(db: Session, group_id: str) -> ManagementRepoGroup | None:
+    return db.query(ManagementRepoGroup).filter(ManagementRepoGroup.id == group_id).first()
 
 
 def create_group(
@@ -26,7 +26,7 @@ def create_group(
     name: str,
     parent_id: str | None = None,
     order_index: int = 0,
-) -> SddManagementRepoGroup:
+) -> ManagementRepoGroup:
     normalized_name = str(name or "").strip()
     if not normalized_name:
         raise RepoGroupServiceError("Group name is required", status_code=400)
@@ -34,7 +34,7 @@ def create_group(
         parent = get_group(db, parent_id)
         if not parent:
             raise RepoGroupServiceError("Parent group not found", status_code=404)
-    group = SddManagementRepoGroup(
+    group = ManagementRepoGroup(
         name=normalized_name,
         parent_id=parent_id or None,
         order_index=int(order_index or 0),
@@ -47,12 +47,12 @@ def create_group(
 
 def update_group(
     db: Session,
-    group: SddManagementRepoGroup,
+    group: ManagementRepoGroup,
     *,
     name: str | None = None,
     parent_id: str | None = None,
     order_index: int | None = None,
-) -> SddManagementRepoGroup:
+) -> ManagementRepoGroup:
     if name is not None:
         normalized_name = str(name).strip()
         if not normalized_name:
@@ -81,9 +81,9 @@ def update_group(
     return group
 
 
-def delete_group(db: Session, group: SddManagementRepoGroup) -> None:
-    repo_count = db.query(SddManagementRepository).filter(SddManagementRepository.group_id == group.id).count()
-    child_count = db.query(SddManagementRepoGroup).filter(SddManagementRepoGroup.parent_id == group.id).count()
+def delete_group(db: Session, group: ManagementRepoGroup) -> None:
+    repo_count = db.query(ManagementRepository).filter(ManagementRepository.group_id == group.id).count()
+    child_count = db.query(ManagementRepoGroup).filter(ManagementRepoGroup.parent_id == group.id).count()
     if repo_count > 0 or child_count > 0:
         raise RepoGroupServiceError(
             "Cannot delete a group that still contains repositories or subgroups",
@@ -95,11 +95,11 @@ def delete_group(db: Session, group: SddManagementRepoGroup) -> None:
 
 def build_repo_group_tree(db: Session) -> list[dict[str, object]]:
     groups = (
-        db.query(SddManagementRepoGroup)
-        .order_by(SddManagementRepoGroup.order_index.asc(), SddManagementRepoGroup.name.asc())
+        db.query(ManagementRepoGroup)
+        .order_by(ManagementRepoGroup.order_index.asc(), ManagementRepoGroup.name.asc())
         .all()
     )
-    repos = db.query(SddManagementRepository).order_by(SddManagementRepository.name.asc()).all()
+    repos = db.query(ManagementRepository).order_by(ManagementRepository.name.asc()).all()
     repos_by_group: dict[str, list[dict[str, object]]] = {}
     for repo in repos:
         key = str(repo.group_id or "")

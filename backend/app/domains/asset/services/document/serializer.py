@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from app.domains.asset.models.asset import SddAsset
+from app.domains.asset.models.asset import Asset
 from app.domains.asset.schemas.asset import AssetResponse
 
 
-def serialize_asset(asset: SddAsset) -> AssetResponse:
+def serialize_asset(asset: Asset) -> AssetResponse:
     asset_type = asset.asset_type.value if hasattr(asset.asset_type, "value") else str(asset.asset_type)
     return AssetResponse(
         id=asset.id,

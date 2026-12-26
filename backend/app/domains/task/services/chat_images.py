@@ -13,7 +13,7 @@ from app.agents.contract import AgentInputImage
 from app.agents.registry import registered_backends
 from app.agents.selection import normalize_backend_name, resolve_workspace_backend
 from app.domains.task.models.chat import TaskChatImage
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 CHAT_IMAGES_KEY = "chat_images"
 MAX_IMAGES = 4
@@ -38,14 +38,14 @@ def _reference(image: TaskChatImage) -> ChatImageRef:
     return {"id": image.id, "filename": image.filename, "media_type": image.media_type}
 
 
-def require_image_backend(db: Session, task: SddTask) -> None:
+def require_image_backend(db: Session, task: Task) -> None:
     backend = normalize_backend_name(task.agent_backend) or resolve_workspace_backend(db, task.workspace_id)
     entry = registered_backends().get(backend)
     if not entry or not entry.backend_cls.capabilities.supports_image_input:
         raise ChatImageError("当前 Agent 未接入图片输入", 422)
 
 
-def store_image(db: Session, task: SddTask, actor_id: str, filename: str, raw: bytes) -> ChatImageRef:
+def store_image(db: Session, task: Task, actor_id: str, filename: str, raw: bytes) -> ChatImageRef:
     """Validate raster bytes and reuse the receipt if the same upload is retried."""
     require_image_backend(db, task)
     if len(raw) > MAX_IMAGE_BYTES:
@@ -70,7 +70,7 @@ def store_image(db: Session, task: SddTask, actor_id: str, filename: str, raw: b
 
     digest = sha256(filename.encode() + b"\x00" + raw).hexdigest()
     image_id = str(uuid5(NAMESPACE_URL, f"task-chat-image/{task.id}/{actor_id}/{digest}"))
-    db.query(SddTask.id).filter_by(id=task.id).with_for_update().one()
+    db.query(Task.id).filter_by(id=task.id).with_for_update().one()
     existing = db.get(TaskChatImage, image_id)
     if existing is not None:
         return _reference(existing)
@@ -81,7 +81,7 @@ def store_image(db: Session, task: SddTask, actor_id: str, filename: str, raw: b
     return _reference(image)
 
 
-def resolve_references(db: Session, task: SddTask, actor_id: str, image_ids: object) -> list[ChatImageRef]:
+def resolve_references(db: Session, task: Task, actor_id: str, image_ids: object) -> list[ChatImageRef]:
     """Resolve only images uploaded for this task by the sender, in message order."""
     if image_ids is None or image_ids == []:
         return []

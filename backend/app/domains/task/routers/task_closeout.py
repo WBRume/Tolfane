@@ -9,7 +9,7 @@ from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, WorkspacePermission
 from app.domains.local_resource.client import ResourceError
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers.task.deps import get_db_bind, raise_task_lock_conflict, run_route_db_txn
 from app.domains.task.schemas.task_closeout import (
     CompleteTaskCloseoutRequest,
@@ -58,9 +58,7 @@ def upload_closeout_attachment(
     db: Session = Depends(get_db),
 ):
     _verify_manage_task_status(ws_id, current_user, db, task_id)
-    task = (
-        db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).populate_existing().with_for_update().one_or_none()
-    )
+    task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).populate_existing().with_for_update().one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     if task.baselined_at or task.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.PROVISIONING}:

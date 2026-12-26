@@ -21,8 +21,8 @@ from app.domains.auth.models.user import User, Workspace, WorkspaceMember, Works
 from app.domains.notification.services import task_list_listener
 from app.domains.notification.ws.notification_manager import NotificationConnectionManager
 from app.domains.task.models.chat import ChatMessage, MessageRole
-from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput, SddTaskPreInputContribution
-from app.domains.task.models.task import SddTask, TaskSessionVisit, TaskStatus
+from app.domains.task.models.pre_input import PreInputStatus, TaskPreInput, TaskPreInputContribution
+from app.domains.task.models.task import Task, TaskSessionVisit, TaskStatus
 from app.domains.task.models.task_status_event import TaskStatusEvent
 from app.domains.task.routers.task.crud import router as task_router
 from app.domains.task.services.task_records.activity_list import ActivityCursorExpired, list_activity_tasks
@@ -49,7 +49,7 @@ def activity_db():
             db.add(Workspace(id="ws-history", name="History", owner_id=VIEWER))
             db.add(WorkspaceMember(workspace_id=WORKSPACE, user_id=VIEWER, role=WorkspaceRole.DEVELOPER))
             db.add(
-                SddTask(
+                Task(
                     id="historical",
                     workspace_id="ws-history",
                     creator_id=VIEWER,
@@ -89,7 +89,7 @@ def activity_db():
         with engine.begin() as conn:
             conn.exec_driver_sql("DROP TABLE task_session_visits")
             conn.exec_driver_sql("DROP INDEX ix_chat_messages_workspace_sender_created")
-            conn.exec_driver_sql("ALTER TABLE sdd_tasks DROP COLUMN last_activity_at")
+            conn.exec_driver_sql("ALTER TABLE tasks DROP COLUMN last_activity_at")
             migration_path = Path(__file__).resolve().parents[2] / "alembic" / "versions"
             migration = load_python_file(str(migration_path), "6bce7102de4a_task_list_activity.py")
             with Operations.context(MigrationContext.configure(conn)):
@@ -98,7 +98,7 @@ def activity_db():
 
 
 def _task(task_id, created_at, creator=COLLEAGUE):
-    return SddTask(
+    return Task(
         id=task_id,
         workspace_id=WORKSPACE,
         creator_id=creator,
@@ -115,7 +115,7 @@ def _message(task_id, when, creator=VIEWER, role=MessageRole.USER):
 
 
 def _mention(task_id, created_at, deadline, *, timed_out=False, mentioned_user=VIEWER):
-    return SddTaskPreInput(
+    return TaskPreInput(
         task_id=task_id,
         workspace_id=WORKSPACE,
         creator_id=COLLEAGUE,
@@ -134,7 +134,7 @@ def _page(db, now, cursor=None, size=2, **filters):
 
 def test_migration_backfills_existing_activity(activity_db):
     with Session(activity_db) as db:
-        assert db.get(SddTask, "historical").last_activity_at == HISTORICAL_STATUS_AT
+        assert db.get(Task, "historical").last_activity_at == HISTORICAL_STATUS_AT
 
 
 def test_personal_activity_cursor_and_natural_expiry(activity_db):
@@ -163,7 +163,7 @@ def test_personal_activity_cursor_and_natural_expiry(activity_db):
         db.flush()
         db.add_all(
             [
-                SddTaskPreInputContribution(pre_input_id=handled.id, user_id=VIEWER, content=""),
+                TaskPreInputContribution(pre_input_id=handled.id, user_id=VIEWER, content=""),
                 TaskSessionVisit(user_id=VIEWER, task_id="active-viewed", last_entered_at=now - timedelta(hours=3)),
                 TaskSessionVisit(user_id=VIEWER, task_id="timeout-unseen", last_entered_at=now - timedelta(days=4)),
                 TaskSessionVisit(user_id=VIEWER, task_id="timeout-seen", last_entered_at=now - timedelta(minutes=25)),
@@ -302,13 +302,13 @@ def test_postgresql_updates_reach_notification_socket_and_reconnect(activity_db,
         assert fetch()["items"][0]["id"] == "task-old"
 
         with Session(activity_db) as db:
-            db.get(SddTask, "task-new").status = TaskStatus.COMPLETED
+            db.get(Task, "task-new").status = TaskStatus.COMPLETED
             db.commit()
         assert socket.receive_json() == {"type": "task_list_changed", "workspace_id": WORKSPACE}
         assert fetch()["items"][0]["id"] == "task-new"
 
     with Session(activity_db) as db:
-        db.get(SddTask, "task-old").status = TaskStatus.COMPLETED
+        db.get(Task, "task-old").status = TaskStatus.COMPLETED
         db.commit()
     with activity_client.websocket_connect("/ws/notifications") as socket:
         _subscribe(socket)

@@ -20,10 +20,10 @@ export const remoteUrlsMatch = (left: string | null | undefined, right: string |
 }
 
 export const createPatchBranchName = (taskId: string, patchSetNo: number): string =>
-  `sdd/${taskId}/v${patchSetNo}`
+  `task-patch/${taskId}/v${patchSetNo}`
 
 export const createRepoPatchBranchName = (taskId: string, patchSetNo: number, repoSlug: string): string =>
-  `sdd/${taskId}/v${patchSetNo}-${repoSlug}`
+  `task-patch/${taskId}/v${patchSetNo}-${repoSlug}`
 
 export const patchBranch = (taskId: string, patchSetNo: number, slug?: string): string =>
   slug && slug !== 'repo' ? createRepoPatchBranchName(taskId, patchSetNo, slug) : createPatchBranchName(taskId, patchSetNo)

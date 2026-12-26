@@ -4,11 +4,11 @@ from collections.abc import Callable, Collection
 from sqlalchemy import or_, true
 from sqlalchemy.orm import Session
 
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.task.models.task import Task, TaskType
+from app.domains.workspace_asset.models.requirement_document import RequirementDocumentLink
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 from app.domains.workspace_asset.services.requirements.documents import requirement_links
 from app.domains.workspace_canvas.schemas import CanvasAsset, CanvasRelation, RelationType, SourceKind
 
@@ -46,12 +46,12 @@ def _diagnosis_relations(
 
     if cases and diagnosis_tasks:
         for case_id, task_id in (
-            db.query(SddCase.id, SddCase.source_task_id)
+            db.query(Case.id, Case.source_task_id)
             .filter(
-                SddCase.workspace_id == workspace_id,
-                SddCase.id.in_(cases),
-                SddCase.source_task_id.in_(diagnosis_tasks),
-                touches(("case", SddCase.id), ("task", SddCase.source_task_id)),
+                Case.workspace_id == workspace_id,
+                Case.id.in_(cases),
+                Case.source_task_id.in_(diagnosis_tasks),
+                touches(("case", Case.id), ("task", Case.source_task_id)),
             )
             .limit(limit)
         ):
@@ -80,14 +80,14 @@ def _diagnosis_relations(
             connect("case", row.case_id, "playbook", row.spec_id, relation_type)
 
     if diagnosis_tasks and playbooks:
-        guide_id = SddTask.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string()
+        guide_id = Task.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string()
         for task_id, spec_id in (
-            db.query(SddTask.id, guide_id)
+            db.query(Task.id, guide_id)
             .filter(
-                SddTask.workspace_id == workspace_id,
-                SddTask.id.in_(diagnosis_tasks),
+                Task.workspace_id == workspace_id,
+                Task.id.in_(diagnosis_tasks),
                 guide_id.in_(playbooks),
-                touches(("task", SddTask.id), ("playbook", guide_id)),
+                touches(("task", Task.id), ("playbook", guide_id)),
             )
             .limit(limit)
         ):
@@ -99,7 +99,7 @@ def _requirement_relations(db, workspace_id, by_kind, connect, limit, touches) -
     tasks = by_kind["task"].keys()
 
     if requirements and tasks:
-        task_link = SddTaskRequirement
+        task_link = TaskRequirement
         for row in (
             db.query(task_link)
             .filter(
@@ -113,7 +113,7 @@ def _requirement_relations(db, workspace_id, by_kind, connect, limit, touches) -
             connect("task", row.task_id, "requirement", row.requirement_id, row.relation_type.value, row.id)
 
     if requirements:
-        requirement = SddRequirement
+        requirement = Requirement
         for requirement_id, parent_id, predecessor_id in (
             db.query(
                 requirement.id,
@@ -136,7 +136,7 @@ def _requirement_relations(db, workspace_id, by_kind, connect, limit, touches) -
             if predecessor_id:
                 connect("requirement", requirement_id, "requirement", predecessor_id, "PREREQUISITE")
 
-        link = SddRequirementDocumentLink
+        link = RequirementDocumentLink
         for link_id, requirement_id, document_id, asset_id in (
             requirement_links(db, workspace_id)
             .with_entities(link.id, link.requirement_id, link.document_id, link.task_asset_id)

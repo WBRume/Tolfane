@@ -160,9 +160,9 @@ export function useDashboardDioramaData(options: {
   }, { immediate: true })
 
   const onServerChanged = () => { server.value = getApiServerUrl() }
-  window.addEventListener('sdd-server-changed', onServerChanged)
+  window.addEventListener('api:server-changed', onServerChanged)
   onScopeDispose(() => {
-    window.removeEventListener('sdd-server-changed', onServerChanged)
+    window.removeEventListener('api:server-changed', onServerChanged)
     stopRequest()
   })
 

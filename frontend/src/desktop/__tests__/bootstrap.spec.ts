@@ -14,8 +14,8 @@ describe('application bootstrap', () => {
     loadRuntime.mockReset()
     loadApp.mockReset()
     loadFloatApp.mockReset()
-    delete window.sddDesktop
-    delete window.sddTaskFloat
+    delete window.desktopApi
+    delete window.taskFloatControls
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
     document.body.innerHTML = '<div id="app"></div>'
     vi.doMock('../../main', () => { loadApp(); return {} })
@@ -30,8 +30,8 @@ describe('application bootstrap', () => {
     vi.doUnmock('../../main')
     vi.doUnmock('../taskFloatApp')
     vi.doUnmock('../initialize')
-    delete window.sddDesktop
-    delete window.sddTaskFloat
+    delete window.desktopApi
+    delete window.taskFloatControls
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
     history.replaceState(null, '', location.pathname)
   })

@@ -7,10 +7,10 @@ from workspace_collaboration import test_joint as host
 from workspace_collaboration import test_service as shared
 
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
-from app.domains.notification.models.notification import SddUserNotification
+from app.domains.notification.models.notification import UserNotification
 from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_collaboration import expert, followup, joint, permit, service
 from app.workspace_host.joint import compose, trees
 
@@ -83,7 +83,7 @@ def conflict(environment, monkeypatch):
         )
     for uid in "xy":
         db.add(
-            SddTask(
+            Task(
                 id=uid,
                 workspace_id="w",
                 creator_id=uid,
@@ -98,11 +98,11 @@ def conflict(environment, monkeypatch):
     db.flush()
     task.status = shared.TaskStatus.ROUND_COMPLETED
     for uid in "xy":
-        other = db.get(SddTask, uid)
+        other = db.get(Task, uid)
         shutil.copytree(task.project_path, other.project_path)
         for r in service.repository_metadata(db, task):
             db.add(
-                shared.SddTaskRepository(
+                shared.TaskRepository(
                     id=uid + r["task_repository_id"],
                     task_id=uid,
                     repo_name=r["repo_slug"],
@@ -172,7 +172,7 @@ def test_owner_inbox_and_delivery_gate(conflict):
     db.flush()
     for _ in range(2):
         expert.notify(db, task, facts)
-    msg = db.query(SddUserNotification).one()
+    msg = db.query(UserNotification).one()
     assert msg.recipient_user_id == "u"
     (row,) = expert.view(db, task, "u")
     assert row["options"][0]["task_id"] == "t"
@@ -184,7 +184,7 @@ def test_owner_inbox_and_delivery_gate(conflict):
     with pytest.raises(service.CollaborationError):
         permit.issue(db, task, "u", grant)
     expert.decide(db, task, "u", req)
-    assert db.query(SddUserNotification).count() == 4
+    assert db.query(UserNotification).count() == 4
     with pytest.raises(service.CollaborationError):
         expert.decide(db, task, "u", req)
     with pytest.raises(service.CollaborationError):
@@ -214,10 +214,10 @@ def test_participant_stale_and_no_expert(conflict):
     peer = facts["disputes"][0]["choices"]["y"]
     peer["open"] = True
     expert.notify(db, task, facts)
-    assert not db.query(SddUserNotification).count()
+    assert not db.query(UserNotification).count()
     peer["open"] = False
     expert.notify(db, task, facts)
-    assert db.query(SddUserNotification).one().recipient_user_id == "z"
+    assert db.query(UserNotification).one().recipient_user_id == "z"
     (row,) = expert.view(db, task, "z")
     assert row["role"] == "participant" and row["options"][0]["task_id"] == "x"
     req = SimpleNamespace(note="核对", version=row["version"], task_id="x")
@@ -271,9 +271,9 @@ def test_many_decisions_one_submission_per_task_and_recovery(conflict):
                 followup.advance(db, ident)
         assert db.query(TaskChatSubmission).count() == index * 3
     for row in db.query(TaskChatSubmission):
-        assert len(followup.rules(db, db.get(SddTask, row.task_id), row.id)) == 2
+        assert len(followup.rules(db, db.get(Task, row.task_id), row.id)) == 2
         assert "明确" in row.metadata_json["_collaboration_control"]["prompt"]
-        assert not followup.rules(db, db.get(SddTask, row.task_id), "forged")
+        assert not followup.rules(db, db.get(Task, row.task_id), "forged")
     db.query(TaskChatSubmission).filter_by(task_id="t").one().status = "FAILED"
     db.flush()
     followup.advance(db, followup.pending(db)[0])
@@ -284,7 +284,7 @@ def test_advance_cannot_resume_changed_inputs(conflict):
     db, task, _, facts = conflict
     (row,) = expert.view(db, task, "z")
     expert.decide(db, task, "z", SimpleNamespace(note="", task_id="x", version=row["version"]))
-    db.get(SddTask, "x").session_revision += 1
+    db.get(Task, "x").session_revision += 1
     db.flush()
     followup.advance(db, followup.pending(db)[0])
     assert not db.query(TaskChatSubmission).count()

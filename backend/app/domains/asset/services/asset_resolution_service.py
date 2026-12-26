@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.domains.asset.models.asset import (
+    Asset,
+    AssetResolutionProposal,
     AssetResolutionProposalStatus,
+    AssetThread,
     AssetThreadMessageRole,
-    SddAsset,
-    SddAssetResolutionProposal,
-    SddAssetThread,
-    SddAssetVersion,
+    AssetVersion,
 )
 from app.domains.asset.schemas.revision import DocxRevisionRequest
 from app.domains.asset.services import asset_discussion_service
@@ -33,7 +33,7 @@ from app.domains.asset.services.document.docx.paragraph_edit import docx_edit_re
 from app.domains.asset.services.document.storage import MANAGED_PREFIX
 from app.domains.asset.services.document.text_source import SOURCE_BLOCK_ID, decode_source, read_original
 from app.domains.asset.services.review import native_revision, proposal_sources
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import task_cli_state_service
 
 try:
@@ -80,7 +80,7 @@ def _normalize_role(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value)
 
 
-def _collect_source_message_ids(thread: SddAssetThread) -> list[str]:
+def _collect_source_message_ids(thread: AssetThread) -> list[str]:
     messages = sorted(thread.messages or [], key=lambda item: item.created_at)
     return [
         item.id
@@ -580,15 +580,15 @@ def _compose_document_revisions(
 def create_resolution_proposal(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     creator_id: str,
     proposed_text: str,
     overwrite_existing_draft: bool = False,
     source_message_ids: list[str] | None = None,
-    version: SddAssetVersion | None = None,
+    version: AssetVersion | None = None,
     effective_anchor: dict[str, Any] | None = None,
     source_thread_ids: tuple[str, ...] = (),
-) -> SddAssetResolutionProposal:
+) -> AssetResolutionProposal:
     version = version or thread.version
     if not version:
         raise ResolutionServiceError("Thread version not found")
@@ -651,7 +651,7 @@ def create_resolution_proposal(
         db.flush()
         return primary
 
-    proposal = SddAssetResolutionProposal(
+    proposal = AssetResolutionProposal(
         thread_id=thread.id,
         base_version_id=version.id,
         proposed_patch_json=patch_json,
@@ -812,8 +812,8 @@ def _store_native_proposal(db, proposal, patch, version, scope, proposal_text, s
 def update_resolution_proposal_rewrite(
     db: Session,
     *,
-    thread: SddAssetThread,
-    proposal: SddAssetResolutionProposal,
+    thread: AssetThread,
+    proposal: AssetResolutionProposal,
     proposal_text: str,
     rewritten_text: str,
     rewrite_scope: str = "anchor",
@@ -823,7 +823,7 @@ def update_resolution_proposal_rewrite(
     relocated_anchor: dict[str, Any] | None = None,
     docx_request: DocxRevisionRequest | None = None,
     rewritten_source: str | None = None,
-) -> SddAssetResolutionProposal:
+) -> AssetResolutionProposal:
     if proposal.status != AssetResolutionProposalStatus.DRAFT:
         raise ResolutionServiceError("Only draft proposals can be rewritten", status_code=409)
     if proposal.thread_id != thread.id:
@@ -914,7 +914,7 @@ def update_resolution_proposal_rewrite(
 
 
 def _try_apply_docx_text(
-    base_version: SddAssetVersion,
+    base_version: AssetVersion,
     *,
     old_text: str,
     new_text: str,
@@ -959,12 +959,12 @@ def _refresh_task_spec_pointer_and_bootstrap(
     *,
     task_id: str,
     workspace_id: str,
-    asset: SddAsset,
-    version: SddAssetVersion,
+    asset: Asset,
+    version: AssetVersion,
     refresh_mode: str = "FULL",
     refresh_context_json: dict[str, Any] | None = None,
 ) -> None:
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if task and version.original_path:
         path = version.original_path
         task.spec_doc_path = path if path.startswith(MANAGED_PREFIX) else os.path.abspath(path)
@@ -1268,9 +1268,9 @@ def _edited_source_revision(revision: dict, final_text: str) -> tuple[dict, list
 def apply_resolution_proposal(
     db: Session,
     *,
-    asset: SddAsset,
-    thread: SddAssetThread,
-    proposal: SddAssetResolutionProposal,
+    asset: Asset,
+    thread: AssetThread,
+    proposal: AssetResolutionProposal,
     actor_user_id: str,
     final_block_ast: Any,
     final_blocks_ast: list[Any] | None = None,
@@ -1278,7 +1278,7 @@ def apply_resolution_proposal(
     revision_id: str | None = None,
     final_source_text: str | None = None,
     change_note: str | None = None,
-) -> SddAssetVersion:
+) -> AssetVersion:
     if revision_id is not None:
         transactions.lock_task_for_document_write(db, document_repository.task_for_asset(db, asset))
         transactions.lock_asset(db, asset)

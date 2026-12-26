@@ -26,14 +26,14 @@ from app.domains.ai.services.jobs.store import (
     find_active_summary_job,
     serialize_job,
 )
-from app.domains.case_center.models.case import CaseStatus, SddCase
+from app.domains.case_center.models.case import Case, CaseStatus
 from app.domains.rag.services import outbox_service as rag_outbox_service
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType
 from app.domains.task.models.diagnosis import (
+    DiagnosisResult,
     DiagnosisResultStatus,
-    SddDiagnosisResult,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.schemas.diagnosis import DiagnosisResultPayload
 from app.domains.websocket.ws.manager import manager as ws_manager
 
@@ -57,7 +57,7 @@ def build_diagnosis_prompt_suffix(task) -> str:
 
     parts.append(
         "辅助材料：任务可能已上传需求、日志、CSV、压缩包等辅助文档，其中可能包含与本次问题相关的日志信息，"
-        "统一存放于任务工作目录 .sdd/diagnosis/ 下。开始定位前请先检查该目录：若存在文件，请逐一阅读与问题相关的内容"
+        "统一存放于任务工作目录 .workspace-meta/diagnosis/ 下。开始定位前请先检查该目录：若存在文件，请逐一阅读与问题相关的内容"
         "（压缩包请先解压再查看）；若目录不存在或为空，则说明暂无辅助文档，可忽略。"
     )
 
@@ -109,7 +109,7 @@ def _clean_list(values) -> list[str] | None:
 # ────────────────────────── 持久化 ──────────────────────────
 
 
-def _apply_payload(result: SddDiagnosisResult, payload: DiagnosisResultPayload) -> None:
+def _apply_payload(result: DiagnosisResult, payload: DiagnosisResultPayload) -> None:
     result.summary = _clean(payload.summary)
     result.root_cause = _clean(payload.root_cause)
     result.evidence_json = _clean_list(payload.evidence)
@@ -141,7 +141,7 @@ def _sync_card_message(
     db: Session,
     *,
     task,
-    result: SddDiagnosisResult,
+    result: DiagnosisResult,
     payload: DiagnosisResultPayload,
     actor_user_id: str,
 ) -> ChatMessage | None:
@@ -185,19 +185,19 @@ def _sync_card_message(
     return message
 
 
-def _find_result(db: Session, task_id: str) -> SddDiagnosisResult | None:
-    return db.query(SddDiagnosisResult).filter(SddDiagnosisResult.task_id == task_id).first()
+def _find_result(db: Session, task_id: str) -> DiagnosisResult | None:
+    return db.query(DiagnosisResult).filter(DiagnosisResult.task_id == task_id).first()
 
 
-def _enqueue_approved_case_update(db: Session, task, result: SddDiagnosisResult) -> None:
+def _enqueue_approved_case_update(db: Session, task, result: DiagnosisResult) -> None:
     """审批通过后，定位结果被修改时更新同一案例的 RAG 终态文档。"""
     if getattr(task, "task_type", None) != "DIAGNOSIS":
         return
     case = (
-        db.query(SddCase)
+        db.query(Case)
         .filter(
-            SddCase.source_task_id == task.id,
-            SddCase.status == CaseStatus.APPROVED.value,
+            Case.source_task_id == task.id,
+            Case.status == CaseStatus.APPROVED.value,
         )
         .first()
     )
@@ -215,7 +215,7 @@ def write_diagnosis_result(
     task,
     payload: DiagnosisResultPayload,
     actor_user_id: str,
-) -> SddDiagnosisResult | None:
+) -> DiagnosisResult | None:
     """AI 会话收敛后反填定位结果（仅 DIAGNOSIS 任务；CONFIRMED 后跳过保护快照）。"""
     if getattr(task, "task_type", None) != "DIAGNOSIS":
         return None
@@ -223,7 +223,7 @@ def write_diagnosis_result(
     if result is not None and result.status == DiagnosisResultStatus.CONFIRMED.value:
         return None
     if result is None:
-        result = SddDiagnosisResult(
+        result = DiagnosisResult(
             task_id=task.id,
             workspace_id=task.workspace_id,
             created_by_id=actor_user_id,
@@ -251,7 +251,7 @@ def write_diagnosis_result(
 
 def upsert_diagnosis_result_from_ai(
     db: Session, *, task, payload: DiagnosisResultPayload, actor_user_id: str
-) -> SddDiagnosisResult | None:
+) -> DiagnosisResult | None:
     """Legacy committing wrapper around the transaction-owned projection writer."""
     result = write_diagnosis_result(db, task=task, payload=payload, actor_user_id=actor_user_id)
     if result is not None:
@@ -266,11 +266,11 @@ def upsert_diagnosis_result_from_user(
     task,
     data: DiagnosisResultPayload,
     actor_user_id: str,
-) -> SddDiagnosisResult:
+) -> DiagnosisResult:
     """用户编辑定位结果（卡片保存）。"""
     result = _find_result(db, task.id)
     if result is None:
-        result = SddDiagnosisResult(
+        result = DiagnosisResult(
             task_id=task.id,
             workspace_id=task.workspace_id,
             created_by_id=actor_user_id,
@@ -301,7 +301,7 @@ def upsert_diagnosis_result_from_user(
 # ────────────────────────── 序列化 ──────────────────────────
 
 
-def serialize_diagnosis_result(result: SddDiagnosisResult) -> dict:
+def serialize_diagnosis_result(result: DiagnosisResult) -> dict:
     return {
         "id": result.id,
         "task_id": result.task_id,
@@ -331,7 +331,7 @@ def _build_diagnosis_result_message_payload_sync(
 ) -> dict[str, Any] | None:
     db = SessionLocal()
     try:
-        task = db.query(SddTask).filter(SddTask.id == task_id).first()
+        task = db.query(Task).filter(Task.id == task_id).first()
         message = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
         if task is None or message is None:
             return None
@@ -392,7 +392,7 @@ def prepare_diagnosis_summary_sync(db: Session, *, ws_id: str, task_id: str, act
     已采纳案例互斥 → 总结/会话作业互斥 → 作业创建。
     SubmissionError（提交受理中）原样上抛，由路由按 {code, message} 形状映射。
     """
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == ws_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == ws_id).first()
     if not task:
         raise DiagnosisSummaryError("Task not found", status_code=404)
     from app.domains.local_resource.client import ResourceError
@@ -408,10 +408,10 @@ def prepare_diagnosis_summary_sync(db: Session, *, ws_id: str, task_id: str, act
 
     assert_no_preparing_submission(db, task_id)
     existing_case = (
-        db.query(SddCase)
+        db.query(Case)
         .filter(
-            SddCase.workspace_id == ws_id,
-            SddCase.source_task_id == task.id,
+            Case.workspace_id == ws_id,
+            Case.source_task_id == task.id,
         )
         .first()
     )

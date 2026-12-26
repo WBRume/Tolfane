@@ -25,7 +25,7 @@ beforeEach(() => {
   ))
   vi.mocked(api.put).mockResolvedValue({ data: config })
 })
-afterEach(() => { delete window.sddDesktop })
+afterEach(() => { delete window.desktopApi })
 
 describe('webhook settings', () => {
   it('separates runtime and business subscriptions and saves the selected scope', async () => {
@@ -61,7 +61,7 @@ describe('webhook settings', () => {
     wrapper.unmount()
   })
   it('sends a desktop test through the native bridge without requiring focus', async () => {
-    const send = vi.fn().mockResolvedValue({ ok: true }); window.sddDesktop = { webhooks: { send } } as any
+    const send = vi.fn().mockResolvedValue({ ok: true }); window.desktopApi = { webhooks: { send } } as any
     vi.mocked(api.get).mockResolvedValue({ data: { ...config, url: 'http://127.0.0.1:9000/pet', delivery_location: 'desktop' } })
     const request = { url: 'http://127.0.0.1:9000/pet', body: { event_type: 'WEBHOOK_TEST' }, event_id: 'test-1' }
     vi.mocked(api.post).mockResolvedValue({ data: { request } })
@@ -73,7 +73,7 @@ describe('webhook settings', () => {
     expect(wrapper.text()).not.toContain('测试消息已送达'); wrapper.unmount()
   })
   it('switches delivery location using scene cards in personal settings', async () => {
-    window.sddDesktop = { webhooks: { send: vi.fn() } } as any
+    window.desktopApi = { webhooks: { send: vi.fn() } } as any
     const wrapper = mountSection({ scope: 'personal' })
     await flushPromises()
     expect(wrapper.text()).toContain('仅自己生效')

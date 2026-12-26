@@ -78,8 +78,8 @@ def _enum_values(enum_class: type[PyEnum]) -> list[str]:
     return [item.value for item in enum_class]
 
 
-class SddManagementProduct(Base):
-    """A product evolves through multiple versions (see SddManagementProductVersion)."""
+class ManagementProduct(Base):
+    """A product evolves through multiple versions (see ManagementProductVersion)."""
 
     __tablename__ = "mgmt_products"
 
@@ -114,37 +114,37 @@ class SddManagementProduct(Base):
 
     creator = relationship("User", foreign_keys=[created_by])
     baseline_product = relationship(
-        "SddManagementProduct",
+        "ManagementProduct",
         remote_side=[id],
         foreign_keys=[baseline_product_id],
         back_populates="custom_products",
     )
     custom_products = relationship(
-        "SddManagementProduct",
+        "ManagementProduct",
         remote_side=[baseline_product_id],
         foreign_keys=[baseline_product_id],
         back_populates="baseline_product",
     )
     base_repos = relationship(
-        "SddManagementProductRepo",
+        "ManagementProductRepo",
         back_populates="product",
         cascade="all, delete-orphan",
-        order_by="SddManagementProductRepo.created_at.asc()",
+        order_by="ManagementProductRepo.created_at.asc()",
     )
     versions = relationship(
-        "SddManagementProductVersion",
+        "ManagementProductVersion",
         back_populates="product",
         cascade="all, delete-orphan",
-        order_by="SddManagementProductVersion.created_at.asc()",
+        order_by="ManagementProductVersion.created_at.asc()",
     )
     project_links = relationship(
-        "SddManagementProjectProduct",
+        "ManagementProjectProduct",
         back_populates="product",
         cascade="all, delete-orphan",
     )
 
 
-class SddManagementProductRepo(Base):
+class ManagementProductRepo(Base):
     """Product-level base repository pool.
 
     A product records the repositories it is built from; versions are created
@@ -172,11 +172,11 @@ class SddManagementProductRepo(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     creator = relationship("User", foreign_keys=[created_by])
-    product = relationship("SddManagementProduct", back_populates="base_repos")
-    repository = relationship("SddManagementRepository", back_populates="product_base_bindings")
+    product = relationship("ManagementProduct", back_populates="base_repos")
+    repository = relationship("ManagementRepository", back_populates="product_base_bindings")
 
 
-class SddManagementProductVersion(Base):
+class ManagementProductVersion(Base):
     """A product version: products evolve A1 -> A2 -> ..., each version binds
     its own set of repositories (tag/branch) and carries its own release date."""
 
@@ -210,32 +210,32 @@ class SddManagementProductVersion(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     creator = relationship("User", foreign_keys=[created_by])
-    product = relationship("SddManagementProduct", back_populates="versions")
+    product = relationship("ManagementProduct", back_populates="versions")
     baseline_version = relationship(
-        "SddManagementProductVersion",
+        "ManagementProductVersion",
         remote_side=[id],
         foreign_keys=[baseline_product_version_id],
         back_populates="custom_versions",
     )
     custom_versions = relationship(
-        "SddManagementProductVersion",
+        "ManagementProductVersion",
         remote_side=[baseline_product_version_id],
         foreign_keys=[baseline_product_version_id],
         back_populates="baseline_version",
     )
     repo_bindings = relationship(
-        "SddManagementProductVersionRepo",
+        "ManagementProductVersionRepo",
         back_populates="version",
         cascade="all, delete-orphan",
     )
     baseline_exclusions = relationship(
-        "SddManagementProductVersionBaselineExclusion",
+        "ManagementProductVersionBaselineExclusion",
         back_populates="version",
         cascade="all, delete-orphan",
     )
 
 
-class SddManagementRepoGroup(Base):
+class ManagementRepoGroup(Base):
     """Tree node grouping repositories (plain groups, no node types)."""
 
     __tablename__ = "mgmt_repo_groups"
@@ -252,16 +252,16 @@ class SddManagementRepoGroup(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    parent = relationship("SddManagementRepoGroup", remote_side=[id], back_populates="children")
+    parent = relationship("ManagementRepoGroup", remote_side=[id], back_populates="children")
     children = relationship(
-        "SddManagementRepoGroup",
+        "ManagementRepoGroup",
         back_populates="parent",
         cascade="all, delete-orphan",
     )
-    repositories = relationship("SddManagementRepository", back_populates="group")
+    repositories = relationship("ManagementRepository", back_populates="group")
 
 
-class SddManagementRepository(Base):
+class ManagementRepository(Base):
     __tablename__ = "mgmt_repositories"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
@@ -286,20 +286,20 @@ class SddManagementRepository(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     creator = relationship("User", foreign_keys=[created_by])
-    group = relationship("SddManagementRepoGroup", back_populates="repositories")
+    group = relationship("ManagementRepoGroup", back_populates="repositories")
     product_base_bindings = relationship(
-        "SddManagementProductRepo",
+        "ManagementProductRepo",
         back_populates="repository",
         cascade="all, delete-orphan",
     )
     version_bindings = relationship(
-        "SddManagementProductVersionRepo",
+        "ManagementProductVersionRepo",
         back_populates="repository",
         cascade="all, delete-orphan",
     )
 
 
-class SddManagementProductVersionRepo(Base):
+class ManagementProductVersionRepo(Base):
     """A product version binds a repository to a specific git branch or tag."""
 
     __tablename__ = "mgmt_product_version_repos"
@@ -334,11 +334,11 @@ class SddManagementProductVersionRepo(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     creator = relationship("User", foreign_keys=[created_by])
-    version = relationship("SddManagementProductVersion", back_populates="repo_bindings")
-    repository = relationship("SddManagementRepository", back_populates="version_bindings")
+    version = relationship("ManagementProductVersion", back_populates="repo_bindings")
+    repository = relationship("ManagementRepository", back_populates="version_bindings")
 
 
-class SddManagementProductVersionBaselineExclusion(Base):
+class ManagementProductVersionBaselineExclusion(Base):
     """A custom product version can exclude a repository from its baseline version."""
 
     __tablename__ = "mgmt_product_version_baseline_exclusions"
@@ -367,11 +367,11 @@ class SddManagementProductVersionBaselineExclusion(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     creator = relationship("User", foreign_keys=[created_by])
-    version = relationship("SddManagementProductVersion", back_populates="baseline_exclusions")
-    repository = relationship("SddManagementRepository")
+    version = relationship("ManagementProductVersion", back_populates="baseline_exclusions")
+    repository = relationship("ManagementRepository")
 
 
-class SddManagementProject(Base):
+class ManagementProject(Base):
     __tablename__ = "mgmt_projects"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
@@ -392,20 +392,20 @@ class SddManagementProject(Base):
 
     creator = relationship("User", foreign_keys=[created_by])
     releases = relationship(
-        "SddManagementProjectRelease",
+        "ManagementProjectRelease",
         back_populates="project",
         cascade="all, delete-orphan",
-        order_by="SddManagementProjectRelease.release_no.asc()",
+        order_by="ManagementProjectRelease.release_no.asc()",
     )
     products = relationship(
-        "SddManagementProjectProduct",
+        "ManagementProjectProduct",
         back_populates="project",
         cascade="all, delete-orphan",
-        order_by="SddManagementProjectProduct.created_at.asc()",
+        order_by="ManagementProjectProduct.created_at.asc()",
     )
 
 
-class SddManagementProjectProduct(Base):
+class ManagementProjectProduct(Base):
     """A product inside a project, tracking its own delivery progress."""
 
     __tablename__ = "mgmt_project_products"
@@ -441,12 +441,12 @@ class SddManagementProjectProduct(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     creator = relationship("User", foreign_keys=[created_by])
-    project = relationship("SddManagementProject", back_populates="products")
-    product = relationship("SddManagementProduct", back_populates="project_links")
-    version = relationship("SddManagementProductVersion")
+    project = relationship("ManagementProject", back_populates="products")
+    product = relationship("ManagementProduct", back_populates="project_links")
+    version = relationship("ManagementProductVersion")
 
 
-class SddManagementProjectRelease(Base):
+class ManagementProjectRelease(Base):
     __tablename__ = "mgmt_project_releases"
     __table_args__ = (UniqueConstraint("project_id", "release_no", name="uq_mgmt_project_releases_project_no"),)
 
@@ -478,16 +478,16 @@ class SddManagementProjectRelease(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     creator = relationship("User", foreign_keys=[created_by])
-    project = relationship("SddManagementProject", back_populates="releases")
-    product = relationship("SddManagementProduct")
+    project = relationship("ManagementProject", back_populates="releases")
+    product = relationship("ManagementProduct")
     repos = relationship(
-        "SddManagementProjectReleaseRepo",
+        "ManagementProjectReleaseRepo",
         back_populates="release",
         cascade="all, delete-orphan",
     )
 
 
-class SddManagementProjectReleaseRepo(Base):
+class ManagementProjectReleaseRepo(Base):
     __tablename__ = "mgmt_project_release_repos"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
@@ -516,8 +516,8 @@ class SddManagementProjectReleaseRepo(Base):
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    release = relationship("SddManagementProjectRelease", back_populates="repos")
-    repository = relationship("SddManagementRepository")
+    release = relationship("ManagementProjectRelease", back_populates="repos")
+    repository = relationship("ManagementRepository")
 
 
 __all__ = [
@@ -529,15 +529,15 @@ __all__ = [
     "ProjectLifecycleStatus",
     "ReleaseStatus",
     "ReleaseRepoKind",
-    "SddManagementProduct",
-    "SddManagementProductRepo",
-    "SddManagementProductVersion",
-    "SddManagementProductVersionBaselineExclusion",
-    "SddManagementRepoGroup",
-    "SddManagementRepository",
-    "SddManagementProductVersionRepo",
-    "SddManagementProject",
-    "SddManagementProjectProduct",
-    "SddManagementProjectRelease",
-    "SddManagementProjectReleaseRepo",
+    "ManagementProduct",
+    "ManagementProductRepo",
+    "ManagementProductVersion",
+    "ManagementProductVersionBaselineExclusion",
+    "ManagementRepoGroup",
+    "ManagementRepository",
+    "ManagementProductVersionRepo",
+    "ManagementProject",
+    "ManagementProjectProduct",
+    "ManagementProjectRelease",
+    "ManagementProjectReleaseRepo",
 ]

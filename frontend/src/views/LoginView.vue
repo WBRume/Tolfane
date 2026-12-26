@@ -15,7 +15,7 @@ const authStore = useAuthStore()
 const isLoginMode = ref(true)
 const loading = ref(false)
 const errorMessage = ref('')
-const LAST_LOGIN_EMAIL_KEY = 'sdd_last_login_email'
+const LAST_LOGIN_EMAIL_KEY = 'auth.lastEmail'
 
 const form = ref({
   email: '',

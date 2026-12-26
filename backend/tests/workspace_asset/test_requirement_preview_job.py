@@ -12,7 +12,7 @@ import app.domains.workflow.models.task_change
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.agents.domain_tools.contracts import RequirementSubmission
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     executors as ai_executors,
 )
@@ -25,7 +25,7 @@ from app.domains.ai.services.jobs import (
 from app.domains.ai.services.jobs.registry import runtime as ai_runtime
 from app.domains.auth.models.user import User, Workspace
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirementImportBatch,
+    RequirementImportBatch,
 )
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
 from app.domains.workspace_asset.services.requirements.preview import job_service as preview_job_service
@@ -69,7 +69,7 @@ def test_create_import_preview_job_persists_parsed_content(tmp_path):
 
     response = _create_preview_job(db, b"# Feature A\n\nBody text\n")
 
-    job = db.query(SddAiJob).filter(SddAiJob.id == response.job_id).one()
+    job = db.query(AiJob).filter(AiJob.id == response.job_id).one()
     context = job.context_json
     assert job.queue_key == "REQUIREMENT_PREVIEW:ws-1"
     assert job.status == AiJobStatus.PENDING
@@ -134,12 +134,12 @@ def test_run_import_preview_job_executes_from_persisted_context(tmp_path, monkey
     asyncio.run(preview_runner.run_requirement_import_preview_job(job_id))
 
     db.expire_all()
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+    job = db.query(AiJob).filter(AiJob.id == job_id).one()
     assert job.status == AiJobStatus.SUCCESS
     assert len(prompts) == 1
     assert "Feature A" in prompts[0]["prompt"]
 
-    batch = db.query(SddRequirementImportBatch).filter(SddRequirementImportBatch.workspace_id == "ws-1").one()
+    batch = db.query(RequirementImportBatch).filter(RequirementImportBatch.workspace_id == "ws-1").one()
     assert batch.item_count == 1
     assert batch.source_metadata_json["ai_preview"] is True
     assert batch.source_metadata_json["session_id"] == "sess-1"
@@ -151,7 +151,7 @@ def test_run_import_preview_job_fails_when_content_missing(tmp_path, monkeypatch
     db = SessionLocal()
     _seed_workspace(db, tmp_path)
 
-    job = SddAiJob(
+    job = AiJob(
         id="legacy-job",
         workspace_id="ws-1",
         channel=AiJobChannel.ASSET_THREAD,
@@ -172,7 +172,7 @@ def test_run_import_preview_job_fails_when_content_missing(tmp_path, monkeypatch
     asyncio.run(preview_runner.run_requirement_import_preview_job(job.id))
 
     db.expire_all()
-    failed = db.query(SddAiJob).filter(SddAiJob.id == job.id).one()
+    failed = db.query(AiJob).filter(AiJob.id == job.id).one()
     assert failed.status == AiJobStatus.FAILED
     assert "re-upload" in str(failed.error_message)
 
@@ -182,7 +182,7 @@ def test_execute_job_dispatches_split_preview(monkeypatch):
     db = SessionLocal()
     _seed_workspace(db, "G:/tmp/does-not-matter")
 
-    job = SddAiJob(
+    job = AiJob(
         id="split-job-1",
         workspace_id="ws-1",
         channel=AiJobChannel.ASSET_THREAD,
@@ -226,10 +226,10 @@ def test_execute_job_dispatches_split_preview(monkeypatch):
 
 
 def _seed_split_preview_target(db, tmp_path):
-    from app.domains.workspace_asset.models.workspace_asset import SddRequirement
+    from app.domains.workspace_asset.models.workspace_asset import Requirement
 
     _seed_workspace(db, tmp_path)
-    requirement = SddRequirement(
+    requirement = Requirement(
         id="req-1",
         workspace_id="ws-1",
         created_by_id="user-1",
@@ -246,7 +246,7 @@ def _claim_running(job_id, SessionLocal, *, pid=4242):
     """Simulate claim + process attach: RUNNING + persisted ownership."""
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+        job = db.query(AiJob).filter(AiJob.id == job_id).one()
         job.status = AiJobStatus.RUNNING
         job.run_token = "run-1"
         job.worker_boot_id = ai_registry.WORKER_BOOT_ID
@@ -346,7 +346,7 @@ def test_preview_parse_failure_keeps_runtime_death_evidence(tmp_path, monkeypatc
     runner(_job())
 
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+    saved = db.query(AiJob).filter(AiJob.id == job_id).one()
     assert saved.status == AiJobStatus.FAILED
     assert saved.run_token is None
     assert saved.process_pid is None
@@ -379,10 +379,10 @@ def test_split_preview_cancel_keeps_termination_state(tmp_path, monkeypatch):
         asyncio.run(preview_runner.run_requirement_split_preview_job(job_id, run_token="run-1"))
 
         db.expire_all()
-        saved = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+        saved = db.query(AiJob).filter(AiJob.id == job_id).one()
         assert saved.status != AiJobStatus.FAILED
         assert saved.status != AiJobStatus.SUCCESS
-        assert db.query(SddRequirementImportBatch).filter(SddRequirementImportBatch.workspace_id == "ws-1").count() == 0
+        assert db.query(RequirementImportBatch).filter(RequirementImportBatch.workspace_id == "ws-1").count() == 0
     finally:
         ai_runtime.clear_cancel(job_id)
 
@@ -489,7 +489,7 @@ def test_preview_unknown_death_failure_stays_orphaned(tmp_path, monkeypatch):
     runner(_job())
 
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+    saved = db.query(AiJob).filter(AiJob.id == job_id).one()
     assert saved.status == AiJobStatus.ORPHANED
     # 防止修复变成乐观终态：ownership 必须完整保留。
     assert saved.run_token == "run-1"
@@ -538,7 +538,7 @@ def test_import_preview_parse_failure_keeps_runtime_death_evidence(tmp_path, mon
     runner(_job())
 
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+    saved = db.query(AiJob).filter(AiJob.id == job_id).one()
     assert saved.status == AiJobStatus.FAILED
     assert saved.run_token is None
     assert saved.process_pid is None
@@ -923,10 +923,10 @@ def test_list_active_requirement_preview_jobs_filters_creator_and_status(tmp_pat
     SessionLocal = _build_session()
     db = SessionLocal()
     _seed_split_preview_target(db, tmp_path)
-    from app.domains.workspace_asset.models.workspace_asset import SddRequirement
+    from app.domains.workspace_asset.models.workspace_asset import Requirement
 
     other_user = User(id="user-2", email="u2@example.com", hashed_password="x", display_name="U2")
-    other_requirement = SddRequirement(
+    other_requirement = Requirement(
         id="req-2",
         workspace_id="ws-1",
         created_by_id="user-2",
@@ -940,7 +940,7 @@ def test_list_active_requirement_preview_jobs_filters_creator_and_status(tmp_pat
     foreign = preview_job_service.create_requirement_split_preview_job(db, "ws-1", "req-2", "user-2")
 
     db.expire_all()
-    done = db.query(SddAiJob).filter(SddAiJob.id == pending.job_id).one()
+    done = db.query(AiJob).filter(AiJob.id == pending.job_id).one()
     done.status = AiJobStatus.SUCCESS
     db.commit()
 
@@ -971,9 +971,9 @@ def test_create_split_preview_job_reuses_unconverged_job_for_same_requirement(tm
     assert second.status == AiJobStatus.RUNNING.value
 
     # 其他需求不受影响：各自有独立的拆分作业
-    from app.domains.workspace_asset.models.workspace_asset import SddRequirement
+    from app.domains.workspace_asset.models.workspace_asset import Requirement
 
-    other_requirement = SddRequirement(
+    other_requirement = Requirement(
         id="req-2",
         workspace_id="ws-1",
         created_by_id="user-1",
@@ -993,7 +993,7 @@ def test_create_split_preview_job_after_cancel_creates_fresh_job(tmp_path):
     first_id = _seed_split_preview_target(db, tmp_path)
 
     db.expire_all()
-    cancelled = db.query(SddAiJob).filter(SddAiJob.id == first_id).one()
+    cancelled = db.query(AiJob).filter(AiJob.id == first_id).one()
     cancelled.status = AiJobStatus.CANCELLED
     db.commit()
 

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.offload import run_db_txn_with_bind
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.auth.models.user import User, Workspace
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookEndpoint
 from app.domains.notification.services.task_awareness import iso, run_payload
@@ -172,11 +172,11 @@ def get_runs(
     requests = [item for item in dict.fromkeys(client_message_ids.split(",")) if item][:100]
     result = []
     for job in (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            or_(SddAiJob.id.in_(ids), SddAiJob.context_json["client_message_id"].as_string().in_(requests)),
-            SddAiJob.creator_id == user.id,
-            SddAiJob.awareness_version > 0,
+            or_(AiJob.id.in_(ids), AiJob.context_json["client_message_id"].as_string().in_(requests)),
+            AiJob.creator_id == user.id,
+            AiJob.awareness_version > 0,
         )
         .all()
     ):

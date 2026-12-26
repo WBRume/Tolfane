@@ -7,8 +7,8 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddTaskFinalSummary,
     TaskFinalStatus,
+    TaskFinalSummary,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -117,7 +117,7 @@ def upsert_final_summary(
     summary = task.final_summary
     before = final_summary_response(summary).model_dump(mode="json") if summary else None
     if not summary:
-        summary = SddTaskFinalSummary(workspace_id=workspace_id, task_id=task_id)
+        summary = TaskFinalSummary(workspace_id=workspace_id, task_id=task_id)
         db.add(summary)
         db.flush()
         task.final_summary = summary

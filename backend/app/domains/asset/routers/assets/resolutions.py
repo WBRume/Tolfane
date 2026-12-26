@@ -8,12 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.core.offload import run_db_txn
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.ai_job import AiJobResponse
 from app.domains.ai.services.jobs import constants as ai_job_constants
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
 from app.domains.ai.services.jobs.store import serialize_job
-from app.domains.asset.models.asset import AssetResolutionProposalStatus, SddAssetResolutionProposal
+from app.domains.asset.models.asset import AssetResolutionProposal, AssetResolutionProposalStatus
 from app.domains.asset.routers.assets import transport as asset_assets_transport
 from app.domains.asset.routers.assets.transport import ReviewRoute
 from app.domains.asset.schemas.asset import (
@@ -42,18 +42,18 @@ background_router = APIRouter(prefix="/document-revision-jobs", route_class=Revi
 
 
 def _owned_revision_jobs(db: Session, user_id: str):
-    kind = SddAiJob.context_json["job_kind"].as_string()
-    return db.query(SddAiJob).filter(
-        SddAiJob.creator_id == user_id,
-        SddAiJob.channel == AiJobChannel.ASSET_THREAD,
-        SddAiJob.task_id.is_not(None),
-        SddAiJob.asset_id.is_not(None),
-        SddAiJob.thread_id.is_not(None),
+    kind = AiJob.context_json["job_kind"].as_string()
+    return db.query(AiJob).filter(
+        AiJob.creator_id == user_id,
+        AiJob.channel == AiJobChannel.ASSET_THREAD,
+        AiJob.task_id.is_not(None),
+        AiJob.asset_id.is_not(None),
+        AiJob.thread_id.is_not(None),
         or_(
             kind == ai_job_constants.JOB_KIND_RESOLUTION_REWRITE,
             and_(
                 kind == ai_job_constants.JOB_KIND_RESOLUTION_PROPOSAL,
-                SddAiJob.context_json["source_thread_ids"].as_string().is_not(None),
+                AiJob.context_json["source_thread_ids"].as_string().is_not(None),
             ),
         ),
     )
@@ -69,8 +69,8 @@ def list_revision_jobs(
     in_progress = ai_job_constants.ACTIVE_STATUSES - {AiJobStatus.INTERRUPTED, AiJobStatus.ORPHANED}
     jobs = (
         _owned_revision_jobs(db, current_user.id)
-        .filter(or_(SddAiJob.status.in_(in_progress), SddAiJob.id.in_(tracked_ids)))
-        .order_by(SddAiJob.created_at.desc())
+        .filter(or_(AiJob.status.in_(in_progress), AiJob.id.in_(tracked_ids)))
+        .order_by(AiJob.created_at.desc())
         .all()
     )
     accessible_workspaces = {
@@ -83,7 +83,7 @@ def list_revision_jobs(
 
 @background_router.get("/{job_id}", response_model=AiJobResponse)
 def get_revision_job(job_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    job = _owned_revision_jobs(db, current_user.id).filter(SddAiJob.id == job_id).first()
+    job = _owned_revision_jobs(db, current_user.id).filter(AiJob.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Document revision job not found")
     asset_review_policy._verify_comment_permission(job.workspace_id, current_user, db)
@@ -137,10 +137,10 @@ def precheck_thread_resolution_anchor(
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found")
     proposal = (
-        db.query(SddAssetResolutionProposal)
+        db.query(AssetResolutionProposal)
         .filter(
-            SddAssetResolutionProposal.id == proposal_id,
-            SddAssetResolutionProposal.thread_id == thread.id,
+            AssetResolutionProposal.id == proposal_id,
+            AssetResolutionProposal.thread_id == thread.id,
         )
         .first()
     )

@@ -1,6 +1,6 @@
 import pytest
 
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook import analysis_guide, guide_session, promotion
 from app.domains.diagnosis_playbook.contracts import PlaybookError
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
@@ -17,7 +17,7 @@ def generated(db, monkeypatch):
 
     patch_ai_job_db(monkeypatch, sessionmaker(bind=db.get_bind(), autoflush=False))
     user, ws, task, first = seed_case(db)
-    rest = [SddCase(workspace_id=ws.id, creator_id=user.id, title=f"案例{i}", status="APPROVED") for i in range(2)]
+    rest = [Case(workspace_id=ws.id, creator_id=user.id, title=f"案例{i}", status="APPROVED") for i in range(2)]
     db.add_all(rest)
     db.commit()
     ids = [first.id, *[c.id for c in rest]]
@@ -88,7 +88,7 @@ def test_regenerate_forces_one_abstract_method_and_still_requires_review(db, mon
 def test_discard_and_review_state_change_cannot_publish(db, monkeypatch):
     user, ws, _, job, draft = generated(db, monkeypatch)
     revision = job.result_json["draft_revision"]
-    case = db.get(SddCase, job.context_json["case_ids"][0])
+    case = db.get(Case, job.context_json["case_ids"][0])
     case.status = "REJECTED"
     db.commit()
     with pytest.raises(PlaybookError, match="CASE_NOT_APPROVED"):

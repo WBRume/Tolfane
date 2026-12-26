@@ -17,11 +17,11 @@ from sqlalchemy.orm import Session
 from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.pre_input import (
     PreInputStatus,
-    SddTaskPreInput,
-    SddTaskPreInputContribution,
-    SddTaskPreInputMention,
+    TaskPreInput,
+    TaskPreInputContribution,
+    TaskPreInputMention,
 )
-from app.domains.task.models.task import SddTask, TaskSessionVisit
+from app.domains.task.models.task import Task, TaskSessionVisit
 from app.domains.task.services.task_records.queries import filtered_task_query, with_task_list_details
 
 RECENT_MESSAGE_WINDOW = timedelta(days=3)
@@ -43,7 +43,7 @@ class ActivityCursor(BaseModel):
 
 @dataclass(frozen=True)
 class ActivityPage:
-    items: list[SddTask]
+    items: list[Task]
     next_cursor: str | None
     next_priority_change_at: datetime | None
 
@@ -64,9 +64,9 @@ def _decode_cursor(value: str, scope: str, now: datetime) -> ActivityCursor:
 
 
 def _unhandled_mentions(workspace_id: str, user_id: str):
-    pre_input = SddTaskPreInput
-    mention = SddTaskPreInputMention
-    contribution = SddTaskPreInputContribution
+    pre_input = TaskPreInput
+    mention = TaskPreInputMention
+    contribution = TaskPreInputContribution
     return (
         select(
             pre_input.task_id, pre_input.deadline_at, pre_input.created_at, pre_input.status, pre_input.submit_reason
@@ -143,9 +143,9 @@ def list_activity_tasks(
     personal = case((or_(recent.c.task_id.is_not(None), mentions.c.task_id.is_not(None)), 1), else_=0)
     query = (
         filtered_task_query(db, workspace_id, current_user_id=user_id, **filters)
-        .outerjoin(recent, recent.c.task_id == SddTask.id)
-        .outerjoin(mentions, mentions.c.task_id == SddTask.id)
-        .with_entities(SddTask.id, SddTask.last_activity_at, personal.label("personal"))
+        .outerjoin(recent, recent.c.task_id == Task.id)
+        .outerjoin(mentions, mentions.c.task_id == Task.id)
+        .with_entities(Task.id, Task.last_activity_at, personal.label("personal"))
     )
     if cursor is None:
         query = query.add_columns(
@@ -154,17 +154,13 @@ def list_activity_tasks(
         )
     else:
         query = query.filter(
-            tuple_(personal, SddTask.last_activity_at, SddTask.id)
+            tuple_(personal, Task.last_activity_at, Task.id)
             < tuple_(cursor.personal, cursor.activity_at, cursor.task_id)
         )
-    page = (
-        query.order_by(personal.desc(), SddTask.last_activity_at.desc(), SddTask.id.desc())
-        .limit(page_size + 1)
-        .subquery()
-    )
+    page = query.order_by(personal.desc(), Task.last_activity_at.desc(), Task.id.desc()).limit(page_size + 1).subquery()
     # Rank and fetch the page in one statement so the order and task snapshots agree.
     rows = (
-        with_task_list_details(db.query(SddTask, *page.c).join(page, page.c.id == SddTask.id))
+        with_task_list_details(db.query(Task, *page.c).join(page, page.c.id == Task.id))
         .order_by(page.c.personal.desc(), page.c.last_activity_at.desc(), page.c.id.desc())
         .all()
     )

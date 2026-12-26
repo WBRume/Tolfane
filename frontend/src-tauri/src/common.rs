@@ -27,6 +27,9 @@ pub fn valid(v: &str, n: usize) -> bool {
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+// Previously materialized task-private files must never be exported.
+pub const METADATA_DIRS: [&str; 2] = [".workspace-meta", ".sdd"];
+
 pub fn sha(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -52,7 +55,7 @@ pub fn atomic(file: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> Result<()> {
     let dir = file.parent().context("INVALID_PATH")?;
     fs::create_dir_all(dir)?;
     let mut f = tempfile::Builder::new()
-        .prefix(".tf-write-")
+        .prefix(".workspace-write-")
         .tempfile_in(dir)?;
     f.write_all(bytes.as_ref())?;
     if let Ok(m) = file.symlink_metadata() {

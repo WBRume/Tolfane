@@ -9,12 +9,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import Workspace, WorkspaceMember
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
     RequirementStatus,
-    SddRequirement,
-    SddTaskRequirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
@@ -83,7 +83,7 @@ def create_requirement(
         if parent.parent_requirement_id:
             raise WorkspaceAssetError("Nested child Requirements are not supported in this phase.", status_code=409)
 
-    requirement = SddRequirement(
+    requirement = Requirement(
         workspace_id=workspace_id,
         created_by_id=actor_id,
         owner_id=actor_id,
@@ -128,7 +128,7 @@ def create_requirement(
     return detail
 
 
-def _assign_requirement_member(db: Session, requirement: SddRequirement, field: str, user_id: str | None) -> None:
+def _assign_requirement_member(db: Session, requirement: Requirement, field: str, user_id: str | None) -> None:
     if user_id and user_id != getattr(requirement, field):
         member = (
             db.query(WorkspaceMember.id)
@@ -143,23 +143,21 @@ def _assign_requirement_member(db: Session, requirement: SddRequirement, field: 
     setattr(requirement, field, user_id)
 
 
-def _set_predecessor(db: Session, requirement: SddRequirement, predecessor_id: str | None) -> None:
+def _set_predecessor(db: Session, requirement: Requirement, predecessor_id: str | None) -> None:
     seen = {requirement.id}
     cursor = predecessor_id
     while cursor:
         if cursor in seen:
             raise WorkspaceAssetError("Requirement prerequisites must not form a cycle.", status_code=422)
         seen.add(cursor)
-        row = (
-            db.query(SddRequirement.predecessor_id).filter_by(id=cursor, workspace_id=requirement.workspace_id).first()
-        )
+        row = db.query(Requirement.predecessor_id).filter_by(id=cursor, workspace_id=requirement.workspace_id).first()
         if row is None:
             raise WorkspaceAssetError("The prerequisite must belong to this workspace.", status_code=422)
         cursor = row.predecessor_id
     requirement.predecessor_id = predecessor_id
 
 
-def _change_requirement_status(requirement: SddRequirement, value: str | None) -> None:
+def _change_requirement_status(requirement: Requirement, value: str | None) -> None:
     next_status = normalize_requirement_status(value)
     if requirement.status == RequirementStatus.PENDING_ACCEPTANCE:
         raise WorkspaceAssetError("Use the requirement acceptance actions to change this status.", status_code=409)
@@ -170,7 +168,7 @@ def _change_requirement_status(requirement: SddRequirement, value: str | None) -
     requirement.status = next_status
 
 
-def _update_delivery_fields(db: Session, requirement: SddRequirement, payload: RequirementUpdateRequest) -> None:
+def _update_delivery_fields(db: Session, requirement: Requirement, payload: RequirementUpdateRequest) -> None:
     for field in ("owner_id", "reviewer_id", "acceptor_id"):
         if payload_has_field(payload, field):
             _assign_requirement_member(db, requirement, field, getattr(payload, field) or None)
@@ -291,18 +289,18 @@ def link_requirement_task(
             "Parent Requirement has child Requirements; link Task to a child Requirement.",
             status_code=409,
         )
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == payload.task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == payload.task_id).first()
     if not task:
         raise WorkspaceAssetError("Task not found in this workspace.", status_code=404)
     existing = (
-        db.query(SddTaskRequirement)
-        .filter(SddTaskRequirement.requirement_id == requirement_id, SddTaskRequirement.task_id == task.id)
+        db.query(TaskRequirement)
+        .filter(TaskRequirement.requirement_id == requirement_id, TaskRequirement.task_id == task.id)
         .first()
     )
     if existing:
         raise WorkspaceAssetError("Requirement is already linked to this Task.", status_code=409)
 
-    link = SddTaskRequirement(
+    link = TaskRequirement(
         workspace_id=workspace_id,
         requirement_id=requirement_id,
         task_id=task.id,
@@ -373,11 +371,11 @@ def unlink_requirement_task(
     if not requirement:
         return None
     link = (
-        db.query(SddTaskRequirement)
+        db.query(TaskRequirement)
         .filter(
-            SddTaskRequirement.workspace_id == workspace_id,
-            SddTaskRequirement.requirement_id == requirement_id,
-            SddTaskRequirement.task_id == task_id,
+            TaskRequirement.workspace_id == workspace_id,
+            TaskRequirement.requirement_id == requirement_id,
+            TaskRequirement.task_id == task_id,
         )
         .first()
     )

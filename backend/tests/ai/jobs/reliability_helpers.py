@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import registry as ai_registry
 from app.domains.ai.services.jobs.executors import task_chat as ai_task_chat
 
@@ -30,7 +30,7 @@ def _session_factory():
 
 
 def _job(db, *, status=AiJobStatus.PENDING, run_token=None, worker_boot_id=None):
-    job = SddAiJob(
+    job = AiJob(
         id="reliability-job",
         workspace_id="ws-1",
         channel=AiJobChannel.TASK_CHAT,

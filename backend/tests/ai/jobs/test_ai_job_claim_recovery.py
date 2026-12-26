@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pytest
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.models.job_history import JobAttempt
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.jobs import attempts as ai_attempts
@@ -34,7 +34,7 @@ def test_two_claims_only_one_gets_run_token(monkeypatch):
 
     assert first == "reliability-job"
     assert second is None
-    claimed = db.get(SddAiJob, "reliability-job")
+    claimed = db.get(AiJob, "reliability-job")
     assert claimed.status == AiJobStatus.RUNNING
     assert claimed.run_token
     assert claimed.attempt_count == 1
@@ -49,7 +49,7 @@ def test_reaper_converges_legacy_running_without_in_memory_state(monkeypatch):
 
     asyncio.run(ai_reaper.reap_stale_jobs())
 
-    recovered = db.get(SddAiJob, "reliability-job")
+    recovered = db.get(AiJob, "reliability-job")
     assert recovered.status == AiJobStatus.ORPHANED
     assert recovered.failure_code == "WORKER_RESTART"
 
@@ -167,7 +167,7 @@ def test_late_termination_cannot_overwrite_success(monkeypatch):
     )
 
     assert result is None
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.SUCCESS
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.SUCCESS
 
 
 def test_late_termination_cannot_overwrite_cancelled(monkeypatch):
@@ -185,7 +185,7 @@ def test_late_termination_cannot_overwrite_cancelled(monkeypatch):
     )
 
     assert result is None
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.CANCELLED
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.CANCELLED
 
 
 def test_terminating_job_cannot_be_downgraded_by_engine_error(monkeypatch):
@@ -204,17 +204,17 @@ def test_terminating_job_cannot_be_downgraded_by_engine_error(monkeypatch):
     )
 
     assert result["broadcast"] is False
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.TERMINATING
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.TERMINATING
 
 
 @pytest.mark.parametrize("queue", ["TASK_CHAT:task-1", "DOMAIN_JOB:PROVISION:task-1"])
 def test_only_intranet_worker_claims_local_task(monkeypatch, queue):
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     factory = _session_factory()
     patch_ai_job_db(monkeypatch, factory)
     with factory() as db:
-        db.add(SddTask(id="task-1", workspace_id="ws-1", creator_id="user-1", name="local", execution_location="LOCAL"))
+        db.add(Task(id="task-1", workspace_id="ws-1", creator_id="user-1", name="local", execution_location="LOCAL"))
         job = _job(db)
         job.task_id = "task-1"
         job.queue_key = queue

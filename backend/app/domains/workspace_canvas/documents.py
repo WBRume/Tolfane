@@ -5,13 +5,13 @@ from pathlib import PurePosixPath
 from sqlalchemy import Text, case, cast, func
 from sqlalchemy.orm import Session, load_only
 
-from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, Asset, AssetVersion
 from app.domains.asset.services.document import repository
 from app.domains.asset.services.document.markdown_blocks import markdown_to_blocks
 from app.domains.asset.services.review.documents import ensure_active_version
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_workspace import documents as plan_docs
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocument
+from app.domains.workspace_asset.models.requirement_document import RequirementDocument
 from app.domains.workspace_asset.services.requirements import documents as requirement_docs
 from app.domains.workspace_canvas.schemas import (
     DocumentReference,
@@ -35,17 +35,17 @@ def excerpt(value: str | None) -> str | None:
 
 def asset_query(db: Session, workspace_id: str):
     return (
-        db.query(SddAsset, SddTask.name)
-        .join(SddTask, SddTask.id == SddAsset.task_id)
+        db.query(Asset, Task.name)
+        .join(Task, Task.id == Asset.task_id)
         .filter(
-            SddAsset.workspace_id == workspace_id,
-            SddTask.workspace_id == workspace_id,
-            SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES),
+            Asset.workspace_id == workspace_id,
+            Task.workspace_id == workspace_id,
+            Asset.asset_type.in_(DOCUMENT_ASSET_TYPES),
         )
     )
 
 
-def asset_details(asset: SddAsset, task_name: str, version: SddAssetVersion | None = None) -> SourceDetails:
+def asset_details(asset: Asset, task_name: str, version: AssetVersion | None = None) -> SourceDetails:
     return SourceDetails(
         title=asset.name,
         context=task_name,
@@ -55,7 +55,7 @@ def asset_details(asset: SddAsset, task_name: str, version: SddAssetVersion | No
     )
 
 
-def asset_blocks(version: SddAssetVersion) -> dict[str, str]:
+def asset_blocks(version: AssetVersion) -> dict[str, str]:
     return {
         block["id"]: description
         for block in version.blocks_json or []
@@ -75,7 +75,7 @@ def plan_blocks(content: str) -> dict[str, str]:
     return blocks
 
 
-def plan_file(task: SddTask, reference: PlanDocumentReference) -> tuple[SourceDetails, dict[str, str]]:
+def plan_file(task: Task, reference: PlanDocumentReference) -> tuple[SourceDetails, dict[str, str]]:
     payload = plan_docs.read_plan_doc(
         task, section=reference.section, path=reference.path, local_timeout=LOCAL_DOCUMENT_TIMEOUT
     )
@@ -83,8 +83,8 @@ def plan_file(task: SddTask, reference: PlanDocumentReference) -> tuple[SourceDe
     return details, plan_blocks(payload["content"])
 
 
-def find_task(db: Session, workspace_id: str, task_id: str) -> SddTask | None:
-    return db.query(SddTask).filter_by(workspace_id=workspace_id, id=task_id).first()
+def find_task(db: Session, workspace_id: str, task_id: str) -> Task | None:
+    return db.query(Task).filter_by(workspace_id=workspace_id, id=task_id).first()
 
 
 def select_document_paragraphs(
@@ -101,7 +101,7 @@ def select_document_paragraphs(
             return None
         details, blocks = plan_file(task, reference)
     else:
-        row = asset_query(db, workspace_id).filter(SddAsset.id == reference.id).first()
+        row = asset_query(db, workspace_id).filter(Asset.id == reference.id).first()
         if not row:
             return None
         asset, task_name = row
@@ -136,7 +136,7 @@ def resolve_requirement_documents(
 ) -> dict[str, SourceDetails]:
     if not refs:
         return {}
-    doc = SddRequirementDocument
+    doc = RequirementDocument
     body = case((func.length(doc.markdown) <= ANCHOR_PREVIEW_MAX_CHARS, doc.markdown)) if previews else doc.markdown
     rows = requirement_docs.workspace_documents(db, workspace_id).with_entities(
         doc.id, doc.filename, body.label("markdown")
@@ -171,19 +171,19 @@ def resolve_assets(
     assets = {
         asset.id: (asset, task_name)
         for asset, task_name in asset_query(db, workspace_id)
-        .options(load_only(SddAsset.id, SddAsset.task_id, SddAsset.name, SddAsset.active_version_id))
-        .filter(SddAsset.id.in_({ref.id for ref in refs}))
+        .options(load_only(Asset.id, Asset.task_id, Asset.name, Asset.active_version_id))
+        .filter(Asset.id.in_({ref.id for ref in refs}))
         .all()
     }
     version_ids = {ref.version_id or assets[ref.id][0].active_version_id for ref in refs if ref.id in assets} - {None}
-    columns = [SddAssetVersion.id, SddAssetVersion.asset_id, SddAssetVersion.version_no]
+    columns = [AssetVersion.id, AssetVersion.asset_id, AssetVersion.version_no]
     if any(ref.block for ref in refs):
-        blocks = SddAssetVersion.blocks_json
+        blocks = AssetVersion.blocks_json
         if previews:
             blocks = case((func.length(cast(blocks, Text)) <= ANCHOR_PREVIEW_MAX_CHARS, blocks))
         columns.append(blocks.label("blocks_json"))
     versions = (
-        {row.id: row for row in db.query(*columns).filter(SddAssetVersion.id.in_(version_ids))} if version_ids else {}
+        {row.id: row for row in db.query(*columns).filter(AssetVersion.id.in_(version_ids))} if version_ids else {}
     )
     indexed_blocks: dict[str, dict[str, str]] = {}
     result = {}
@@ -220,7 +220,7 @@ def resolve_plan_files(
         ids = {ref.id for ref in refs}
         allowed = {
             identifier
-            for (identifier,) in db.query(SddTask.id).filter(SddTask.workspace_id == workspace_id, SddTask.id.in_(ids))
+            for (identifier,) in db.query(Task.id).filter(Task.workspace_id == workspace_id, Task.id.in_(ids))
         }
         return {
             ref.model_dump_json(): SourceDetails(title=PurePosixPath(ref.path).name, context=ref.path, task_id=ref.id)
@@ -229,8 +229,8 @@ def resolve_plan_files(
         }
     tasks = {
         task.id: task
-        for task in db.query(SddTask)
-        .filter(SddTask.workspace_id == workspace_id, SddTask.id.in_({ref.id for ref in refs}))
+        for task in db.query(Task)
+        .filter(Task.workspace_id == workspace_id, Task.id.in_({ref.id for ref in refs}))
         .all()
     }
     files: dict[tuple[str, str, str], tuple[SourceDetails, dict[str, str]] | None] = {}

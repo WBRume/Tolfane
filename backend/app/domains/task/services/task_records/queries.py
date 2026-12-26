@@ -4,9 +4,9 @@ from sqlalchemy import exists, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.domains.task.models.chat import ChatMessage, MessageRole
-from app.domains.task.models.pre_input import SddTaskPreInput, SddTaskPreInputMention
-from app.domains.task.models.task import SddTask, SddTaskFollower, TaskStatus
-from app.domains.workspace_asset.models.workspace_asset import SddTaskRequirement
+from app.domains.task.models.pre_input import TaskPreInput, TaskPreInputMention
+from app.domains.task.models.task import Task, TaskFollower, TaskStatus
+from app.domains.workspace_asset.models.workspace_asset import TaskRequirement
 
 
 def filtered_task_query(
@@ -22,41 +22,41 @@ def filtered_task_query(
     following: bool = False,
     search: str | None = None,
 ):
-    query = db.query(SddTask).filter(SddTask.workspace_id == workspace_id)
+    query = db.query(Task).filter(Task.workspace_id == workspace_id)
 
     linked = exists().where(
-        SddTaskRequirement.task_id == SddTask.id,
-        SddTaskRequirement.workspace_id == workspace_id,
+        TaskRequirement.task_id == Task.id,
+        TaskRequirement.workspace_id == workspace_id,
     )
     if independent:
         query = query.filter(~linked)
     if requirement_id:
-        query = query.filter(linked.where(SddTaskRequirement.requirement_id == requirement_id))
+        query = query.filter(linked.where(TaskRequirement.requirement_id == requirement_id))
     if following:
         query = query.filter(
             exists().where(
-                SddTaskFollower.task_id == SddTask.id,
-                SddTaskFollower.workspace_id == workspace_id,
-                SddTaskFollower.user_id == str(current_user_id or ""),
+                TaskFollower.task_id == Task.id,
+                TaskFollower.workspace_id == workspace_id,
+                TaskFollower.user_id == str(current_user_id or ""),
             )
         )
 
     # 准备中的任务不在任务列表展示：进度由创建人的全局浮窗跟踪，
     # 任务就绪（INITIALIZED）后才会出现在列表中。
-    query = query.filter(SddTask.status != TaskStatus.PROVISIONING)
+    query = query.filter(Task.status != TaskStatus.PROVISIONING)
 
     if status_filter:
-        query = query.filter(SddTask.status == status_filter)
+        query = query.filter(Task.status == status_filter)
 
     if task_type:
-        query = query.filter(SddTask.task_type == task_type)
+        query = query.filter(Task.task_type == task_type)
 
     keyword = str(search or "").strip()
     if keyword:
         query = query.filter(
             or_(
-                SddTask.name.icontains(keyword, autoescape=True),
-                SddTask.id.icontains(keyword, autoescape=True),
+                Task.name.icontains(keyword, autoescape=True),
+                Task.id.icontains(keyword, autoescape=True),
             )
         )
 
@@ -66,11 +66,11 @@ def filtered_task_query(
     if normalized_relations and actor_id:
         relation_filters = []
         if "created_by_me" in normalized_relations:
-            relation_filters.append(SddTask.creator_id == actor_id)
+            relation_filters.append(Task.creator_id == actor_id)
         if "messaged_by_me" in normalized_relations:
             relation_filters.append(
                 exists().where(
-                    ChatMessage.task_id == SddTask.id,
+                    ChatMessage.task_id == Task.id,
                     ChatMessage.workspace_id == workspace_id,
                     ChatMessage.creator_id == actor_id,
                     ChatMessage.role == MessageRole.USER,
@@ -79,18 +79,18 @@ def filtered_task_query(
         if "followed_by_me" in normalized_relations:
             relation_filters.append(
                 exists().where(
-                    SddTaskFollower.task_id == SddTask.id,
-                    SddTaskFollower.workspace_id == workspace_id,
-                    SddTaskFollower.user_id == actor_id,
+                    TaskFollower.task_id == Task.id,
+                    TaskFollower.workspace_id == workspace_id,
+                    TaskFollower.user_id == actor_id,
                 )
             )
         if "mentioned_me" in normalized_relations:
             relation_filters.append(
                 exists().where(
-                    SddTaskPreInput.task_id == SddTask.id,
-                    SddTaskPreInput.workspace_id == workspace_id,
-                    SddTaskPreInputMention.pre_input_id == SddTaskPreInput.id,
-                    SddTaskPreInputMention.user_id == actor_id,
+                    TaskPreInput.task_id == Task.id,
+                    TaskPreInput.workspace_id == workspace_id,
+                    TaskPreInputMention.pre_input_id == TaskPreInput.id,
+                    TaskPreInputMention.user_id == actor_id,
                 )
             )
         if relation_filters:
@@ -101,8 +101,8 @@ def filtered_task_query(
 
 def with_task_list_details(query):
     return query.options(
-        joinedload(SddTask.creator),
-        selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
+        joinedload(Task.creator),
+        selectinload(Task.requirement_links).selectinload(TaskRequirement.requirement),
     )
 
 
@@ -121,7 +121,7 @@ def list_tasks(
     with_total: bool = True,
     limit: int | None = None,
     search: str | None = None,
-) -> tuple[list[SddTask], int]:
+) -> tuple[list[Task], int]:
     query = filtered_task_query(
         db,
         workspace_id,
@@ -138,7 +138,7 @@ def list_tasks(
     fetch_limit = page_size if limit is None else limit
     items = (
         with_task_list_details(query)
-        .order_by(SddTask.created_at.desc(), SddTask.id.desc())
+        .order_by(Task.created_at.desc(), Task.id.desc())
         .offset((page - 1) * page_size)
         .limit(fetch_limit)
         .all()
@@ -152,24 +152,24 @@ def list_following_task_ids(
     user_id: str,
     task_ids: list[str] | None = None,
 ) -> set[str]:
-    query = db.query(SddTaskFollower.task_id).filter(
-        SddTaskFollower.workspace_id == workspace_id,
-        SddTaskFollower.user_id == str(user_id),
+    query = db.query(TaskFollower.task_id).filter(
+        TaskFollower.workspace_id == workspace_id,
+        TaskFollower.user_id == str(user_id),
     )
     if task_ids is not None:
         if not task_ids:
             return set()
-        query = query.filter(SddTaskFollower.task_id.in_(task_ids))
+        query = query.filter(TaskFollower.task_id.in_(task_ids))
     return {str(task_id) for (task_id,) in query.all()}
 
 
-def get_task(db: Session, task_id: str, workspace_id: str) -> SddTask | None:
+def get_task(db: Session, task_id: str, workspace_id: str) -> Task | None:
     return (
-        db.query(SddTask)
+        db.query(Task)
         .options(
-            joinedload(SddTask.creator),
-            selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
+            joinedload(Task.creator),
+            selectinload(Task.requirement_links).selectinload(TaskRequirement.requirement),
         )
-        .filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id)
+        .filter(Task.id == task_id, Task.workspace_id == workspace_id)
         .first()
     )

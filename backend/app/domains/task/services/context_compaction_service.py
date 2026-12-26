@@ -21,15 +21,15 @@ from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.context_token import (
     ContextTokenCategory,
-    SddContextTokenSegment,
-    SddContextTokenSnapshot,
+    ContextTokenSegment,
+    ContextTokenSnapshot,
 )
-from app.domains.task.models.log import SddExecutionLog
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.log import ExecutionLog
+from app.domains.task.models.task import Task
 from app.engine.claude_event_adapter import extract_claude_compaction_event
 
 MAX_LOG_SCAN_ROWS = 5000
@@ -209,10 +209,10 @@ def _nearest_trigger_refs(
     trigger_job_id = ai_job_id
     if not trigger_job_id and detected_at:
         job = (
-            db.query(SddAiJob)
-            .filter(SddAiJob.workspace_id == workspace_id, SddAiJob.task_id == task_id)
-            .filter(SddAiJob.created_at <= detected_at)
-            .order_by(SddAiJob.created_at.desc(), SddAiJob.id.desc())
+            db.query(AiJob)
+            .filter(AiJob.workspace_id == workspace_id, AiJob.task_id == task_id)
+            .filter(AiJob.created_at <= detected_at)
+            .order_by(AiJob.created_at.desc(), AiJob.id.desc())
             .first()
         )
         if job:
@@ -260,17 +260,17 @@ def _risk_query(
     snapshot_id: str,
     categories: list[ContextTokenCategory],
     detected_at: datetime | None,
-) -> list[SddContextTokenSegment]:
-    query = db.query(SddContextTokenSegment).filter(
-        SddContextTokenSegment.snapshot_id == snapshot_id,
-        SddContextTokenSegment.category.in_(categories),
+) -> list[ContextTokenSegment]:
+    query = db.query(ContextTokenSegment).filter(
+        ContextTokenSegment.snapshot_id == snapshot_id,
+        ContextTokenSegment.category.in_(categories),
     )
     if detected_at:
-        query = query.filter(SddContextTokenSegment.created_at <= detected_at)
-    return query.order_by(SddContextTokenSegment.created_at.asc(), SddContextTokenSegment.id.asc()).limit(500).all()
+        query = query.filter(ContextTokenSegment.created_at <= detected_at)
+    return query.order_by(ContextTokenSegment.created_at.asc(), ContextTokenSegment.id.asc()).limit(500).all()
 
 
-def _segment_ref(segment: SddContextTokenSegment) -> dict[str, Any]:
+def _segment_ref(segment: ContextTokenSegment) -> dict[str, Any]:
     return {
         "id": segment.id,
         "category": _enum_value(segment.category),
@@ -287,7 +287,7 @@ def _segment_ref(segment: SddContextTokenSegment) -> dict[str, Any]:
 def _build_risks(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot | None,
+    snapshot: ContextTokenSnapshot | None,
     detected_at: datetime | None,
 ) -> list[dict[str, Any]]:
     if snapshot is None:
@@ -343,7 +343,7 @@ def _build_risks(
     return risks
 
 
-def _snapshot_total_tokens(snapshot: SddContextTokenSnapshot | None) -> int | None:
+def _snapshot_total_tokens(snapshot: ContextTokenSnapshot | None) -> int | None:
     if snapshot is None:
         return None
     if snapshot.total_tokens is not None:
@@ -365,7 +365,7 @@ def _serialize_event(
     *,
     workspace_id: str,
     task_id: str,
-    snapshot: SddContextTokenSnapshot | None,
+    snapshot: ContextTokenSnapshot | None,
     event: DetectedCompactionEvent,
     phase_after: int,
 ) -> dict[str, Any]:
@@ -413,7 +413,7 @@ def _phase_new_tokens(token_before: int | None, previous_after: int | None) -> i
 
 def _build_phases(
     *,
-    snapshot: SddContextTokenSnapshot | None,
+    snapshot: ContextTokenSnapshot | None,
     events: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     current_total = _snapshot_total_tokens(snapshot)
@@ -527,13 +527,13 @@ def _scan_execution_logs(
 ) -> list[DetectedCompactionEvent]:
     events = []
     rows = (
-        db.query(SddExecutionLog)
+        db.query(ExecutionLog)
         .filter(
-            SddExecutionLog.workspace_id == workspace_id,
-            SddExecutionLog.task_id == task_id,
-            SddExecutionLog.content.ilike("%compact%"),
+            ExecutionLog.workspace_id == workspace_id,
+            ExecutionLog.task_id == task_id,
+            ExecutionLog.content.ilike("%compact%"),
         )
-        .order_by(SddExecutionLog.created_at.asc(), SddExecutionLog.id.asc())
+        .order_by(ExecutionLog.created_at.asc(), ExecutionLog.id.asc())
         .limit(MAX_LOG_SCAN_ROWS)
         .all()
     )
@@ -563,9 +563,9 @@ def _scan_ai_jobs(
 ) -> list[DetectedCompactionEvent]:
     events = []
     jobs = (
-        db.query(SddAiJob)
-        .filter(SddAiJob.workspace_id == workspace_id, SddAiJob.task_id == task_id)
-        .order_by(SddAiJob.created_at.asc(), SddAiJob.id.asc())
+        db.query(AiJob)
+        .filter(AiJob.workspace_id == workspace_id, AiJob.task_id == task_id)
+        .order_by(AiJob.created_at.asc(), AiJob.id.asc())
         .limit(MAX_JOB_SCAN_ROWS)
         .all()
     )
@@ -601,9 +601,9 @@ def _scan_snapshot_raw_usage(
 ) -> list[DetectedCompactionEvent]:
     events = []
     snapshots = (
-        db.query(SddContextTokenSnapshot)
-        .filter(SddContextTokenSnapshot.workspace_id == workspace_id, SddContextTokenSnapshot.task_id == task_id)
-        .order_by(SddContextTokenSnapshot.created_at.asc(), SddContextTokenSnapshot.id.asc())
+        db.query(ContextTokenSnapshot)
+        .filter(ContextTokenSnapshot.workspace_id == workspace_id, ContextTokenSnapshot.task_id == task_id)
+        .order_by(ContextTokenSnapshot.created_at.asc(), ContextTokenSnapshot.id.asc())
         .limit(MAX_JOB_SCAN_ROWS)
         .all()
     )
@@ -643,7 +643,7 @@ def _iter_recent_trace_files() -> Iterable[Path]:
     return files[:MAX_TRACE_FILES]
 
 
-def _file_looks_related(path: Path, *, task: SddTask | None, session_ids: set[str]) -> bool:
+def _file_looks_related(path: Path, *, task: Task | None, session_ids: set[str]) -> bool:
     name = path.name
     if any(sid and sid[:12] in name for sid in session_ids):
         return True
@@ -690,20 +690,20 @@ def _scan_text_file_for_compaction(
     return events
 
 
-def _known_session_ids(db: Session, *, task: SddTask | None, workspace_id: str, task_id: str) -> set[str]:
+def _known_session_ids(db: Session, *, task: Task | None, workspace_id: str, task_id: str) -> set[str]:
     session_ids = {str(task.session_id or "").strip()} if task else set()
     for (session_id,) in (
-        db.query(SddAiJob.session_id)
-        .filter(SddAiJob.workspace_id == workspace_id, SddAiJob.task_id == task_id)
-        .filter(SddAiJob.session_id.isnot(None))
+        db.query(AiJob.session_id)
+        .filter(AiJob.workspace_id == workspace_id, AiJob.task_id == task_id)
+        .filter(AiJob.session_id.isnot(None))
         .all()
     ):
         if session_id:
             session_ids.add(str(session_id).strip())
     for (session_id,) in (
-        db.query(SddContextTokenSnapshot.session_id)
-        .filter(SddContextTokenSnapshot.workspace_id == workspace_id, SddContextTokenSnapshot.task_id == task_id)
-        .filter(SddContextTokenSnapshot.session_id.isnot(None))
+        db.query(ContextTokenSnapshot.session_id)
+        .filter(ContextTokenSnapshot.workspace_id == workspace_id, ContextTokenSnapshot.task_id == task_id)
+        .filter(ContextTokenSnapshot.session_id.isnot(None))
         .all()
     ):
         if session_id:
@@ -714,7 +714,7 @@ def _known_session_ids(db: Session, *, task: SddTask | None, workspace_id: str, 
 def _scan_session_traces(
     db: Session,
     *,
-    task: SddTask | None,
+    task: Task | None,
     workspace_id: str,
     task_id: str,
 ) -> list[DetectedCompactionEvent]:
@@ -759,7 +759,7 @@ def _claude_session_file_candidates(session_ids: set[str]) -> list[Path]:
 def _scan_claude_session_files(
     db: Session,
     *,
-    task: SddTask | None,
+    task: Task | None,
     workspace_id: str,
     task_id: str,
 ) -> list[DetectedCompactionEvent]:
@@ -782,9 +782,9 @@ def get_context_compaction(
     *,
     workspace_id: str,
     task_id: str,
-    snapshot: SddContextTokenSnapshot | None = None,
+    snapshot: ContextTokenSnapshot | None = None,
 ) -> dict[str, Any]:
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     source_events: list[DetectedCompactionEvent] = []
     data_sources: list[dict[str, Any]] = []
 

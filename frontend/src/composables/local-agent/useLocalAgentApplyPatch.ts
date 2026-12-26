@@ -1,6 +1,6 @@
 import { createConflictReport, submitApplyResult } from '@/services/agentApi'
 import type { AgentTask, ChangeProposal, ChangeProposalRepoPatch } from '@/types/agent'
-import type { SddDesktopApi } from '@/types/sddDesktop'
+import type { DesktopApi } from '@/types/desktop'
 import {
   patchBranch,
   excerptText,
@@ -15,7 +15,7 @@ export type ApplyPatchProgress = {
 }
 
 export type ApplyPatchOptions = {
-  desktop: SddDesktopApi
+  desktop: DesktopApi
   task: AgentTask
   proposal: ChangeProposal
   repoPath: string
@@ -24,7 +24,7 @@ export type ApplyPatchOptions = {
 }
 
 export type ApplyRepoPatchOptions = {
-  desktop: SddDesktopApi
+  desktop: DesktopApi
   task: AgentTask
   proposal: ChangeProposal
   repoPatches: ChangeProposalRepoPatch[]
@@ -56,7 +56,7 @@ const buildConflictExcerpt = (repo: ChangeProposalRepoPatch, branchName: string,
 }
 
 const applySingleRepoPatch = async (options: {
-  desktop: SddDesktopApi
+  desktop: DesktopApi
   task: AgentTask
   proposal: ChangeProposal
   repo: ChangeProposalRepoPatch

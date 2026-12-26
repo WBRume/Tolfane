@@ -1,1 +1,1 @@
-from app.domains.task.models.log import SddExecutionLog  # noqa: F401
+from app.domains.task.models.log import ExecutionLog  # noqa: F401

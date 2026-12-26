@@ -5,7 +5,7 @@ import AppSidebar from '../AppSidebar.vue'
 describe('AppSidebar', () => {
   const dummyNavItems = [
     { key: 'dashboard', label: '仪表盘' },
-    { key: 'chat', label: 'SDD 会话', active: true },
+    { key: 'chat', label: '任务会话', active: true },
   ]
   const dummyFooterItems = [
     { key: 'settings', label: '设置' },
@@ -34,7 +34,7 @@ describe('AppSidebar', () => {
     expect(aside.classes()).not.toContain('is-collapsed')
     expect(wrapper.text()).toContain('测试工作区')
     expect(wrapper.text()).toContain('仪表盘')
-    expect(wrapper.text()).toContain('SDD 会话')
+    expect(wrapper.text()).toContain('任务会话')
     expect(wrapper.text()).toContain('设置')
   })
 

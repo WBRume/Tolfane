@@ -7,7 +7,7 @@ from app.domains.auth.models.user import generate_uuid
 
 
 class LocalResource(Base):
-    __tablename__ = "sdd_local_resources"
+    __tablename__ = "local_resources"
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     owner_user_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
@@ -25,8 +25,8 @@ class LocalResource(Base):
 
 
 class TaskExecutionBinding(Base):
-    __tablename__ = "sdd_task_execution_bindings"
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    __tablename__ = "task_execution_bindings"
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     resource_id = Column(String(36), nullable=False, index=True)
     binding_version = Column(Integer, nullable=False, default=1)
     profile_json = Column(JSON, nullable=False)
@@ -34,7 +34,7 @@ class TaskExecutionBinding(Base):
 
 
 class LocalResourceOperation(Base):
-    __tablename__ = "sdd_local_resource_operations"
+    __tablename__ = "local_resource_operations"
     id = Column(String(64), primary_key=True)
     task_id = Column(String(36), nullable=False, index=True)
     kind = Column(String(40), nullable=False)

@@ -6,7 +6,7 @@ import os
 
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 SKILL_LAYOUT_ROOTS: dict[str, str] = {
     "claude-code": ".claude/skills",
@@ -25,7 +25,7 @@ def task_skills_rel_root(backend_name: str | None) -> str:
     return SKILL_LAYOUT_ROOTS.get(name, DEFAULT_TASK_SKILLS_REL_ROOT)
 
 
-def resolve_task_skills_rel_root(db: Session | None, task: SddTask) -> str:
+def resolve_task_skills_rel_root(db: Session | None, task: Task) -> str:
     """Resolve the task-local skills root (relative to project_path) for a task."""
     from app.agents.selection import normalize_backend_name, resolve_workspace_backend
 
@@ -39,7 +39,7 @@ def resolve_task_skills_rel_root(db: Session | None, task: SddTask) -> str:
     return task_skills_rel_root(workspace_backend)
 
 
-def resolve_task_skills_root(db: Session | None, task: SddTask) -> str:
+def resolve_task_skills_root(db: Session | None, task: Task) -> str:
     """Return the absolute task-local skills root for a task."""
     rel_root = resolve_task_skills_rel_root(db, task)
     return os.path.abspath(os.path.join(task.project_path or ".", rel_root))

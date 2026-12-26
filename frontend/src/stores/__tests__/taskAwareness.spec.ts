@@ -20,11 +20,11 @@ let native: ReturnType<typeof vi.fn>
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(baseTime); localStorage.clear(); sessionStorage.clear(); setActivePinia(createPinia())
   const auth = useAuthStore(); auth.token = 'test'; auth.user = { id: 'u1', email: 'u1@test', display_name: '本人' }
-  native = vi.fn().mockResolvedValue({ ok: true }); window.sddDesktop = { attention: { set: native } } as any
+  native = vi.fn().mockResolvedValue({ ok: true }); window.desktopApi = { attention: { set: native } } as any
   store = useTaskAwarenessStore(); floats = usePinnedFloatsStore(); store.reset('u1'); store.view('t1', true)
   vi.mocked(api.get).mockResolvedValue({ data: { runs: [] } })
 })
-afterEach(() => { store.stop(); vi.useRealTimers(); delete window.sddDesktop })
+afterEach(() => { store.stop(); vi.useRealTimers(); delete window.desktopApi })
 
 describe('explicit long-run awareness', () => {
   it('browsing or historical state never seeds qualification', () => {

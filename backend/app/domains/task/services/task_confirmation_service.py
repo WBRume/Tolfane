@@ -4,9 +4,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased
 
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import status_machine as sm
 
 
@@ -24,11 +24,11 @@ def reply_reference(metadata: dict | None) -> tuple[str, str] | None:
 _LIVE_CONFIRMATION_STATUSES = {AiJobStatus.RUNNING, AiJobStatus.WAITING_HITL}
 
 
-def confirmation_owner(db: Session, task: SddTask | None) -> SddAiJob | None:
+def confirmation_owner(db: Session, task: Task | None) -> AiJob | None:
     if not task or task.status != TaskStatus.AWAITING_INPUT or task.baselined_at or not task.status_run_id:
         return None
     return (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter_by(
             id=task.status_run_id,
             task_id=task.id,
@@ -36,7 +36,7 @@ def confirmation_owner(db: Session, task: SddTask | None) -> SddAiJob | None:
             session_generation=task.session_generation,
             cancel_requested_at=None,
         )
-        .filter(SddAiJob.status.in_(_LIVE_CONFIRMATION_STATUSES | {AiJobStatus.SUCCESS}))
+        .filter(AiJob.status.in_(_LIVE_CONFIRMATION_STATUSES | {AiJobStatus.SUCCESS}))
         .first()
     )
 
@@ -111,7 +111,7 @@ def load_question(db: Session, task_id: str, interaction_id: str, message_id: st
     return parent
 
 
-def delivery_mode(task: SddTask, parent: ChatMessage) -> str:
+def delivery_mode(task: Task, parent: ChatMessage) -> str:
     return parent.metadata_json["confirmation"].get("delivery_mode") or (
         "live" if task.agent_backend in {"opencode", "dsh"} else "turn"
     )
@@ -125,7 +125,7 @@ def _resolution_for(message, interaction_id):
     )
 
 
-def has_open_question(db: Session, task: SddTask, job: SddAiJob, *, turn_only: bool = False) -> bool:
+def has_open_question(db: Session, task: Task, job: AiJob, *, turn_only: bool = False) -> bool:
     resolution = aliased(ChatMessage)
     confirmation = ChatMessage.metadata_json["confirmation"]
     is_resolved = (
@@ -153,13 +153,13 @@ def has_open_question(db: Session, task: SddTask, job: SddAiJob, *, turn_only: b
     return questions.first() is not None
 
 
-def round_finished_trigger(db: Session, task: SddTask, job: SddAiJob) -> sm.Trigger:
+def round_finished_trigger(db: Session, task: Task, job: AiJob) -> sm.Trigger:
     if task.status == TaskStatus.AWAITING_INPUT and not has_open_question(db, task, job, turn_only=True):
         return sm.Trigger.ROUND_FINISHED_WITHOUT_INPUT
     return sm.Trigger.ROUND_FINISHED
 
 
-def sync_waiting_status(db: Session, task: SddTask, job: SddAiJob, *, event_key: str) -> None:
+def sync_waiting_status(db: Session, task: Task, job: AiJob, *, event_key: str) -> None:
     """Project from committed interaction identities under the task's row lock."""
     if (
         (task.status_run_id, task.session_generation, task.session_revision)
@@ -194,7 +194,7 @@ def sync_waiting_status(db: Session, task: SddTask, job: SddAiJob, *, event_key:
 
 
 def validate_reply_sync(db: Session, task_id: str, interaction_id: str, message_id: str) -> dict:
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     parent = load_question(db, task_id, interaction_id, message_id)
     if not task or parent.session_generation != task.session_generation:
         raise ConfirmationClosedError("This question is no longer available in the current session.")

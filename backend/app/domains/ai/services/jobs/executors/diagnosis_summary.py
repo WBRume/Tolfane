@@ -17,7 +17,7 @@ from app.agents.domain_tools.contracts import DiagnosisSubmission
 from app.agents.selection import backend_supports_fork, resolve_task_backend
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services.jobs import attempts as attempt_ops
 from app.domains.ai.services.jobs import state
@@ -30,7 +30,7 @@ from app.domains.ai.services.jobs.domain_turn import (
 )
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError, attempt_is_current_sync
 from app.domains.ai.services.jobs.registry import runtime
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import diagnosis_result_service
 
 logger = get_logger(__name__, category="ai_session")
@@ -57,12 +57,12 @@ def _prepare_diagnosis_summary_sync(
     一次性完成 job/task 加载、会话来源校验、project_path 解析与
     任务粘性 backend 解析，返回纯数据（prompt 文本 + 各字段）。
     """
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).first()
     if not job:
         return None
     if not attempt_is_current_sync(db, job_id=job_id, run_token=run_token):
         raise AgentAttemptFencedError(f"Diagnosis summary attempt is no longer current: {job_id}")
-    task = db.query(SddTask).filter(SddTask.id == job.task_id).first()
+    task = db.query(Task).filter(Task.id == job.task_id).first()
     if not task or getattr(task, "task_type", None) != "DIAGNOSIS":
         raise ValueError("Only diagnosis tasks support diagnosis summary")
     job_context = job.context_json if isinstance(job.context_json, dict) else {}
@@ -167,7 +167,7 @@ async def execute_diagnosis_summary_job(job_id: str) -> bool | None:
 
         def _persist_diagnosis_result_sync(db: Session) -> dict[str, Any]:
             job = lock_domain_attempt(db, job_id, run_token)
-            latest_task = db.query(SddTask).filter(SddTask.id == task_id).first()
+            latest_task = db.query(Task).filter(Task.id == task_id).first()
             if not latest_task:
                 raise ValueError("Task disappeared during diagnosis summary")
             result_record = diagnosis_result_service.write_diagnosis_result(

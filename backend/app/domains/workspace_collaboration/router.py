@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, WorkspacePermission
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace.services import workspace_service
 from app.workspace_host import binary
 
@@ -36,11 +36,11 @@ router = APIRouter(prefix="/workspaces/{ws_id}/tasks/{task_id}/collaboration", t
 
 def _task(
     db: Session, ws_id: str, task_id: str, user: User | str, *, write: bool = False, allow_baselined: bool = False
-) -> SddTask:
+) -> Task:
     user_id = user if isinstance(user, str) else user.id
     if not workspace_service.get_workspace_member(db, ws_id, user_id):
         raise HTTPException(403, "No access to this workspace")
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).first()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).first()
     if task is None:
         raise HTTPException(404, "Task not found")
     if write:
@@ -430,7 +430,7 @@ def missing(
     db: Session = Depends(get_db),
 ):
     _task(db, ws_id, task_id, user)
-    store = content.ObjectStore(db.get(SddTask, task_id))
+    store = content.ObjectStore(db.get(Task, task_id))
     try:
         available = store.has_many(data.hashes)
         return {"missing": [value for value in data.hashes if value not in available]}
@@ -445,7 +445,7 @@ def _object_upload_store(db: Session, ws_id: str, task_id: str, user: User, data
         raise HTTPException(409, {"code": "COLLABORATION_DISABLED", "message": "Enable collaboration first"})
     try:
         service._check_driver(active, user.id, data)
-        return content.ObjectStore(db.get(SddTask, task_id))
+        return content.ObjectStore(db.get(Task, task_id))
     except service.CollaborationError as exc:
         raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
 

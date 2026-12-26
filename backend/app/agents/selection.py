@@ -87,9 +87,9 @@ def resolve_workspace_backend(db: Session, workspace_id: str | None) -> str:
 
 def resolve_task_backend(db: Session, task_id: str) -> str:
     """任务粘性 backend：任务已固定则沿用（保持既有上下文），否则取工作区配置并固化。"""
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if task is None:
         return default_backend_name()
     sticky = normalize_backend_name(task.agent_backend)
@@ -444,7 +444,7 @@ async def probe_session_fork(
 
             from app.agents.adapters.claude_code.claude_code_adapter import _claude_project_store_dir
 
-            with tempfile.TemporaryDirectory(prefix="tf-fork-drill-") as drill_dir:
+            with tempfile.TemporaryDirectory(prefix="workspace-fork-drill-") as drill_dir:
                 await fork_session_for_backend(name, session_id, source_dir=source_dir, target_dir=drill_dir)
                 drill_store = _claude_project_store_dir(drill_dir)
                 shutil.rmtree(drill_store, ignore_errors=True)
@@ -465,7 +465,7 @@ async def probe_session_fork(
 
             root = dsh_sessions_root()
             _path, suffix = session_files.locate_session_log(root, session_id)
-            new_id = f"session-tf-drill-{uuid.uuid4().hex}"
+            new_id = f"session-drill-{uuid.uuid4().hex}"
             session_files.fork_session_log(
                 root,
                 session_id,

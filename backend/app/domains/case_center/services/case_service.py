@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.logging import audit_log, get_logger
 from app.domains.auth.models.user import User, Workspace
 from app.domains.case_center.models.case import (
+    Case,
     CaseReviewAction,
+    CaseReviewRecord,
     CaseStatus,
-    SddCase,
-    SddCaseReviewRecord,
 )
 from app.domains.case_center.schemas.case import (
     CaseCreateRequest,
@@ -24,8 +24,8 @@ from app.domains.case_center.schemas.case import (
     CaseUpdateRequest,
 )
 from app.domains.rag.services import outbox_service as rag_outbox_service
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+from app.domains.task.models.task import Task, TaskType
+from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 from app.domains.workspace.services import workspace_service
 
 logger = get_logger(__name__, category="case")
@@ -47,16 +47,16 @@ def _clean(value: str | None) -> str | None:
 
 
 def _case_query(db: Session):
-    return db.query(SddCase).options(
-        joinedload(SddCase.creator),
-        joinedload(SddCase.source_task),
-        joinedload(SddCase.workspace).joinedload(Workspace.project),
-        joinedload(SddCase.workspace).joinedload(Workspace.repositories),
-        joinedload(SddCase.review_records).joinedload(SddCaseReviewRecord.reviewer),
+    return db.query(Case).options(
+        joinedload(Case.creator),
+        joinedload(Case.source_task),
+        joinedload(Case.workspace).joinedload(Workspace.project),
+        joinedload(Case.workspace).joinedload(Workspace.repositories),
+        joinedload(Case.review_records).joinedload(CaseReviewRecord.reviewer),
     )
 
 
-def serialize_case(case: SddCase) -> dict:
+def serialize_case(case: Case) -> dict:
     from sqlalchemy.orm import object_session
 
     from app.domains.diagnosis_playbook.models import CasePlaybookLink
@@ -184,16 +184,16 @@ def serialize_case(case: SddCase) -> dict:
 
 def _product_filter_column(column):
     """Match the product fallback shown by serialize_case, including older cases."""
-    from app.domains.management.models.management import SddManagementProduct, SddManagementProjectProduct
+    from app.domains.management.models.management import ManagementProduct, ManagementProjectProduct
 
-    product_column = SddManagementProduct.name if column.key == "product_name" else SddManagementProduct.version_no
+    product_column = ManagementProduct.name if column.key == "product_name" else ManagementProduct.version_no
     fallback = (
         select(product_column)
         .select_from(Workspace)
-        .join(SddManagementProjectProduct, SddManagementProjectProduct.project_id == Workspace.project_id)
-        .join(SddManagementProduct, SddManagementProduct.id == SddManagementProjectProduct.product_id)
-        .where(Workspace.id == SddCase.workspace_id)
-        .order_by(SddManagementProjectProduct.created_at.asc())
+        .join(ManagementProjectProduct, ManagementProjectProduct.project_id == Workspace.project_id)
+        .join(ManagementProduct, ManagementProduct.id == ManagementProjectProduct.product_id)
+        .where(Workspace.id == Case.workspace_id)
+        .order_by(ManagementProjectProduct.created_at.asc())
         .limit(1)
         .scalar_subquery()
     )
@@ -206,47 +206,47 @@ def _apply_case_filters(query, filters: CaseListQuery):
     if filters.created_from and filters.created_to and filters.created_from > filters.created_to:
         raise CaseError("创建开始日期不能晚于结束日期", status_code=422)
     if filters.source_task_id:
-        query = query.filter(SddCase.source_task_id == filters.source_task_id)
+        query = query.filter(Case.source_task_id == filters.source_task_id)
     if keyword := _clean(filters.keyword):
         like = f"%{keyword}%"
         query = query.filter(
-            SddCase.title.ilike(like)
-            | SddCase.problem_description.ilike(like)
-            | SddCase.root_cause.ilike(like)
-            | SddCase.solution.ilike(like)
-            | SddCase.code_context.ilike(like)
-            | SddCase.site_name.ilike(like)
+            Case.title.ilike(like)
+            | Case.problem_description.ilike(like)
+            | Case.root_cause.ilike(like)
+            | Case.solution.ilike(like)
+            | Case.code_context.ilike(like)
+            | Case.site_name.ilike(like)
         )
     for field in ("category", "status", "priority", "site_name"):
         if value := _clean(getattr(filters, field)):
-            column = getattr(SddCase, field)
+            column = getattr(Case, field)
             query = query.filter(column.ilike(f"%{value}%") if field == "site_name" else column == value)
     for field in ("product_name", "product_version"):
         if value := _clean(getattr(filters, field)):
-            column = getattr(SddCase, field)
+            column = getattr(Case, field)
             query = query.filter(_product_filter_column(column).ilike(f"%{value}%"))
     if creator := _clean(filters.creator_name):
-        query = query.filter(SddCase.creator.has(User.display_name.ilike(f"%{creator}%")))
+        query = query.filter(Case.creator.has(User.display_name.ilike(f"%{creator}%")))
     if filters.created_from:
-        query = query.filter(SddCase.created_at >= datetime.combine(filters.created_from, time.min))
+        query = query.filter(Case.created_at >= datetime.combine(filters.created_from, time.min))
     if filters.created_to:
-        query = query.filter(SddCase.created_at <= datetime.combine(filters.created_to, time.max))
+        query = query.filter(Case.created_at <= datetime.combine(filters.created_to, time.max))
     if filters.has_playbook is not None:
         promoted = (
             query.session.query(CasePlaybookLink.id)
-            .filter(CasePlaybookLink.case_id == SddCase.id, CasePlaybookLink.spec_id.isnot(None))
+            .filter(CasePlaybookLink.case_id == Case.id, CasePlaybookLink.spec_id.isnot(None))
             .exists()
         )
         query = query.filter(promoted if filters.has_playbook else ~promoted)
     return query
 
 
-def _paginate_cases(query, filters: CaseListQuery) -> tuple[list[SddCase], int]:
+def _paginate_cases(query, filters: CaseListQuery) -> tuple[list[Case], int]:
     total = query.count()
-    column = getattr(SddCase, filters.sort_by)
+    column = getattr(Case, filters.sort_by)
     ordering = column.asc() if filters.sort_order == "asc" else column.desc()
     items = (
-        query.order_by(column.is_(None), ordering, SddCase.created_at.desc(), SddCase.id.asc())
+        query.order_by(column.is_(None), ordering, Case.created_at.desc(), Case.id.asc())
         .offset((filters.page - 1) * filters.page_size)
         .limit(filters.page_size)
         .all()
@@ -269,10 +269,10 @@ def list_cases(
     workspace_id: str,
     *,
     filters: CaseListQuery | None = None,
-) -> tuple[list[SddCase], int]:
+) -> tuple[list[Case], int]:
     filters = filters or CaseListQuery()
     query = _apply_case_filters(
-        _case_query(db).filter(SddCase.workspace_id == workspace_id),
+        _case_query(db).filter(Case.workspace_id == workspace_id),
         filters,
     )
     return _paginate_cases(query, filters)
@@ -283,27 +283,27 @@ def list_cases_in_workspaces(
     workspace_ids: list[str],
     *,
     filters: CaseListQuery | None = None,
-) -> tuple[list[SddCase], int]:
+) -> tuple[list[Case], int]:
     if not workspace_ids:
         return [], 0
     filters = filters or CaseListQuery()
     query = _apply_case_filters(
-        _case_query(db).filter(SddCase.workspace_id.in_(workspace_ids)),
+        _case_query(db).filter(Case.workspace_id.in_(workspace_ids)),
         filters,
     )
     return _paginate_cases(query, filters)
 
 
-def get_case(db: Session, case_id: str, workspace_id: str) -> SddCase | None:
-    return _case_query(db).filter(SddCase.id == case_id, SddCase.workspace_id == workspace_id).first()
+def get_case(db: Session, case_id: str, workspace_id: str) -> Case | None:
+    return _case_query(db).filter(Case.id == case_id, Case.workspace_id == workspace_id).first()
 
 
-def _require_case(db: Session, case_id: str, workspace_id: str, *, for_update: bool = False) -> SddCase:
+def _require_case(db: Session, case_id: str, workspace_id: str, *, for_update: bool = False) -> Case:
     # Lock the current row before checking a transition. Refresh any identity-map
     # copy loaded during authorization so a waiting contender sees the winner.
     case = (
-        db.query(SddCase)
-        .filter(SddCase.id == case_id, SddCase.workspace_id == workspace_id)
+        db.query(Case)
+        .filter(Case.id == case_id, Case.workspace_id == workspace_id)
         .populate_existing()
         .with_for_update()
         .first()
@@ -315,7 +315,7 @@ def _require_case(db: Session, case_id: str, workspace_id: str, *, for_update: b
     return case
 
 
-def _apply_fields(case: SddCase, payload: dict) -> None:
+def _apply_fields(case: Case, payload: dict) -> None:
     for field in (
         "title",
         "problem_description",
@@ -340,9 +340,9 @@ def create_case(
     workspace_id: str,
     creator: User,
     data: CaseCreateRequest,
-) -> SddCase:
+) -> Case:
     prefill_product, prefill_version = _workspace_product_prefill(db, workspace_id)
-    case = SddCase(
+    case = Case(
         workspace_id=workspace_id,
         creator_id=creator.id,
         title=_clean(data.title) or "未命名案例",
@@ -379,7 +379,7 @@ def update_case(
     workspace_id: str,
     actor: User,
     data: CaseUpdateRequest,
-) -> SddCase:
+) -> Case:
     case = _require_case(db, case_id, workspace_id, for_update=True)
     if case.status not in _EDITABLE_STATUSES:
         raise CaseError(
@@ -447,7 +447,7 @@ def submit_case(
     case_id: str,
     workspace_id: str,
     actor: User,
-) -> SddCase:
+) -> Case:
     case = _require_case(db, case_id, workspace_id, for_update=True)
     if case.status != CaseStatus.DRAFT.value:
         raise CaseError(f"Only DRAFT cases can be submitted (current: {case.status})", status_code=409)
@@ -475,13 +475,13 @@ def start_review(
     case_id: str,
     workspace_id: str,
     reviewer: User,
-) -> SddCase:
+) -> Case:
     case = _require_case(db, case_id, workspace_id, for_update=True)
     if case.status != CaseStatus.PENDING_REVIEW.value:
         raise CaseError(f"Only PENDING_REVIEW cases can be taken for review (current: {case.status})", status_code=409)
     case.status = CaseStatus.IN_REVIEW.value
     db.add(
-        SddCaseReviewRecord(
+        CaseReviewRecord(
             case_id=case.id,
             workspace_id=workspace_id,
             reviewer_id=reviewer.id,
@@ -510,7 +510,7 @@ def review_case(
     *,
     conclusion: str,
     comment: str | None,
-) -> SddCase:
+) -> Case:
     case = _require_case(db, case_id, workspace_id, for_update=True)
     if case.status != CaseStatus.IN_REVIEW.value:
         raise CaseError(f"Only IN_REVIEW cases can be decided (current: {case.status})", status_code=409)
@@ -527,7 +527,7 @@ def review_case(
 
     case.reviewed_at = datetime.utcnow()
     db.add(
-        SddCaseReviewRecord(
+        CaseReviewRecord(
             case_id=case.id,
             workspace_id=workspace_id,
             reviewer_id=reviewer.id,
@@ -559,7 +559,7 @@ def resubmit_case(
     case_id: str,
     workspace_id: str,
     actor: User,
-) -> SddCase:
+) -> Case:
     case = _require_case(db, case_id, workspace_id, for_update=True)
     if case.status != CaseStatus.REJECTED.value:
         raise CaseError(f"Only REJECTED cases can be resubmitted (current: {case.status})", status_code=409)
@@ -632,16 +632,16 @@ def _format_code_context_items(items) -> str | None:
 def _workspace_product_prefill(db: Session, workspace_id: str) -> tuple[str | None, str | None]:
     from app.domains.auth.models.user import Workspace
     from app.domains.management.models.management import (
-        SddManagementProject,
-        SddManagementProjectProduct,
+        ManagementProject,
+        ManagementProjectProduct,
     )
 
     workspace = (
         db.query(Workspace)
         .options(
             joinedload(Workspace.project)
-            .joinedload(SddManagementProject.products)
-            .joinedload(SddManagementProjectProduct.product)
+            .joinedload(ManagementProject.products)
+            .joinedload(ManagementProjectProduct.product)
         )
         .filter(Workspace.id == workspace_id)
         .first()
@@ -657,19 +657,19 @@ def _workspace_product_prefill(db: Session, workspace_id: str) -> tuple[str | No
 def create_case_draft_from_task(
     db: Session,
     *,
-    task: SddTask,
+    task: Task,
     creator: User,
     workspace_id: str,
     data: CaseDraftCreateRequest,
-) -> SddCase:
+) -> Case:
     """问题定位任务「确认采纳 → 一键转案例」：生成案例草稿。"""
     if task.task_type != TaskType.DIAGNOSIS.value:
         raise CaseError("Only diagnosis tasks can be converted to cases", status_code=403)
 
     # Shared task-level association boundary with automatic technical projection.
-    db.query(SddTask).filter(SddTask.id == task.id).with_for_update().one()
+    db.query(Task).filter(Task.id == task.id).with_for_update().one()
 
-    existing = db.query(SddCase).filter(SddCase.workspace_id == workspace_id, SddCase.source_task_id == task.id).first()
+    existing = db.query(Case).filter(Case.workspace_id == workspace_id, Case.source_task_id == task.id).first()
     if existing:
         raise CaseError(
             f"Case already exists for this task: {existing.id}",
@@ -690,7 +690,7 @@ def create_case_draft_from_task(
     if repo_slugs:
         code_context = "工作区关联仓库: " + ", ".join(repo_slugs)
 
-    case = SddCase(
+    case = Case(
         workspace_id=workspace_id,
         creator_id=creator.id,
         source_task_id=task.id,
@@ -777,5 +777,5 @@ def create_case_draft_from_task(
 
 
 def get_workspace_repo_slugs(db: Session, workspace_id: str) -> list[str]:
-    rows = db.query(SddWorkspaceRepository.repo_name).filter(SddWorkspaceRepository.workspace_id == workspace_id).all()
+    rows = db.query(WorkspaceRepository.repo_name).filter(WorkspaceRepository.workspace_id == workspace_id).all()
     return [row[0] for row in rows if row[0]]

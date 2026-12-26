@@ -48,7 +48,7 @@ class ChatMessage(Base):
     __tablename__ = "chat_messages"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     role = Column(Enum(MessageRole, values_callable=lambda obj: [e.value for e in obj]), nullable=False)
@@ -59,9 +59,7 @@ class ChatMessage(Base):
     metadata_json = Column(JSON, nullable=True)
     session_turn_id = Column(
         String(36),
-        ForeignKey(
-            "sdd_task_session_turns.id", name="fk_chat_message_session_turn", ondelete="SET NULL", use_alter=True
-        ),
+        ForeignKey("task_session_turns.id", name="fk_chat_message_session_turn", ondelete="SET NULL", use_alter=True),
         nullable=True,
         index=True,
     )
@@ -76,7 +74,7 @@ class ChatMessage(Base):
     )
 
     # Relationships
-    task = relationship("SddTask", back_populates="messages")
+    task = relationship("Task", back_populates="messages")
     session_turn = relationship("TaskSessionTurn", foreign_keys=[session_turn_id])
 
 
@@ -86,7 +84,7 @@ class TaskChatImage(Base):
     __tablename__ = "task_chat_images"
 
     id = Column(String(36), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"))
     filename = Column(String(255), nullable=False)
     media_type = Column(String(32), nullable=False)

@@ -5,15 +5,15 @@ from fastapi import HTTPException
 from sqlalchemy import func, literal, or_, tuple_
 from sqlalchemy.orm import Session, aliased
 
-from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
-from app.domains.case_center.models.case import SddCase
+from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, Asset
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.workspace_asset.models.requirement_document import (
-    SddRequirementDocument,
-    SddRequirementDocumentLink,
+    RequirementDocument,
+    RequirementDocumentLink,
 )
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 from app.domains.workspace_canvas import relations, sources, tree_children, tree_preview
 from app.domains.workspace_canvas.quarter_calendar import FiscalCalendar
 from app.domains.workspace_canvas.schemas import CanvasRootQuery, CanvasRootWindow
@@ -64,8 +64,8 @@ def _date_key(key):
 
 
 def _markers(db, workspace_id, kinds, dates, kind):
-    req, task, case = SddRequirement, SddTask, SddCase
-    task_link, doc_link = SddTaskRequirement, SddRequirementDocumentLink
+    req, task, case = Requirement, Task, Case
+    task_link, doc_link = TaskRequirement, RequirementDocumentLink
     start, end = dates.utc_bounds
 
     def in_quarter(model):
@@ -106,11 +106,11 @@ def _markers(db, workspace_id, kinds, dates, kind):
         linked = [requirements.exists()] if "requirement" in kinds else [literal(False)]
         if "document" in kinds:
             linked.append(
-                db.query(SddAsset.id)
+                db.query(Asset.id)
                 .filter(
-                    SddAsset.workspace_id == workspace_id,
-                    SddAsset.task_id == task.id,
-                    SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES),
+                    Asset.workspace_id == workspace_id,
+                    Asset.task_id == task.id,
+                    Asset.asset_type.in_(DOCUMENT_ASSET_TYPES),
                 )
                 .exists()
             )
@@ -137,12 +137,12 @@ def _markers(db, workspace_id, kinds, dates, kind):
         local = links.join(case, case.id == CasePlaybookLink.case_id).filter(in_quarter(case))
         return root_if_absent(local, "case"), links.exists() if "case" in kinds else literal(False)
     if kind == "requirement_document":
-        attached = db.query(doc_link.id).filter(doc_link.document_id == SddRequirementDocument.id)
+        attached = db.query(doc_link.id).filter(doc_link.document_id == RequirementDocument.id)
         local = attached.join(req, req.id == doc_link.requirement_id).filter(in_quarter(req))
         return root_if_absent(local, "requirement"), attached.exists() if "requirement" in kinds else literal(False)
-    attached = db.query(doc_link.id).filter(doc_link.task_asset_id == SddAsset.id)
+    attached = db.query(doc_link.id).filter(doc_link.task_asset_id == Asset.id)
     local_req = attached.join(req, req.id == doc_link.requirement_id).filter(in_quarter(req))
-    local_task = db.query(task.id).filter(task.id == SddAsset.task_id, in_quarter(task))
+    local_task = db.query(task.id).filter(task.id == Asset.task_id, in_quarter(task))
     return root_if_absent(local_req, "requirement") & root_if_absent(local_task, "task"), literal(True)
 
 
@@ -203,14 +203,14 @@ def read_roots(db: Session, workspace_id, kinds, calendar: FiscalCalendar, param
             base = base.filter(func.lower(title).startswith(params.q.strip().lower(), autoescape=True))
         if kind == "task":
             if params.task_type:
-                base = base.filter(SddTask.task_type == params.task_type)
+                base = base.filter(Task.task_type == params.task_type)
             if params.status:
                 try:
-                    base = base.filter(SddTask.status == TaskStatus(params.status))
+                    base = base.filter(Task.status == TaskStatus(params.status))
                 except ValueError as error:
                     raise HTTPException(422, "CANVAS_INVALID_TASK_STATUS") from error
             if params.creator_id:
-                base = base.filter(SddTask.creator_id == params.creator_id)
+                base = base.filter(Task.creator_id == params.creator_id)
         page, following[kind] = _type_page(
             db,
             workspace_id,

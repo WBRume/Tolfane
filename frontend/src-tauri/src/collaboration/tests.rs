@@ -92,7 +92,7 @@ fn mapped_capture_frozen_across_restart_and_suspend_resume() -> Result<()> {
     run(&mut c, "prepare", &p)?;
     fs::write(root.join("a.txt"), "second\n")?;
     fs::write(root.join(".env.local"), "secret")?;
-    atomic(root.join(".sdd/cache"), "internal")?;
+    atomic(root.join(".workspace-meta/cache"), "internal")?;
     let q = json!({"task_id":"task","operation_id":"op"});
     let captured = run(&mut c, "capture", &q)?;
     let files = &captured["manifest"]["repositories"][0]["files"];
@@ -131,8 +131,9 @@ fn binary_crlf_and_private_files() {
     for p in [
         "..",
         ".git/config",
+        "a/.workspace-meta/config",
         "a/.sdd/config",
-        ".tf-write-aa",
+        ".workspace-write-aa",
         ".workspace-sync/b",
         ".xx-collaboration/c",
         "a/NUL.txt",

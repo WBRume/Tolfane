@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetVersion
 from app.domains.asset.services.document.docx import build_docx_bytes, looks_like_docx_bytes
 from app.domains.asset.services.document.payload import parse_document_payload
 
@@ -19,7 +19,7 @@ def _looks_like_binary_docx_dump(text: str) -> bool:
     return control_count > max(8, len(text) // 200)
 
 
-def repair_docx_version_if_needed(db: Session, asset: SddAsset, version: SddAssetVersion) -> bool:
+def repair_docx_version_if_needed(db: Session, asset: Asset, version: AssetVersion) -> bool:
     """修复内容损坏的 DOCX 版本；成功重建时同步资产激活快照。"""
     ext = (version.original_ext or asset.source_ext or "").lower()
     if ext != ".docx":

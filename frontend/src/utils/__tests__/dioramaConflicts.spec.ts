@@ -6,7 +6,7 @@ import type { DashboardDioramaPayload } from '@/types/dashboardDiorama'
 function makePayload(): DashboardDioramaPayload {
   return {
     workspace_id: 'ws-1',
-    workspace_name: 'TraceForge',
+    workspace_name: 'Tolfane',
     days: 30,
     date_range: ['2026-12-20', '2026-12-23'],
     has_repositories: true,

@@ -78,7 +78,7 @@ pub fn oauth(w: &tauri::WebviewWindow, home: &Path, p: &Value) -> Result<Value> 
     let cfg = config(home, "get", p)?;
     let base = format!("{}/api/auth/oauth/{provider}", s(&cfg["serverUrl"]));
     http(&base)?;
-    let port = std::env::var("SDD_OAUTH_LOOPBACK_PORT")
+    let port = std::env::var("OAUTH_LOOPBACK_PORT")
         .ok()
         .and_then(|x| x.parse::<u16>().ok())
         .filter(|p| *p != 0)

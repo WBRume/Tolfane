@@ -25,10 +25,10 @@ from app.domains.notification.services import delivery
 from app.domains.task.models.pre_input import (
     PreInputEditPermission,
     PreInputStatus,
-    SddTaskPreInput,
-    SddTaskPreInputContribution,
+    TaskPreInput,
+    TaskPreInputContribution,
 )
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.services import chat_submission_service, task_session_control_service
 from app.domains.task.services.task_attempt_recovery_service import recover_task_attempts
@@ -61,20 +61,20 @@ class PreInputError(Exception):
 # ── 查询 ──
 
 
-def get_active_pre_input(db: Session, task_id: str) -> SddTaskPreInput | None:
+def get_active_pre_input(db: Session, task_id: str) -> TaskPreInput | None:
     return (
-        db.query(SddTaskPreInput)
+        db.query(TaskPreInput)
         .filter(
-            SddTaskPreInput.task_id == task_id,
-            SddTaskPreInput.status == PreInputStatus.COLLECTING,
+            TaskPreInput.task_id == task_id,
+            TaskPreInput.status == PreInputStatus.COLLECTING,
         )
-        .order_by(SddTaskPreInput.created_at.desc())
+        .order_by(TaskPreInput.created_at.desc())
         .first()
     )
 
 
-def get_pre_input(db: Session, pre_input_id: str, *, lock: bool = False) -> SddTaskPreInput | None:
-    query = db.query(SddTaskPreInput).filter(SddTaskPreInput.id == pre_input_id)
+def get_pre_input(db: Session, pre_input_id: str, *, lock: bool = False) -> TaskPreInput | None:
+    query = db.query(TaskPreInput).filter(TaskPreInput.id == pre_input_id)
     return query.with_for_update().first() if lock else query.first()
 
 
@@ -128,7 +128,7 @@ def _build_document(main_text: str, creator_id: str) -> list[dict]:
     return [{"text": str(main_text or ""), "created_by": creator_id, "updated_by": creator_id}]
 
 
-def _document_segments(pre_input: SddTaskPreInput) -> list[dict]:
+def _document_segments(pre_input: TaskPreInput) -> list[dict]:
     if isinstance(pre_input.document_json, list) and pre_input.document_json:
         return list(pre_input.document_json)
     return _build_document(pre_input.main_text, pre_input.creator_id)
@@ -145,7 +145,7 @@ def _merge_document(
     *,
     skip_permission_check: bool = False,
     is_expert: bool = False,
-    pre_input: SddTaskPreInput | None = None,
+    pre_input: TaskPreInput | None = None,
 ) -> list[dict]:
     """字符级 diff 合并归属。
 
@@ -209,7 +209,7 @@ def _merge_document(
 # ── 序列化 ──
 
 
-def serialize_pre_input(db: Session, pre_input: SddTaskPreInput) -> dict:
+def serialize_pre_input(db: Session, pre_input: TaskPreInput) -> dict:
     contribution_rows = list(pre_input.contributions or [])
     participant_ids = [c.user_id for c in contribution_rows]
     document = _document_segments(pre_input)
@@ -300,7 +300,7 @@ async def _broadcast_pre_input_snapshot(
         logger.exception(f"Failed to broadcast {event_type} for pre input {pre_input_id}")
 
 
-def _get_pre_input_sync(db: Session, pre_input_id: str, *, lock: bool = False) -> SddTaskPreInput:
+def _get_pre_input_sync(db: Session, pre_input_id: str, *, lock: bool = False) -> TaskPreInput:
     pre_input = get_pre_input(db, pre_input_id, lock=lock)
     if pre_input is None:
         raise PreInputError("Pre input not found", status_code=404)
@@ -334,7 +334,7 @@ def _create_pre_input_sync(
     agent_model=None,
 ) -> dict:
     """创建段（线程内单事务）：状态校验 + @成员校验 + 落库。"""
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise PreInputError("Task not found", status_code=404)
 
@@ -374,7 +374,7 @@ def _create_pre_input_sync(
     wait = max(MIN_WAIT_SECONDS, min(MAX_WAIT_SECONDS, wait))
 
     now = datetime.utcnow()
-    pre_input = SddTaskPreInput(
+    pre_input = TaskPreInput(
         task_id=task_id,
         workspace_id=task.workspace_id,
         creator_id=creator_id,
@@ -400,7 +400,7 @@ def _create_pre_input_sync(
             **(task.task_meta_json or {}),
             "pre_input_model": {"id": pre_input.id, "selection": selected},
         }
-    db.add(SddTaskPreInputContribution(pre_input_id=pre_input.id, user_id=creator_id, content=""))
+    db.add(TaskPreInputContribution(pre_input_id=pre_input.id, user_id=creator_id, content=""))
     created = {
         "pre_input_id": str(pre_input.id),
         "task_id": task_id,
@@ -462,14 +462,14 @@ async def create_pre_input(
 # ── 参与 / 文档编辑 ──
 
 
-def _require_collecting(pre_input: SddTaskPreInput) -> None:
+def _require_collecting(pre_input: TaskPreInput) -> None:
     status = pre_input.status if isinstance(pre_input.status, PreInputStatus) else PreInputStatus(str(pre_input.status))
     if status != PreInputStatus.COLLECTING:
         raise PreInputError("Pre input is not collecting", status_code=409)
 
 
 def _shared_edit_allowed(
-    pre_input: SddTaskPreInput,
+    pre_input: TaskPreInput,
     *,
     user_id: str,
     is_expert: bool,
@@ -491,24 +491,24 @@ def _shared_edit_allowed(
     return False
 
 
-def _record_participation(db: Session, pre_input: SddTaskPreInput, user_id: str) -> None:
+def _record_participation(db: Session, pre_input: TaskPreInput, user_id: str) -> None:
     row = (
-        db.query(SddTaskPreInputContribution)
+        db.query(TaskPreInputContribution)
         .filter(
-            SddTaskPreInputContribution.pre_input_id == pre_input.id,
-            SddTaskPreInputContribution.user_id == user_id,
+            TaskPreInputContribution.pre_input_id == pre_input.id,
+            TaskPreInputContribution.user_id == user_id,
         )
         .first()
     )
     if not row:
-        db.add(SddTaskPreInputContribution(pre_input_id=pre_input.id, user_id=user_id, content=""))
+        db.add(TaskPreInputContribution(pre_input_id=pre_input.id, user_id=user_id, content=""))
 
 
-def _maybe_auto_submit(db: Session, pre_input: SddTaskPreInput) -> dict | None:
+def _maybe_auto_submit(db: Session, pre_input: TaskPreInput) -> dict | None:
     """所有 @成员 均已参与（编辑过或标记完成）则立即提交。"""
     from app.domains.local_resource.service import is_local
 
-    if is_local(db.get(SddTask, pre_input.task_id)):
+    if is_local(db.get(Task, pre_input.task_id)):
         return False
     mentioned_ids = [str(m) for m in (pre_input.mentioned_user_ids or [])]
     participant_ids = [c.user_id for c in (pre_input.contributions or [])]
@@ -740,7 +740,7 @@ async def mark_pre_input_done(
 # ── 提交 / 取消 ──
 
 
-def _build_merged_content(db: Session, pre_input: SddTaskPreInput) -> tuple[str, list[dict], list[dict]]:
+def _build_merged_content(db: Session, pre_input: TaskPreInput) -> tuple[str, list[dict], list[dict]]:
     """合并内容 = 最终文档文本；同时产出参与名单与字符级 segment 归属（前端气泡渲染依据）。"""
     document = _document_segments(pre_input)
     involved = [d.get("updated_by") for d in document if d.get("updated_by")]
@@ -801,7 +801,7 @@ def _claim_submit_sync(
     """Commit the final document and its chat receipt together under the task lock."""
     from app.domains.local_resource.service import is_local
 
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().one_or_none()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().one_or_none()
     pre_input = _get_pre_input_sync(db, pre_input_id, lock=True)
     if task is None or pre_input.task_id != task_id:
         raise PreInputError("Pre input not found", status_code=404)
@@ -937,10 +937,10 @@ async def cancel_pre_input(
         if str(actor_user_id) != pre_input.creator_id:
             raise PreInputError("Only the creator can cancel the pre input", status_code=403)
         claimed = db.execute(
-            update(SddTaskPreInput)
+            update(TaskPreInput)
             .where(
-                SddTaskPreInput.id == pre_input_id,
-                SddTaskPreInput.status == PreInputStatus.COLLECTING.value,
+                TaskPreInput.id == pre_input_id,
+                TaskPreInput.status == PreInputStatus.COLLECTING.value,
             )
             .values(status=PreInputStatus.CANCELLED.value)
         )

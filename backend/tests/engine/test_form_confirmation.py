@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.agents.events import AgentEvent
-from app.domains.task.models.context_token import SddContextTokenSegment, SddContextTokenSnapshot
+from app.domains.task.models.context_token import ContextTokenSegment, ContextTokenSnapshot
 from app.engine.session.engine import TaskAgentEngine
 from app.engine.session.persistence import ContextSegmentBatcher
 
@@ -143,11 +143,11 @@ def test_questionnaire_flushes_real_segment_batch_without_dropping_entries(db, m
             assert engine.segments._buffer == []
             assert engine.segments._consecutive_failures == 0
             confirmation = engine.frontend.persist_chat_message.await_args.kwargs["metadata"]["confirmation"]
-            rows = db.query(SddContextTokenSegment).filter_by(task_id=engine.task_id).all()
+            rows = db.query(ContextTokenSegment).filter_by(task_id=engine.task_id).all()
             assert len(rows) == 3
             prompt = next(row for row in rows if row.source_kind == "confirmation_prompt")
             assert prompt.source_ref_id == confirmation["interaction_id"]
-            assert db.query(SddContextTokenSnapshot).filter_by(task_id=engine.task_id).one().status == "RUNNING"
+            assert db.query(ContextTokenSnapshot).filter_by(task_id=engine.task_id).one().status == "RUNNING"
         finally:
             await engine.segments.drain()
 

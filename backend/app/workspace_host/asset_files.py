@@ -76,14 +76,14 @@ def remove(host, task_id: str, asset_id: str, version_id: str, name: str) -> Non
 def cli_copy(host, task_id: str, name: str, source) -> dict:
     with host.layout.lock("task", segment(task_id)):
         root = Path(host.activate(task_id))
-        path = inside(root, root / ".sdd" / "diagnosis" / segment(name))
+        path = inside(root, root / ".workspace-meta" / "diagnosis" / segment(name))
         _write(path, source, immutable=False)
         return {"path": path.as_posix()}
 
 
 def materialize_spec(host, task_id: str, asset_id: str, version_id: str, name: str) -> str:
     root = host.layout.task(task_id)
-    target = inside(root, root / ".sdd" / "spec" / segment(version_id) / segment(name))
+    target = inside(root, root / ".workspace-meta" / "spec" / segment(version_id) / segment(name))
     with read(host, task_id, asset_id, version_id, name) as source:
         _write(target, source, immutable=True)
     return target.as_posix()

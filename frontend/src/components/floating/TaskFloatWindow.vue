@@ -36,7 +36,7 @@ channel.onmessage = async ({ data }: MessageEvent<TaskFloatMessage>) => {
 }
 
 function onStorage(event: StorageEvent) {
-  if (event.key === null || event.key === 'sdd_token' || event.key === 'sdd_server_url') {
+  if (event.key === null || event.key === 'auth.token' || event.key === 'api.serverUrl') {
     hasSession.value = false
   }
 }

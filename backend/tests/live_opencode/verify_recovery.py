@@ -52,7 +52,7 @@ def read_job(root):
     try:
         with sqlite3.connect(path, timeout=2) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute("SELECT * FROM sdd_ai_jobs").fetchone()
+            row = db.execute("SELECT * FROM ai_jobs").fetchone()
             if not row:
                 return None
             data = dict(row)

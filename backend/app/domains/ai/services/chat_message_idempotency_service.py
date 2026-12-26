@@ -49,7 +49,7 @@ def _content_hash(content: str) -> str:
 def _claim_key(task_id: str, user_id: str, client_message_id: str) -> str:
     raw = "|".join([task_id, user_id, client_message_id])
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    prefix = str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "sdd-native").strip() or "sdd-native"
+    prefix = str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "workspace").strip() or "workspace"
     return f"{prefix}:chat-message-idempotency:{digest}"
 
 

@@ -24,7 +24,7 @@ from app.domains.ai.schemas.websocket import WSChatPayload, WSMessage
 from app.domains.ai.services import chat_message_idempotency_service
 from app.domains.ai.services.chat_message_idempotency_service import ChatMessageClaim
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import (
     live_confirmation_service,
     pre_input_service,
@@ -156,7 +156,7 @@ class TaskWebSocketHandler:
 
         try:
             with self._session_factory() as db:
-                task = db.get(SddTask, self._task_id)
+                task = db.get(Task, self._task_id)
                 if not task or not service.is_local(task):
                     return None
                 config = service.runtime_profile(db, service.binding(db, task.id))
@@ -368,7 +368,7 @@ class TaskWebSocketHandler:
         from app.domains.workspace.services import workspace_service
 
         with self._session_factory() as db:
-            task = db.get(SddTask, self._task_id)
+            task = db.get(Task, self._task_id)
             if task is None:
                 raise ResourceError("Task not found", "TASK_NOT_FOUND", 404)
             if task.execution_location != "LOCAL" and not workspace_service.user_has_permission(
@@ -381,7 +381,7 @@ class TaskWebSocketHandler:
         """任务状态轻量查询（调用方需在事件循环外经 run_db 执行）。"""
         db = self._session_factory()
         try:
-            status = db.query(SddTask.status).filter(SddTask.id == task_id).scalar()
+            status = db.query(Task.status).filter(Task.id == task_id).scalar()
             if status is None:
                 return None
             return str(getattr(status, "value", status))

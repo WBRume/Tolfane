@@ -12,12 +12,12 @@ logger = get_logger(__name__, category="api_mock")
 
 def _authorized_job_recipients(project_id: str, user_ids: set[str]) -> set[str]:
     from app.database import SessionLocal
-    from app.domains.api_mock.models.api_mock import SddApiMockProject
+    from app.domains.api_mock.models.api_mock import ApiMockProject
     from app.domains.auth.models.user import WorkspacePermission
     from app.domains.workspace.services import workspace_service
 
     with SessionLocal() as db:
-        project = db.get(SddApiMockProject, project_id)
+        project = db.get(ApiMockProject, project_id)
         if project is None:
             return set()
         return {

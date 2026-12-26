@@ -2,7 +2,7 @@ import pytest
 
 from app.domains.ai.services.jobs.executors import asset_thread
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError
-from app.domains.asset.models.asset import SddAssetThread
+from app.domains.asset.models.asset import AssetThread
 from tests.asset.test_review_rewrite_duplicates import review as review
 
 
@@ -36,18 +36,18 @@ def test_domain_session_pointer_commits_atomically_with_artifact(review, monkeyp
         )
 
     with review() as db:
-        db.get(SddAssetThread, "thread").cli_session_id = "previous"
+        db.get(AssetThread, "thread").cli_session_id = "previous"
         db.commit()
         persist(db, provider_session_id="child", validate_only=True)
-        assert db.get(SddAssetThread, "thread").cli_session_id == "previous"
+        assert db.get(AssetThread, "thread").cli_session_id == "previous"
         persist(db, provider_session_id="child")
         db.rollback()
-        assert db.get(SddAssetThread, "thread").cli_session_id == "previous"
+        assert db.get(AssetThread, "thread").cli_session_id == "previous"
         persist(db, provider_session_id="child")
         db.commit()
     with review() as db:
-        assert db.get(SddAssetThread, "thread").cli_session_id == "child"
+        assert db.get(AssetThread, "thread").cli_session_id == "child"
         monkeypatch.setattr(asset_thread, "attempt_is_current_sync", lambda *_args, **_kwargs: False)
         with pytest.raises(AgentAttemptFencedError):
             persist(db, provider_session_id="stale-child")
-        assert db.get(SddAssetThread, "thread").cli_session_id == "child"
+        assert db.get(AssetThread, "thread").cli_session_id == "child"

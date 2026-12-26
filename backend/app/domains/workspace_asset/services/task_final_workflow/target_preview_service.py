@@ -9,12 +9,12 @@ from typing import Any
 
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.asset.models.asset import AssetType, SddAsset
+from app.domains.asset.models.asset import Asset, AssetType
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddAiOutput,
-    SddDecision,
-    SddEvidence,
-    SddHumanDelta,
+    AiOutput,
+    Decision,
+    Evidence,
+    HumanDelta,
 )
 from app.domains.workspace_asset.schemas.task_final_workflow import (
     FinalWorkflowReviewTarget,
@@ -113,12 +113,12 @@ def _asset_preview(
     target: FinalWorkflowReviewTarget,
 ) -> FinalWorkflowReviewTargetPreviewResponse:
     asset = (
-        db.query(SddAsset)
-        .options(selectinload(SddAsset.active_version))
+        db.query(Asset)
+        .options(selectinload(Asset.active_version))
         .filter(
-            SddAsset.workspace_id == workspace_id,
-            SddAsset.task_id == task_id,
-            SddAsset.id == target.target_id,
+            Asset.workspace_id == workspace_id,
+            Asset.task_id == task_id,
+            Asset.id == target.target_id,
         )
         .first()
     )
@@ -164,11 +164,11 @@ def _ai_change_preview(
     target: FinalWorkflowReviewTarget,
 ) -> FinalWorkflowReviewTargetPreviewResponse:
     output = (
-        db.query(SddAiOutput)
+        db.query(AiOutput)
         .filter(
-            SddAiOutput.workspace_id == workspace_id,
-            SddAiOutput.task_id == task_id,
-            SddAiOutput.id == target.target_id,
+            AiOutput.workspace_id == workspace_id,
+            AiOutput.task_id == task_id,
+            AiOutput.id == target.target_id,
         )
         .first()
     )
@@ -205,11 +205,11 @@ def _human_delta_preview(
     target: FinalWorkflowReviewTarget,
 ) -> FinalWorkflowReviewTargetPreviewResponse:
     delta = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
-            SddHumanDelta.id == target.target_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
+            HumanDelta.id == target.target_id,
         )
         .first()
     )
@@ -262,11 +262,11 @@ def _evidence_preview(
     target: FinalWorkflowReviewTarget,
 ) -> FinalWorkflowReviewTargetPreviewResponse:
     evidence = (
-        db.query(SddEvidence)
+        db.query(Evidence)
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.id == target.target_id,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.id == target.target_id,
         )
         .first()
     )
@@ -319,11 +319,11 @@ def _decision_preview(
     target: FinalWorkflowReviewTarget,
 ) -> FinalWorkflowReviewTargetPreviewResponse:
     decision = (
-        db.query(SddDecision)
+        db.query(Decision)
         .filter(
-            SddDecision.workspace_id == workspace_id,
-            SddDecision.task_id == task_id,
-            SddDecision.id == target.target_id,
+            Decision.workspace_id == workspace_id,
+            Decision.task_id == task_id,
+            Decision.id == target.target_id,
         )
         .first()
     )

@@ -7,7 +7,7 @@
 4. 访客提交幂等（同键同内容回执复用、同键不同内容 409）；
 5. 发起人 adopt/dismiss version 冲突；
 6. 撤销/过期/换代/发起人失权后拒绝访问；
-7. 访客提交不产生 ChatMessage / TaskChatSubmission / SddAiJob。
+7. 访客提交不产生 ChatMessage / TaskChatSubmission / AiJob。
 """
 
 from datetime import datetime, timedelta
@@ -25,7 +25,7 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers import public_session_shares as public_router
 from app.domains.task.routers.task import session_shares as session_shares_router
 from app.domains.task.services import (
@@ -72,7 +72,7 @@ def _seed(db, *, permissions_json="[]", role=WorkspaceRole.OWNER):
         permissions_json=permissions_json,
         is_expert=False,
     )
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=ws.id,
         creator_id=owner.id,
@@ -406,12 +406,12 @@ def test_submit_creates_no_chat_message_or_submission_or_job(owner_client):
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
     assert db.query(TaskChatSubmission).count() == 0
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
-    assert db.query(SddAiJob).count() == 0
+    assert db.query(AiJob).count() == 0
     # 任务状态未变
     db.expire_all()
-    assert db.get(SddTask, "task-1").status == TaskStatus.RUNNING
+    assert db.get(Task, "task-1").status == TaskStatus.RUNNING
 
 
 # ── 5. 发起人列表 / adopt / dismiss ──
@@ -589,7 +589,7 @@ def test_session_generation_change_invalidates_share(owner_client, db_env):
     # 模拟会话换代（initialize 推进 generation）。
     # 管理路由按生产模式关闭了请求 Session，这里开新会话直改。
     with _session(db_env) as fresh:
-        fresh.get(SddTask, "task-1").session_generation = 2
+        fresh.get(Task, "task-1").session_generation = 2
         fresh.commit()
 
     res = client.get("/api/public/session-shares/history", headers=_headers(access_token))
@@ -629,7 +629,7 @@ def test_old_generation_suggestion_cannot_adopt_into_new_session(owner_client, d
 
     # 会话换代后，旧建议不能直接采纳（管理路由已关闭请求 Session，开新会话直改）
     with _session(db_env) as fresh:
-        fresh.get(SddTask, "task-1").session_generation = 2
+        fresh.get(Task, "task-1").session_generation = 2
         fresh.commit()
 
     res = client.patch(
@@ -737,7 +737,7 @@ def test_history_cursor_pagination_and_stale_revision(owner_client, db_env):
 
     # revision 变化 → 旧游标失效 409（开新会话直改）
     with _session(db_env) as fresh:
-        fresh.get(SddTask, "task-1").session_revision = 4
+        fresh.get(Task, "task-1").session_revision = 4
         fresh.commit()
     stale = client.get(
         f"/api/public/session-shares/history?page_size=1&cursor={page1['next_cursor']}",

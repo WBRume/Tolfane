@@ -17,8 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessionOperationStatus, TaskSessionTurn
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task import Task, TaskType
+from app.domains.task.models.task_repository import TaskRepository
 
 from . import content, driver, identity, initial_delivery, joint, manifest_store, permit
 from .guards import assert_no_writer
@@ -47,7 +47,7 @@ def _state(
         if lock:
             db.flush()
         if lock and lock_task_row:
-            db.query(SddTask).filter_by(id=task_id).populate_existing().with_for_update(nowait=nowait).first()
+            db.query(Task).filter_by(id=task_id).populate_existing().with_for_update(nowait=nowait).first()
         query = db.query(CollaborationState).filter_by(task_id=task_id)
         return (query.populate_existing().with_for_update(nowait=nowait) if lock else query).first()
     except OperationalError as exc:
@@ -56,10 +56,10 @@ def _state(
         raise
 
 
-def repository_metadata(db: Session, task: SddTask) -> list[dict]:
+def repository_metadata(db: Session, task: Task) -> list[dict]:
     from app.domains.task.services.repository_updates.storage import baseline
 
-    rows = db.query(SddTaskRepository).filter_by(task_id=task.id).order_by(SddTaskRepository.id).all()
+    rows = db.query(TaskRepository).filter_by(task_id=task.id).order_by(TaskRepository.id).all()
     if not rows:
         _fail("TASK_REPO_BINDING_MISMATCH", "Task has no prepared repository bindings")
     result = []
@@ -86,18 +86,18 @@ def repository_metadata(db: Session, task: SddTask) -> list[dict]:
     return result
 
 
-def has_repository_bindings(db: Session, task: SddTask) -> bool:
-    return db.query(SddTaskRepository.id).filter_by(task_id=task.id).first() is not None
+def has_repository_bindings(db: Session, task: Task) -> bool:
+    return db.query(TaskRepository.id).filter_by(task_id=task.id).first() is not None
 
 
-def _check_repositories(db: Session, state: CollaborationState, task: SddTask) -> list[dict]:
+def _check_repositories(db: Session, state: CollaborationState, task: Task) -> list[dict]:
     repositories = repository_metadata(db, task)
     if content.digest(repositories) != state.repository_set_digest:
         _fail("REPOSITORY_SET_CHANGED", "Task repository bindings changed")
     return repositories
 
 
-def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = False) -> dict:
+def get_state(db: Session, task: Task, *, include_driver_profile: bool = False) -> dict:
     from app.workspace_host import client as workspace_host
 
     from .session import driver_connected
@@ -192,7 +192,7 @@ def _operation(db: Session, task_id: str, operation_id: str, kind: str, payload:
     return None
 
 
-def _record(db: Session, task: SddTask, operation_id: str, kind: str, payload: dict, **delivery) -> dict:
+def _record(db: Session, task: Task, operation_id: str, kind: str, payload: dict, **delivery) -> dict:
     db.flush()
     result = {**get_state(db, task), **delivery}
     db.add(
@@ -208,7 +208,7 @@ def _record(db: Session, task: SddTask, operation_id: str, kind: str, payload: d
     return result
 
 
-def _ensure_store(db: Session, task: SddTask) -> content.ObjectStore:
+def _ensure_store(db: Session, task: Task) -> content.ObjectStore:
     from app.domains.auth.models.user import Workspace
     from app.domains.task.services import task_session_snapshot_service as snapshots
 
@@ -255,7 +255,7 @@ def _ensure_store(db: Session, task: SddTask) -> content.ObjectStore:
     return store
 
 
-def _capture(db: Session, task: SddTask, state: CollaborationState, source: str, *, stable: bool) -> dict:
+def _capture(db: Session, task: Task, state: CollaborationState, source: str, *, stable: bool) -> dict:
     repositories = _check_repositories(db, state, task)
     _ensure_store(db, task)
     captured = _inventory(task, task.project_path, repositories, stable=stable)
@@ -280,7 +280,7 @@ def _inventory(
 
 def _snapshot(
     db: Session,
-    task: SddTask,
+    task: Task,
     state: CollaborationState,
     source: str,
     repositories: list[dict],
@@ -353,7 +353,7 @@ def _publish(state: CollaborationState, manifest: dict) -> None:
 
 def _record_handoff(
     db: Session,
-    task: SddTask,
+    task: Task,
     state: CollaborationState,
     baseline: dict,
     target: dict,
@@ -498,7 +498,7 @@ def start_cloud(db, task, job, token):
     db.flush()
 
 
-def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> dict:
+def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dict:
     """Attach a local driver. Never recapture or replace an in-flight cloud revision."""
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
@@ -545,7 +545,7 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
     return _record(db, task, request.operation_id, "ENABLE", request.model_dump(), **delivery)
 
 
-def renew_lease(db: Session, task: SddTask, user_id: str, request: LeaseRequest) -> dict:
+def renew_lease(db: Session, task: Task, user_id: str, request: LeaseRequest) -> dict:
     # The lease is fenced by the collaboration row. Renew it while task-only
     # work owns the task row, without waiting behind that work or taking its lock.
     state = _state(db, task.id, nowait=True, lock_task_row=False)
@@ -571,7 +571,7 @@ def _assert_no_writer(db: Session, task_id: str, *, read_only: bool = False) -> 
     assert_no_writer(db, task_id, read_only=read_only, fail=_fail)
 
 
-def request_input(db: Session, task: SddTask, submission_id: str, user_id: str) -> dict | None:
+def request_input(db: Session, task: Task, submission_id: str, user_id: str) -> dict | None:
     state = _state(db, task.id)
     if not managed(state):
         return None
@@ -652,7 +652,7 @@ def local_input_expired(db: Session, task_id: str, submission_id: str) -> bool:
     )
 
 
-def recover_cloud_input_checkpoint(db: Session, task: SddTask, state: CollaborationState) -> dict:
+def recover_cloud_input_checkpoint(db: Session, task: Task, state: CollaborationState) -> dict:
     """Recapture a missing private checkpoint for the current published cloud input."""
     _check_session(state, task)
     _assert_no_writer(db, task.id)
@@ -671,7 +671,7 @@ def recover_cloud_input_checkpoint(db: Session, task: SddTask, state: Collaborat
     return record
 
 
-def input_worktree_checkpoint(db: Session, task: SddTask, submission_id: str | None) -> dict | None:
+def input_worktree_checkpoint(db: Session, task: Task, submission_id: str | None) -> dict | None:
     """Return the full private H checkpoint, never its filtered wire manifest."""
     from .session import is_cloud_input
 
@@ -721,7 +721,7 @@ def _changed_path_modes(store, task, repo, changed, old_files):
 
 
 def _validate_manifest(
-    db: Session, task: SddTask, state: CollaborationState, manifest: dict, store: content.ObjectStore | None = None
+    db: Session, task: Task, state: CollaborationState, manifest: dict, store: content.ObjectStore | None = None
 ) -> list[dict]:
     metadata = _check_repositories(db, state, task)
     if (
@@ -788,7 +788,7 @@ def _validate_manifest(
     return received
 
 
-def handoff(db: Session, task: SddTask, user_id: str, request: HandoffRequest) -> dict:
+def handoff(db: Session, task: Task, user_id: str, request: HandoffRequest) -> dict:
     from app.domains.task.services.task_session_snapshot_service import TaskSessionSnapshotError
 
     from . import delta
@@ -858,7 +858,7 @@ def handoff(db: Session, task: SddTask, user_id: str, request: HandoffRequest) -
     return _record(db, task, request.operation_id, "HANDOFF", request.model_dump())
 
 
-def advance_session(db: Session, task: SddTask, submission_id: str) -> None:
+def advance_session(db: Session, task: Task, submission_id: str) -> None:
     state = _state(db, task.id)
     if not managed(state):
         return
@@ -878,7 +878,7 @@ def advance_session(db: Session, task: SddTask, submission_id: str) -> None:
 
 
 def authorize_execution(
-    db: Session, task: SddTask, submission_id: str, job_id: str, execution_epoch: int = 0
+    db: Session, task: Task, submission_id: str, job_id: str, execution_epoch: int = 0
 ) -> dict | None:
     state = _state(db, task.id)
     if not managed(state):
@@ -912,18 +912,16 @@ def _bind_execution(state, submission_id, job_id, execution_epoch):
     }
 
 
-def validate_execution(
-    db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None
-) -> dict | None:
+def validate_execution(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     state = _state(db, task.id)
     if not managed(state):
         return None
     _check_session(state, task)
     _check_repositories(db, state, task)
     if expected_run_token is not None:
-        from app.domains.ai.models.ai_job import SddAiJob
+        from app.domains.ai.models.ai_job import AiJob
 
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         if not job or job.run_token != expected_run_token:
             _fail("EXECUTION_FENCED", "Execution ownership changed")
         state.execution_epoch = int(job.attempt_count or 0)
@@ -932,14 +930,14 @@ def validate_execution(
     return get_snapshot(db, task.id, state.input_snapshot_id)
 
 
-def capture_progress(db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
+def capture_progress(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     staged = stage_progress(db, task, job_id, expected_run_token=expected_run_token)
     if staged is None or staged.get("unchanged"):
         return None
     return publish_progress(db, task, job_id, staged, collect_progress(staged), expected_run_token=expected_run_token)
 
 
-def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
+def stage_progress(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     """Short transaction: capture immutable execution and repository identities."""
     # A preview is disposable. Never queue behind input materialization on
     # the same worker pool that advances the execution lease.
@@ -991,7 +989,7 @@ def collect_progress(staged: dict) -> dict:
 
 
 def publish_progress(
-    db: Session, task: SddTask, job_id: str, staged: dict, captured: dict, *, expected_run_token: str | None = None
+    db: Session, task: Task, job_id: str, staged: dict, captured: dict, *, expected_run_token: str | None = None
 ) -> dict | None:
     state = _state(db, task.id)
     if not managed(state):
@@ -1019,7 +1017,7 @@ def publish_progress(
 
 
 def finish_execution(
-    db: Session, task: SddTask, job_id: str, *, confirmed_stopped: bool, cancelled: bool = False
+    db: Session, task: Task, job_id: str, *, confirmed_stopped: bool, cancelled: bool = False
 ) -> dict | None:
     state = _state(db, task.id, nowait=True)
     if not managed(state):
@@ -1054,7 +1052,7 @@ def finish_execution(
     return get_state(db, task)
 
 
-def receipt(db: Session, task: SddTask, user_id: str, request: DeliveryReceipt) -> dict:
+def receipt(db: Session, task: Task, user_id: str, request: DeliveryReceipt) -> dict:
     state = _state(db, task.id)
     if not state:
         _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
@@ -1097,7 +1095,7 @@ def receipt(db: Session, task: SddTask, user_id: str, request: DeliveryReceipt) 
     return _record(db, task, request.operation_id, "RECEIPT", request.model_dump())
 
 
-def disable(db: Session, task: SddTask, user_id: str, request: Fence, operation_id: str) -> dict:
+def disable(db: Session, task: Task, user_id: str, request: Fence, operation_id: str) -> dict:
     state = _state(db, task.id)
     if not state:
         return get_state(db, task)
@@ -1123,7 +1121,7 @@ def assert_mutation_allowed(db: Session, task_id: str) -> None:
         _fail("COLLABORATION_COORDINATOR_REQUIRED", "This operation must pass through the collaboration coordinator")
 
 
-def begin_restore(db: Session, task: SddTask, operation_id: str | None = None) -> bool:
+def begin_restore(db: Session, task: Task, operation_id: str | None = None) -> bool:
     state = _state(db, task.id)
     if not managed(state):
         return False
@@ -1160,7 +1158,7 @@ def _restore_pending(state: CollaborationState, operation_id: str) -> bool:
     )
 
 
-def finish_restore(db: Session, task: SddTask, operation_id: str) -> dict | None:
+def finish_restore(db: Session, task: Task, operation_id: str) -> dict | None:
     state = _state(db, task.id)
     if state is None or not _restore_pending(state, operation_id):
         return None
@@ -1225,7 +1223,7 @@ def abandon_input(db: Session, task_id: str, submission_id: str) -> None:
     if state.sync_phase != "PREPARING":
         return
     if state.input_submission_id != submission_id:
-        for journal in content.ObjectStore(db.get(SddTask, task_id)).input_journals(submission_id):
+        for journal in content.ObjectStore(db.get(Task, task_id)).input_journals(submission_id):
             operation_id = journal.get("operation_id")
             if (
                 operation_id
@@ -1247,7 +1245,7 @@ def abandon_input(db: Session, task_id: str, submission_id: str) -> None:
     _bump(state)
 
 
-def reset_session(db: Session, task: SddTask, *, actor_id: str | None = None) -> None:
+def reset_session(db: Session, task: Task, *, actor_id: str | None = None) -> None:
     from .session import cloud_input_available, uses_local_input
 
     state = _state(db, task.id)
@@ -1270,7 +1268,7 @@ def reset_session(db: Session, task: SddTask, *, actor_id: str | None = None) ->
 
 def cancel_preparation(
     db: Session,
-    task: SddTask,
+    task: Task,
     user_id: str,
     request: Fence,
     submission_id: str,
@@ -1306,7 +1304,7 @@ def cancel_preparation(
     )
 
 
-def recover_input(db: Session, task: SddTask, user_id: str, request: Fence, operation_id: str) -> dict:
+def recover_input(db: Session, task: Task, user_id: str, request: Fence, operation_id: str) -> dict:
     state = _state(db, task.id)
     if not state:
         _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
@@ -1373,7 +1371,7 @@ def recover_input(db: Session, task: SddTask, user_id: str, request: Fence, oper
     return get_state(db, task)
 
 
-def claim_driver(db: Session, task: SddTask, user_id: str, request: DriverOperation) -> dict:
+def claim_driver(db: Session, task: Task, user_id: str, request: DriverOperation) -> dict:
     _check_task(task)
     state = _state(db, task.id)
     if not state or not state.enabled:
@@ -1415,7 +1413,7 @@ def claim_driver(db: Session, task: SddTask, user_id: str, request: DriverOperat
     return _record(db, task, request.operation_id, "CLAIM_DRIVER", request.model_dump())
 
 
-def recover_output(db: Session, task: SddTask, user_id: str, request: Fence) -> dict:
+def recover_output(db: Session, task: Task, user_id: str, request: Fence) -> dict:
     state = _state(db, task.id)
     if not state:
         _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
@@ -1446,9 +1444,9 @@ def recover_output(db: Session, task: SddTask, user_id: str, request: Fence) -> 
     try:
         if state.run_id:
             _assert_no_writer(db, task.id)
-            from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+            from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 
-            job = db.query(SddAiJob).filter_by(id=state.run_id, task_id=task.id, channel=AiJobChannel.TASK_CHAT).first()
+            job = db.query(AiJob).filter_by(id=state.run_id, task_id=task.id, channel=AiJobChannel.TASK_CHAT).first()
             if not job or job.status not in {
                 AiJobStatus.SUCCESS,
                 AiJobStatus.FAILED,

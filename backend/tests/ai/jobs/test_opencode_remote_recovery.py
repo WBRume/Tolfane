@@ -19,7 +19,7 @@ from app.agents.contract import (
     reset_agent_attempt,
 )
 from app.agents.errors import AgentExecutionDetached
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services.ai_job_convergence_service import evidence_from_stop_result
 from app.domains.ai.services.jobs import attempts, queue_runner, reaper, remote_recovery, store
@@ -28,7 +28,7 @@ from app.domains.ai.services.jobs.executors import JobExecutionOutcome
 from app.domains.ai.services.jobs.executors.task_chat import _load_task_chat_turn_state_sync
 from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID, runtime
 from app.domains.task.models.chat import TaskChatImage
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 from tests.ai.jobs.reliability_helpers import _job, _session_factory
 
@@ -44,7 +44,7 @@ def jobs(monkeypatch):
     monkeypatch.setattr(runtime, "shutting_down", False)
     with factory() as db:
         db.add(
-            SddTask(
+            Task(
                 id="task-1",
                 workspace_id="ws-1",
                 creator_id="user-1",
@@ -71,7 +71,7 @@ def jobs(monkeypatch):
 
 def current(jobs):
     with jobs() as db:
-        return db.get(SddAiJob, "reliability-job")
+        return db.get(AiJob, "reliability-job")
 
 
 @pytest.mark.asyncio
@@ -187,7 +187,7 @@ async def test_reaper_releases_an_unsubmitted_input_without_remote_access(monkey
 @pytest.mark.parametrize("phase", ["submitting", "stopping"])
 async def test_stop_admission_is_durable_and_preserves_termination_intent(jobs, phase):
     with jobs.begin() as db:
-        job = db.get(SddAiJob, "reliability-job")
+        job = db.get(AiJob, "reliability-job")
         job.status = AiJobStatus.TERMINATING
         job.cancel_requested_at = datetime.utcnow()
         job.provider_execution_json = {
@@ -238,7 +238,7 @@ async def test_stop_before_provider_submit_keeps_the_native_session(jobs, monkey
     monkeypatch.setattr(agent_dispatch, "SessionLocal", jobs)
     service = AgentService("opencode", 1, {"server_url": "http://agent"})
     with jobs.begin() as db:
-        job = db.get(SddAiJob, "reliability-job")
+        job = db.get(AiJob, "reliability-job")
         job.agent_service_binding = service.persist()
         job.provider_execution_json = None
     owner = replace(previous_owner(jobs), agent_service_binding=service.persist())
@@ -292,7 +292,7 @@ def test_claim_existing_job_rotates_ownership_without_resetting_execution(jobs):
 @pytest.mark.parametrize("phase", ["prepared", "submitting", "submitted"])
 def test_checkpoint_recovery_loads_images_only_when_input_can_still_need_submission(jobs, phase):
     with jobs() as db:
-        job = db.get(SddAiJob, "reliability-job")
+        job = db.get(AiJob, "reliability-job")
         image = TaskChatImage(
             id="attachment",
             task_id=job.task_id,
@@ -334,7 +334,7 @@ def test_persisted_stop_intent_closes_check_to_interrupt_takeover_race(jobs):
     saved = current(jobs).provider_execution_json
     remote_recovery.save_checkpoint_sync(owner, {**saved, "phase": "stopping"})
     with jobs() as db:
-        job = db.get(SddAiJob, owner.job_id)
+        job = db.get(AiJob, owner.job_id)
         job.worker_boot_id = "owner-crashed-before-interrupt"
         job.lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
         job.next_reap_at = None
@@ -347,7 +347,7 @@ def test_persisted_stop_intent_closes_check_to_interrupt_takeover_race(jobs):
 @pytest.mark.parametrize("change", ["cancel", "revision", "generation", "terminal"])
 def test_cancel_or_superseded_session_cannot_be_recovered(jobs, change):
     with jobs() as db:
-        job, task = db.get(SddAiJob, "reliability-job"), db.get(SddTask, "task-1")
+        job, task = db.get(AiJob, "reliability-job"), db.get(Task, "task-1")
         if change == "cancel":
             job.cancel_requested_at = datetime.utcnow()
         if change == "revision":
@@ -377,13 +377,13 @@ async def test_startup_reaper_attaches_instead_of_stopping_remote(jobs, monkeypa
 async def test_checkpoint_committed_after_scan_is_used_for_recovery(jobs, monkeypatch):
     checkpoint = current(jobs).provider_execution_json
     with jobs.begin() as db:
-        db.get(SddAiJob, "reliability-job").provider_execution_json = None
+        db.get(AiJob, "reliability-job").provider_execution_json = None
     scan = reaper.list_reclaimable_jobs_sync
 
     def scan_before_checkpoint(task_id=None):
         rows = scan(task_id)
         with jobs.begin() as db:
-            db.get(SddAiJob, "reliability-job").provider_execution_json = checkpoint
+            db.get(AiJob, "reliability-job").provider_execution_json = checkpoint
         return rows
 
     schedule = Mock()
@@ -401,8 +401,8 @@ async def test_checkpoint_committed_after_scan_is_used_for_recovery(jobs, monkey
 
 def test_reaper_recovers_a_failed_chat_turn_as_an_abnormal_interrupt(jobs):
     with jobs.begin() as db:
-        job = db.get(SddAiJob, "reliability-job")
-        task = db.get(SddTask, job.task_id)
+        job = db.get(AiJob, "reliability-job")
+        task = db.get(Task, job.task_id)
         task.status_run_id = job.id
         job.status = AiJobStatus.TERMINATING
         job.worker_boot_id = WORKER_BOOT_ID
@@ -424,7 +424,7 @@ def test_reaper_recovers_a_failed_chat_turn_as_an_abnormal_interrupt(jobs):
 
 def test_reaper_keeps_the_committed_artifact_result_and_session(jobs):
     with jobs.begin() as db:
-        job = db.get(SddAiJob, "reliability-job")
+        job = db.get(AiJob, "reliability-job")
         job.channel = AiJobChannel.ASSET_THREAD
         job.queue_key = "ASSET_THREAD:thread-1"
         job.context_json = {"job_kind": "RESOLUTION_PROPOSAL"}
@@ -456,13 +456,13 @@ def test_reaper_keeps_the_committed_artifact_result_and_session(jobs):
 
 def test_reaper_keeps_a_manual_stop_when_the_provider_returns_success(jobs):
     with jobs.begin() as db:
-        job = db.get(SddAiJob, "reliability-job")
+        job = db.get(AiJob, "reliability-job")
         job.worker_boot_id = WORKER_BOOT_ID
         job.status = AiJobStatus.TERMINATING
         job.cancel_requested_at = datetime.utcnow()
         job.interrupted_by_id = job.creator_id
         job.context_json = {"termination_mode": "INTERRUPT", "interrupt_kind": "MANUAL"}
-        task = db.get(SddTask, job.task_id)
+        task = db.get(Task, job.task_id)
         task.status = TaskStatus.INTERRUPTED
         task.interrupt_kind = "MANUAL"
 
@@ -492,7 +492,7 @@ def test_shutdown_preserves_recoverable_job_and_checkpoint_is_private(jobs):
 
 def test_closeout_retry_is_distinct_from_an_unavailable_bound_service(jobs):
     with jobs.begin() as db:
-        db.get(SddAiJob, "reliability-job").agent_service_binding = {"backend": "opencode", "generation": 1}
+        db.get(AiJob, "reliability-job").agent_service_binding = {"backend": "opencode", "generation": 1}
     remote_recovery.claim_existing_sync("reliability-job", "old-token")
     attempt = attempts.load_attempt_context_sync("reliability-job")
     payload = remote_recovery.defer_observation_sync(attempt, failure_code=remote_recovery.REMOTE_CLOSEOUT_PENDING)

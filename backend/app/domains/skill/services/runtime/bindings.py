@@ -6,16 +6,16 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
-from app.domains.skill.models.skill import SddSkill, SddTaskSkill, SkillDimension
-from app.domains.task.models.task import SddTask
+from app.domains.skill.models.skill import Skill, SkillDimension, TaskSkill
+from app.domains.task.models.task import Task
 
 
-def get_task_skills(db: Session, task_id: str) -> list[SddSkill]:
+def get_task_skills(db: Session, task_id: str) -> list[Skill]:
     return (
-        db.query(SddSkill)
-        .join(SddTaskSkill, SddTaskSkill.skill_id == SddSkill.id)
-        .filter(SddTaskSkill.task_id == task_id)
-        .order_by(SddSkill.created_at.asc())
+        db.query(Skill)
+        .join(TaskSkill, TaskSkill.skill_id == Skill.id)
+        .filter(TaskSkill.task_id == task_id)
+        .order_by(Skill.created_at.asc())
         .all()
     )
 
@@ -24,19 +24,19 @@ def validate_task_skill_ids(
     db: Session,
     workspace_id: str,
     skill_ids: Iterable[str],
-) -> list[SddSkill]:
+) -> list[Skill]:
     unique_ids = list(dict.fromkeys([sid for sid in skill_ids if sid]))
     if not unique_ids:
         return []
 
-    skills = db.query(SddSkill).filter(SddSkill.id.in_(unique_ids)).all()
+    skills = db.query(Skill).filter(Skill.id.in_(unique_ids)).all()
     skills_by_id = {s.id: s for s in skills}
 
     missing_ids = [sid for sid in unique_ids if sid not in skills_by_id]
     if missing_ids:
         raise ValueError(f"Skills not found: {', '.join(missing_ids)}")
 
-    validated: list[SddSkill] = []
+    validated: list[Skill] = []
     for sid in unique_ids:
         skill = skills_by_id[sid]
         if skill.dimension == SkillDimension.WORKSPACE and skill.workspace_id != workspace_id:
@@ -45,7 +45,7 @@ def validate_task_skill_ids(
     return validated
 
 
-def bind_task_skills(db: Session, task: SddTask, skills: list[SddSkill]) -> None:
+def bind_task_skills(db: Session, task: Task, skills: list[Skill]) -> None:
     _ = db
     for skill in skills:
-        task.skill_links.append(SddTaskSkill(skill_id=skill.id))
+        task.skill_links.append(TaskSkill(skill_id=skill.id))

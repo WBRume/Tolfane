@@ -158,17 +158,13 @@ def assessment(db, task, state, *, issue=False):
             status = "review"
     plan = None
     if status in {"verified", "review"} and not current["running"] and not current.get("document") and result["paths"]:
-        from app.domains.task.models.task import SddTask
+        from app.domains.task.models.task import Task
 
         plan = call(task, "delivery", vector=result["key"], issue=issue)
         version = digest([version, plan["version"]])
         peers = {p for repo in plan["repositories"] for p in repo["order"]}
         plan["names"] = (
-            dict(
-                db.query(SddTask.id, SddTask.name)
-                .filter(SddTask.workspace_id == task.workspace_id, SddTask.id.in_(peers))
-                .all()
-            )
+            dict(db.query(Task.id, Task.name).filter(Task.workspace_id == task.workspace_id, Task.id.in_(peers)).all())
             if peers
             else {}
         )

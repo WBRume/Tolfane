@@ -72,17 +72,17 @@ class User(Base):
 
     owned_workspaces = relationship("Workspace", back_populates="owner")
     memberships = relationship("WorkspaceMember", back_populates="user")
-    skills = relationship("SddSkill", foreign_keys="SddSkill.creator_id", back_populates="creator")
-    modified_skills = relationship("SddSkill", foreign_keys="SddSkill.last_modifier_id", back_populates="last_modifier")
-    skill_versions = relationship("SddSkillVersion", back_populates="creator")
-    skill_ratings = relationship("SddSkillExpertRating", back_populates="expert")
-    skill_review_comments = relationship("SddSkillReviewComment", back_populates="expert")
-    api_mock_projects = relationship("SddApiMockProject", back_populates="creator")
-    api_mock_jobs = relationship("SddApiMockJob", back_populates="creator")
-    api_mock_collab_events = relationship("SddApiMockCollabEvent", back_populates="user")
+    skills = relationship("Skill", foreign_keys="Skill.creator_id", back_populates="creator")
+    modified_skills = relationship("Skill", foreign_keys="Skill.last_modifier_id", back_populates="last_modifier")
+    skill_versions = relationship("SkillVersion", back_populates="creator")
+    skill_ratings = relationship("SkillExpertRating", back_populates="expert")
+    skill_review_comments = relationship("SkillReviewComment", back_populates="expert")
+    api_mock_projects = relationship("ApiMockProject", back_populates="creator")
+    api_mock_jobs = relationship("ApiMockJob", back_populates="creator")
+    api_mock_collab_events = relationship("ApiMockCollabEvent", back_populates="user")
     ai_jobs = relationship(
-        "SddAiJob",
-        foreign_keys="SddAiJob.creator_id",
+        "AiJob",
+        foreign_keys="AiJob.creator_id",
         back_populates="creator",
     )
     # 三方登录身份绑定（OAuth 增量）：仅 ORM 层关系，users 表零 DDL 改动（K-2）。
@@ -124,18 +124,18 @@ class Workspace(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     owner = relationship("User", back_populates="owned_workspaces")
-    project = relationship("SddManagementProject")
+    project = relationship("ManagementProject")
     repositories = relationship(
-        "SddWorkspaceRepository",
+        "WorkspaceRepository",
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
     members = relationship("WorkspaceMember", back_populates="workspace", cascade="all, delete-orphan")
-    tasks = relationship("SddTask", back_populates="workspace", cascade="all, delete-orphan")
-    skills = relationship("SddSkill", back_populates="workspace", cascade="all, delete-orphan")
-    api_mock_projects = relationship("SddApiMockProject", back_populates="workspace", cascade="all, delete-orphan")
-    requirements = relationship("SddRequirement", back_populates="workspace", cascade="all, delete-orphan")
-    knowledge_assets = relationship("SddKnowledgeAsset", back_populates="workspace", cascade="all, delete-orphan")
+    tasks = relationship("Task", back_populates="workspace", cascade="all, delete-orphan")
+    skills = relationship("Skill", back_populates="workspace", cascade="all, delete-orphan")
+    api_mock_projects = relationship("ApiMockProject", back_populates="workspace", cascade="all, delete-orphan")
+    requirements = relationship("Requirement", back_populates="workspace", cascade="all, delete-orphan")
+    knowledge_assets = relationship("KnowledgeAsset", back_populates="workspace", cascade="all, delete-orphan")
 
 
 class WorkspaceMember(Base):

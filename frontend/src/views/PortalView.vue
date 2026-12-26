@@ -23,7 +23,7 @@ const openDesktopAuthDialog = inject(openDesktopAuthDialogKey, null)
 const toggleLanguage = () => {
   const newLang = locale.value === 'zh' ? 'en' : 'zh'
   locale.value = newLang
-  localStorage.setItem('sdd_lang', newLang)
+  localStorage.setItem('ui.language', newLang)
 }
 
 const authMode = shallowRef<PortalAuthMode | null>(null)

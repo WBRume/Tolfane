@@ -137,7 +137,7 @@ async def _active_read_share_ids(task_id: str) -> list[str]:
         try:
             rows = db.execute(
                 sa_text(
-                    "SELECT id FROM sdd_task_session_shares "
+                    "SELECT id FROM task_session_shares "
                     "WHERE task_id = :task_id AND mode = 'READ' AND revoked_at IS NULL "
                     "AND expires_at > :now"
                 ),

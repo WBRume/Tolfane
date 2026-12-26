@@ -105,7 +105,7 @@ def _sanitize_lock_key(
     resource_type: str,
     resource_id: str,
 ) -> str:
-    prefix = _normalize_component(str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "sdd-native"))
+    prefix = _normalize_component(str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "workspace"))
     normalized_type = _normalize_component(resource_type).lower()
     normalized_id = _normalize_component(resource_id).lower()
     return f"{prefix}:{normalized_type}:{normalized_id}"

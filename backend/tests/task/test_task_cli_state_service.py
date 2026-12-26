@@ -17,13 +17,13 @@ import app.domains.task.models.test_result  # noqa: E402
 import app.domains.workflow.models.task_change  # noqa: E402
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401,E402
 from app.database import Base  # noqa: E402
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob  # noqa: E402
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus  # noqa: E402
 from app.domains.ai.services.jobs.constants import queue_key_for_task_baseline  # noqa: E402
-from app.domains.asset.models.asset import SddAssetVersion  # noqa: E402
+from app.domains.asset.models.asset import AssetVersion  # noqa: E402
 from app.domains.auth.models.user import User, Workspace  # noqa: E402
-from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus  # noqa: E402
 from app.domains.task.models.task_cli_bootstrap import (  # noqa: E402
-    SddTaskCliBootstrap,
+    TaskCliBootstrap,
     TaskCliBootstrapStatus,
 )
 from app.domains.task.services import task_cli_paths as cli_paths  # noqa: E402
@@ -39,7 +39,7 @@ def _build_session(*, expire_on_commit=False):
 def _seed_bootstrap(db, *, status=TaskCliBootstrapStatus.PENDING):
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -47,7 +47,7 @@ def _seed_bootstrap(db, *, status=TaskCliBootstrapStatus.PENDING):
         project_path="G:/tmp/task-1",
         status=TaskStatus.INITIALIZED,
     )
-    record = SddTaskCliBootstrap(
+    record = TaskCliBootstrap(
         workspace_id=workspace.id,
         task_id=task.id,
         status=status,
@@ -71,7 +71,7 @@ def test_delta_uses_only_successful_baseline_for_parent_version():
             ("unrelated", AiJobStatus.SUCCESS, "unrelated-ready"),
         ):
             db.add(
-                SddAiJob(
+                AiJob(
                     task_id=record.task_id,
                     workspace_id=record.workspace_id,
                     creator_id="user-1",
@@ -84,7 +84,7 @@ def test_delta_uses_only_successful_baseline_for_parent_version():
             )
         db.commit()
 
-        version = SddAssetVersion(base_version_id="parent")
+        version = AssetVersion(base_version_id="parent")
         assert service._delta_source_session(db, record.task_id, version) == "previous-ready"
         version.base_version_id = "missing"
         assert service._delta_source_session(db, record.task_id, version) == ""
@@ -166,8 +166,8 @@ def test_resolve_bootstrap_spec_path_returns_original_doc_without_staging(tmp_pa
     )
 
     assert resolved == os.path.abspath(str(spec))
-    # 纯路径解析：不再在任务目录创建 .sdd 副本或复制 skills
-    assert not (tmp_path / ".sdd").exists()
+    # 纯路径解析：不再在任务目录创建 .workspace-meta 副本或复制 skills
+    assert not (tmp_path / ".workspace-meta").exists()
     assert not (tmp_path / ".claude" / "skills").exists()
 
 
@@ -253,7 +253,7 @@ def test_ensure_bootstrap_ready_or_start_running_reports_progress():
     SessionLocal = _build_session()
     db = SessionLocal()
     _seed_bootstrap(db, status=TaskCliBootstrapStatus.RUNNING)
-    record = db.query(SddTaskCliBootstrap).filter(SddTaskCliBootstrap.task_id == "task-1").one()
+    record = db.query(TaskCliBootstrap).filter(TaskCliBootstrap.task_id == "task-1").one()
     record.progress = 42
     db.commit()
 

@@ -27,7 +27,7 @@ from app.domains.task.models.session_share import (
     TaskSessionShareMode,
     TaskShareAccess,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace.services import workspace_service
 
 SHARE_STATUS_ACTIVE = "ACTIVE"
@@ -77,7 +77,7 @@ def _generate_visitor_id() -> str:
 def create_share(
     db: Session,
     *,
-    task: SddTask,
+    task: Task,
     creator_id: str,
     mode: str,
     expires_in_days: int,
@@ -123,7 +123,7 @@ def list_shares_for_creator(db: Session, task_id: str, creator_id: str) -> list[
     )
 
 
-def share_status(share: TaskSessionShare, task: SddTask | None, now: datetime | None = None) -> str:
+def share_status(share: TaskSessionShare, task: Task | None, now: datetime | None = None) -> str:
     current = now or _utcnow()
     if share.revoked_at:
         return SHARE_STATUS_REVOKED
@@ -155,7 +155,7 @@ def delete_share(db: Session, share: TaskSessionShare) -> TaskSessionShare:
 # ── 公开访问：exchange / resolve ──
 
 
-def _assert_share_usable(share: TaskSessionShare, task: SddTask | None) -> None:
+def _assert_share_usable(share: TaskSessionShare, task: Task | None) -> None:
     """每次请求都验证：未撤销、未过期、任务存在且代次一致、发起人权限仍在。"""
     if share.revoked_at:
         raise ShareError("该分享链接已被撤销", code="SHARE_REVOKED", status_code=410)
@@ -221,7 +221,7 @@ def resolve_share_view(
     db: Session,
     *,
     share: TaskSessionShare,
-    task: SddTask | None,
+    task: Task | None,
     optional_user: Any = None,
 ) -> dict[str, Any]:
     """解析访问视图：INPUT 永远 INPUT_ONLY；READ 在登录且有任务读取权限时跳正常会话。"""
@@ -254,7 +254,7 @@ def resolve_access_context(
     access_token: str,
     *,
     capability: str,
-) -> tuple[TaskShareAccess, TaskSessionShare, SddTask]:
+) -> tuple[TaskShareAccess, TaskSessionShare, Task]:
     """由短期凭证重建 ShareAccessContext：每次请求校验分享与任务状态。"""
     access = find_access_by_token(db, access_token)
     if access is None:
@@ -265,7 +265,7 @@ def resolve_access_context(
     share = db.get(TaskSessionShare, access.share_id)
     if share is None:
         raise ShareError("分享不存在", code="SHARE_NOT_FOUND", status_code=404)
-    task = db.get(SddTask, share.task_id)
+    task = db.get(Task, share.task_id)
     _assert_share_usable(share, task)
 
     # 能力检查：READ 凭证不能提交建议，INPUT 凭证不能读历史

@@ -13,29 +13,29 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.asset.models.asset import AssetType, SddAsset
+from app.domains.asset.models.asset import Asset, AssetType
 from app.domains.asset.services.decision_service import decision_source_response
 from app.domains.asset.services.document import versioning as document_versioning
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_workspace import documents as task_task_workspace_documents
 from app.domains.workflow.models.task_change import (
-    SddTaskChangeProposal,
-    SddTaskChangeProposalFile,
-    SddTaskConflictReport,
-    SddTaskVerificationRun,
+    TaskChangeProposal,
+    TaskChangeProposalFile,
+    TaskConflictReport,
+    TaskVerificationRun,
 )
 from app.domains.workspace_asset.models.evidence_attachment import TaskEvidenceAttachment
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddAiOutput,
-    SddClarification,
-    SddDecision,
-    SddDeltaRegion,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddHumanReviewComment,
-    SddTaskFinalSummary,
-    SddTaskProcessAuditLog,
+    AiOutput,
+    Clarification,
+    Decision,
+    DeltaRegion,
+    Evidence,
+    HumanDelta,
+    HumanReview,
+    HumanReviewComment,
+    TaskFinalSummary,
+    TaskProcessAuditLog,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     ClarificationLightResponse,
@@ -95,7 +95,7 @@ def _paginated(query, page: int, page_size: int):
 # ---------------------------------------------------------------------------
 
 
-def _task_file_from_asset_light(asset: SddAsset) -> TaskFileItemLightResponse:
+def _task_file_from_asset_light(asset: Asset) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=asset.id,
         file_type=enum_value(asset.asset_type),
@@ -110,7 +110,7 @@ def _task_file_from_asset_light(asset: SddAsset) -> TaskFileItemLightResponse:
     )
 
 
-def _task_file_from_ai_output_light(output: SddAiOutput) -> TaskFileItemLightResponse:
+def _task_file_from_ai_output_light(output: AiOutput) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=output.id,
         file_type=f"AI_OUTPUT:{enum_value(output.output_type)}",
@@ -124,7 +124,7 @@ def _task_file_from_ai_output_light(output: SddAiOutput) -> TaskFileItemLightRes
     )
 
 
-def _task_file_from_change_proposal_light(proposal: SddTaskChangeProposal) -> TaskFileItemLightResponse:
+def _task_file_from_change_proposal_light(proposal: TaskChangeProposal) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=proposal.id,
         file_type="GIT_PATCH",
@@ -139,7 +139,7 @@ def _task_file_from_change_proposal_light(proposal: SddTaskChangeProposal) -> Ta
     )
 
 
-def _task_file_from_change_file_light(file_item: SddTaskChangeProposalFile) -> TaskFileItemLightResponse:
+def _task_file_from_change_file_light(file_item: TaskChangeProposalFile) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=file_item.id,
         file_type="GIT_PATCH_FILE",
@@ -153,7 +153,7 @@ def _task_file_from_change_file_light(file_item: SddTaskChangeProposalFile) -> T
     )
 
 
-def _task_file_from_verification_light(run: SddTaskVerificationRun) -> TaskFileItemLightResponse:
+def _task_file_from_verification_light(run: TaskVerificationRun) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=run.id,
         file_type="VERIFICATION_LOG",
@@ -167,7 +167,7 @@ def _task_file_from_verification_light(run: SddTaskVerificationRun) -> TaskFileI
     )
 
 
-def _task_file_from_conflict_light(report: SddTaskConflictReport) -> TaskFileItemLightResponse:
+def _task_file_from_conflict_light(report: TaskConflictReport) -> TaskFileItemLightResponse:
     return TaskFileItemLightResponse(
         id=report.id,
         file_type="CONFLICT_REPORT",
@@ -187,7 +187,7 @@ def get_task_files(
     page: int = 1,
     page_size: int = 10,
 ) -> TaskFilesSectionResponse:
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     if not task:
         return TaskFilesSectionResponse()
 
@@ -198,43 +198,39 @@ def get_task_files(
     page_size = max(1, min(200, int(page_size or 10)))
 
     specs = (
-        db.query(SddAsset)
-        .filter(
-            SddAsset.workspace_id == workspace_id, SddAsset.task_id == task_id, SddAsset.asset_type == AssetType.SPEC
-        )
-        .order_by(SddAsset.created_at.desc())
+        db.query(Asset)
+        .filter(Asset.workspace_id == workspace_id, Asset.task_id == task_id, Asset.asset_type == AssetType.SPEC)
+        .order_by(Asset.created_at.desc())
         .all()
     )
     plans = (
-        db.query(SddAsset)
-        .filter(
-            SddAsset.workspace_id == workspace_id, SddAsset.task_id == task_id, SddAsset.asset_type == AssetType.PLAN
-        )
-        .order_by(SddAsset.created_at.desc())
+        db.query(Asset)
+        .filter(Asset.workspace_id == workspace_id, Asset.task_id == task_id, Asset.asset_type == AssetType.PLAN)
+        .order_by(Asset.created_at.desc())
         .all()
     )
     ai_outputs = (
-        db.query(SddAiOutput)
-        .filter(SddAiOutput.workspace_id == workspace_id, SddAiOutput.task_id == task_id)
-        .order_by(SddAiOutput.created_at.desc())
+        db.query(AiOutput)
+        .filter(AiOutput.workspace_id == workspace_id, AiOutput.task_id == task_id)
+        .order_by(AiOutput.created_at.desc())
         .all()
     )
     change_proposals = (
-        db.query(SddTaskChangeProposal)
-        .filter(SddTaskChangeProposal.workspace_id == workspace_id, SddTaskChangeProposal.task_id == task_id)
-        .order_by(SddTaskChangeProposal.created_at.desc())
+        db.query(TaskChangeProposal)
+        .filter(TaskChangeProposal.workspace_id == workspace_id, TaskChangeProposal.task_id == task_id)
+        .order_by(TaskChangeProposal.created_at.desc())
         .all()
     )
     verification_runs = (
-        db.query(SddTaskVerificationRun)
-        .filter(SddTaskVerificationRun.workspace_id == workspace_id, SddTaskVerificationRun.task_id == task_id)
-        .order_by(SddTaskVerificationRun.created_at.desc())
+        db.query(TaskVerificationRun)
+        .filter(TaskVerificationRun.workspace_id == workspace_id, TaskVerificationRun.task_id == task_id)
+        .order_by(TaskVerificationRun.created_at.desc())
         .all()
     )
     conflict_reports = (
-        db.query(SddTaskConflictReport)
-        .filter(SddTaskConflictReport.workspace_id == workspace_id, SddTaskConflictReport.task_id == task_id)
-        .order_by(SddTaskConflictReport.created_at.desc())
+        db.query(TaskConflictReport)
+        .filter(TaskConflictReport.workspace_id == workspace_id, TaskConflictReport.task_id == task_id)
+        .order_by(TaskConflictReport.created_at.desc())
         .all()
     )
 
@@ -295,42 +291,40 @@ def get_task_file_detail(
         task_file_from_verification,
     )
 
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     if not task:
         return None
 
     # Search across all source types
     # Check assets (specs/plans)
-    asset = db.query(SddAsset).filter(SddAsset.id == file_id, SddAsset.workspace_id == workspace_id).first()
+    asset = db.query(Asset).filter(Asset.id == file_id, Asset.workspace_id == workspace_id).first()
     if asset:
         return task_file_from_asset(asset)
 
     # Check AI outputs
-    ai_output = (
-        db.query(SddAiOutput).filter(SddAiOutput.id == file_id, SddAiOutput.workspace_id == workspace_id).first()
-    )
+    ai_output = db.query(AiOutput).filter(AiOutput.id == file_id, AiOutput.workspace_id == workspace_id).first()
     if ai_output:
         return task_file_from_ai_output(ai_output)
 
     # Check change proposals
     proposal = (
-        db.query(SddTaskChangeProposal)
-        .options(selectinload(SddTaskChangeProposal.files))
-        .filter(SddTaskChangeProposal.id == file_id, SddTaskChangeProposal.workspace_id == workspace_id)
+        db.query(TaskChangeProposal)
+        .options(selectinload(TaskChangeProposal.files))
+        .filter(TaskChangeProposal.id == file_id, TaskChangeProposal.workspace_id == workspace_id)
         .first()
     )
     if proposal:
         return task_file_from_change_proposal(proposal)
 
     # Check change proposal files
-    change_file = db.query(SddTaskChangeProposalFile).filter(SddTaskChangeProposalFile.id == file_id).first()
+    change_file = db.query(TaskChangeProposalFile).filter(TaskChangeProposalFile.id == file_id).first()
     if change_file:
         return task_file_from_change_file(change_file)
 
     # Check verification runs
     run = (
-        db.query(SddTaskVerificationRun)
-        .filter(SddTaskVerificationRun.id == file_id, SddTaskVerificationRun.workspace_id == workspace_id)
+        db.query(TaskVerificationRun)
+        .filter(TaskVerificationRun.id == file_id, TaskVerificationRun.workspace_id == workspace_id)
         .first()
     )
     if run:
@@ -338,8 +332,8 @@ def get_task_file_detail(
 
     # Check conflict reports
     report = (
-        db.query(SddTaskConflictReport)
-        .filter(SddTaskConflictReport.id == file_id, SddTaskConflictReport.workspace_id == workspace_id)
+        db.query(TaskConflictReport)
+        .filter(TaskConflictReport.id == file_id, TaskConflictReport.workspace_id == workspace_id)
         .first()
     )
     if report:
@@ -355,34 +349,32 @@ def get_task_file_diff(
     file_id: str,
 ) -> TaskFileDiffResponse | None:
     """Load full diff text for a patch file. Loads the patch asset content on demand."""
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     if not task:
         return None
 
     # Check if file_id is a change proposal
     proposal = (
-        db.query(SddTaskChangeProposal)
-        .filter(SddTaskChangeProposal.id == file_id, SddTaskChangeProposal.workspace_id == workspace_id)
+        db.query(TaskChangeProposal)
+        .filter(TaskChangeProposal.id == file_id, TaskChangeProposal.workspace_id == workspace_id)
         .first()
     )
     if proposal and proposal.patch_asset_id:
-        asset = db.query(SddAsset).filter(SddAsset.id == proposal.patch_asset_id).first()
+        asset = db.query(Asset).filter(Asset.id == proposal.patch_asset_id).first()
         if asset and asset.content_text:
             return TaskFileDiffResponse(file_id=file_id, diff_text=asset.content_text)
 
     # Check if file_id is a change proposal file - load parent proposal's patch
-    change_file = db.query(SddTaskChangeProposalFile).filter(SddTaskChangeProposalFile.id == file_id).first()
+    change_file = db.query(TaskChangeProposalFile).filter(TaskChangeProposalFile.id == file_id).first()
     if change_file:
-        parent_proposal = (
-            db.query(SddTaskChangeProposal).filter(SddTaskChangeProposal.id == change_file.proposal_id).first()
-        )
+        parent_proposal = db.query(TaskChangeProposal).filter(TaskChangeProposal.id == change_file.proposal_id).first()
         if parent_proposal and parent_proposal.patch_asset_id:
-            asset = db.query(SddAsset).filter(SddAsset.id == parent_proposal.patch_asset_id).first()
+            asset = db.query(Asset).filter(Asset.id == parent_proposal.patch_asset_id).first()
             if asset and asset.content_text:
                 return TaskFileDiffResponse(file_id=file_id, diff_text=asset.content_text)
 
     # Check if file_id is an asset with patch content
-    asset = db.query(SddAsset).filter(SddAsset.id == file_id, SddAsset.workspace_id == workspace_id).first()
+    asset = db.query(Asset).filter(Asset.id == file_id, Asset.workspace_id == workspace_id).first()
     if asset and asset.content_text:
         return TaskFileDiffResponse(file_id=file_id, diff_text=asset.content_text)
 
@@ -402,17 +394,16 @@ def get_task_human_reviews(
     page_size: int = 50,
 ) -> TaskHumanReviewsSectionResponse:
     query = (
-        db.query(SddHumanReview)
-        .filter(SddHumanReview.workspace_id == workspace_id, SddHumanReview.task_id == task_id)
-        .order_by(SddHumanReview.created_at.desc())
+        db.query(HumanReview)
+        .filter(HumanReview.workspace_id == workspace_id, HumanReview.task_id == task_id)
+        .order_by(HumanReview.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
 
     result = []
     for review in items:
         comment_count = (
-            db.query(func.count(SddHumanReviewComment.id)).filter(SddHumanReviewComment.review_id == review.id).scalar()
-            or 0
+            db.query(func.count(HumanReviewComment.id)).filter(HumanReviewComment.review_id == review.id).scalar() or 0
         )
         result.append(
             HumanReviewLightResponse(
@@ -442,12 +433,12 @@ def get_task_human_review_detail(
     db: Session, workspace_id: str, task_id: str, review_id: str
 ) -> HumanReviewResponse | None:
     review = (
-        db.query(SddHumanReview)
-        .options(selectinload(SddHumanReview.comments))
+        db.query(HumanReview)
+        .options(selectinload(HumanReview.comments))
         .filter(
-            SddHumanReview.id == review_id,
-            SddHumanReview.workspace_id == workspace_id,
-            SddHumanReview.task_id == task_id,
+            HumanReview.id == review_id,
+            HumanReview.workspace_id == workspace_id,
+            HumanReview.task_id == task_id,
         )
         .first()
     )
@@ -507,9 +498,9 @@ def get_task_human_deltas(
     )
 
     query = (
-        db.query(SddHumanDelta)
-        .filter(SddHumanDelta.workspace_id == workspace_id, SddHumanDelta.task_id == task_id)
-        .order_by(SddHumanDelta.created_at.desc())
+        db.query(HumanDelta)
+        .filter(HumanDelta.workspace_id == workspace_id, HumanDelta.task_id == task_id)
+        .order_by(HumanDelta.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
 
@@ -553,11 +544,11 @@ def get_task_human_delta_detail(
     from app.domains.workspace_asset.services.human_delta_compare_service import _parse_patch_to_files
 
     delta = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.id == delta_id,
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
+            HumanDelta.id == delta_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
         )
         .first()
     )
@@ -568,7 +559,7 @@ def get_task_human_delta_detail(
     diff_text = None
     file_diffs = None
     if delta.diff_asset_id:
-        asset = db.query(SddAsset).filter(SddAsset.id == delta.diff_asset_id).first()
+        asset = db.query(Asset).filter(Asset.id == delta.diff_asset_id).first()
         if asset:
             diff_text = asset.content_text
             # Read pre-computed structured diffs (with comparison_type, source, per-side stats)
@@ -591,11 +582,11 @@ def get_task_delta_workbench(
     )
 
     delta = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.id == delta_id,
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
+            HumanDelta.id == delta_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
         )
         .first()
     )
@@ -606,7 +597,7 @@ def get_task_delta_workbench(
     diff_text = None
     file_diffs: list[dict[str, Any]] = []
     if delta.diff_asset_id:
-        asset = db.query(SddAsset).filter(SddAsset.id == delta.diff_asset_id).first()
+        asset = db.query(Asset).filter(Asset.id == delta.diff_asset_id).first()
         if asset:
             diff_text = asset.content_text
             content_json = getattr(asset, "content_json", None)
@@ -619,9 +610,9 @@ def get_task_delta_workbench(
 
     # Load delta regions with their decisions
     regions = (
-        db.query(SddDeltaRegion)
-        .filter(SddDeltaRegion.delta_id == delta_id)
-        .order_by(SddDeltaRegion.file_path, SddDeltaRegion.created_at)
+        db.query(DeltaRegion)
+        .filter(DeltaRegion.delta_id == delta_id)
+        .order_by(DeltaRegion.file_path, DeltaRegion.created_at)
         .all()
     )
     region_responses: list[DeltaRegionResponse] = []
@@ -722,7 +713,7 @@ def get_task_delta_workbench(
 # ---------------------------------------------------------------------------
 
 
-def _evidence_light(evidence: SddEvidence) -> EvidenceLightResponse:
+def _evidence_light(evidence: Evidence) -> EvidenceLightResponse:
     return EvidenceLightResponse(
         id=evidence.id,
         workspace_id=evidence.workspace_id,
@@ -754,9 +745,9 @@ def get_task_evidence(
     page_size: int = 50,
 ) -> TaskEvidenceSectionResponse:
     query = (
-        db.query(SddEvidence)
-        .filter(SddEvidence.workspace_id == workspace_id, SddEvidence.task_id == task_id)
-        .order_by(SddEvidence.created_at.desc())
+        db.query(Evidence)
+        .filter(Evidence.workspace_id == workspace_id, Evidence.task_id == task_id)
+        .order_by(Evidence.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
     return TaskEvidenceSectionResponse(
@@ -774,11 +765,11 @@ def get_task_evidence_detail(db: Session, workspace_id: str, task_id: str, evide
     )
 
     evidence = (
-        db.query(SddEvidence)
+        db.query(Evidence)
         .filter(
-            SddEvidence.id == evidence_id,
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
+            Evidence.id == evidence_id,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
         )
         .first()
     )
@@ -800,7 +791,7 @@ def get_task_evidence_detail(db: Session, workspace_id: str, task_id: str, evide
 # ---------------------------------------------------------------------------
 
 
-def _decision_light(decision: SddDecision) -> DecisionLightResponse:
+def _decision_light(decision: Decision) -> DecisionLightResponse:
     return DecisionLightResponse(
         id=decision.id,
         workspace_id=decision.workspace_id,
@@ -830,9 +821,9 @@ def get_task_decisions(
     page_size: int = 50,
 ) -> TaskDecisionsSectionResponse:
     query = (
-        db.query(SddDecision)
-        .filter(SddDecision.workspace_id == workspace_id, SddDecision.task_id == task_id)
-        .order_by(SddDecision.created_at.desc())
+        db.query(Decision)
+        .filter(Decision.workspace_id == workspace_id, Decision.task_id == task_id)
+        .order_by(Decision.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
     return TaskDecisionsSectionResponse(
@@ -847,11 +838,11 @@ def get_task_decision_detail(db: Session, workspace_id: str, task_id: str, decis
     from app.domains.workspace_asset.services.common.process_presenters import decision_response
 
     decision = (
-        db.query(SddDecision)
+        db.query(Decision)
         .filter(
-            SddDecision.id == decision_id,
-            SddDecision.workspace_id == workspace_id,
-            SddDecision.task_id == task_id,
+            Decision.id == decision_id,
+            Decision.workspace_id == workspace_id,
+            Decision.task_id == task_id,
         )
         .first()
     )
@@ -865,7 +856,7 @@ def get_task_decision_detail(db: Session, workspace_id: str, task_id: str, decis
 # ---------------------------------------------------------------------------
 
 
-def _clarification_light(clarification: SddClarification) -> ClarificationLightResponse:
+def _clarification_light(clarification: Clarification) -> ClarificationLightResponse:
     return ClarificationLightResponse(
         id=clarification.id,
         workspace_id=clarification.workspace_id,
@@ -897,9 +888,9 @@ def get_task_clarifications(
     page_size: int = 50,
 ) -> TaskClarificationsSectionResponse:
     query = (
-        db.query(SddClarification)
-        .filter(SddClarification.workspace_id == workspace_id, SddClarification.task_id == task_id)
-        .order_by(SddClarification.created_at.desc())
+        db.query(Clarification)
+        .filter(Clarification.workspace_id == workspace_id, Clarification.task_id == task_id)
+        .order_by(Clarification.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
     return TaskClarificationsSectionResponse(
@@ -916,11 +907,11 @@ def get_task_clarification_detail(
     from app.domains.workspace_asset.services.common.process_presenters import clarification_response
 
     clarification = (
-        db.query(SddClarification)
+        db.query(Clarification)
         .filter(
-            SddClarification.id == clarification_id,
-            SddClarification.workspace_id == workspace_id,
-            SddClarification.task_id == task_id,
+            Clarification.id == clarification_id,
+            Clarification.workspace_id == workspace_id,
+            Clarification.task_id == task_id,
         )
         .first()
     )
@@ -942,10 +933,10 @@ def get_task_final_summary(
     from app.domains.workspace_asset.services.common.process_presenters import final_summary_response
 
     summary = (
-        db.query(SddTaskFinalSummary)
+        db.query(TaskFinalSummary)
         .filter(
-            SddTaskFinalSummary.workspace_id == workspace_id,
-            SddTaskFinalSummary.task_id == task_id,
+            TaskFinalSummary.workspace_id == workspace_id,
+            TaskFinalSummary.task_id == task_id,
         )
         .first()
     )
@@ -959,7 +950,7 @@ def get_task_final_summary(
 # ---------------------------------------------------------------------------
 
 
-def _audit_log_light(log: SddTaskProcessAuditLog) -> TaskProcessAuditLogLightResponse:
+def _audit_log_light(log: TaskProcessAuditLog) -> TaskProcessAuditLogLightResponse:
     return TaskProcessAuditLogLightResponse(
         id=log.id,
         workspace_id=log.workspace_id,
@@ -981,12 +972,12 @@ def get_task_process_audit(
     page_size: int = 10,
 ) -> TaskProcessAuditSectionResponse:
     query = (
-        db.query(SddTaskProcessAuditLog)
+        db.query(TaskProcessAuditLog)
         .filter(
-            SddTaskProcessAuditLog.workspace_id == workspace_id,
-            SddTaskProcessAuditLog.task_id == task_id,
+            TaskProcessAuditLog.workspace_id == workspace_id,
+            TaskProcessAuditLog.task_id == task_id,
         )
-        .order_by(SddTaskProcessAuditLog.created_at.desc())
+        .order_by(TaskProcessAuditLog.created_at.desc())
     )
     items, total = _paginated(query, page, page_size)
     return TaskProcessAuditSectionResponse(
@@ -1006,11 +997,11 @@ def get_task_process_audit_detail(
     from app.domains.workspace_asset.services.common.process_presenters import process_audit_response
 
     log = (
-        db.query(SddTaskProcessAuditLog)
+        db.query(TaskProcessAuditLog)
         .filter(
-            SddTaskProcessAuditLog.id == log_id,
-            SddTaskProcessAuditLog.workspace_id == workspace_id,
-            SddTaskProcessAuditLog.task_id == task_id,
+            TaskProcessAuditLog.id == log_id,
+            TaskProcessAuditLog.workspace_id == workspace_id,
+            TaskProcessAuditLog.task_id == task_id,
         )
         .first()
     )

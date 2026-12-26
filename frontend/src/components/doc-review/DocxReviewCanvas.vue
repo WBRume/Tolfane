@@ -54,9 +54,9 @@ watch(() => [surface.value, props.focusBlockId] as const, ([current, id], _previ
   if (!current || !id) return
   const element = current.index.rangesForText(id)[0]?.startContainer.parentElement?.closest('p, td')
   if (!element) return
-  element.classList.add('tf-focused-paragraph')
+  element.classList.add('doc-focused-paragraph')
   element.scrollIntoView({ block: 'center' })
-  cleanup(() => element.classList.remove('tf-focused-paragraph'))
+  cleanup(() => element.classList.remove('doc-focused-paragraph'))
 }, { flush: 'post' })
 const editAnchor = shallowRef<{ top: number; left: number }>()
 const editedParagraph = computed(() => surface.value?.index.paragraphs
@@ -73,30 +73,30 @@ const annotationGroups = computed(() => groupReviewAnnotations(markerRanges.valu
 const highlightNames = ['doc-review-open', 'doc-review-closed', 'doc-review-selected'] as const
 
 const iframeStyles = `
-  .tf-focused-paragraph {outline:2px solid #80a6ed;outline-offset:3px}
+  .doc-focused-paragraph {outline:2px solid #80a6ed;outline-offset:3px}
   ::highlight(doc-review-open) {background:#e0f2fe;color:inherit}
   ::highlight(doc-review-closed) {background:#edf2f7;color:inherit}
   ::highlight(doc-review-selected) {background:#bae6fd;color:inherit}
   ::highlight(doc-review-revision) {background:#d3eddc;color:inherit}
-  .tf-revision-markers {display:inline-block;position:relative;width:0;height:0;vertical-align:baseline;white-space:nowrap}
-  .tf-revision-marker {
+  .doc-revision-markers {display:inline-block;position:relative;width:0;height:0;vertical-align:baseline;white-space:nowrap}
+  .doc-revision-marker {
     margin-inline-start:3px;border:0;border-radius:4px;padding:0 4px;
     color:#075340;background:#d3eddc;font:12px system-ui;cursor:pointer;
   }
-  .tf-review-controls {position:relative}
-  .tf-review-controls > span {
+  .doc-review-controls {position:relative}
+  .doc-review-controls > span {
     position:absolute;inset-inline-end:0;top:0;z-index:1;
     display:flex;flex-direction:column;gap:2px;padding-inline-end:5px;user-select:none;
   }
-  .tf-review-controls button {
+  .doc-review-controls button {
     border:0;border-radius:4px;padding:0 4px;min-width:19px;
     min-height:18px;background:#e9eff5;color:#243649;cursor:pointer;
     font:11px system-ui;white-space:nowrap;
   }
-  .tf-review-controls button[data-open] {background:#ffe1a3}
-  .tf-review-controls button[data-edit] {opacity:0;pointer-events:none}
-  p:hover .tf-review-controls button[data-edit],
-  .tf-review-controls button[data-edit]:focus-visible {opacity:1;pointer-events:auto}
+  .doc-review-controls button[data-open] {background:#ffe1a3}
+  .doc-review-controls button[data-edit] {opacity:0;pointer-events:none}
+  p:hover .doc-review-controls button[data-edit],
+  .doc-review-controls button[data-edit]:focus-visible {opacity:1;pointer-events:auto}
 `
 
 watch(() => [props.wsId, props.assetId, props.versionId, props.draftRevision, props.previewBytes] as const, async (
@@ -151,7 +151,7 @@ watch(surface, (current, _, cleanup) => {
   const events = new AbortController()
   const reportSelection = (event: Event) => {
     if (!props.inlineReviewEnabled || props.editingBlockId) return
-    if ((event.target as Element | null)?.closest?.('.tf-review-controls')) return
+    if ((event.target as Element | null)?.closest?.('.doc-review-controls')) return
     const selection = document.getSelection()
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null
     const text = range && index.selectedText(range)
@@ -228,14 +228,14 @@ watch(() => [surface.value, markerRanges.value, props.markersByBlock, props.canM
       group.append(button)
     }
     if (group.childElementCount) {
-      marker.classList.add('tf-review-controls')
+      marker.classList.add('doc-review-controls')
       marker.append(group)
       controls.push({ marker, group })
     }
   }
   cleanup(() => {
     for (const { marker, group } of controls) {
-      marker.classList.remove('tf-review-controls')
+      marker.classList.remove('doc-review-controls')
       group.remove()
     }
   })

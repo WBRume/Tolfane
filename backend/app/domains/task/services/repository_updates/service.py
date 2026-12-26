@@ -6,11 +6,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.core.logging import get_logger
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs.store import blocking_attempt_predicate
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessionOperationStatus
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.task.services import task_session_snapshot_service as snapshots
 from app.domains.workspace_collaboration.models import CollaborationState
 from app.workspace_host import client as workspace_host
@@ -22,7 +22,7 @@ logger = get_logger(__name__, category="task_execution")
 
 
 def repositories(db, task):
-    rows = db.query(SddTaskRepository).filter_by(task_id=task.id).order_by(SddTaskRepository.id).all()
+    rows = db.query(TaskRepository).filter_by(task_id=task.id).order_by(TaskRepository.id).all()
     if not rows or any(str(getattr(r.state, "value", r.state)) != "READY" or not r.base_commit_sha for r in rows):
         raise UpdateError("请先完成任务仓库准备。")
     if workspace_host.task_profile(task):
@@ -56,9 +56,9 @@ def idle(db, task, *, ignore_job_id=None):
         "FAILED",
     }:
         raise UpdateError("当前任务状态不能更新代码。")
-    query = db.query(SddAiJob.id).filter(SddAiJob.task_id == task.id, blocking_attempt_predicate())
+    query = db.query(AiJob.id).filter(AiJob.task_id == task.id, blocking_attempt_predicate())
     if ignore_job_id:
-        query = query.filter(SddAiJob.id != ignore_job_id)
+        query = query.filter(AiJob.id != ignore_job_id)
     if query.first() or db.query(TaskChatSubmission.id).filter_by(active_task_id=task.id).first():
         raise UpdateError("请等待当前消息准备和 Agent 执行结束后更新代码。", "WRITER_ACTIVE")
     if (

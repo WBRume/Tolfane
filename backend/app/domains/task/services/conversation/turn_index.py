@@ -12,7 +12,7 @@ from app.domains.auth.models.user import User
 from app.domains.search.sessions import sign, unsign
 from app.domains.task.models.chat import ChatMessage, ChatTurnBookmark, MessageRole, MessageType
 from app.domains.task.services.history_window_service import history_keyset, history_order_columns, parse_order_key
-from app.domains.workspace_asset.models.workspace_asset import SddDecision
+from app.domains.workspace_asset.models.workspace_asset import Decision
 
 CURSOR_PURPOSE = "task-chat-turns"
 RAW_EXCERPT_LENGTH = 1024
@@ -97,11 +97,11 @@ def _previews(db, task_id, workspace_id, rows, following):
             .scalar_subquery()
         )
         decision = (
-            select(SddDecision.id)
-            .join(ChatMessage, ChatMessage.id == SddDecision.source_chat_message_id)
+            select(Decision.id)
+            .join(ChatMessage, ChatMessage.id == Decision.source_chat_message_id)
             .where(
-                SddDecision.task_id == task_id,
-                SddDecision.workspace_id == workspace_id,
+                Decision.task_id == task_id,
+                Decision.workspace_id == workspace_id,
                 or_(ChatMessage.id == row.id, related),
             )
             .limit(1)

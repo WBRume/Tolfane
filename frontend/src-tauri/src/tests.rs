@@ -1,7 +1,7 @@
 use crate::{
     common::*,
     git::{self, git},
-    system,
+    profile_migration, system,
 };
 pub fn repo(root: &Path) -> Result<String> {
     fs::create_dir_all(root)?;
@@ -93,7 +93,7 @@ fn migration_preserves_sqlite_identity_and_new_preferences() -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;CREATE TABLE old(value TEXT);INSERT INTO old VALUES('ok');",
     )?;
-    let resources = system::migrate(&h)?;
+    let resources = profile_migration::migrate(&h)?;
     assert_eq!(resources, src);
     assert_eq!(read(h.join("config.json"))?["token"], "old");
     assert_eq!(
@@ -106,7 +106,7 @@ fn migration_preserves_sqlite_identity_and_new_preferences() -> Result<()> {
         "ok"
     );
     system::config(&h, "set", &json!({"token":"edited"}))?;
-    let resources = system::migrate(&h)?;
+    let resources = profile_migration::migrate(&h)?;
     assert_eq!(resources, src);
     assert_eq!(read(h.join("config.json"))?["token"], "edited");
     Ok(())
@@ -174,7 +174,8 @@ fn desktop_git_status_and_patch_worktree() -> Result<()> {
     let dir = t.path().join("source");
     let head = repo(&dir)?;
     let cmd = |k, p: Value| git::execute(t.path(), k, &p);
-    let mut p = json!({"repoPath":dir,"baseSha":head,"baseBranch":"main","branch":"sdd/task/v2-a"});
+    let mut p =
+        json!({"repoPath":dir,"baseSha":head,"baseBranch":"main","branch":"task-patch/task/v2-a"});
     assert_eq!(cmd("get-head-sha", p.clone())?["headSha"], head);
     assert_eq!(cmd("get-remotes", p.clone())?[0]["name"], "origin");
     assert_eq!(cmd("get-status", p.clone())?["isClean"], true);
@@ -246,10 +247,13 @@ fn patch_worktree_fetches_missing_commit_from_fork_without_touching_dirty_source
         ],
     )?;
     let sha = git(&fork, &["rev-parse", "HEAD"])?;
-    let mut args =
-        json!({"repoPath":src,"baseBranch":"main","branch":"sdd/task/v3","baseSha":"a".repeat(40)});
+    let mut args = json!({"repoPath":src,"baseBranch":"main","branch":"task-patch/task/v3","baseSha":"a".repeat(40)});
     assert!(git::execute(t.path(), "prepare-patch-worktree", &args).is_err());
-    assert!(git(&src, &["rev-parse", "--verify", "refs/heads/sdd/task/v3"]).is_err());
+    assert!(git(
+        &src,
+        &["rev-parse", "--verify", "refs/heads/task-patch/task/v3"]
+    )
+    .is_err());
     assert!(!t.path().join(".workspace-patch-worktrees").exists());
     args["baseSha"] = json!(sha);
     let out = git::execute(t.path(), "prepare-patch-worktree", &args)?;

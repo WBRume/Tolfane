@@ -6,10 +6,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact, JobCompletion
 from app.domains.ai.services.jobs.domain_turn import persisted_milestones
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 
 from .analysis_guide import source_snapshot
 from .contracts import PlaybookError, digest
@@ -59,16 +59,16 @@ def create(db, workspace_id, case_ids, user_id, idempotency_key, *, merge_all=Fa
 
     db.query(Workspace).filter_by(id=workspace_id).with_for_update().one()
     ids = sorted(set(case_ids))
-    cases = db.query(SddCase).filter(SddCase.workspace_id == workspace_id, SddCase.id.in_(ids)).all()
+    cases = db.query(Case).filter(Case.workspace_id == workspace_id, Case.id.in_(ids)).all()
     if len(cases) != len(ids):
         raise PlaybookError("CASE_NOT_FOUND", status=404)
     if any(case.status != "APPROVED" for case in cases):
         raise PlaybookError("CASE_NOT_APPROVED", status=409)
     existing = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter_by(workspace_id=workspace_id)
-        .filter(SddAiJob.queue_key.like(f"{KIND}:%"))
-        .order_by(SddAiJob.created_at.desc())
+        .filter(AiJob.queue_key.like(f"{KIND}:%"))
+        .order_by(AiJob.created_at.desc())
         .all()
     )
     for job in existing:
@@ -81,7 +81,7 @@ def create(db, workspace_id, case_ids, user_id, idempotency_key, *, merge_all=Fa
     if len(json.dumps(sources, ensure_ascii=False)) > 300000:
         raise PlaybookError("PROMOTION_INPUT_TOO_LARGE")
     job_id = str(uuid4())
-    job = SddAiJob(
+    job = AiJob(
         id=job_id,
         workspace_id=workspace_id,
         channel=AiJobChannel.ASSET_THREAD,
@@ -112,12 +112,12 @@ def prepare(db, job_id, token, boot):
         update_preview_job_state,
     )
 
-    job = db.query(SddAiJob).filter_by(id=job_id).with_for_update().one()
+    job = db.query(AiJob).filter_by(id=job_id).with_for_update().one()
     assert_preview_attempt_current(job, token, boot)
     ids = job.context_json["case_ids"]
     approved = (
-        db.query(SddCase.id)
-        .filter(SddCase.workspace_id == job.workspace_id, SddCase.id.in_(ids), SddCase.status == "APPROVED")
+        db.query(Case.id)
+        .filter(Case.workspace_id == job.workspace_id, Case.id.in_(ids), Case.status == "APPROVED")
         .count()
     )
     if approved != len(ids):
@@ -184,9 +184,7 @@ def validate_candidates(db, job, result):
             raise PlaybookError("PROMOTION_INVALID_PHRASES")
     if covered != ids:
         raise PlaybookError("PROMOTION_MISSING_SOURCES")
-    cases = (
-        db.query(SddCase).filter(SddCase.workspace_id == job.workspace_id, SddCase.id.in_(ids)).with_for_update().all()
-    )
+    cases = db.query(Case).filter(Case.workspace_id == job.workspace_id, Case.id.in_(ids)).with_for_update().all()
     if len(cases) != len(ids):
         raise PlaybookError("CASE_NOT_FOUND", status=404)
     if any(case.status != "APPROVED" for case in cases):
@@ -199,7 +197,7 @@ def finalize(db, job_id, result, token, boot, evidence):
         update_preview_job_state,
     )
 
-    job = db.query(SddAiJob).filter_by(id=job_id).with_for_update().one()
+    job = db.query(AiJob).filter_by(id=job_id).with_for_update().one()
     assert_preview_attempt_current(job, token, boot)
     validate_candidates(db, job, result)
     if job.context_json.get("merge_all") and len(result.playbooks) != 1:
@@ -223,9 +221,9 @@ def finalize(db, job_id, result, token, boot, evidence):
 
 def owned_job(db, workspace_id, job_id, user_id):
     job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter_by(id=job_id, workspace_id=workspace_id, creator_id=user_id)
-        .filter(SddAiJob.queue_key.like(f"{KIND}:%"))
+        .filter(AiJob.queue_key.like(f"{KIND}:%"))
         .with_for_update()
         .first()
     )
@@ -355,7 +353,7 @@ async def run(job_id):
 
     async def validate(value):
         def check(db):
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             try:
                 validate_candidates(db, job, value)
                 if job.context_json.get("merge_all") and len(value.playbooks) != 1:

@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.asset.models.asset import AssetType, SddAsset
-from app.domains.task.models.task import SddPlanNode, SddTask
-from app.domains.workflow.models.task_change import SddTaskChangeProposal
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.asset.models.asset import Asset, AssetType
+from app.domains.task.models.task import PlanNode, Task
+from app.domains.workflow.models.task_change import TaskChangeProposal
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddHumanDelta,
-    SddHumanReview,
-    SddTaskRequirement,
+    HumanDelta,
+    HumanReview,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     TaskDetailResponse,
@@ -44,48 +44,44 @@ from app.domains.workspace_asset.services.tasks.presenters import (
 
 def get_task_detail(db: Session, workspace_id: str, task_id: str) -> TaskDetailResponse | None:
     task = (
-        db.query(SddTask)
+        db.query(Task)
         .options(
-            selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
-            selectinload(SddTask.ai_jobs).selectinload(SddAiJob.outputs),
-            selectinload(SddTask.ai_outputs),
-            selectinload(SddTask.human_reviews).selectinload(SddHumanReview.comments),
-            selectinload(SddTask.human_deltas).selectinload(SddHumanDelta.decisions),
-            selectinload(SddTask.evidence_items),
-            selectinload(SddTask.decisions),
-            selectinload(SddTask.clarifications),
-            selectinload(SddTask.final_summary),
-            selectinload(SddTask.process_audit_logs),
-            selectinload(SddTask.change_proposals).selectinload(SddTaskChangeProposal.files),
-            selectinload(SddTask.verification_runs),
-            selectinload(SddTask.conflict_reports),
+            selectinload(Task.requirement_links).selectinload(TaskRequirement.requirement),
+            selectinload(Task.ai_jobs).selectinload(AiJob.outputs),
+            selectinload(Task.ai_outputs),
+            selectinload(Task.human_reviews).selectinload(HumanReview.comments),
+            selectinload(Task.human_deltas).selectinload(HumanDelta.decisions),
+            selectinload(Task.evidence_items),
+            selectinload(Task.decisions),
+            selectinload(Task.clarifications),
+            selectinload(Task.final_summary),
+            selectinload(Task.process_audit_logs),
+            selectinload(Task.change_proposals).selectinload(TaskChangeProposal.files),
+            selectinload(Task.verification_runs),
+            selectinload(Task.conflict_reports),
         )
-        .filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id)
+        .filter(Task.workspace_id == workspace_id, Task.id == task_id)
         .first()
     )
     if not task:
         return None
 
     specs = (
-        db.query(SddAsset)
-        .filter(
-            SddAsset.workspace_id == workspace_id, SddAsset.task_id == task_id, SddAsset.asset_type == AssetType.SPEC
-        )
-        .order_by(SddAsset.created_at.desc())
+        db.query(Asset)
+        .filter(Asset.workspace_id == workspace_id, Asset.task_id == task_id, Asset.asset_type == AssetType.SPEC)
+        .order_by(Asset.created_at.desc())
         .all()
     )
     plans = (
-        db.query(SddAsset)
-        .filter(
-            SddAsset.workspace_id == workspace_id, SddAsset.task_id == task_id, SddAsset.asset_type == AssetType.PLAN
-        )
-        .order_by(SddAsset.created_at.desc())
+        db.query(Asset)
+        .filter(Asset.workspace_id == workspace_id, Asset.task_id == task_id, Asset.asset_type == AssetType.PLAN)
+        .order_by(Asset.created_at.desc())
         .all()
     )
     plan_nodes = (
-        db.query(SddPlanNode)
-        .filter(SddPlanNode.workspace_id == workspace_id, SddPlanNode.task_id == task_id)
-        .order_by(SddPlanNode.order_index.asc(), SddPlanNode.created_at.asc())
+        db.query(PlanNode)
+        .filter(PlanNode.workspace_id == workspace_id, PlanNode.task_id == task_id)
+        .order_by(PlanNode.order_index.asc(), PlanNode.created_at.asc())
         .all()
     )
 

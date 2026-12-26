@@ -16,10 +16,10 @@ from app.config import settings
 from app.core import distributed_lock as dl
 from app.core.offload import run_db_txn_with_bind
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs import publishing, registry
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers.task import session_control, session_runs
 from app.domains.task.routers.task.deps import TASK_BUSY_MSG
 from app.domains.task.services import task_session_control_service as lifecycle
@@ -73,7 +73,7 @@ def task_api(monkeypatch, tmp_path):
         # Simulate the remote worker reaching a native form wait. Keep real
         # initialization, messages, generations and termination finalization.
         def start(db):
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             job.status = AiJobStatus.RUNNING
             job.run_token = job.id
             job.worker_boot_id = registry.WORKER_BOOT_ID
@@ -154,8 +154,8 @@ def test_initialize_then_stop_native_question_twice_after_release_disconnect(tas
                 assert transport.values == {}
 
                 with SessionLocal() as db:
-                    assert db.get(SddTask, "task-1").session_generation == generation
-                    stopped_job = db.get(SddAiJob, job["id"])
+                    assert db.get(Task, "task-1").session_generation == generation
+                    stopped_job = db.get(AiJob, job["id"])
                     assert stopped_job.status == AiJobStatus.INTERRUPTED
                     assert stopped_job.run_token is None
                     questions = db.query(ChatMessage).filter_by(role="assistant", session_generation=generation).all()
@@ -193,7 +193,7 @@ def test_first_resume_request_waits_for_abandoned_stop_lock_to_expire(task_api, 
     monkeypatch.setattr(settings, "TASK_INTERRUPT_LOCK_TTL_SECONDS", 1)
     monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_SLEEP_SECONDS", 0.01)
     with factory.begin() as db:
-        db.get(SddTask, "task-1").status = TaskStatus.INTERRUPTED
+        db.get(Task, "task-1").status = TaskStatus.INTERRUPTED
     resumed = mock.AsyncMock(return_value={"task_id": "task-1", "submission": {"id": "resume-receipt"}})
     monkeypatch.setattr(lifecycle, "resume_interrupted_task", resumed)
 

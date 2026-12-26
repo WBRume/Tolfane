@@ -6,14 +6,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domains.api_mock.models.api_mock import ApiMockRuleMode, SddApiMockEndpoint, SddApiMockProject, SddApiMockRule
+from app.domains.api_mock.models.api_mock import ApiMockEndpoint, ApiMockProject, ApiMockRule, ApiMockRuleMode
 
 from .openapi_normalizer import _clone_json
 
 
 def clone_mock_cases_from_source(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     previous_source_id: str,
     new_source_id: str,
@@ -23,18 +23,18 @@ def clone_mock_cases_from_source(
     from .source_version_service import _endpoint_key, build_endpoint_lookup
 
     previous_endpoints = (
-        db.query(SddApiMockEndpoint)
+        db.query(ApiMockEndpoint)
         .filter(
-            SddApiMockEndpoint.project_id == project.id,
-            SddApiMockEndpoint.source_version_id == previous_source_id,
+            ApiMockEndpoint.project_id == project.id,
+            ApiMockEndpoint.source_version_id == previous_source_id,
         )
         .all()
     )
     new_endpoints = (
-        db.query(SddApiMockEndpoint)
+        db.query(ApiMockEndpoint)
         .filter(
-            SddApiMockEndpoint.project_id == project.id,
-            SddApiMockEndpoint.source_version_id == new_source_id,
+            ApiMockEndpoint.project_id == project.id,
+            ApiMockEndpoint.source_version_id == new_source_id,
         )
         .all()
     )
@@ -45,12 +45,12 @@ def clone_mock_cases_from_source(
     new_lookup = build_endpoint_lookup(new_endpoints)
 
     previous_cases = (
-        db.query(SddApiMockRule)
+        db.query(ApiMockRule)
         .filter(
-            SddApiMockRule.project_id == project.id,
-            SddApiMockRule.endpoint_id.in_([endpoint.id for endpoint in previous_endpoints]),
+            ApiMockRule.project_id == project.id,
+            ApiMockRule.endpoint_id.in_([endpoint.id for endpoint in previous_endpoints]),
         )
-        .order_by(SddApiMockRule.sort_order.asc(), SddApiMockRule.created_at.asc())
+        .order_by(ApiMockRule.sort_order.asc(), ApiMockRule.created_at.asc())
         .all()
     )
     if not previous_cases:
@@ -71,7 +71,7 @@ def clone_mock_cases_from_source(
             continue
 
         db.add(
-            SddApiMockRule(
+            ApiMockRule(
                 project_id=project.id,
                 endpoint_id=target_endpoint.id,
                 name=previous_case.name,
@@ -97,30 +97,30 @@ def clone_mock_cases_from_source(
 
 def list_mock_cases_for_endpoint(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     endpoint_id: str,
-) -> list[SddApiMockRule]:
+) -> list[ApiMockRule]:
     return (
-        db.query(SddApiMockRule)
+        db.query(ApiMockRule)
         .filter(
-            SddApiMockRule.project_id == project.id,
-            SddApiMockRule.endpoint_id == endpoint_id,
+            ApiMockRule.project_id == project.id,
+            ApiMockRule.endpoint_id == endpoint_id,
         )
         .order_by(
-            SddApiMockRule.is_default.desc(),
-            SddApiMockRule.sort_order.asc(),
-            SddApiMockRule.created_at.asc(),
+            ApiMockRule.is_default.desc(),
+            ApiMockRule.sort_order.asc(),
+            ApiMockRule.created_at.asc(),
         )
         .all()
     )
 
 
-def get_mock_case(db: Session, project: SddApiMockProject, mock_case_id: str) -> SddApiMockRule | None:
+def get_mock_case(db: Session, project: ApiMockProject, mock_case_id: str) -> ApiMockRule | None:
     return (
-        db.query(SddApiMockRule)
+        db.query(ApiMockRule)
         .filter(
-            SddApiMockRule.project_id == project.id,
-            SddApiMockRule.id == mock_case_id,
+            ApiMockRule.project_id == project.id,
+            ApiMockRule.id == mock_case_id,
         )
         .first()
     )
@@ -132,23 +132,23 @@ def _normalize_mock_case_defaults(
     endpoint_id: str,
     default_case_id: str | None,
 ) -> None:
-    query = db.query(SddApiMockRule).filter(
-        SddApiMockRule.project_id == project_id,
-        SddApiMockRule.endpoint_id == endpoint_id,
+    query = db.query(ApiMockRule).filter(
+        ApiMockRule.project_id == project_id,
+        ApiMockRule.endpoint_id == endpoint_id,
     )
     if default_case_id:
-        query = query.filter(SddApiMockRule.id != default_case_id)
-    query.update({SddApiMockRule.is_default: False}, synchronize_session=False)
+        query = query.filter(ApiMockRule.id != default_case_id)
+    query.update({ApiMockRule.is_default: False}, synchronize_session=False)
 
 
 def next_mock_case_sort_order(db: Session, project_id: str, endpoint_id: str) -> int:
     last_case = (
-        db.query(SddApiMockRule)
+        db.query(ApiMockRule)
         .filter(
-            SddApiMockRule.project_id == project_id,
-            SddApiMockRule.endpoint_id == endpoint_id,
+            ApiMockRule.project_id == project_id,
+            ApiMockRule.endpoint_id == endpoint_id,
         )
-        .order_by(SddApiMockRule.sort_order.desc(), SddApiMockRule.created_at.desc())
+        .order_by(ApiMockRule.sort_order.desc(), ApiMockRule.created_at.desc())
         .first()
     )
     return int(last_case.sort_order) + 1 if last_case else 0
@@ -156,7 +156,7 @@ def next_mock_case_sort_order(db: Session, project_id: str, endpoint_id: str) ->
 
 def create_mock_case(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     endpoint_id: str,
     updater_id: str,
@@ -176,7 +176,7 @@ def create_mock_case(
     headers_json: dict[str, Any] | None,
     cookies_json: list[dict[str, Any]] | None,
     commit: bool = True,
-) -> SddApiMockRule:
+) -> ApiMockRule:
     from .endpoint_service import get_endpoint
     from .source_version_service import lock_project_source
 
@@ -187,7 +187,7 @@ def create_mock_case(
     if endpoint.source_version_id != project.active_source_version_id:
         raise ValueError("Endpoint has been updated by another user")
 
-    rule = SddApiMockRule(
+    rule = ApiMockRule(
         project_id=project.id,
         endpoint_id=endpoint_id,
         name=name.strip(),
@@ -222,7 +222,7 @@ def create_mock_case(
 
 def update_mock_case(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     mock_case_id: str,
     updater_id: str,
@@ -242,12 +242,12 @@ def update_mock_case(
     mockjs_template: str | None,
     headers_json: dict[str, Any] | None,
     cookies_json: list[dict[str, Any]] | None,
-) -> SddApiMockRule:
+) -> ApiMockRule:
     from .source_version_service import lock_project_source
 
     project = lock_project_source(db, project)
     rule = (
-        db.query(SddApiMockRule)
+        db.query(ApiMockRule)
         .filter_by(project_id=project.id, id=mock_case_id)
         .populate_existing()
         .with_for_update()
@@ -285,7 +285,7 @@ def update_mock_case(
     return rule
 
 
-def delete_mock_case(db: Session, project: SddApiMockProject, mock_case_id: str) -> None:
+def delete_mock_case(db: Session, project: ApiMockProject, mock_case_id: str) -> None:
     from .source_version_service import lock_project_source
 
     lock_project_source(db, project)

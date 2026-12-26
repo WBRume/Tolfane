@@ -5,14 +5,14 @@ from uuid import uuid4
 
 from sqlalchemy import or_
 
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.auth.models.user import Workspace, WorkspaceMember
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookDelivery, TaskWebhookEndpoint
 from app.domains.notification.services.task_awareness import LONG_RUN_SECONDS, webhook_eligible
 from app.domains.notification.transports import registry
 from app.domains.notification.transports.http import WEBHOOK_CHANNEL
 from app.domains.notification.types import EVENT_CATALOG, Scope
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 MAX_ATTEMPTS = 3
 LEASE_SECONDS = 30
@@ -83,7 +83,7 @@ def endpoint_authorized(db, endpoint, event):
     if endpoint.user_id == event.creator_id:
         return True
     if endpoint.notify_task_creator and event.event_type in TASK_CREATOR_EVENTS and event.task_id:
-        task = db.get(SddTask, event.task_id)
+        task = db.get(Task, event.task_id)
         return bool(task and task.creator_id == endpoint.user_id)
     return False
 
@@ -92,7 +92,7 @@ def prepare_deliveries(db, event, now):
     definition = EVENT_CATALOG.get(event.event_type)
     if not definition or not definition.allowed_scopes:
         return
-    job = db.get(SddAiJob, event.job_id) if event.job_id else None
+    job = db.get(AiJob, event.job_id) if event.job_id else None
     pending_hitl = (
         event.event_type == "AI_HITL_SUSPENDED"
         and job
@@ -113,7 +113,7 @@ def prepare_deliveries(db, event, now):
         if event.workspace_id:
             endpoint_filters.append(TaskWebhookEndpoint.workspace_id == event.workspace_id)
         if event.event_type in TASK_CREATOR_EVENTS and not event.job_id and event.task_id:
-            task = db.get(SddTask, event.task_id)
+            task = db.get(Task, event.task_id)
             if task and task.creator_id != event.creator_id:
                 endpoint_filters.append(TaskWebhookEndpoint.user_id == task.creator_id)
 
@@ -163,7 +163,7 @@ def claim_deliveries(db, *, location, user_id=None, limit=20):
     ):
         event = db.get(TaskAwarenessEvent, row.event_id)
         endpoint = db.get(TaskWebhookEndpoint, row.endpoint_id)
-        job = db.get(SddAiJob, event.job_id) if event.job_id else None
+        job = db.get(AiJob, event.job_id) if event.job_id else None
         if row.attempts >= MAX_ATTEMPTS:
             row.status = "FAILED"
             continue

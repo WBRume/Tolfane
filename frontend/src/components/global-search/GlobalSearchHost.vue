@@ -27,11 +27,11 @@ watch(() => searchStore.isOpen, open => {
   if (embeddingConfigured) refresh()
 })
 
-window.addEventListener('sdd-server-changed', onServerChanged)
+window.addEventListener('api:server-changed', onServerChanged)
 window.addEventListener('features:changed', onServerChanged)
 window.addEventListener('focus', refresh)
 onScopeDispose(() => {
-  window.removeEventListener('sdd-server-changed', onServerChanged)
+  window.removeEventListener('api:server-changed', onServerChanged)
   window.removeEventListener('features:changed', onServerChanged)
   window.removeEventListener('focus', refresh)
 })

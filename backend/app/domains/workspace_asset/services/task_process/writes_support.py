@@ -11,22 +11,22 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import (
+    AiOutput,
     ClarificationBlockingLevel,
     ClarificationStatus,
+    Evidence,
     EvidenceSourceType,
     EvidenceType,
+    HumanDelta,
+    HumanReview,
     HumanReviewOutcome,
     HumanReviewStatus,
-    SddAiOutput,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddRequirement,
-    SddTaskProcessAuditLog,
+    Requirement,
     TaskProcessAuditAction,
+    TaskProcessAuditLog,
     TaskProcessRecordType,
 )
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
@@ -37,14 +37,14 @@ from app.domains.workspace_asset.services.common.primitives import (
 )
 
 
-def get_task_or_error(db: Session, workspace_id: str, task_id: str) -> SddTask:
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+def get_task_or_error(db: Session, workspace_id: str, task_id: str) -> Task:
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     if not task:
         raise WorkspaceAssetError("Task not found.", status_code=404)
     return task
 
 
-def ensure_task_not_baselined(task: SddTask) -> None:
+def ensure_task_not_baselined(task: Task) -> None:
     if task.baselined_at is not None:
         raise WorkspaceAssetError(
             "Task is BASELINED and locked for process changes.",
@@ -52,25 +52,23 @@ def ensure_task_not_baselined(task: SddTask) -> None:
         )
 
 
-def ensure_requirement(db: Session, workspace_id: str, requirement_id: str | None) -> SddRequirement | None:
+def ensure_requirement(db: Session, workspace_id: str, requirement_id: str | None) -> Requirement | None:
     if not requirement_id:
         return None
     requirement = (
-        db.query(SddRequirement)
-        .filter(SddRequirement.workspace_id == workspace_id, SddRequirement.id == requirement_id)
-        .first()
+        db.query(Requirement).filter(Requirement.workspace_id == workspace_id, Requirement.id == requirement_id).first()
     )
     if not requirement:
         raise WorkspaceAssetError("Requirement not found.", status_code=404)
     return requirement
 
 
-def ensure_ai_job(db: Session, workspace_id: str, task_id: str, ai_job_id: str | None) -> SddAiJob | None:
+def ensure_ai_job(db: Session, workspace_id: str, task_id: str, ai_job_id: str | None) -> AiJob | None:
     if not ai_job_id:
         return None
     job = (
-        db.query(SddAiJob)
-        .filter(SddAiJob.workspace_id == workspace_id, SddAiJob.task_id == task_id, SddAiJob.id == ai_job_id)
+        db.query(AiJob)
+        .filter(AiJob.workspace_id == workspace_id, AiJob.task_id == task_id, AiJob.id == ai_job_id)
         .first()
     )
     if not job:
@@ -78,12 +76,12 @@ def ensure_ai_job(db: Session, workspace_id: str, task_id: str, ai_job_id: str |
     return job
 
 
-def ensure_ai_output(db: Session, workspace_id: str, task_id: str, output_id: str | None) -> SddAiOutput | None:
+def ensure_ai_output(db: Session, workspace_id: str, task_id: str, output_id: str | None) -> AiOutput | None:
     if not output_id:
         return None
     output = (
-        db.query(SddAiOutput)
-        .filter(SddAiOutput.workspace_id == workspace_id, SddAiOutput.task_id == task_id, SddAiOutput.id == output_id)
+        db.query(AiOutput)
+        .filter(AiOutput.workspace_id == workspace_id, AiOutput.task_id == task_id, AiOutput.id == output_id)
         .first()
     )
     if not output:
@@ -96,15 +94,15 @@ def ensure_human_review(
     workspace_id: str,
     task_id: str,
     review_id: str | None,
-) -> SddHumanReview | None:
+) -> HumanReview | None:
     if not review_id:
         return None
     review = (
-        db.query(SddHumanReview)
+        db.query(HumanReview)
         .filter(
-            SddHumanReview.workspace_id == workspace_id,
-            SddHumanReview.task_id == task_id,
-            SddHumanReview.id == review_id,
+            HumanReview.workspace_id == workspace_id,
+            HumanReview.task_id == task_id,
+            HumanReview.id == review_id,
         )
         .first()
     )
@@ -118,15 +116,15 @@ def ensure_human_delta(
     workspace_id: str,
     task_id: str,
     delta_id: str | None,
-) -> SddHumanDelta | None:
+) -> HumanDelta | None:
     if not delta_id:
         return None
     delta = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
-            SddHumanDelta.id == delta_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
+            HumanDelta.id == delta_id,
         )
         .first()
     )
@@ -135,12 +133,12 @@ def ensure_human_delta(
     return delta
 
 
-def ensure_evidence(db: Session, workspace_id: str, task_id: str, evidence_id: str | None) -> SddEvidence | None:
+def ensure_evidence(db: Session, workspace_id: str, task_id: str, evidence_id: str | None) -> Evidence | None:
     if not evidence_id:
         return None
     evidence = (
-        db.query(SddEvidence)
-        .filter(SddEvidence.workspace_id == workspace_id, SddEvidence.task_id == task_id, SddEvidence.id == evidence_id)
+        db.query(Evidence)
+        .filter(Evidence.workspace_id == workspace_id, Evidence.task_id == task_id, Evidence.id == evidence_id)
         .first()
     )
     if not evidence:
@@ -201,7 +199,7 @@ def add_process_audit(
     reason: str | None = None,
 ) -> None:
     db.add(
-        SddTaskProcessAuditLog(
+        TaskProcessAuditLog(
             workspace_id=workspace_id,
             task_id=task_id,
             actor_id=actor_id,
@@ -215,7 +213,7 @@ def add_process_audit(
     )
 
 
-def has_accepting_review(task: SddTask) -> bool:
+def has_accepting_review(task: Task) -> bool:
     accepting = {
         HumanReviewOutcome.ACCEPT.value,
         HumanReviewOutcome.ACCEPT_WITH_MODIFICATION.value,
@@ -227,7 +225,7 @@ def has_accepting_review(task: SddTask) -> bool:
     )
 
 
-def task_coverage_status(task: SddTask) -> str:
+def task_coverage_status(task: Task) -> str:
     if not task.requirement_links:
         return "not_available"
     evidence_items = list(task.evidence_items or [])
@@ -238,7 +236,7 @@ def task_coverage_status(task: SddTask) -> str:
     return "verified"
 
 
-def has_open_blocking_clarification(task: SddTask) -> bool:
+def has_open_blocking_clarification(task: Task) -> bool:
     terminal_statuses = {
         ClarificationStatus.ACCEPTED.value,
         ClarificationStatus.CLOSED.value,
@@ -251,7 +249,7 @@ def has_open_blocking_clarification(task: SddTask) -> bool:
     )
 
 
-def ensure_final_summary_verified_allowed(task: SddTask) -> None:
+def ensure_final_summary_verified_allowed(task: Task) -> None:
     if task_coverage_status(task) != "verified":
         raise WorkspaceAssetError(
             "Final Summary cannot be VERIFIED until Coverage is backed by human confirmation Evidence.",

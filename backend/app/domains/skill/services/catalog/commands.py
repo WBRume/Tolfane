@@ -8,7 +8,7 @@ import shutil
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import storage as storage_service
 
@@ -16,7 +16,7 @@ from app.domains.skill.services.packages import storage as storage_service
 def update_skill_metadata(
     db: Session,
     user: User,
-    skill: SddSkill,
+    skill: Skill,
     *,
     context_workspace_id: str,
     name: str | None,
@@ -25,7 +25,7 @@ def update_skill_metadata(
     workspace_id: str | None,
     entry_file_path: str | None,
     manifest_path: str | None,
-) -> SddSkill:
+) -> Skill:
     if not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to modify this skill")
     skill_catalog_policy._ensure_not_source_locked(skill)
@@ -92,7 +92,7 @@ def update_skill_metadata(
     return skill
 
 
-def delete_skill(db: Session, user: User, skill: SddSkill) -> None:
+def delete_skill(db: Session, user: User, skill: Skill) -> None:
     if not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to delete this skill")
 

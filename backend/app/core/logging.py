@@ -32,7 +32,7 @@ KNOWN_CONTEXT_KEYS = (
 )
 
 _LOG_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
-    "sdd_log_context",
+    "request_log_context",
     default=None,
 )
 _LOGGING_READY = False
@@ -271,7 +271,7 @@ def _configure_stdlib_logging() -> None:
 def _ensure_log_paths() -> dict[str, str]:
     log_root = os.path.abspath(str(settings.LOG_DIR or "").strip() or "logs")
     paths = {
-        "app": os.path.join(log_root, "app", "sdd_app.log"),
+        "app": os.path.join(log_root, "app", "application.log"),
         "access": os.path.join(log_root, "access", "access.log"),
         "error": os.path.join(log_root, "error", "error.log"),
         "tasks": os.path.join(log_root, "tasks", "task_execution.log"),

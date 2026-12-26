@@ -3,11 +3,11 @@
 import hashlib
 from pathlib import Path
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import task_git_snapshot_store, task_snapshot_store
 
 
-def load_baseline(task: SddTask) -> dict | None:
+def load_baseline(task: Task) -> dict | None:
     checkpoint = (task.task_meta_json or {}).get("initial_workspace_checkpoint")
     if not checkpoint:
         return None

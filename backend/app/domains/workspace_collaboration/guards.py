@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 def assert_no_writer(
@@ -18,22 +18,22 @@ def assert_no_writer(
     from app.domains.task.services.repository_updates.storage import require_available
 
     try:
-        task = db.get(SddTask, task_id)
+        task = db.get(Task, task_id)
         require_initialized(task)
         update = (getattr(task, "task_meta_json", None) or {}).get("repository_update") or {}
         if not read_only or update.get("state") in {"APPLYING", "RECOVERY_REQUIRED"}:
             require_available(task)
     except ValueError as exc:
         fail("REPOSITORY_UPDATE_BUSY", str(exc))
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 
     live = (
-        db.query(SddAiJob.id)
+        db.query(AiJob.id)
         .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.id != update.get("job_id") if read_only and update.get("state") == "ADAPTING" else True,
-            SddAiJob.status.in_(
+            AiJob.task_id == task_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.id != update.get("job_id") if read_only and update.get("state") == "ADAPTING" else True,
+            AiJob.status.in_(
                 [
                     AiJobStatus.PENDING,
                     AiJobStatus.RUNNING,

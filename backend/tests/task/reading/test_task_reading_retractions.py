@@ -4,7 +4,7 @@ from datetime import datetime
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import reading_capture_service as rcs
 from app.domains.task.services import reading_progress_service as rps
 from app.domains.task.services import reading_resume_service as rrs
@@ -216,7 +216,7 @@ def test_clear_history_deactivates_items_and_notices(seeded_db):
     )
     kinds = [item.kind for item in active]
     assert kinds == ["history_cleared"]
-    task = env["db"].query(SddTask).get(env["task_id"])
+    task = env["db"].query(Task).get(env["task_id"])
     assert int(task.reading_epoch) == 2
     # change_seq 继续递增，不重置
     assert int(task.reading_change_seq) == 3

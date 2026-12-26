@@ -8,7 +8,7 @@ from app.config import settings
 from app.domains.auth.models.user import Workspace, WorkspaceMember
 from app.domains.search import postgres_index, service, sessions
 from app.domains.search.worker import current_document
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 from .test_search_contracts import _seed_task
 from .test_search_contracts import db_session as db_session
@@ -32,7 +32,7 @@ async def test_workspace_filter_limits_candidates_and_rejects_unauthorized_scope
     first = _seed_task(db)
     first.name = "连接池工作区一"
     second_ws = Workspace(id="ws-2", name="Second", owner_id=first.creator_id)
-    second = SddTask(
+    second = Task(
         id="task-2", workspace_id=second_ws.id, creator_id=first.creator_id, name="连接池工作区二", status="RUNNING"
     )
     db.add_all(

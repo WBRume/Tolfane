@@ -25,7 +25,7 @@ const { mockEnv, desktopMock } = vi.hoisted(() => {
 
 vi.mock('@/utils/runtime', () => ({
   isDesktop: () => mockEnv.isDesktop,
-  getSddDesktop: () => (mockEnv.isDesktop ? desktopMock : null),
+  getDesktopApi: () => (mockEnv.isDesktop ? desktopMock : null),
 }))
 
 vi.mock('@/utils/api', () => ({

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.domains.auth.models.user import Workspace
-from app.domains.task.models.task import SddTask, SddTaskFollower, TaskStatus
+from app.domains.task.models.task import Task, TaskFollower, TaskStatus
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services.task_records import deletion
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
@@ -18,23 +18,23 @@ logger = get_logger(__name__, category="task_execution")
 def set_task_following(
     db: Session,
     *,
-    task: SddTask,
+    task: Task,
     user_id: str,
     following: bool,
 ) -> bool:
     normalized_user_id = str(user_id or "").strip()
     row = (
-        db.query(SddTaskFollower)
+        db.query(TaskFollower)
         .filter(
-            SddTaskFollower.task_id == task.id,
-            SddTaskFollower.workspace_id == task.workspace_id,
-            SddTaskFollower.user_id == normalized_user_id,
+            TaskFollower.task_id == task.id,
+            TaskFollower.workspace_id == task.workspace_id,
+            TaskFollower.user_id == normalized_user_id,
         )
         .first()
     )
     if following and row is None:
         db.add(
-            SddTaskFollower(
+            TaskFollower(
                 task_id=task.id,
                 workspace_id=task.workspace_id,
                 user_id=normalized_user_id,
@@ -84,8 +84,8 @@ def _archive_task_dir_into_delete_trash(task_project_path: str, workspace_projec
 
 def delete_task(db: Session, task_id: str, workspace_id: str) -> bool:
     task = (
-        db.query(SddTask)
-        .filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id)
+        db.query(Task)
+        .filter(Task.id == task_id, Task.workspace_id == workspace_id)
         .populate_existing()
         .with_for_update()
         .first()
@@ -111,7 +111,7 @@ def delete_task(db: Session, task_id: str, workspace_id: str) -> bool:
     return True
 
 
-def archive_server_task(db: Session, workspace: Workspace, task: SddTask) -> str | None:
+def archive_server_task(db: Session, workspace: Workspace, task: Task) -> str | None:
     from app.domains.local_resource.service import is_local
     from app.workspace_host import client as workspace_host
 

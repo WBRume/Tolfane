@@ -65,7 +65,7 @@ export class ShareApiError extends Error {
 
 const resolveBase = (): string => {
   const stored = typeof localStorage !== 'undefined'
-    ? localStorage.getItem('sdd_server_url')
+    ? localStorage.getItem('api.serverUrl')
     : null
   return buildApiBaseUrl(stored || DEFAULT_SERVER_URL)
 }
@@ -77,11 +77,11 @@ const shareApi = axios.create({
 
 // 访客可能也带着登录态：exchange/resolve 会用到，但绝不能因 401 登出
 shareApi.interceptors.request.use((config) => {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sdd_token') : null
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('auth.token') : null
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
-  const accessToken = sessionStorage.getItem('sdd.share.access_token')
+  const accessToken = sessionStorage.getItem('share.access_token')
   if (accessToken) {
     config.headers['X-Share-Access'] = accessToken
   }
@@ -104,39 +104,39 @@ const toShareError = (error: unknown): ShareApiError => {
 
 export const setShareAccessToken = (token: string | null) => {
   if (token) {
-    sessionStorage.setItem('sdd.share.access_token', token)
+    sessionStorage.setItem('share.access_token', token)
   } else {
-    sessionStorage.removeItem('sdd.share.access_token')
+    sessionStorage.removeItem('share.access_token')
   }
 }
 
 export const getShareAccessToken = (): string | null =>
-  sessionStorage.getItem('sdd.share.access_token')
+  sessionStorage.getItem('share.access_token')
 
 /** 公开实时通道使用的分享 id（仅当前标签页）。 */
 export const setShareId = (shareId: string | null) => {
   if (shareId) {
-    sessionStorage.setItem('sdd.share.share_id', shareId)
+    sessionStorage.setItem('share.share_id', shareId)
   } else {
-    sessionStorage.removeItem('sdd.share.share_id')
+    sessionStorage.removeItem('share.share_id')
   }
 }
 
 export const getShareId = (): string | null =>
-  sessionStorage.getItem('sdd.share.share_id')
+  sessionStorage.getItem('share.share_id')
 
 /** 保留原始令牌（仅当前标签页），凭证过期后重新 exchange。 */
 export const setShareToken = (token: string) => {
-  sessionStorage.setItem('sdd.share.token', token)
+  sessionStorage.setItem('share.token', token)
 }
 
 export const getShareToken = (): string | null =>
-  sessionStorage.getItem('sdd.share.token')
+  sessionStorage.getItem('share.token')
 
 export const clearShareSession = () => {
-  sessionStorage.removeItem('sdd.share.token')
-  sessionStorage.removeItem('sdd.share.access_token')
-  sessionStorage.removeItem('sdd.share.share_id')
+  sessionStorage.removeItem('share.token')
+  sessionStorage.removeItem('share.access_token')
+  sessionStorage.removeItem('share.share_id')
 }
 
 export const shareExchange = async (token: string): Promise<ShareExchangeResponse> => {

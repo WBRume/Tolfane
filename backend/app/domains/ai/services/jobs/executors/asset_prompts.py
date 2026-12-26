@@ -13,9 +13,9 @@ from sqlalchemy.orm import Session
 
 from app.domains.ai.services.jobs.constants import as_status
 from app.domains.asset.models.asset import (
+    AssetThread,
     AssetThreadMessageRole,
-    SddAssetThread,
-    SddAssetVersion,
+    AssetVersion,
 )
 
 
@@ -47,7 +47,7 @@ def extract_block_text(block: Any) -> str:
 
 
 def resolve_thread_anchor_text(
-    thread: SddAssetThread,
+    thread: AssetThread,
     block: Any,
     *,
     selected_text: str | None = None,
@@ -76,7 +76,7 @@ def resolve_thread_anchor_text(
     }
 
 
-def describe_docx_selection(thread: SddAssetThread, block: Any) -> str:
+def describe_docx_selection(thread: AssetThread, block: Any) -> str:
     """Identify the selected occurrence, including its exact table rows when applicable."""
     if not isinstance(block, dict) or not block.get("docx_spans"):
         return ""
@@ -101,7 +101,7 @@ def describe_docx_selection(thread: SddAssetThread, block: Any) -> str:
     return "\n".join(lines)
 
 
-def thread_history_lines(thread: SddAssetThread, limit: int = 18) -> list[str]:
+def thread_history_lines(thread: AssetThread, limit: int = 18) -> list[str]:
     messages = sorted(thread.messages or [], key=lambda item: item.created_at)
     lines: list[str] = []
     for message in messages[-limit:]:
@@ -114,7 +114,7 @@ def thread_history_lines(thread: SddAssetThread, limit: int = 18) -> list[str]:
     return lines
 
 
-def proposal_discussion_lines(thread: SddAssetThread, limit: int = 28) -> list[str]:
+def proposal_discussion_lines(thread: AssetThread, limit: int = 28) -> list[str]:
     messages = sorted(thread.messages or [], key=lambda item: item.created_at)
     lines: list[str] = []
     for message in messages:
@@ -131,7 +131,7 @@ def proposal_discussion_lines(thread: SddAssetThread, limit: int = 28) -> list[s
     return lines
 
 
-def proposal_source_message_ids(thread: SddAssetThread) -> list[str]:
+def proposal_source_message_ids(thread: AssetThread) -> list[str]:
     messages = sorted(thread.messages or [], key=lambda item: item.created_at)
     return [
         item.id
@@ -144,16 +144,16 @@ def proposal_source_message_ids(thread: SddAssetThread) -> list[str]:
 def resolve_context_version(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     requested_version_id: str | None,
 ):
     version_id = str(requested_version_id or "").strip()
     if version_id:
         version = (
-            db.query(SddAssetVersion)
+            db.query(AssetVersion)
             .filter(
-                SddAssetVersion.id == version_id,
-                SddAssetVersion.asset_id == thread.asset_id,
+                AssetVersion.id == version_id,
+                AssetVersion.asset_id == thread.asset_id,
             )
             .first()
         )
@@ -161,10 +161,10 @@ def resolve_context_version(
             return version
     if thread.asset and thread.asset.active_version_id:
         active_version = (
-            db.query(SddAssetVersion)
+            db.query(AssetVersion)
             .filter(
-                SddAssetVersion.id == thread.asset.active_version_id,
-                SddAssetVersion.asset_id == thread.asset_id,
+                AssetVersion.id == thread.asset.active_version_id,
+                AssetVersion.asset_id == thread.asset_id,
             )
             .first()
         )

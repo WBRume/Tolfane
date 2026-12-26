@@ -27,8 +27,8 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.domains.case_center.models.case import SddCase
-from app.domains.rag.models import SddRagOutbox, SddRagSyncQueue
+from app.domains.case_center.models.case import Case
+from app.domains.rag.models import RagOutbox, RagSyncQueue
 from app.domains.rag.schemas import RagDocument, RagOutboxStatus, RagQueueStatus
 from app.domains.rag.services.document_builder import build_case_document
 
@@ -43,7 +43,7 @@ def _utcnow() -> datetime:
     return datetime.utcnow()
 
 
-def _fill_row_metadata(row: SddRagOutbox, document: RagDocument, case_id: str) -> None:
+def _fill_row_metadata(row: RagOutbox, document: RagDocument, case_id: str) -> None:
     """将队列界面需要展示的冗余字段写入 outbox。"""
     row.case_id = case_id
     if document.workspace_id:
@@ -74,21 +74,21 @@ def _next_queue_name(db: Session, workspace_id: str | None) -> str:
     """按工作区与日期生成队列名：RAG-{tag}-YYYYMMDD-###（当日自增）。"""
     stamp = _utcnow().strftime("%Y%m%d")
     prefix = f"RAG-{_workspace_tag(workspace_id)}-{stamp}-"
-    count = db.query(func.count(SddRagSyncQueue.id)).filter(SddRagSyncQueue.name.like(f"{prefix}%")).scalar() or 0
+    count = db.query(func.count(RagSyncQueue.id)).filter(RagSyncQueue.name.like(f"{prefix}%")).scalar() or 0
     return f"{prefix}{int(count) + 1:03d}"
 
 
-def get_or_create_running_queue(db: Session, workspace_id: str | None = None) -> SddRagSyncQueue:
+def get_or_create_running_queue(db: Session, workspace_id: str | None = None) -> RagSyncQueue:
     """获取指定工作区当前的 RUNNING 队列；不存在则新建（每工作区至多一个 RUNNING）。"""
-    query = db.query(SddRagSyncQueue).filter(SddRagSyncQueue.status == RagQueueStatus.RUNNING.value)
+    query = db.query(RagSyncQueue).filter(RagSyncQueue.status == RagQueueStatus.RUNNING.value)
     if workspace_id:
-        query = query.filter(SddRagSyncQueue.workspace_id == workspace_id)
+        query = query.filter(RagSyncQueue.workspace_id == workspace_id)
     else:
-        query = query.filter(SddRagSyncQueue.workspace_id.is_(None))
-    queue = query.order_by(SddRagSyncQueue.created_at.desc()).first()
+        query = query.filter(RagSyncQueue.workspace_id.is_(None))
+    queue = query.order_by(RagSyncQueue.created_at.desc()).first()
     if queue is not None:
         return queue
-    queue = SddRagSyncQueue(
+    queue = RagSyncQueue(
         name=_next_queue_name(db, workspace_id),
         workspace_id=workspace_id,
         status=RagQueueStatus.RUNNING.value,
@@ -102,18 +102,18 @@ def get_or_create_running_queue(db: Session, workspace_id: str | None = None) ->
 def _queue_counts(db: Session, queue_id: str) -> tuple[int, int]:
     row = (
         db.query(
-            func.count(SddRagOutbox.id),
+            func.count(RagOutbox.id),
             func.sum(
                 case(
                     (
-                        SddRagOutbox.status == RagOutboxStatus.EXPORTED.value,
+                        RagOutbox.status == RagOutboxStatus.EXPORTED.value,
                         1,
                     ),
                     else_=0,
                 )
             ),
         )
-        .filter(SddRagOutbox.queue_id == queue_id)
+        .filter(RagOutbox.queue_id == queue_id)
         .one()
     )
     return int(row[0] or 0), int(row[1] or 0)
@@ -124,10 +124,10 @@ def _queue_counts(db: Session, queue_id: str) -> tuple[int, int]:
 
 def enqueue_case_published(
     db: Session,
-    case: SddCase,
+    case: Case,
     *,
     diagnosis_result: Any = None,
-) -> SddRagOutbox | None:
+) -> RagOutbox | None:
     """审批通过后入队：追加到该案例工作区当前的 RUNNING 队列（无则自动新建）。
 
     队列按工作区隔离：每个工作区自己的 RUNNING/CONSUMED 与打包下载互不影响。
@@ -139,7 +139,7 @@ def enqueue_case_published(
     """
     key = _doc_key(case.id)
     workspace_id = str(case.workspace_id or "").strip() or None
-    existing = db.query(SddRagOutbox).filter(SddRagOutbox.doc_key == key).first()
+    existing = db.query(RagOutbox).filter(RagOutbox.doc_key == key).first()
     if existing is not None:
         current_version = int((existing.payload_json or {}).get("version", 1) or 1)
         probe_document = build_case_document(
@@ -174,7 +174,7 @@ def enqueue_case_published(
     if document.workspace_id:
         workspace_id = str(document.workspace_id).strip()
     queue = get_or_create_running_queue(db, workspace_id)
-    row = SddRagOutbox(
+    row = RagOutbox(
         doc_key=key,
         payload_json=document.model_dump(),
         status=RagOutboxStatus.QUEUED.value,
@@ -201,25 +201,25 @@ def list_queues(
     status: str | None = None,
     page: int = 1,
     page_size: int = 50,
-) -> tuple[list[SddRagSyncQueue], int]:
+) -> tuple[list[RagSyncQueue], int]:
     """分页列出案例同步队列；队列按工作区归属过滤（workspace_ids=None 表示管理员不限制）。"""
     page_size = max(1, min(int(page_size or 50), 200))
     offset = max(0, (int(page or 1) - 1) * page_size)
 
-    query = db.query(SddRagSyncQueue)
-    count_query = db.query(func.count(SddRagSyncQueue.id))
+    query = db.query(RagSyncQueue)
+    count_query = db.query(func.count(RagSyncQueue.id))
 
     if workspace_ids is not None:
         if not workspace_ids:
             return [], 0
-        query = query.filter(SddRagSyncQueue.workspace_id.in_(list(workspace_ids)))
-        count_query = count_query.filter(SddRagSyncQueue.workspace_id.in_(list(workspace_ids)))
+        query = query.filter(RagSyncQueue.workspace_id.in_(list(workspace_ids)))
+        count_query = count_query.filter(RagSyncQueue.workspace_id.in_(list(workspace_ids)))
     if status:
-        query = query.filter(SddRagSyncQueue.status == status)
-        count_query = count_query.filter(SddRagSyncQueue.status == status)
+        query = query.filter(RagSyncQueue.status == status)
+        count_query = count_query.filter(RagSyncQueue.status == status)
 
     total = int(count_query.scalar() or 0)
-    queues = query.order_by(SddRagSyncQueue.created_at.desc()).offset(offset).limit(page_size).all()
+    queues = query.order_by(RagSyncQueue.created_at.desc()).offset(offset).limit(page_size).all()
     return queues, total
 
 
@@ -228,9 +228,9 @@ def get_queue(
     *,
     queue_id: str,
     workspace_ids: list[str] | None = None,
-) -> SddRagSyncQueue | None:
+) -> RagSyncQueue | None:
     """取单个队列；non-admin 时校验队列归属工作区是否可访问。"""
-    queue = db.query(SddRagSyncQueue).filter(SddRagSyncQueue.id == str(queue_id or "").strip()).first()
+    queue = db.query(RagSyncQueue).filter(RagSyncQueue.id == str(queue_id or "").strip()).first()
     if queue is None:
         return None
     if workspace_ids is not None and (not queue.workspace_id or queue.workspace_id not in workspace_ids):
@@ -245,28 +245,28 @@ def list_queue_cases(
     workspace_ids: list[str] | None = None,
     page: int = 1,
     page_size: int = 50,
-) -> tuple[list[SddRagOutbox], int]:
+) -> tuple[list[RagOutbox], int]:
     """分页列出队列内案例；workspace_ids 限制可下载的工作区。"""
     page_size = max(1, min(int(page_size or 50), 200))
     offset = max(0, (int(page or 1) - 1) * page_size)
 
-    query = db.query(SddRagOutbox).filter(SddRagOutbox.queue_id == queue_id)
-    count_query = db.query(func.count(SddRagOutbox.id)).filter(SddRagOutbox.queue_id == queue_id)
+    query = db.query(RagOutbox).filter(RagOutbox.queue_id == queue_id)
+    count_query = db.query(func.count(RagOutbox.id)).filter(RagOutbox.queue_id == queue_id)
     if workspace_ids is not None:
         if not workspace_ids:
             return [], 0
-        query = query.filter(SddRagOutbox.workspace_id.in_(list(workspace_ids)))
-        count_query = count_query.filter(SddRagOutbox.workspace_id.in_(list(workspace_ids)))
+        query = query.filter(RagOutbox.workspace_id.in_(list(workspace_ids)))
+        count_query = count_query.filter(RagOutbox.workspace_id.in_(list(workspace_ids)))
 
     total = int(count_query.scalar() or 0)
-    rows = query.order_by(SddRagOutbox.created_at.desc()).offset(offset).limit(page_size).all()
+    rows = query.order_by(RagOutbox.created_at.desc()).offset(offset).limit(page_size).all()
     return rows, total
 
 
 # ─────────────────────────── 打包导出 ───────────────────────────
 
 
-def document_from_outbox(row: SddRagOutbox) -> RagDocument | None:
+def document_from_outbox(row: RagOutbox) -> RagDocument | None:
     payload = row.payload_json or {}
     try:
         return RagDocument.model_validate(payload)
@@ -301,7 +301,7 @@ def _render_case_markdown(document: RagDocument, workspace_id: str) -> str:
     return "\n".join(front_matter_lines) + f"# {document.title}\n\n{document.content}\n"
 
 
-def build_zip_bytes(rows: list[SddRagOutbox]) -> bytes:
+def build_zip_bytes(rows: list[RagOutbox]) -> bytes:
     """将 outbox 中的案例 MD 文档打包为一个 ZIP（幂等：可重复生成）。"""
     buffer = io.BytesIO()
     used_names: dict[str, int] = {}
@@ -324,23 +324,21 @@ def build_zip_bytes(rows: list[SddRagOutbox]) -> bytes:
 
 def export_queue_zip(
     db: Session,
-    queue: SddRagSyncQueue,
+    queue: RagSyncQueue,
 ) -> bytes:
     """打包下载整个队列的案例 MD（队列按工作区隔离，调用方已做权限校验）。
 
     只负责生成 ZIP 字节，**不改变任何状态**；
     状态由确认接口在“文件已成功保存到本地”后调用 mark_queue_exported 完成。
     """
-    rows = (
-        db.query(SddRagOutbox).filter(SddRagOutbox.queue_id == queue.id).order_by(SddRagOutbox.created_at.asc()).all()
-    )
+    rows = db.query(RagOutbox).filter(RagOutbox.queue_id == queue.id).order_by(RagOutbox.created_at.asc()).all()
     return build_zip_bytes(rows)
 
 
 def mark_queue_exported(
     db: Session,
-    queue: SddRagSyncQueue,
-) -> SddRagSyncQueue:
+    queue: RagSyncQueue,
+) -> RagSyncQueue:
     """确认队列已成功保存到本地：首次确认时锁定 CONSUMED 终态并标记全部案例 EXPORTED。
 
     幂等：终态后再次确认不改变状态（重试设计）。
@@ -350,9 +348,7 @@ def mark_queue_exported(
     now = _utcnow()
     queue.status = RagQueueStatus.CONSUMED.value
     queue.consumed_at = now
-    rows = (
-        db.query(SddRagOutbox).filter(SddRagOutbox.queue_id == queue.id).order_by(SddRagOutbox.created_at.asc()).all()
-    )
+    rows = db.query(RagOutbox).filter(RagOutbox.queue_id == queue.id).order_by(RagOutbox.created_at.asc()).all()
     for row in rows:
         row.status = RagOutboxStatus.EXPORTED.value
         row.exported_at = now
@@ -365,7 +361,7 @@ def mark_queue_exported(
 
 def build_single_case_markdown(
     db: Session,
-    row: SddRagOutbox,
+    row: RagOutbox,
 ) -> str:
     """生成单个案例的 Markdown 文本（供再次下载/单案例下载）。"""
     document = document_from_outbox(row)
@@ -375,7 +371,7 @@ def build_single_case_markdown(
     return _render_case_markdown(document, workspace_id)
 
 
-def mark_case_exported(db: Session, row: SddRagOutbox) -> None:
+def mark_case_exported(db: Session, row: RagOutbox) -> None:
     """案例已成功下载：锁定标记为已导出；可重下（不改变队列状态）。"""
     if str(row.status or "") != RagOutboxStatus.EXPORTED.value:
         row.status = RagOutboxStatus.EXPORTED.value

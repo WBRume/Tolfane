@@ -93,7 +93,7 @@ class GitWorktreeServiceTest(unittest.TestCase):
             )
             self.assertFalse(os.path.exists(workspace_path))
             self.assertTrue(os.path.isdir(archived_path))
-            self.assertTrue(os.path.isfile(os.path.join(archived_path, ".sdd_workspace_archive.json")))
+            self.assertTrue(os.path.isfile(os.path.join(archived_path, ".workspace-archive.json")))
 
             git_worktree_service.restore_archived_workspace(
                 archive_path=archived_path,

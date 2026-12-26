@@ -12,7 +12,7 @@ from app.agents import (
     reset_agent_attempt,
 )
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     publishing as ai_publishing,
 )
@@ -27,7 +27,7 @@ from app.domains.ai.services.jobs import (
 )
 from app.domains.ai.services.jobs.registry import runtime as ai_runtime
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from tests.ai.jobs.ai_job_test_utils import patched_ai_job_db
 
 
@@ -46,7 +46,7 @@ def _seed(SessionLocal):
     try:
         user = User(id="user-1", email="u@example.com", hashed_password="x", display_name="U")
         workspace = Workspace(id="ws-1", name="W", owner_id=user.id)
-        task = SddTask(
+        task = Task(
             id="task-1",
             workspace_id="ws-1",
             creator_id="user-1",
@@ -55,7 +55,7 @@ def _seed(SessionLocal):
             status="RUNNING",
             session_revision=3,
         )
-        job = SddAiJob(
+        job = AiJob(
             id="job-1",
             workspace_id="ws-1",
             task_id="task-1",
@@ -126,7 +126,7 @@ class UpdateJobStateOffloadTest(unittest.IsolatedAsyncioTestCase):
 
         check = SessionLocal()
         try:
-            job = check.query(SddAiJob).filter(SddAiJob.id == "job-1").one()
+            job = check.query(AiJob).filter(AiJob.id == "job-1").one()
             self.assertEqual(job.status, AiJobStatus.RUNNING)
             self.assertIsNotNone(job.started_at)
         finally:
@@ -173,7 +173,7 @@ class UpdateJobStateOffloadTest(unittest.IsolatedAsyncioTestCase):
         # task revision 已被 undo 推进（不再匹配 job）
         setup = SessionLocal()
         try:
-            task = setup.query(SddTask).filter(SddTask.id == "task-1").one()
+            task = setup.query(Task).filter(Task.id == "task-1").one()
             task.session_revision = 9
             setup.commit()
         finally:
@@ -198,7 +198,7 @@ class UpdateJobStateOffloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(broadcasted, [])
         check = SessionLocal()
         try:
-            job = check.query(SddAiJob).filter(SddAiJob.id == "job-1").one()
+            job = check.query(AiJob).filter(AiJob.id == "job-1").one()
             self.assertEqual(job.status, AiJobStatus.PENDING)
         finally:
             check.close()
@@ -211,7 +211,7 @@ class UpdateJobStateOffloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job_id, "job-1")
         check = SessionLocal()
         try:
-            job = check.query(SddAiJob).filter(SddAiJob.id == "job-1").one()
+            job = check.query(AiJob).filter(AiJob.id == "job-1").one()
             self.assertEqual(job.status, AiJobStatus.RUNNING)
         finally:
             check.close()

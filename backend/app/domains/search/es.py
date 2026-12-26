@@ -48,11 +48,13 @@ def index_mapping(dimension=None, *, compact=False):
         }
     )
     for field in ("title", "content_text"):
-        props[field] = {"type": "text", "analyzer": "tf_text", "index_options": "freqs" if compact else "offsets"}
+        props[field] = {"type": "text", "analyzer": "search_text", "index_options": "freqs" if compact else "offsets"}
     props["symbols"] = {
         "type": "keyword",
-        "normalizer": "tf_lower",
-        "fields": {"parts": {"type": "text", "analyzer": "tf_symbol_index", "search_analyzer": "tf_symbol_search"}},
+        "normalizer": "search_lower",
+        "fields": {
+            "parts": {"type": "text", "analyzer": "search_symbol_index", "search_analyzer": "search_symbol_search"}
+        },
     }
     if compact:
         props["symbols"]["fields"]["parts"]["index_options"] = "freqs"
@@ -77,24 +79,24 @@ def index_mapping(dimension=None, *, compact=False):
             "refresh_interval": "2s",
             "analysis": {
                 "analyzer": {
-                    "tf_text": {
+                    "search_text": {
                         "type": "custom",
                         "tokenizer": "standard",
                         "filter": ["cjk_width", "lowercase", "cjk_bigram"],
                     },
-                    "tf_symbol_index": {
+                    "search_symbol_index": {
                         "type": "custom",
                         "tokenizer": "keyword",
-                        "filter": ["tf_symbol_parts", "lowercase", "flatten_graph"],
+                        "filter": ["search_symbol_parts", "lowercase", "flatten_graph"],
                     },
-                    "tf_symbol_search": {
+                    "search_symbol_search": {
                         "type": "custom",
                         "tokenizer": "keyword",
-                        "filter": ["tf_symbol_parts", "lowercase"],
+                        "filter": ["search_symbol_parts", "lowercase"],
                     },
                 },
-                "filter": {"tf_symbol_parts": {"type": "word_delimiter_graph", "preserve_original": True}},
-                "normalizer": {"tf_lower": {"type": "custom", "filter": ["lowercase"]}},
+                "filter": {"search_symbol_parts": {"type": "word_delimiter_graph", "preserve_original": True}},
+                "normalizer": {"search_lower": {"type": "custom", "filter": ["lowercase"]}},
             },
         },
         "mappings": {

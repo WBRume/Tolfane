@@ -8,13 +8,13 @@ They must pass BEFORE and AFTER the service file refactoring.
 from fastapi.testclient import TestClient
 
 from app.domains.task.models.task import (
-    SddTask,
+    Task,
     TaskStatus,
 )
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementStatus,
-    SddRequirement,
-    SddTaskRequirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from tests.workspace_asset.test_workspace_asset_boundary import (
@@ -26,14 +26,14 @@ from tests.workspace_asset.test_workspace_asset_boundary import (
 
 
 def _seed_requirement_link(db, workspace, task, user):
-    requirement = SddRequirement(
+    requirement = Requirement(
         id="req-task-detail",
         workspace_id=workspace.id,
         created_by_id=user.id,
         title="Task Detail must track real process assets",
         status=RequirementStatus.READY,
     )
-    link = SddTaskRequirement(
+    link = TaskRequirement(
         id="link-task-detail",
         workspace_id=workspace.id,
         requirement_id=requirement.id,
@@ -48,13 +48,13 @@ def _seed_requirement_link(db, workspace, task, user):
 
 def _set_task_done(db, workspace_id, task_id):
     """Set task status to DONE so evidence can be created."""
-    task = db.query(SddTask).filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.workspace_id == workspace_id, Task.id == task_id).first()
     if task:
         task.status = TaskStatus.COMPLETED
         db.commit()
 
 
-# Import SddTask for the helper above
+# Import Task for the helper above
 
 # ---------------------------------------------------------------------------
 # Helper: get entity from section endpoint

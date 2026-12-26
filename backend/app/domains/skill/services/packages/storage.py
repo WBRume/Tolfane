@@ -13,7 +13,8 @@ import unicodedata
 from collections.abc import Iterable
 
 from app.config import settings
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.core.workspace_paths import SKILL_PRIVATE_DIRS
+from app.domains.skill.models.skill import Skill, SkillDimension
 
 
 class SkillStorageError(ValueError):
@@ -248,7 +249,7 @@ def package_relative_path(
     return rel_path
 
 
-def package_abs_path(skill: SddSkill) -> str:
+def package_abs_path(skill: Skill) -> str:
     return ensure_root_relative(skill.package_path)
 
 
@@ -290,7 +291,7 @@ def remove_package_dir(package_abs_path: str) -> None:
         raise SkillStorageError("Failed to delete skill package directory")
 
 
-def safe_join_package_file(skill: SddSkill, relative_path: str) -> str:
+def safe_join_package_file(skill: Skill, relative_path: str) -> str:
     package_root = package_abs_path(skill)
     rel = normalize_relative_path(relative_path)
     target = os.path.abspath(os.path.join(package_root, rel))
@@ -301,7 +302,7 @@ def safe_join_package_file(skill: SddSkill, relative_path: str) -> str:
 
 def init_package_layout(
     *,
-    skill: SddSkill,
+    skill: Skill,
     entry_file_path: str,
     manifest_path: str | None,
     entry_content: str,
@@ -361,7 +362,7 @@ def init_package_layout(
             file.write(_normalize_text_for_storage(str(manifest_content)))
 
 
-def import_package_from_directory(*, skill: SddSkill, source_dir: str) -> None:
+def import_package_from_directory(*, skill: Skill, source_dir: str) -> None:
     source_root = os.path.abspath(str(source_dir or "").strip())
     if not source_root or not os.path.isdir(source_root):
         raise SkillStorageError("Source skill directory does not exist")
@@ -420,7 +421,7 @@ def _validate_replacement_source(source_root: str) -> None:
                 raise SkillStorageError("Symlink is not allowed in skill package")
 
 
-def replace_package_contents_from_directory(*, skill: SddSkill, source_dir: str) -> None:
+def replace_package_contents_from_directory(*, skill: Skill, source_dir: str) -> None:
     source_root = os.path.abspath(str(source_dir or "").strip())
     if not source_root or not os.path.isdir(source_root):
         raise SkillStorageError("Source skill directory does not exist")
@@ -433,7 +434,7 @@ def replace_package_contents_from_directory(*, skill: SddSkill, source_dir: str)
     os.makedirs(target_root, exist_ok=True)
 
     for name in os.listdir(target_root):
-        if name in {".git", ".sdd-internal"}:
+        if name in {".git", *SKILL_PRIVATE_DIRS}:
             continue
         abs_path = os.path.join(target_root, name)
         if os.path.isdir(abs_path) and not os.path.islink(abs_path):
@@ -474,13 +475,13 @@ def replace_package_contents_from_directory(*, skill: SddSkill, source_dir: str)
                 dst_handle.write(payload)
 
 
-def list_worktree_files(skill: SddSkill) -> list[str]:
+def list_worktree_files(skill: Skill) -> list[str]:
     root = package_abs_path(skill)
     if not os.path.isdir(root):
         return []
     result: list[str] = []
     for walk_root, dir_names, file_names in os.walk(root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", ".sdd-internal"}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
         for file_name in file_names:
             abs_file = os.path.join(walk_root, file_name)
             rel = normalize_path(os.path.relpath(abs_file, root))
@@ -491,13 +492,13 @@ def list_worktree_files(skill: SddSkill) -> list[str]:
     return result
 
 
-def list_worktree_entries(skill: SddSkill) -> list[dict[str, str]]:
+def list_worktree_entries(skill: Skill) -> list[dict[str, str]]:
     root = package_abs_path(skill)
     if not os.path.isdir(root):
         return []
     result: list[dict[str, str]] = []
     for walk_root, dir_names, file_names in os.walk(root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", ".sdd-internal"}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
 
         for dir_name in dir_names:
             abs_dir = os.path.join(walk_root, dir_name)
@@ -569,7 +570,7 @@ def build_tree(paths: Iterable[object]) -> list[dict[str, object]]:
     return _to_nodes(root)
 
 
-def read_worktree_file(skill: SddSkill, path: str) -> bytes:
+def read_worktree_file(skill: Skill, path: str) -> bytes:
     abs_path = safe_join_package_file(skill, path)
     if not os.path.isfile(abs_path):
         raise FileNotFoundError(f"File not found: {path}")
@@ -589,7 +590,7 @@ def is_binary_bytes(data: bytes) -> bool:
         return True
 
 
-def write_worktree_text_file(skill: SddSkill, path: str, content: str) -> int:
+def write_worktree_text_file(skill: Skill, path: str, content: str) -> int:
     normalized = normalize_relative_path(path)
     payload = _normalize_text_for_storage(str(content or ""))
     max_size = int(getattr(settings, "SKILL_MAX_TEXT_FILE_SIZE_BYTES", 10 * 1024 * 1024))
@@ -603,7 +604,7 @@ def write_worktree_text_file(skill: SddSkill, path: str, content: str) -> int:
     return len(encoded)
 
 
-def create_worktree_node(skill: SddSkill, path: str, node_type: str, content: str | None = None) -> None:
+def create_worktree_node(skill: Skill, path: str, node_type: str, content: str | None = None) -> None:
     normalized = normalize_relative_path(path)
     target = safe_join_package_file(skill, normalized)
     if os.path.exists(target):
@@ -616,7 +617,7 @@ def create_worktree_node(skill: SddSkill, path: str, node_type: str, content: st
         file.write(_normalize_text_for_storage(str(content or "")))
 
 
-def delete_worktree_path(skill: SddSkill, path: str) -> None:
+def delete_worktree_path(skill: Skill, path: str) -> None:
     normalized = normalize_relative_path(path)
     target = safe_join_package_file(skill, normalized)
     if not os.path.lexists(target):
@@ -629,7 +630,7 @@ def delete_worktree_path(skill: SddSkill, path: str) -> None:
         os.remove(target)
 
 
-def move_worktree_path(skill: SddSkill, old_path: str, new_path: str) -> None:
+def move_worktree_path(skill: Skill, old_path: str, new_path: str) -> None:
     old_normalized = normalize_relative_path(old_path)
     new_normalized = normalize_relative_path(new_path)
     source = safe_join_package_file(skill, old_normalized)

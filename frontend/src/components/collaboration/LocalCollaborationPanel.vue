@@ -881,8 +881,8 @@ async function confirmRestore() {
   background: #eff6ff;
   color: #0284c7;
 }
-.spin { animation: tf-spin 0.9s linear infinite; }
-@keyframes tf-spin { to { transform: rotate(360deg); } }
+.spin { animation: collaboration-spin 0.9s linear infinite; }
+@keyframes collaboration-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation-duration: 3s; }
 }

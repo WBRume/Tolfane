@@ -5,8 +5,8 @@ from app.database import Base
 from app.domains.auth.models.user import generate_uuid
 
 
-class SddRequirementDocument(Base):
-    __tablename__ = "sdd_requirement_documents"
+class RequirementDocument(Base):
+    __tablename__ = "requirement_documents"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -17,8 +17,8 @@ class SddRequirementDocument(Base):
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
-class SddRequirementDocumentLink(Base):
-    __tablename__ = "sdd_requirement_document_links"
+class RequirementDocumentLink(Base):
+    __tablename__ = "requirement_document_links"
     __table_args__ = (
         UniqueConstraint("requirement_id", "document_id", name="uq_requirement_document"),
         UniqueConstraint("requirement_id", "task_asset_id", name="uq_requirement_task_document"),
@@ -29,12 +29,10 @@ class SddRequirementDocumentLink(Base):
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    requirement_id = Column(
-        String(36), ForeignKey("sdd_requirements.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    requirement_id = Column(String(36), ForeignKey("requirements.id", ondelete="CASCADE"), nullable=False, index=True)
     document_id = Column(
-        String(36), ForeignKey("sdd_requirement_documents.id", ondelete="CASCADE"), nullable=True, index=True
+        String(36), ForeignKey("requirement_documents.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    task_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="CASCADE"), nullable=True, index=True)
+    task_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="CASCADE"), nullable=True, index=True)
     creator_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())

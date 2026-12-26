@@ -10,12 +10,12 @@ const params = new URLSearchParams(location.hash.slice(`#${TASK_FLOAT_ROUTE}?`.l
 const id = params.get('id')
 const workspaceId = params.get('workspaceId')
 const taskId = params.get('taskId')
-if (!id || !workspaceId || !taskId || !window.sddTaskFloat) {
+if (!id || !workspaceId || !taskId || !window.taskFloatControls) {
   throw new Error('Missing task float context')
 }
 
-api.defaults.baseURL = buildApiBaseUrl(localStorage.getItem('sdd_server_url') || DEFAULT_SERVER_URL)
-createApp(TaskFloatWindow, { id, workspaceId, taskId, controls: window.sddTaskFloat })
+api.defaults.baseURL = buildApiBaseUrl(localStorage.getItem('api.serverUrl') || DEFAULT_SERVER_URL)
+createApp(TaskFloatWindow, { id, workspaceId, taskId, controls: window.taskFloatControls })
   .use(createPinia())
   .use(i18n)
   .mount('#app')

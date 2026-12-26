@@ -2,9 +2,9 @@
 
 from uuid import UUID, uuid4
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.constants import queue_key_for_task
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import status_machine as sm
 from app.workspace_host import client as workspace_host
 
@@ -95,7 +95,7 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
             payload_json={"event_type": "chat_message", **task_session_service._chat_message_event_dto(db, message)},
         )
     )
-    job = SddAiJob(
+    job = AiJob(
         id=attempt_id,
         workspace_id=task.workspace_id,
         task_id=task.id,
@@ -130,10 +130,10 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
 def prepare_job(db, job_id, token):
     from app.domains.ai.services.jobs.fencing import attempt_is_current_sync
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or not attempt_is_current_sync(db, job_id=job_id, run_token=token):
         raise UpdateError("Agent 适配任务已过期。")
-    task = db.get(SddTask, job.task_id)
+    task = db.get(Task, job.task_id)
     plan = storage.load(task, job.context_json["operation_id"])
     if plan["state"] != "ADAPTING" or plan["job_id"] != job.id:
         raise UpdateError("代码适配请求已变化。")
@@ -165,7 +165,7 @@ def settle(db, job_id):
 
     from app.domains.ai.services.jobs.constants import FINAL_STATUSES
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or job.status not in {*FINAL_STATUSES, AiJobStatus.INTERRUPTED}:
         return
     if job.status == AiJobStatus.INTERRUPTED:
@@ -173,7 +173,7 @@ def settle(db, job_id):
 
         if row_has_leaked_interrupted_ownership(job):
             return
-    task = db.query(SddTask).filter_by(id=job.task_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=job.task_id).with_for_update().one()
     plan = storage.load(task, job.context_json["operation_id"])
     if plan["state"] != "ADAPTING" or plan["job_id"] != job.id:
         return

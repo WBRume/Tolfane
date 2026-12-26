@@ -25,7 +25,7 @@ from app.domains.task.models.session_share import (
     TaskShareSuggestion,
     TaskShareSuggestionStatus,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.session_share_service import ShareError
 
 
@@ -85,7 +85,7 @@ def submit_suggestion_in_txn(
     db: Session,
     *,
     share: TaskSessionShare,
-    task: SddTask,
+    task: Task,
     visitor_id: str,
     content: str,
     display_name: str | None,
@@ -223,7 +223,7 @@ def patch_suggestion_in_txn(
     action: str,
     expected_version: int,
     edited_content: str | None,
-    task: SddTask,
+    task: Task,
 ) -> TaskShareSuggestion:
     """edit / adopt / dismiss：version 条件更新，冲突返回 409。"""
     if int(row.version or 1) != int(expected_version):

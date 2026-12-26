@@ -1,5 +1,5 @@
 import { createDesktopApi } from '../../desktop/api'
-import type { DesktopSaveRequest } from '../types/sddDesktop'
+import type { DesktopSaveRequest } from '../types/desktop'
 import { configureNativeHttp } from '../utils/http'
 
 export async function initializeTaskFloatRuntime(): Promise<void> {
@@ -8,7 +8,7 @@ export async function initializeTaskFloatRuntime(): Promise<void> {
     import('@tauri-apps/plugin-http'),
   ])
   configureNativeHttp(fetch)
-  window.sddTaskFloat = {
+  window.taskFloatControls = {
     close: () => invoke('task_float_finish', { returnToClient: false }),
     returnToClient: () => invoke('task_float_finish', { returnToClient: true }),
     drag: navigator.platform.startsWith('Mac') ? request => invoke('task_float_drag', { request }) : undefined,
@@ -16,7 +16,7 @@ export async function initializeTaskFloatRuntime(): Promise<void> {
 }
 
 export async function initializeDesktopRuntime(): Promise<void> {
-  if (window.sddDesktop || !('__TAURI_INTERNALS__' in window)) return
+  if (window.desktopApi || !('__TAURI_INTERNALS__' in window)) return
   const [{ invoke }, { listen }, { fetch }, { getCurrentWindow }] = await Promise.all([
     import('@tauri-apps/api/core'),
     import('@tauri-apps/api/event'),
@@ -35,7 +35,7 @@ export async function initializeDesktopRuntime(): Promise<void> {
   window.addEventListener('beforeunload', unlisten, { once: true })
   const platform = await invoke<string>('desktop_platform')
   configureNativeHttp(fetch)
-  window.sddDesktop = createDesktopApi({
+  window.desktopApi = createDesktopApi({
     runtime: 'tauri',
     platform,
     secondaryWorkspaceWindow: getCurrentWindow().label !== 'main',

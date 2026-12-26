@@ -26,7 +26,7 @@ from app.core.redis_client import close_redis_client
 from app.database import SessionLocal
 from app.domains.ai.routers import agent, queue, speech
 from app.domains.ai.services.jobs import workers as ai_job_workers
-from app.domains.asset.models.asset import SddAsset
+from app.domains.asset.models.asset import Asset
 from app.domains.asset.routers import assets as asset_assets
 from app.domains.asset.routers import decision
 from app.domains.asset.ws.asset_discussion_manager import asset_discussion_ws_manager
@@ -58,7 +58,7 @@ from app.domains.search import router as search_router
 from app.domains.skill.routers import skill
 from app.domains.system_config.routers import admin_storage, system_config
 from app.domains.system_config.routers import features as feature_configs
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.routers import public_session_shares, task, task_closeout
 from app.domains.task.services import pre_input_worker as pre_input_deadline_worker
 from app.domains.task.services.status_machine import StatusTransitionError
@@ -277,15 +277,15 @@ async def _authenticate_task_ws(websocket: WebSocket, task_id: str) -> dict | No
                     User.display_name,
                     User.avatar_url,
                     User.avatar_svg,
-                    SddTask.workspace_id,
+                    Task.workspace_id,
                     WorkspaceMember.is_expert,
                     User.is_admin,
-                    SddTask.execution_location,
+                    Task.execution_location,
                 )
                 .filter(
                     User.id == user_id,
-                    SddTask.id == task_id,
-                    WorkspaceMember.workspace_id == SddTask.workspace_id,
+                    Task.id == task_id,
+                    WorkspaceMember.workspace_id == Task.workspace_id,
                     WorkspaceMember.user_id == User.id,
                 )
                 .first()
@@ -550,7 +550,7 @@ async def notification_websocket_endpoint(websocket: WebSocket):
 async def asset_discussion_websocket_endpoint(websocket: WebSocket, asset_id: str):
     ws_context = await _authenticate_resource_ws(
         websocket,
-        resource_model=SddAsset,
+        resource_model=Asset,
         resource_id=asset_id,
     )
     if not ws_context:

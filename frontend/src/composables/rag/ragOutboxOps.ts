@@ -1,5 +1,5 @@
 import api from '@/utils/api'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import type {
   RagQueueCaseItem,
   RagQueueCasePageResponse,
@@ -118,7 +118,7 @@ export const saveBlobToDisk = async (
   blob: Blob,
   filename: string,
 ): Promise<SaveToDiskResult> => {
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   if (desktop?.download) {
     try {
       const result = await desktop.download.save({

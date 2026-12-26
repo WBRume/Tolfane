@@ -261,9 +261,9 @@ def task_profile(task_id):
     with SessionLocal() as db:
         row = db.get(TaskExecutionBinding, task_id)
         if not row:
-            from app.domains.task.models.task import SddTask
+            from app.domains.task.models.task import Task
 
-            task = db.get(SddTask, task_id)
+            task = db.get(Task, task_id)
             if task and is_local(task):
                 raise ResourceError("本地执行绑定缺失，不能退回服务器执行", "RESOURCE_BINDING_MISSING")
         if not row:

@@ -16,7 +16,7 @@ import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.agents.contract import AgentRunResult
 from app.agents.supervision import TerminationResult
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import attempts as ai_attempts
 from app.domains.ai.services.jobs import (
     executors as ai_executors,
@@ -45,7 +45,7 @@ from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus
 from app.domains.task.models.task import (
-    SddTask,
+    Task,
     TaskStatus,
 )
 from app.domains.task.services import (
@@ -67,7 +67,7 @@ def _build_session(*, expire_on_commit=False, autoflush=True):
 def _seed_task(db, *, task_status=TaskStatus.RUNNING, job_status=AiJobStatus.RUNNING):
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -78,7 +78,7 @@ def _seed_task(db, *, task_status=TaskStatus.RUNNING, job_status=AiJobStatus.RUN
         session_generation=0,
         session_revision=0,
     )
-    job = SddAiJob(
+    job = AiJob(
         id="job-1",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -359,14 +359,14 @@ def test_undo_commits_before_deleted_message_is_accessed_and_ignores_broadcast_f
     check_db = SessionLocal()
     try:
         assert check_db.query(ChatMessage).filter(ChatMessage.id == message_id).first() is None
-        stored_job = check_db.query(SddAiJob).filter(SddAiJob.id == job_id).one()
+        stored_job = check_db.query(AiJob).filter(AiJob.id == job_id).one()
         assert stored_job.prompt_text is None
         assert stored_job.result_json == {"redacted": True, "reason": "session_undo"}
         assert (
             check_db.query(TaskSessionTurn).filter(TaskSessionTurn.id == turn_id).one().status
             == TaskSessionTurnStatus.REVERTED
         )
-        assert check_db.query(SddTask).filter(SddTask.id == task_id).one().status == TaskStatus.ROUND_COMPLETED
+        assert check_db.query(Task).filter(Task.id == task_id).one().status == TaskStatus.ROUND_COMPLETED
     finally:
         check_db.close()
 
@@ -456,7 +456,7 @@ def test_interrupt_without_engine_only_stops_current_attempt(monkeypatch, provid
         job.run_token = "active-token"
         job.worker_boot_id = ai_registry.WORKER_BOOT_ID
         db.add(
-            SddAiJob(
+            AiJob(
                 id="earlier-job",
                 workspace_id=job.workspace_id,
                 task_id=task.id,
@@ -491,7 +491,7 @@ def test_interrupt_without_engine_only_stops_current_attempt(monkeypatch, provid
         assert result["job"]["status"] == "TERMINATING"
         db.refresh(job)
         assert job.context_json["termination_mode"] == "INTERRUPT"
-        assert db.get(SddAiJob, "earlier-job").status == AiJobStatus.INTERRUPTED
+        assert db.get(AiJob, "earlier-job").status == AiJobStatus.INTERRUPTED
         assert cancelled == [job.id]
         assert asyncio.run(stop())["duplicate"] is True
         assert cancelled == [job.id]
@@ -543,7 +543,7 @@ async def test_resume_reaps_the_previous_attempt_when_its_stop_lease_expires(mon
     async def reap(*, task_id):
         assert task_id == "task-1"
         with factory.begin() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             if datetime.utcnow() >= job.lease_expires_at:
                 job.status = AiJobStatus.INTERRUPTED
                 job.lease_expires_at = None
@@ -557,7 +557,7 @@ async def test_resume_reaps_the_previous_attempt_when_its_stop_lease_expires(mon
             # The monotonic wait reaches its wake-up point while the wall
             # clock still reports a live stop lease.
             return 0.001
-        db.get(SddAiJob, job_id).lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.get(AiJob, job_id).lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
         return 0
 
     reaper_spy = AsyncMock(side_effect=reap)
@@ -568,7 +568,7 @@ async def test_resume_reaps_the_previous_attempt_when_its_stop_lease_expires(mon
     assert reaper_spy.await_count == 2
     assert len(samples) == max(2, early_samples + 1)
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.INTERRUPTED
+        assert db.get(AiJob, job_id).status == AiJobStatus.INTERRUPTED
 
 
 def test_task_resume_requires_interrupted_status(monkeypatch):
@@ -611,7 +611,7 @@ async def test_resume_waits_for_running_job_to_record_abnormal_interruption(monk
         nonlocal reads
         reads += 1
         if reads == 3:
-            old = db.get(SddAiJob, job_id)
+            old = db.get(AiJob, job_id)
             old.status = AiJobStatus.INTERRUPTED
             old.lease_expires_at = None
         return read_active(db, target)
@@ -678,7 +678,7 @@ def test_task_resume_keeps_a_recoverable_owner_until_checkpoint(monkeypatch, ses
     assert scheduled == [submission_id]
     db.refresh(job)
     assert job.status == AiJobStatus.INTERRUPTED
-    assert db.query(SddAiJob).count() == 1
+    assert db.query(AiJob).count() == 1
     asyncio.run(chat_submission_service._run(submission_id))
 
     db.refresh(task)
@@ -686,12 +686,12 @@ def test_task_resume_keeps_a_recoverable_owner_until_checkpoint(monkeypatch, ses
     if checkpoint_fails:
         assert task.status == TaskStatus.INTERRUPTED
         assert job.status == AiJobStatus.INTERRUPTED
-        assert db.query(SddAiJob).count() == 1
+        assert db.query(AiJob).count() == 1
         assert db.query(ChatMessage).count() == 0
         assert db.get(TaskChatSubmission, submission_id).status == "FAILED"
         assert not enqueued
         return
-    resume_job = db.query(SddAiJob).filter(SddAiJob.id != job.id).one()
+    resume_job = db.query(AiJob).filter(AiJob.id != job.id).one()
     assert task.status == TaskStatus.RUNNING
     assert task.reading_change_seq == 1
     assert task.session_id == session_id
@@ -717,7 +717,7 @@ def test_task_resume_keeps_a_recoverable_owner_until_checkpoint(monkeypatch, ses
     )
     assert duplicate["submission"]["id"] == submission_id
     assert duplicate["submission"]["ai_job_id"] == resume_job.id
-    assert db.query(SddAiJob).count() == 2
+    assert db.query(AiJob).count() == 2
     for changed in (
         {"new_agent_session": True},
         {"metadata_json": {"agent_model": {"backend": "opencode", "model": "different-model"}}},
@@ -809,8 +809,8 @@ def test_execute_job_failure_converges_running_resume_attempt_to_interrupted(mon
 
     check_db = SessionLocal()
     try:
-        interrupted = check_db.query(SddAiJob).filter(SddAiJob.id == job.id).one()
-        check_task = check_db.query(SddTask).filter(SddTask.id == task.id).one()
+        interrupted = check_db.query(AiJob).filter(AiJob.id == job.id).one()
+        check_task = check_db.query(Task).filter(Task.id == task.id).one()
         assert interrupted.status == AiJobStatus.INTERRUPTED
         assert "simulated resume executor failure" in interrupted.interrupt_reason
         assert check_task.status == TaskStatus.INTERRUPTED
@@ -822,7 +822,7 @@ def test_startup_recovery_schedules_requirement_preview_queues(monkeypatch):
     SessionLocal = _build_session()
     db = SessionLocal()
     task, _job = _seed_task(db, task_status=TaskStatus.RUNNING, job_status=AiJobStatus.SUCCESS)
-    managed = SddAiJob(
+    managed = AiJob(
         id="managed-pending",
         workspace_id=task.workspace_id,
         task_id=task.id,
@@ -831,7 +831,7 @@ def test_startup_recovery_schedules_requirement_preview_queues(monkeypatch):
         status=AiJobStatus.PENDING,
         creator_id="user-1",
     )
-    preview = SddAiJob(
+    preview = AiJob(
         id="requirement-pending",
         workspace_id=task.workspace_id,
         channel=AiJobChannel.ASSET_THREAD,
@@ -863,7 +863,7 @@ def test_execute_job_dispatches_requirement_preview_jobs(monkeypatch):
     SessionLocal = _build_session()
     db = SessionLocal()
     task, _job = _seed_task(db, task_status=TaskStatus.RUNNING, job_status=AiJobStatus.SUCCESS)
-    preview_job = SddAiJob(
+    preview_job = AiJob(
         id="preview-job-1",
         workspace_id=task.workspace_id,
         channel=AiJobChannel.ASSET_THREAD,
@@ -909,7 +909,7 @@ def test_ai_job_queue_blocks_only_on_interrupted_job_with_ownership(monkeypatch,
     task, job = _seed_task(db, task_status=TaskStatus.RUNNING, job_status=AiJobStatus.INTERRUPTED)
     if owns_process:
         job.process_containment_id = "previous-attempt"
-    pending = SddAiJob(
+    pending = AiJob(
         id="job-2",
         workspace_id="ws-1",
         task_id=task.id,
@@ -930,7 +930,7 @@ def test_ai_job_queue_blocks_only_on_interrupted_job_with_ownership(monkeypatch,
     assert claimed == (None if owns_process else "job-2")
     check_db = SessionLocal()
     try:
-        assert check_db.get(SddAiJob, "job-2").status == (AiJobStatus.PENDING if owns_process else AiJobStatus.RUNNING)
+        assert check_db.get(AiJob, "job-2").status == (AiJobStatus.PENDING if owns_process else AiJobStatus.RUNNING)
     finally:
         check_db.close()
 
@@ -939,7 +939,7 @@ def test_ai_job_queue_pauses_failed_task_pending_jobs(monkeypatch):
     SessionLocal = _build_session()
     db = SessionLocal()
     task, job = _seed_task(db, task_status=TaskStatus.FAILED, job_status=AiJobStatus.SUCCESS)
-    pending = SddAiJob(
+    pending = AiJob(
         id="job-2",
         workspace_id="ws-1",
         task_id=task.id,
@@ -959,8 +959,8 @@ def test_ai_job_queue_pauses_failed_task_pending_jobs(monkeypatch):
     assert ai_store.take_next_pending_job_id_sync(f"{AiJobChannel.TASK_CHAT.value}:task-1") is None
     check_db = SessionLocal()
     try:
-        assert check_db.query(SddAiJob).filter(SddAiJob.id == "job-2").first().status == AiJobStatus.PENDING
-        assert check_db.query(SddAiJob).filter(SddAiJob.id == job.id).first().status == AiJobStatus.SUCCESS
+        assert check_db.query(AiJob).filter(AiJob.id == "job-2").first().status == AiJobStatus.PENDING
+        assert check_db.query(AiJob).filter(AiJob.id == job.id).first().status == AiJobStatus.SUCCESS
     finally:
         check_db.close()
 
@@ -1043,8 +1043,8 @@ def test_finalize_timeout_marks_task_and_job_interrupted(monkeypatch):
 
     check_db = SessionLocal()
     try:
-        check_task = check_db.query(SddTask).filter(SddTask.id == task.id).first()
-        check_job = check_db.query(SddAiJob).filter(SddAiJob.id == job.id).first()
+        check_task = check_db.query(Task).filter(Task.id == task.id).first()
+        check_job = check_db.query(AiJob).filter(AiJob.id == job.id).first()
         assert check_task.status == TaskStatus.INTERRUPTED
         assert check_task.session_id == "session-1"
         assert check_task.interrupt_reason and "timed out" in check_task.interrupt_reason
@@ -1087,8 +1087,8 @@ def test_finalize_auto_failure_marks_task_and_job_interrupted(monkeypatch):
 
     check_db = SessionLocal()
     try:
-        check_task = check_db.query(SddTask).filter(SddTask.id == task.id).first()
-        check_job = check_db.query(SddAiJob).filter(SddAiJob.id == job.id).first()
+        check_task = check_db.query(Task).filter(Task.id == task.id).first()
+        check_job = check_db.query(AiJob).filter(AiJob.id == job.id).first()
         assert check_task.status == TaskStatus.INTERRUPTED
         assert check_task.session_id == "session-1"
         assert check_task.interrupt_reason and "API quota exceeded" in check_task.interrupt_reason

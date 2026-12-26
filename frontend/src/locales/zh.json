@@ -4980,7 +4980,7 @@
     "workspace_root_effect_scope": "新建工作区只使用服务端生成的目录。",
     "workspace_root_enabled": "工作区根目录已配置",
     "workspace_root_disabled": "工作区根目录未配置",
-    "workspace_root_placeholder": "例如：D:\\sdd（留空 = 使用 env 默认值）",
+    "workspace_root_placeholder": "例如：D:\\workspaces（留空 = 使用 env 默认值）",
     "workspace_root_invalid": "请输入绝对路径，且不能是文件系统根目录",
     "save": "保存",
     "saving": "保存中...",

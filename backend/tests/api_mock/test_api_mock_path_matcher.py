@@ -1,6 +1,6 @@
 import unittest
 
-from app.domains.api_mock.models.api_mock import SddApiMockRule
+from app.domains.api_mock.models.api_mock import ApiMockRule
 from app.domains.api_mock.services.api_mock.path_matcher import (
     _body_subset_match,
     _count_leaf_constraints,
@@ -69,7 +69,7 @@ class ApiMockPathMatcherTest(unittest.TestCase):
         self.assertEqual(_count_leaf_constraints({"a": {"c": 3, "d": 4}, "b": 2}), 3)
 
     def test_case_matchers_satisfied(self):
-        rule = SddApiMockRule()
+        rule = ApiMockRule()
 
         # No constraints
         matched, specificity = _case_matchers_satisfied(rule, path_params={}, query=None, body=None)

@@ -14,7 +14,7 @@ from app.config import settings
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput
+from app.domains.task.models.pre_input import PreInputStatus, TaskPreInput
 from app.domains.task.services import pre_input_service
 from app.domains.websocket.ws.manager import manager as task_ws_manager
 
@@ -32,10 +32,10 @@ async def _scan_once() -> int:
         db = SessionLocal()
         try:
             rows = (
-                db.query(SddTaskPreInput.id, SddTaskPreInput.task_id, SddTaskPreInput.creator_id)
+                db.query(TaskPreInput.id, TaskPreInput.task_id, TaskPreInput.creator_id)
                 .filter(
-                    SddTaskPreInput.status == PreInputStatus.COLLECTING,
-                    SddTaskPreInput.deadline_at <= datetime.utcnow(),
+                    TaskPreInput.status == PreInputStatus.COLLECTING,
+                    TaskPreInput.deadline_at <= datetime.utcnow(),
                 )
                 .all()
             )

@@ -7,12 +7,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config import Settings, settings
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
-from app.domains.dashboard.models.metric import SddDashboardMetric
+from app.domains.dashboard.models.metric import DashboardMetric
 from app.domains.local_resource import service as local_resources
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.models.task_status_event import TaskStatusEvent
 from app.domains.task.routers import task as task_router
@@ -21,13 +21,13 @@ from app.domains.task.services import status_machine
 from app.domains.task.services.task_records import deletion
 from app.domains.workspace_asset.models.evidence_attachment import TaskEvidenceAttachment
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddEvidence,
-    SddHumanReview,
-    SddRequirement,
-    SddRequirementAuditLog,
-    SddTaskFinalSummary,
-    SddTaskProcessAuditLog,
-    SddTaskRequirement,
+    Evidence,
+    HumanReview,
+    Requirement,
+    RequirementAuditLog,
+    TaskFinalSummary,
+    TaskProcessAuditLog,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.routers import workspace_asset as workspace_asset_router
 from app.domains.workspace_asset.services.task_final_workflow import review_service
@@ -124,9 +124,9 @@ def test_complete_closeout_allows_no_evidence():
         assert payload["evidence_ids"] == []
 
         with _session(SessionLocal) as db:
-            task = db.get(SddTask, "task-closeout-none")
-            evidence = db.query(SddEvidence).filter(SddEvidence.task_id == "task-closeout-none").all()
-            summary = db.query(SddTaskFinalSummary).filter(SddTaskFinalSummary.task_id == "task-closeout-none").one()
+            task = db.get(Task, "task-closeout-none")
+            evidence = db.query(Evidence).filter(Evidence.task_id == "task-closeout-none").all()
+            summary = db.query(TaskFinalSummary).filter(TaskFinalSummary.task_id == "task-closeout-none").one()
             assert task is not None
             assert task.status == TaskStatus.COMPLETED
             assert evidence == []
@@ -142,7 +142,7 @@ def test_complete_closeout_records_evidence_summary_and_done_status(reuse_defaul
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_workspace(db, workspace_id="ws-closeout", task_id="task-closeout")
             db.add(
-                SddEvidence(
+                Evidence(
                     id="prior-evidence",
                     workspace_id=workspace.id,
                     task_id=task.id,
@@ -152,7 +152,7 @@ def test_complete_closeout_records_evidence_summary_and_done_status(reuse_defaul
             )
             if reuse_default:
                 db.add(
-                    SddHumanReview(
+                    HumanReview(
                         id="prior-review",
                         workspace_id=workspace.id,
                         task_id=task.id,
@@ -181,10 +181,10 @@ def test_complete_closeout_records_evidence_summary_and_done_status(reuse_defaul
         assert payload["evidence_ids"]
 
         with _session(SessionLocal) as db:
-            task = db.get(SddTask, "task-closeout")
-            evidence = db.query(SddEvidence).filter_by(task_id=task.id, source_ref="abc1234").one()
-            review = db.query(SddHumanReview).filter(SddHumanReview.task_id == "task-closeout").one()
-            summary = db.query(SddTaskFinalSummary).filter(SddTaskFinalSummary.task_id == "task-closeout").one()
+            task = db.get(Task, "task-closeout")
+            evidence = db.query(Evidence).filter_by(task_id=task.id, source_ref="abc1234").one()
+            review = db.query(HumanReview).filter(HumanReview.task_id == "task-closeout").one()
+            summary = db.query(TaskFinalSummary).filter(TaskFinalSummary.task_id == "task-closeout").one()
             detail_task = get_task_detail(db, "ws-closeout", "task-closeout")
             assert task is not None
             assert task.status == TaskStatus.COMPLETED
@@ -270,9 +270,9 @@ def test_failure_closeout_allows_no_attachment_and_preserves_summary():
         assert response.status_code == 200
         assert response.json()["evidence_ids"] == []
         with _session(sessions) as db:
-            assert db.get(SddTask, task.id).status == TaskStatus.FAILED
-            assert db.query(SddEvidence).count() == 0
-            assert db.query(SddTaskFinalSummary).one().summary == "Unable to reproduce the issue"
+            assert db.get(Task, task.id).status == TaskStatus.FAILED
+            assert db.query(Evidence).count() == 0
+            assert db.query(TaskFinalSummary).one().summary == "Unable to reproduce the issue"
     finally:
         engine.dispose()
 
@@ -380,17 +380,17 @@ def test_closeout_rolls_back_all_records_and_replays_committed_receipt(monkeypat
             assert client.post(endpoint, json=request).status_code == 500
 
         record_counts = {
-            SddEvidence: 1,
-            SddTaskFinalSummary: 1,
-            SddHumanReview: int(action == "complete"),
-            SddTaskProcessAuditLog: 3 if action == "complete" else 2,
-            SddDashboardMetric: 1,
+            Evidence: 1,
+            TaskFinalSummary: 1,
+            HumanReview: int(action == "complete"),
+            TaskProcessAuditLog: 3 if action == "complete" else 2,
+            DashboardMetric: 1,
             TaskStatusEvent: 1,
             TaskEventOutbox: 1,
             TaskAwarenessEvent: 1,
         }
         with _session(sessions) as db:
-            task = db.get(SddTask, task.id)
+            task = db.get(Task, task.id)
             assert task.status == TaskStatus.RUNNING
             assert task.business_state == "TASK_IN_PROGRESS"
             assert task.status_seq == 0
@@ -415,7 +415,7 @@ def test_closeout_rolls_back_all_records_and_replays_committed_receipt(monkeypat
         with _session(sessions) as db:
             assert {model: db.query(model).count() for model in record_counts} == record_counts
             assert db.get(TaskEvidenceAttachment, uploaded["id"]).evidence_id == original["evidence_ids"][0]
-            assert db.query(SddTaskFinalSummary).one().final_evidence_ids_json == original["evidence_ids"]
+            assert db.query(TaskFinalSummary).one().final_evidence_ids_json == original["evidence_ids"]
     finally:
         engine.dispose()
 
@@ -486,9 +486,9 @@ def test_closeout_records_result_while_code_work_is_blocked(
         assert client.post(endpoint, json=request).json() == response.json()
         probe.assert_not_called()
         with _session(sessions) as db:
-            assert db.get(SddTask, task.id).status.value == expected_status
-            assert db.query(SddTaskFinalSummary).one().review_checklist_json is None
-            assert "collaboration" not in db.query(SddEvidence).one().source_metadata_json
+            assert db.get(Task, task.id).status.value == expected_status
+            assert db.query(TaskFinalSummary).one().review_checklist_json is None
+            assert "collaboration" not in db.query(Evidence).one().source_metadata_json
             if phase:
                 collaboration = db.get(CollaborationState, task.id)
                 assert (collaboration.sync_phase, collaboration.snapshot_id) == (phase, snapshot_id)
@@ -532,7 +532,7 @@ def test_closeout_requires_idle_agent_and_consent_from_the_current_host_owner(ac
                     lease_expires_at=datetime.utcnow() + timedelta(minutes=5),
                 )
             )
-            job = SddAiJob(
+            job = AiJob(
                 id="active",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -552,7 +552,7 @@ def test_closeout_requires_idle_agent_and_consent_from_the_current_host_owner(ac
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "CLOSEOUT_AGENT_ACTIVE"
         with _session(sessions) as db:
-            interrupted_job = db.get(SddAiJob, job.id)
+            interrupted_job = db.get(AiJob, job.id)
             interrupted_job.status = AiJobStatus.INTERRUPTED
             interrupted_job.run_token = "still-owned"
             db.commit()
@@ -561,7 +561,7 @@ def test_closeout_requires_idle_agent_and_consent_from_the_current_host_owner(ac
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "CLOSEOUT_AGENT_ACTIVE"
         with _session(sessions) as db:
-            db.get(SddAiJob, job.id).run_token = None
+            db.get(AiJob, job.id).run_token = None
             db.commit()
 
         response = client.post(endpoint, json=consent)
@@ -577,7 +577,7 @@ def test_closeout_requires_idle_agent_and_consent_from_the_current_host_owner(ac
         with _session(sessions) as db:
             state = db.get(CollaborationState, task.id)
             assert state.lease_epoch == 7
-            assert db.query(SddTaskFinalSummary).count() == 0
+            assert db.query(TaskFinalSummary).count() == 0
             state.driver_user_id = user.id
             db.commit()
 
@@ -607,8 +607,8 @@ def test_diagnosis_completion_links_leaf_requirement_and_rejects_parent_before_w
             task.task_type = TaskType.DIAGNOSIS
             db.add_all(
                 [
-                    SddRequirement(id="parent", workspace_id=workspace.id, title="Parent"),
-                    SddRequirement(id="leaf", workspace_id=workspace.id, title="Leaf", parent_requirement_id="parent"),
+                    Requirement(id="parent", workspace_id=workspace.id, title="Parent"),
+                    Requirement(id="leaf", workspace_id=workspace.id, title="Leaf", parent_requirement_id="parent"),
                 ]
             )
             db.commit()
@@ -623,9 +623,9 @@ def test_diagnosis_completion_links_leaf_requirement_and_rejects_parent_before_w
         payload["requirement_id"] = "foreign-or-missing"
         assert client.post(endpoint, json=payload).status_code == 404
         with _session(sessions) as db:
-            assert db.get(SddTask, task.id).status != TaskStatus.COMPLETED
-            assert db.query(SddTaskRequirement).count() == 0
-            assert db.query(SddTaskFinalSummary).count() == 0
+            assert db.get(Task, task.id).status != TaskStatus.COMPLETED
+            assert db.query(TaskRequirement).count() == 0
+            assert db.query(TaskFinalSummary).count() == 0
         payload["requirement_id"] = "leaf"
         first = client.post(endpoint, json=payload)
         assert first.status_code == 200
@@ -633,9 +633,9 @@ def test_diagnosis_completion_links_leaf_requirement_and_rejects_parent_before_w
         assert duplicate.status_code == 200
         assert duplicate.json() == first.json()
         with _session(sessions) as db:
-            assert db.get(SddTask, task.id).status == TaskStatus.COMPLETED
-            assert db.query(SddTaskRequirement).one().requirement_id == "leaf"
-            assert db.query(SddRequirementAuditLog).one().source_metadata_json["created_from"] == "task_closeout"
+            assert db.get(Task, task.id).status == TaskStatus.COMPLETED
+            assert db.query(TaskRequirement).one().requirement_id == "leaf"
+            assert db.query(RequirementAuditLog).one().source_metadata_json["created_from"] == "task_closeout"
         detail = client.get(f"/api/workspaces/{workspace.id}/workspace-assets/requirements/leaf").json()
         assert detail["linked_tasks"][0]["task_id"] == task.id
     finally:

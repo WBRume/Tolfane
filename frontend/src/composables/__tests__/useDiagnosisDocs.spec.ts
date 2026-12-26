@@ -95,7 +95,7 @@ describe('useDiagnosisDocs', () => {
   it('loads code path and repositories', async () => {
     apiMock.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/tasks/task-1')) {
-        return { data: { project_path: 'G:/repo/.sdd/task-1' } }
+        return { data: { project_path: 'G:/repo/.workspace-meta/task-1' } }
       }
       if (url.endsWith('/workspaces/ws-1')) {
         return { data: { repositories: [{ repo_name: 'backend', branch_name: 'main', state: 'READY' }] } }
@@ -107,7 +107,7 @@ describe('useDiagnosisDocs', () => {
     await model.loadCodePath()
     await nextTick()
 
-    expect(model.codePath.value).toBe('G:/repo/.sdd/task-1')
+    expect(model.codePath.value).toBe('G:/repo/.workspace-meta/task-1')
     expect(model.repos.value).toHaveLength(1)
     expect(model.repos.value[0].repo_name).toBe('backend')
   })

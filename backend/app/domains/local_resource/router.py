@@ -61,22 +61,22 @@ def verify_resource(
     row.verification_json = result
     db.commit()
     service.reconcile_cleanup(db, row)
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
     from app.domains.workflow.services import provision_job_service
 
     tasks = (
-        db.query(SddTask)
+        db.query(Task)
         .filter_by(local_resource_id=row.id, execution_location="LOCAL", status=TaskStatus.PROVISIONING)
         .all()
     )
     for task in tasks:
         # Retry the original job only after an explicit verification succeeds.
-        from app.domains.workflow.models.provision_job import SddProvisionJob
+        from app.domains.workflow.models.provision_job import ProvisionJob
 
         job = (
-            db.query(SddProvisionJob)
+            db.query(ProvisionJob)
             .filter_by(task_id=task.id, stage="RESOURCE_UNAVAILABLE")
-            .order_by(SddProvisionJob.created_at.desc())
+            .order_by(ProvisionJob.created_at.desc())
             .first()
         )
         if job:

@@ -30,7 +30,7 @@ from app.agents.service_binding import OLD_SERVICE_UNKNOWN
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
 from app.core.offload import run_db, run_db_txn, run_git_job
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
@@ -43,7 +43,7 @@ from app.domains.ai.services.jobs.constants import FINAL_STATUSES, TASK_QUEUE_PA
 from app.domains.ai.services.jobs.fencing import attempt_is_current_sync, task_session_matches_job
 from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID, runtime
 from app.domains.ai.services.jobs.store import row_has_leaked_interrupted_ownership
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.engine.session import TaskAgentEngine, get_engine
 
 logger = get_logger(__name__, category="ai_session")
@@ -59,12 +59,12 @@ def _sync_engine_session_sync(
     run_token: str | None = None,
 ) -> bool:
     """引擎 session 上报落库（线程内执行，由 run_db_txn 包装）；返回是否继续广播。"""
-    job = convergence.lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=job_id))
+    job = convergence.lock_job_in_txn(db, db.query(AiJob).filter_by(id=job_id))
     if not job or not job.task_id:
         return True
     if not attempt_is_current_sync(db, job_id=job_id, run_token=run_token):
         return False
-    task = db.get(SddTask, job.task_id)
+    task = db.get(Task, job.task_id)
     if task_session_matches_job(task, job):
         from app.domains.workspace_collaboration import joint
 
@@ -131,7 +131,7 @@ def _engine_result_gate_sync(
     """
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         if not job or job.status in FINAL_STATUSES:
             return False
         if not attempt_is_current_sync(
@@ -233,10 +233,10 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
     from app.agents.selection import resolve_task_backend
     from app.domains.task.services.chat_images import CHAT_IMAGES_KEY, load_agent_images
 
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).first()
     if not job or not job.task_id:
         return None
-    task = db.query(SddTask).filter(SddTask.id == job.task_id).first()
+    task = db.query(Task).filter(Task.id == job.task_id).first()
     if not task:
         raise ValueError("Task not found")
     if (
@@ -246,7 +246,7 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
         or not attempt_is_current_sync(db, job_id=job_id, run_token=run_token)
     ):
         return None
-    # 任务粘性 backend：首次运行固化到 sdd_tasks，之后工作区切换不影响本任务
+    # 任务粘性 backend：首次运行固化到 tasks，之后工作区切换不影响本任务
     task_backend = (job.agent_service_binding or {}).get("backend") or resolve_task_backend(db, task.id)
     additional_directories = []
     if (job.context_json or {}).get("job_kind") == "TASK_REPOSITORY_ADAPT":
@@ -503,7 +503,7 @@ def _finalize_task_chat_job_sync(
             fallback_failure_code=failure_code,
             fallback_remaining_pids=remaining_pids,
         )
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).first()
     if job is None or job.channel != AiJobChannel.TASK_CHAT:
         return None
     dirty_interrupted = job.status == AiJobStatus.INTERRUPTED

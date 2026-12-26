@@ -14,7 +14,7 @@ if BACKEND_ROOT not in sys.path:
 
 from app.database import Base  # noqa: E402
 from app.domains.auth.models.user import User  # noqa: E402
-from app.domains.notification.models.notification import SddUserNotification  # noqa: E402
+from app.domains.notification.models.notification import UserNotification  # noqa: E402
 from app.domains.notification.routers import notification as notification_router  # noqa: E402
 from app.domains.notification.services import notification_service  # noqa: E402
 from app.domains.notification.types import get_notification_type, is_registered  # noqa: E402
@@ -38,21 +38,21 @@ def _build_db():
 
 
 def _seed_notifications(db, user_id):
-    unread = SddUserNotification(
+    unread = UserNotification(
         id="n-unread",
         recipient_user_id=user_id,
         type="pre_input_mention",
         title="unread one",
         payload_json={"task_id": "t-1", "workspace_id": "ws-1"},
     )
-    read = SddUserNotification(
+    read = UserNotification(
         id="n-read",
         recipient_user_id=user_id,
         type="pre_input_submitted",
         title="read one",
         read_at=datetime.utcnow(),
     )
-    foreign = SddUserNotification(
+    foreign = UserNotification(
         id="n-foreign",
         recipient_user_id="u-2",
         type="pre_input_mention",
@@ -129,7 +129,7 @@ def test_clear_notifications_removes_all_owned_only():
 
     # 他人的通知不受影响
     db = SessionLocal()
-    remaining = db.query(SddUserNotification).all()
+    remaining = db.query(UserNotification).all()
     assert [row.id for row in remaining] == ["n-foreign"]
     db.close()
 

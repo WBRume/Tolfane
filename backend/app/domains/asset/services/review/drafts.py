@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import SddAsset, SddAssetDocumentDraft, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetDocumentDraft, AssetVersion
 from app.domains.asset.schemas.asset import AssetDraftResponse, AssetDraftSave, AssetDraftState
 from app.domains.asset.services import asset_discussion_service, asset_service
 from app.domains.asset.services.document import repository, transactions, versioning
@@ -18,7 +18,7 @@ from app.domains.local_resource.service import is_local, materialize_file
 from app.domains.task.services import task_cli_state_service
 
 
-def _asset(db: Session, ws_id: str, asset_id: str, user_id: str, *, lock: bool = False) -> SddAsset:
+def _asset(db: Session, ws_id: str, asset_id: str, user_id: str, *, lock: bool = False) -> Asset:
     policy._verify_expert_permission_by_id(ws_id, user_id, db)
     asset = asset_service.get_asset_by_id(db, ws_id, asset_id)
     if not asset:
@@ -31,21 +31,21 @@ def _asset(db: Session, ws_id: str, asset_id: str, user_id: str, *, lock: bool =
     return asset
 
 
-def _base(db: Session, asset: SddAsset, version_id: str) -> SddAssetVersion:
+def _base(db: Session, asset: Asset, version_id: str) -> AssetVersion:
     version = repository.get_asset_version(db, asset.id, version_id)
     if not version:
         raise ReviewError(404, "Draft base version not found")
     return version
 
 
-def _check_state(draft: SddAssetDocumentDraft | None, state: AssetDraftState) -> None:
+def _check_state(draft: AssetDocumentDraft | None, state: AssetDraftState) -> None:
     if draft is None and state.revision == 0:
         return
     if draft is None or draft.revision != state.revision or draft.base_version_id != state.base_version_id:
         raise ReviewError(409, "This draft changed. Reopen it to load the latest saved changes")
 
 
-def _response(base: SddAssetVersion, draft: SddAssetDocumentDraft, source: bytes | None = None) -> AssetDraftResponse:
+def _response(base: AssetVersion, draft: AssetDocumentDraft, source: bytes | None = None) -> AssetDraftResponse:
     blocks = None
     if (base.original_ext or "").lower() == ".docx":
         blocks = base.blocks_json
@@ -62,9 +62,7 @@ def _response(base: SddAssetVersion, draft: SddAssetDocumentDraft, source: bytes
     )
 
 
-def _prepare_source(
-    base: SddAssetVersion, text: str | None, edits: dict[str, str]
-) -> tuple[bytes, dict[str, str], bool]:
+def _prepare_source(base: AssetVersion, text: str | None, edits: dict[str, str]) -> tuple[bytes, dict[str, str], bool]:
     ext = (base.original_ext or "").lower()
     try:
         if ext in TEXT_EXTENSIONS:
@@ -104,13 +102,13 @@ def _prepare_source(
 
 def read_draft(db: Session, ws_id: str, asset_id: str, user_id: str) -> AssetDraftResponse | None:
     asset = _asset(db, ws_id, asset_id, user_id)
-    draft = db.get(SddAssetDocumentDraft, (asset.id, user_id))
+    draft = db.get(AssetDocumentDraft, (asset.id, user_id))
     return _response(_base(db, asset, draft.base_version_id), draft) if draft else None
 
 
 def read_draft_docx(db: Session, ws_id: str, asset_id: str, user_id: str, revision: int) -> bytes:
     asset = _asset(db, ws_id, asset_id, user_id)
-    draft = db.get(SddAssetDocumentDraft, (asset.id, user_id))
+    draft = db.get(AssetDocumentDraft, (asset.id, user_id))
     if not draft:
         raise ReviewError(404, "Draft not found")
     if draft.revision != revision:
@@ -124,14 +122,14 @@ def read_draft_docx(db: Session, ws_id: str, asset_id: str, user_id: str, revisi
 def save_draft(db: Session, ws_id: str, asset_id: str, user_id: str, data: AssetDraftSave) -> AssetDraftResponse:
     asset = _asset(db, ws_id, asset_id, user_id, lock=True)
     policy._ensure_spec_editable(asset)
-    draft = db.get(SddAssetDocumentDraft, (asset.id, user_id))
+    draft = db.get(AssetDocumentDraft, (asset.id, user_id))
     _check_state(draft, data)
     if draft is None and data.base_version_id != asset.active_version_id:
         raise ReviewError(409, "The published version changed. Reopen the document to start a draft")
     base = _base(db, asset, data.base_version_id)
     source, edits, _ = _prepare_source(base, data.text, data.docx_edits)
     if draft is None:
-        draft = SddAssetDocumentDraft(asset_id=asset.id, author_id=user_id, base_version_id=base.id)
+        draft = AssetDocumentDraft(asset_id=asset.id, author_id=user_id, base_version_id=base.id)
         db.add(draft)
     draft.revision = data.revision + 1
     draft.text = data.text
@@ -142,7 +140,7 @@ def save_draft(db: Session, ws_id: str, asset_id: str, user_id: str, data: Asset
 
 def discard_draft(db: Session, ws_id: str, asset_id: str, user_id: str, data: AssetDraftState) -> None:
     asset = _asset(db, ws_id, asset_id, user_id, lock=True)
-    draft = db.get(SddAssetDocumentDraft, (asset.id, user_id))
+    draft = db.get(AssetDocumentDraft, (asset.id, user_id))
     _check_state(draft, data)
     if draft:
         db.delete(draft)
@@ -150,10 +148,10 @@ def discard_draft(db: Session, ws_id: str, asset_id: str, user_id: str, data: As
 
 def publish_draft(
     db: Session, ws_id: str, asset_id: str, user_id: str, data: AssetDraftState
-) -> tuple[SddAssetVersion, str]:
+) -> tuple[AssetVersion, str]:
     asset = _asset(db, ws_id, asset_id, user_id, lock=True)
     policy._ensure_spec_editable(asset)
-    draft = db.get(SddAssetDocumentDraft, (asset.id, user_id))
+    draft = db.get(AssetDocumentDraft, (asset.id, user_id))
     _check_state(draft, data)
     if not draft:
         raise ReviewError(404, "Save the draft before publishing")
@@ -180,7 +178,7 @@ def publish_draft(
     db.flush()
     if is_local(task):
         path = Path(version.original_path).resolve()
-        task.spec_doc_path = materialize_file(task, f".sdd/spec/{version.id}/{path.name}", source)
+        task.spec_doc_path = materialize_file(task, f".workspace-meta/spec/{version.id}/{path.name}", source)
     else:
         task.spec_doc_path = version.original_path
     return version, task.id

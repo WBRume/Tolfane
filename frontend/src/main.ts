@@ -8,7 +8,7 @@ import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import './assets/main.css'
 import { initializeApiFromDesktopConfig } from '@/utils/api'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { useAuthStore } from '@/stores/auth'
 import { createDesktopTabs, desktopTabsKey } from '@/desktop/workspaceTabs'
 
@@ -25,7 +25,7 @@ initializeApiFromDesktopConfig()
   .then(async () => {
     app.use(router)
     await router.isReady()
-    const windows = getSddDesktop()?.workspaceWindows
+    const windows = getDesktopApi()?.workspaceWindows
     if (windows) {
       const tabs = createDesktopTabs(windows, router, useAuthStore())
       app.provide(desktopTabsKey, tabs)

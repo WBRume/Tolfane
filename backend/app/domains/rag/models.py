@@ -15,10 +15,10 @@ from app.domains.auth.models.user import generate_uuid
 from app.domains.rag.schemas import RagOutboxStatus, RagQueueStatus
 
 
-class SddRagSyncQueue(Base):
+class RagSyncQueue(Base):
     """案例同步队列（批次）：按工作区隔离，审批通过案例的载体，打包下载后进入终态。"""
 
-    __tablename__ = "sdd_rag_sync_queue"
+    __tablename__ = "rag_sync_queue"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     name = Column(String(64), nullable=False, unique=True, index=True)
@@ -39,8 +39,8 @@ class SddRagSyncQueue(Base):
     )
 
 
-class SddRagOutbox(Base):
-    __tablename__ = "sdd_rag_outbox"
+class RagOutbox(Base):
+    __tablename__ = "rag_outbox"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     doc_key = Column(String(200), nullable=False, unique=True, index=True)

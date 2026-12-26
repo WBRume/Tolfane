@@ -111,7 +111,7 @@ def test_structure_drift_returns_none():
 
 
 def test_apply_resolution_document_scope_uses_inplace_and_preserves_bold(tmp_path):
-    from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+    from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
     from app.domains.asset.services import asset_resolution_service
     from app.domains.asset.services.asset_discussion_service import create_thread
     from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
@@ -124,7 +124,7 @@ def test_apply_resolution_document_scope_uses_inplace_and_preserves_bold(tmp_pat
             task.project_path = str(tmp_path)
             db.commit()
 
-            asset = SddAsset(
+            asset = Asset(
                 task_id=task.id,
                 workspace_id=task.workspace_id,
                 creator_id=task.creator_id,
@@ -139,7 +139,7 @@ def test_apply_resolution_document_scope_uses_inplace_and_preserves_bold(tmp_pat
             path = os.path.join(str(tmp_path), "v1.docx")
             with open(path, "wb") as f:
                 f.write(original)
-            version = SddAssetVersion(
+            version = AssetVersion(
                 asset_id=asset.id,
                 version_no=1,
                 original_path=path,

@@ -1,1 +1,1 @@
-from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap  # noqa: F401
+from app.domains.task.models.task_cli_bootstrap import TaskCliBootstrap  # noqa: F401

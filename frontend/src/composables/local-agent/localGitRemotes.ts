@@ -1,4 +1,4 @@
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { remoteUrlsMatch } from './localAgentUtils'
 
 export type GitFetchRemote = { name: string; fetchUrl: string }
@@ -16,7 +16,7 @@ export function isNetworkGitRemote(input: string): boolean {
 }
 
 export async function getLocalGitRemotes(repoPath: string): Promise<GitFetchRemote[]> {
-  const git = getSddDesktop()?.git
+  const git = getDesktopApi()?.git
   if (!repoPath || !git) return []
   try {
     const remotes = git.getFetchRemotes

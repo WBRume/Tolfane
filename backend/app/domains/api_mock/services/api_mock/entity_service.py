@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.domains.api_mock.models.api_mock import SddApiMockEntity, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockEntity, ApiMockProject
 
 from .source_version_service import (
     get_source_version,
@@ -18,7 +18,7 @@ from .source_version_service import (
 )
 
 
-def _hydrate_entity(db: Session, project: SddApiMockProject, entity: SddApiMockEntity) -> SddApiMockEntity:
+def _hydrate_entity(db: Session, project: ApiMockProject, entity: ApiMockEntity) -> ApiMockEntity:
     source = get_source_version(db, project, entity.source_version_id)
     if not source:
         entity.schema_json = {}
@@ -37,34 +37,34 @@ def _hydrate_entity(db: Session, project: SddApiMockProject, entity: SddApiMockE
 
 def list_entities(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     source_version_id: str | None = None,
     endpoint_id: str | None = None,
     scope: str | None = None,
-) -> list[SddApiMockEntity]:
+) -> list[ApiMockEntity]:
     target_source_id = resolve_active_source_id(project, source_version_id)
     if not target_source_id:
         return []
 
-    query = db.query(SddApiMockEntity).filter(
-        SddApiMockEntity.project_id == project.id,
-        SddApiMockEntity.source_version_id == target_source_id,
+    query = db.query(ApiMockEntity).filter(
+        ApiMockEntity.project_id == project.id,
+        ApiMockEntity.source_version_id == target_source_id,
     )
 
     if scope == "global":
-        query = query.filter(SddApiMockEntity.endpoint_id.is_(None))
+        query = query.filter(ApiMockEntity.endpoint_id.is_(None))
     elif scope == "endpoint" and endpoint_id:
-        query = query.filter(SddApiMockEntity.endpoint_id == endpoint_id)
+        query = query.filter(ApiMockEntity.endpoint_id == endpoint_id)
     elif endpoint_id:
         query = query.filter(
             or_(
-                SddApiMockEntity.endpoint_id.is_(None),
-                SddApiMockEntity.endpoint_id == endpoint_id,
+                ApiMockEntity.endpoint_id.is_(None),
+                ApiMockEntity.endpoint_id == endpoint_id,
             )
         )
 
-    entities = query.order_by(SddApiMockEntity.name.asc()).all()
+    entities = query.order_by(ApiMockEntity.name.asc()).all()
     if not target_source_id and entities:
         target_source_id = entities[0].source_version_id
 
@@ -74,12 +74,12 @@ def list_entities(
     return entities
 
 
-def get_entity(db: Session, project: SddApiMockProject, entity_id: str) -> SddApiMockEntity | None:
+def get_entity(db: Session, project: ApiMockProject, entity_id: str) -> ApiMockEntity | None:
     entity = (
-        db.query(SddApiMockEntity)
+        db.query(ApiMockEntity)
         .filter(
-            SddApiMockEntity.project_id == project.id,
-            SddApiMockEntity.id == entity_id,
+            ApiMockEntity.project_id == project.id,
+            ApiMockEntity.id == entity_id,
         )
         .first()
     )
@@ -113,14 +113,14 @@ def _apply_entity_to_source(
 
 def create_entity(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     updater_id: str,
     name: str,
     description: str | None,
     schema_json: dict[str, Any],
     endpoint_id: str | None = None,
-) -> SddApiMockEntity:
+) -> ApiMockEntity:
     project = lock_project_source(db, project)
     endpoint_identity = None
     if endpoint_id:
@@ -175,11 +175,11 @@ def create_entity(
     )
 
     new_entity = (
-        db.query(SddApiMockEntity)
+        db.query(ApiMockEntity)
         .filter(
-            SddApiMockEntity.project_id == project.id,
-            SddApiMockEntity.source_version_id == new_source.id,
-            SddApiMockEntity.name == name,
+            ApiMockEntity.project_id == project.id,
+            ApiMockEntity.source_version_id == new_source.id,
+            ApiMockEntity.name == name,
         )
         .first()
     )
@@ -192,7 +192,7 @@ def create_entity(
 
 def update_entity(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     entity_id: str,
     row_version: int,
@@ -201,7 +201,7 @@ def update_entity(
     description: str | None,
     schema_json: dict[str, Any],
     endpoint_id: str | None = None,
-) -> SddApiMockEntity:
+) -> ApiMockEntity:
     project = lock_project_source(db, project)
     entity = get_entity(db, project, entity_id)
     if not entity:
@@ -253,11 +253,11 @@ def update_entity(
     )
 
     new_entity = (
-        db.query(SddApiMockEntity)
+        db.query(ApiMockEntity)
         .filter(
-            SddApiMockEntity.project_id == project.id,
-            SddApiMockEntity.source_version_id == new_source.id,
-            SddApiMockEntity.name == new_name,
+            ApiMockEntity.project_id == project.id,
+            ApiMockEntity.source_version_id == new_source.id,
+            ApiMockEntity.name == new_name,
         )
         .first()
     )
@@ -267,7 +267,7 @@ def update_entity(
     return _hydrate_entity(db, project, new_entity)
 
 
-def delete_entity(db: Session, project: SddApiMockProject, entity_id: str, updater_id: str) -> None:
+def delete_entity(db: Session, project: ApiMockProject, entity_id: str, updater_id: str) -> None:
     project = lock_project_source(db, project)
     entity = get_entity(db, project, entity_id)
     if not entity:

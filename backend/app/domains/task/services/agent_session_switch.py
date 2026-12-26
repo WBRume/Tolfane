@@ -10,7 +10,7 @@ from app.core.logging import get_logger
 from app.core.offload import run_db_txn
 from app.domains.auth.models.user import Workspace
 from app.domains.local_resource.service import is_local
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services.task_workspace.repositories import resolve_task_cli_dir
 
 UNAVAILABLE = "原 Agent 会话在当前服务上不可用。历史记录仍可查看。新建会话后，请重新提供所需背景。"
@@ -39,7 +39,7 @@ def session_key(backend, generation, session_id, directory):
 
 
 def _target(db, task_id, *, preview=False):
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     if not task or not task.session_id or is_local(task):
         return None
     if preview and (task.status not in CONTINUABLE_STATUSES or task.baselined_at is not None):
@@ -63,12 +63,12 @@ def _owned_by_task(db, task_id, key):
     # Task.session_id is the authoritative association. Also reject an ID
     # currently bound to another task on the same provider and directory.
     return (
-        not db.query(SddTask.id)
+        not db.query(Task.id)
         .filter(
-            SddTask.id != task_id,
-            SddTask.agent_backend == key["backend"],
-            SddTask.project_path == key["directory"],
-            SddTask.session_id == key["session_id"],
+            Task.id != task_id,
+            Task.agent_backend == key["backend"],
+            Task.project_path == key["directory"],
+            Task.session_id == key["session_id"],
         )
         .first()
     )
@@ -78,7 +78,7 @@ def _record_verified(db, task_id, key):
     target = _target(db, task_id)
     if not target or target[0] != key:
         return False
-    db.get(SddTask, task_id).agent_session_verification = {"key": key, "status": "verified"}
+    db.get(Task, task_id).agent_session_verification = {"key": key, "status": "verified"}
     return True
 
 
@@ -156,18 +156,18 @@ def _pending_sessions(db, backend, generation, excluded_task_id, after):
     if agent_address_generation(db, backend) != generation:
         return [], None
     tasks = (
-        db.query(SddTask, Workspace.agent_backend)
-        .join(Workspace, Workspace.id == SddTask.workspace_id)
+        db.query(Task, Workspace.agent_backend)
+        .join(Workspace, Workspace.id == Task.workspace_id)
         .filter(
-            SddTask.id > after,
-            SddTask.id != excluded_task_id,
-            (SddTask.agent_backend == backend) | SddTask.agent_backend.is_(None),
-            SddTask.session_id.is_not(None),
-            SddTask.execution_location != "LOCAL",
-            SddTask.baselined_at.is_(None),
-            SddTask.status.in_(CONTINUABLE_STATUSES),
+            Task.id > after,
+            Task.id != excluded_task_id,
+            (Task.agent_backend == backend) | Task.agent_backend.is_(None),
+            Task.session_id.is_not(None),
+            Task.execution_location != "LOCAL",
+            Task.baselined_at.is_(None),
+            Task.status.in_(CONTINUABLE_STATUSES),
         )
-        .order_by(SddTask.id)
+        .order_by(Task.id)
         .limit(100)
         .all()
     )

@@ -1,11 +1,11 @@
-import type { SddDesktopApi } from '@/types/sddDesktop'
+import type { DesktopApi } from '@/types/desktop'
 
 export const isDesktop = (): boolean =>
-  typeof window !== 'undefined' && Boolean(window.sddDesktop)
+  typeof window !== 'undefined' && Boolean(window.desktopApi)
 
-export const isTauri = (): boolean => isDesktop() && window.sddDesktop?.runtime === 'tauri'
+export const isTauri = (): boolean => isDesktop() && window.desktopApi?.runtime === 'tauri'
 
-export const getSddDesktop = (): SddDesktopApi | null => {
+export const getDesktopApi = (): DesktopApi | null => {
   if (!isDesktop()) return null
-  return window.sddDesktop ?? null
+  return window.desktopApi ?? null
 }

@@ -6,12 +6,12 @@ from app.agents.contract import AgentBackend, current_agent_attempt
 from app.agents.errors import AgentError
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 
 
 def _record_native_session(attempt, identity, checkpoint=None):
     with SessionLocal.begin() as db:
-        job = db.query(SddAiJob).filter_by(id=attempt.job_id).with_for_update().one()
+        job = db.query(AiJob).filter_by(id=attempt.job_id).with_for_update().one()
         if (
             job.run_token != attempt.run_token
             or job.worker_boot_id != attempt.worker_boot_id
@@ -37,7 +37,7 @@ async def record_dsh_prompt(session_id, request_id):
 
 def _record_dsh_prompt_sync(attempt, session_id, request_id):
     with SessionLocal.begin() as db:
-        job = db.query(SddAiJob).filter_by(id=attempt.job_id).with_for_update().one()
+        job = db.query(AiJob).filter_by(id=attempt.job_id).with_for_update().one()
         if (
             job.run_token != attempt.run_token
             or job.worker_boot_id != attempt.worker_boot_id

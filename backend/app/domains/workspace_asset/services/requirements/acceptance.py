@@ -6,11 +6,11 @@ import json
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
     RequirementStatus,
-    SddRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
@@ -38,7 +38,7 @@ from app.domains.workspace_asset.services.requirements.presenters import (
 from app.domains.workspace_asset.services.requirements.queries import get_requirement, get_requirement_detail
 
 
-def acceptance_scope(requirement: SddRequirement) -> str:
+def acceptance_scope(requirement: Requirement) -> str:
     scope = [
         {
             "id": member.id,
@@ -99,16 +99,16 @@ def apply_acceptance(
         # child row, and task state transitions lock the affected task row.
         child_ids = [child.id for child in requirement.child_requirements]
         if child_ids:
-            db.query(SddRequirement.id).filter(SddRequirement.id.in_(child_ids)).order_by(
-                SddRequirement.id
+            db.query(Requirement.id).filter(Requirement.id.in_(child_ids)).order_by(
+                Requirement.id
             ).with_for_update().all()
             requirement = get_requirement(db, workspace_id, requirement_id, for_update=True)
         tasks = implementation_tasks(requirement)
         if tasks:
             try:
-                db.query(SddTask).filter(SddTask.id.in_(tasks)).order_by(
-                    SddTask.id
-                ).populate_existing().with_for_update(nowait=True).all()
+                db.query(Task).filter(Task.id.in_(tasks)).order_by(Task.id).populate_existing().with_for_update(
+                    nowait=True
+                ).all()
             except OperationalError as exc:
                 if getattr(exc.orig, "sqlstate", None) != "55P03":
                     raise
@@ -191,9 +191,7 @@ def apply_result_check(
         raise WorkspaceAssetError("A reason is required to return a result.", status_code=422)
     task_ids = [link.task_id for link in implementation_links(requirement)]
     if task_ids:
-        db.query(SddTask).filter(SddTask.id.in_(task_ids)).order_by(
-            SddTask.id
-        ).populate_existing().with_for_update().all()
+        db.query(Task).filter(Task.id.in_(task_ids)).order_by(Task.id).populate_existing().with_for_update().all()
     starts = activity_times(db, workspace_id, task_ids)
     if result_check_state(requirement, starts) != "ready":
         raise WorkspaceAssetError("There is no result ready to check.", status_code=409)

@@ -435,7 +435,7 @@ watch(activeTab, async (newTab) => {
               </div>
               <div class="stack-item">
                 <div class="stack-label">统一作业与本地运行时</div>
-                <div class="stack-value">sdd_ai_jobs 持久化队列 + RAG 回填 Worker + 桌面内置 Node 资源服务</div>
+                <div class="stack-value">ai_jobs 持久化队列 + RAG 回填 Worker + 桌面内置 Rust 资源服务</div>
               </div>
               <div class="stack-item">
                 <div class="stack-label">持久化存储与基础设施</div>

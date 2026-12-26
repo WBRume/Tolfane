@@ -19,7 +19,7 @@ from app.core import distributed_lock as locks
 from app.core.redis_client import close_redis_client
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import git_worktree_service as git
 from app.domains.task.services.provisioning import resources
 from app.domains.task.services.task_records.commands import delete_task
@@ -67,7 +67,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
             monkeypatch.setattr(settings, key, config.get(key, getattr(settings, key)))
         monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_BACKEND", "redis")
         monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK", False)
-        monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_KEY_PREFIX", "tf-provision-test-" + uuid4().hex)
+        monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_KEY_PREFIX", "workspace-provision-test-" + uuid4().hex)
         monkeypatch.setattr(locks, "_PROVIDER", None)
         # Each test owns an asyncio.run loop; reset the provider bootstrap lock
         # along with the provider rather than reuse a lock bound by contention.
@@ -100,7 +100,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
 
     def create():
         with factory() as db:
-            task = SddTask(
+            task = Task(
                 id=str(uuid4()),
                 workspace_id=workspace.id,
                 creator_id=user.id,
@@ -134,7 +134,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
         import redis
 
         prefix = settings.DISTRIBUTED_LOCK_KEY_PREFIX
-        assert prefix.startswith("tf-provision-test-") and len(prefix) == 50
+        assert prefix.startswith("workspace-provision-test-") and len(prefix) == 50
         client = redis.Redis.from_url(settings.REDIS_URL, password=settings.REDIS_PASSWORD or None)
         try:
             keys = list(client.scan_iter(match=prefix + ":*"))
@@ -168,7 +168,7 @@ def test_fixed_commits_checkout_and_snapshots_overlap(scenario, monkeypatch, tmp
     def snapshot(db, ws, task):
         events.append((task.id, "snapshot_start", time.perf_counter()))
         with factory() as probe:
-            assert probe.get(SddTask, task.id).status == TaskStatus.PROVISIONING
+            assert probe.get(Task, task.id).status == TaskStatus.PROVISIONING
             with pytest.raises(ValueError, match="准备"):
                 delete_workspace(probe, ws.id)
             with pytest.raises(ValueError, match="准备"):
@@ -188,7 +188,7 @@ def test_fixed_commits_checkout_and_snapshots_overlap(scenario, monkeypatch, tmp
     with factory() as db:
         for task, job in ((first, job_a), (second, job_b)):
             assert jobs.get_job(db, job.id).status == ProvisionJobStatus.SUCCESS
-            actual = db.get(SddTask, task.id)
+            actual = db.get(Task, task.id)
             assert actual.status == TaskStatus.INITIALIZED
             assert Path(actual.task_meta_json["initial_workspace_checkpoint"]).exists()
             assert command(task.project_path, "status", "--porcelain") == ""
@@ -218,13 +218,13 @@ def provision_engine_name(factory):
 def test_workspace_deletion_rechecks_tasks_after_permission_snapshot(scenario):
     factory, workspace, source, base, create, run = scenario
     with factory() as stale_request:
-        assert stale_request.query(SddTask.id).filter_by(workspace_id=workspace.id).all() == []
+        assert stale_request.query(Task.id).filter_by(workspace_id=workspace.id).all() == []
         task, job = create()
         with pytest.raises(ValueError, match="准备"):
             delete_workspace(stale_request, workspace.id)
     assert base.exists()
     with factory() as db:
-        assert db.get(SddTask, task.id).status == TaskStatus.PROVISIONING
+        assert db.get(Task, task.id).status == TaskStatus.PROVISIONING
 
 
 def test_cleanup_waits_past_repository_lock_timeout(scenario, monkeypatch):
@@ -251,7 +251,7 @@ def test_cleanup_waits_past_repository_lock_timeout(scenario, monkeypatch):
         run(cleanup_while_busy())
     assert not Path(task.project_path).exists()
     with factory() as db:
-        assert db.get(SddTask, task.id) is None
+        assert db.get(Task, task.id) is None
 
 
 @pytest.mark.parametrize("outcome", ["cancel", "failure"])
@@ -275,10 +275,10 @@ def test_snapshot_failure_or_cancel_only_removes_its_own_task(scenario, monkeypa
     monkeypatch.setattr(resources, "_prepare_initial_workspace_checkpoint", checkpoint)
     run(run_provision_job(jobs, job_a.id), run_provision_job(jobs, job_b.id))
     with factory() as db:
-        assert db.get(SddTask, first.id) is None
+        assert db.get(Task, first.id) is None
         assert jobs.get_job(db, job_a.id).stage == ("CANCELLED" if outcome == "cancel" else "FAILED")
         assert jobs.get_job(db, job_b.id).status == ProvisionJobStatus.SUCCESS
-        assert db.get(SddTask, second.id).status == TaskStatus.INITIALIZED
+        assert db.get(Task, second.id).status == TaskStatus.INITIALIZED
     assert not Path(first.project_path).exists()
     assert (Path(second.project_path) / "file-0.txt").is_file()
     assert first.id not in command(base, "worktree", "list", "--porcelain")
@@ -337,7 +337,7 @@ def test_coroutine_cancellation_drains_checkout_before_removing_worktree(scenari
     run(cancel_during_checkout())
     assert not Path(task.project_path).exists()
     with factory() as db:
-        assert db.get(SddTask, task.id) is None
+        assert db.get(Task, task.id) is None
         assert jobs.get_job(db, job.id).stage == "CANCELLED"
 
 
@@ -361,5 +361,5 @@ def test_creation_batch_timing(scenario):
         with factory() as db:
             for task, job in batch:
                 assert jobs.get_job(db, job.id).status == ProvisionJobStatus.SUCCESS
-                assert db.get(SddTask, task.id).status == TaskStatus.INITIALIZED
+                assert db.get(Task, task.id).status == TaskStatus.INITIALIZED
     print("CREATION_BATCH_TIMING", json.dumps(measurements))

@@ -1,4 +1,4 @@
-import type { SddDesktopApi } from '../src/types/sddDesktop'
+import type { DesktopApi } from '../src/types/desktop'
 
 export type DesktopBridge = {
   runtime: 'tauri'
@@ -9,7 +9,7 @@ export type DesktopBridge = {
 }
 
 /** Keep Vue call sites independent of the native transport. */
-export function createDesktopApi(bridge: DesktopBridge): SddDesktopApi {
+export function createDesktopApi(bridge: DesktopBridge): DesktopApi {
   const invoke = <T>(name: string, payload?: unknown) => bridge.invoke<T>(name, payload)
   const repo = <T>(name: string, repoPath: string, extra = {}) => invoke<T>(`git:${name}`, { repoPath, ...extra })
   return {

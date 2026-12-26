@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { useLocalAgentStore } from '@/stores/localAgent'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { readRepoPreferences, saveRepoPreferences } from './localRepoPreferences'
 import { remoteUrlsMatch } from './local-agent/localAgentUtils'
 import type { RepositoryMapping } from './useLocalResources'
@@ -13,7 +13,7 @@ export function useServiceRepositoryMappings(workspaceId: () => string, userId: 
   const repositories = ref<WorkspaceRepo[]>([])
   const preferences = ref<RepositoryMapping[]>([])
   const independent = ref<Record<string, boolean>>({})
-  const desktopMappings = Boolean(getSddDesktop()?.config?.setRepoMapping)
+  const desktopMappings = Boolean(getDesktopApi()?.config?.setRepoMapping)
   const remoteFor = (id: string) => repositories.value.find(r => (r.repository_id || r.id) === id)?.repo_url || ''
   function shared(id: string): RepositoryMapping | undefined {
     const remote = remoteFor(id)

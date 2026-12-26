@@ -97,8 +97,8 @@ def test_live_provider_revert_forgets_old_context_and_accepts_re_edit(provider_n
         pytest.skip("set LIVE_SESSION_REVERT_TEST=1 to run provider undo acceptance")
 
     async def run_scenario() -> None:
-        old_secret = f"TF_FORGET_{uuid.uuid4().hex}"
-        new_secret = f"TF_KEEP_{uuid.uuid4().hex}"
+        old_secret = f"UNDO_FORGET_{uuid.uuid4().hex}"
+        new_secret = f"UNDO_KEEP_{uuid.uuid4().hex}"
         adapter = {
             "claude-code": ClaudeCodeAdapter(),
             "dsh": DshServerAdapter(str(settings.DSH_SERVER_URL)),

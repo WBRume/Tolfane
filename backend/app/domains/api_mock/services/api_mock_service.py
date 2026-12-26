@@ -22,7 +22,7 @@ from app.core.distributed_lock import LockAcquireTimeout, queue_api_mock_jobs
 from app.core.logging import get_logger
 from app.database import SessionLocal
 from app.domains.ai.services.jobs import domain_jobs
-from app.domains.api_mock.models.api_mock import ApiMockJobStatus, SddApiMockJob
+from app.domains.api_mock.models.api_mock import ApiMockJob, ApiMockJobStatus
 
 from .api_mock.collab_service import (
     create_collab_event as create_collab_event,
@@ -160,7 +160,7 @@ def _is_terminal_status(value: Any) -> bool:
 def _mark_job_queue_failed(job_id: str, message: str) -> None:
     db = domain_jobs.business_session(SessionLocal)
     try:
-        job = db.query(SddApiMockJob).filter(SddApiMockJob.id == str(job_id or "").strip()).first()
+        job = db.query(ApiMockJob).filter(ApiMockJob.id == str(job_id or "").strip()).first()
         if not job or _is_terminal_status(job.status):
             return
 
@@ -210,7 +210,7 @@ def run_auto_mock_job_background(
     def _run() -> None:
         db = domain_jobs.business_session(SessionLocal)
         try:
-            job = db.query(SddApiMockJob).filter(SddApiMockJob.id == str(job_id or "").strip()).first()
+            job = db.query(ApiMockJob).filter(ApiMockJob.id == str(job_id or "").strip()).first()
             if not job or _is_terminal_status(job.status):
                 return
             project = ensure_project(db, workspace_id, task_id, user_id)
@@ -232,7 +232,7 @@ def run_sync_job_background(job_id: str, workspace_id: str, task_id: str, user_i
     def _run() -> None:
         db = domain_jobs.business_session(SessionLocal)
         try:
-            job = db.query(SddApiMockJob).filter(SddApiMockJob.id == str(job_id or "").strip()).first()
+            job = db.query(ApiMockJob).filter(ApiMockJob.id == str(job_id or "").strip()).first()
             if not job or _is_terminal_status(job.status):
                 return
             project = ensure_project(db, workspace_id, task_id, user_id)
@@ -261,7 +261,7 @@ def run_import_job_background(
     def _run() -> None:
         db = domain_jobs.business_session(SessionLocal)
         try:
-            job = db.query(SddApiMockJob).filter(SddApiMockJob.id == str(job_id or "").strip()).first()
+            job = db.query(ApiMockJob).filter(ApiMockJob.id == str(job_id or "").strip()).first()
             if not job or _is_terminal_status(job.status):
                 return
             project = ensure_project(db, workspace_id, task_id, user_id)

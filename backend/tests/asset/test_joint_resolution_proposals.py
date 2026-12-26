@@ -5,15 +5,15 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agents.domain_tools.contracts import DocumentRewrite
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs.executors import asset_thread
 from app.domains.asset.models.asset import (
+    Asset,
+    AssetResolutionProposal,
     AssetResolutionProposalStatus,
     AssetThreadStatus,
     AssetType,
-    SddAsset,
-    SddAssetResolutionProposal,
-    SddAssetVersion,
+    AssetVersion,
 )
 from app.domains.asset.schemas.asset import AssetJointProposalCreateRequest
 from app.domains.asset.services import asset_discussion_service
@@ -24,7 +24,7 @@ from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed
 
 def _seed_discussions(db):
     user, workspace, task = _seed_workspace(db)
-    asset = SddAsset(
+    asset = Asset(
         id="joint-asset",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -35,8 +35,8 @@ def _seed_discussions(db):
     db.add(asset)
     db.flush()
     blocks = [{"id": "b", "type": "paragraph", "text": "Review decisions"}]
-    original = SddAssetVersion(asset_id=asset.id, version_no=1, created_by=user.id, blocks_json=blocks)
-    current = SddAssetVersion(asset_id=asset.id, version_no=2, created_by=user.id, blocks_json=blocks)
+    original = AssetVersion(asset_id=asset.id, version_no=1, created_by=user.id, blocks_json=blocks)
+    current = AssetVersion(asset_id=asset.id, version_no=2, created_by=user.id, blocks_json=blocks)
     db.add_all([original, current])
     db.flush()
     asset.active_version_id = current.id
@@ -76,13 +76,13 @@ async def _run_with_mock_agent(db, factory, base, prepared, monkeypatch):
         )
         await tool.validate(artifact)
         # The tool validation transaction must not publish a draft.
-        assert db.query(SddAssetResolutionProposal).count() == 1
+        assert db.query(AssetResolutionProposal).count() == 1
         return {"artifact": artifact, "domain_milestones": [], "session_id": "joint-session"}
 
     turn = AsyncMock(side_effect=submit_comparison)
     monkeypatch.setattr(asset_thread, "run_domain_turn", turn)
     monkeypatch.setattr(asset_thread, "run_db_txn", run_in_transaction)
-    monkeypatch.setattr(asset_thread, "lock_domain_attempt", lambda session, job_id, _: session.get(SddAiJob, job_id))
+    monkeypatch.setattr(asset_thread, "lock_domain_attempt", lambda session, job_id, _: session.get(AiJob, job_id))
     monkeypatch.setattr(asset_thread.state, "update_job_state", AsyncMock())
     broadcast = AsyncMock()
     monkeypatch.setattr(asset_thread.asset_discussion_ws_manager, "broadcast", broadcast)
@@ -134,7 +134,7 @@ async def test_joint_comparison_uses_one_turn_and_saves_a_reviewable_draft(monke
             assert result["payload"]["context_json"]["job_kind"] == "RESOLUTION_REWRITE"
             sources = tuple(sorted((timeout.id, audit.id)))
             owner = db.get(type(audit), sources[0])
-            old_draft = SddAssetResolutionProposal(
+            old_draft = AssetResolutionProposal(
                 thread_id=owner.id,
                 base_version_id=current.id,
                 creator_id=user.id,
@@ -171,8 +171,8 @@ async def test_joint_comparison_uses_one_turn_and_saves_a_reviewable_draft(monke
 
             broadcast = await _run_with_mock_agent(db, factory, base, prepared, monkeypatch)
 
-            completed = db.get(SddAiJob, base["job_id"])
-            proposal = db.get(SddAssetResolutionProposal, completed.result_json["proposal_id"])
+            completed = db.get(AiJob, base["job_id"])
+            proposal = db.get(AssetResolutionProposal, completed.result_json["proposal_id"])
             assert proposal_sources.source_ids(proposal.proposed_patch_json) == sources
             assert set(proposal.proposed_patch_json["source_message_ids"]) == set(prepared["source_message_ids"])
             assert proposal.proposed_patch_json["rewrite_scope"] == "document"

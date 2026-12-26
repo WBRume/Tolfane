@@ -32,7 +32,7 @@ const codePointOffsets = computed(() => {
   return offsets
 })
 const highlightId = useId()
-const names = ['open', 'closed', 'current', 'focus'].map(kind => `tf-text-${highlightId}-${kind}`)
+const names = ['open', 'closed', 'current', 'focus'].map(kind => `review-text-${highlightId}-${kind}`)
 const paintKey = ref(0)
 
 function sourceNodes() {

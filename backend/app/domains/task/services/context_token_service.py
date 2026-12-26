@@ -18,16 +18,16 @@ from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
-from app.domains.skill.models.skill import SddSkillRuntimeEvent, SkillRuntimeEventType
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
+from app.domains.skill.models.skill import SkillRuntimeEvent, SkillRuntimeEventType
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.context_token import (
     ContextTokenCategory,
-    SddContextTokenSegment,
-    SddContextTokenSnapshot,
+    ContextTokenSegment,
+    ContextTokenSnapshot,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import context_compaction_service
 from app.domains.task.services.task_doc_scan import iter_task_rule_docs
 
@@ -158,29 +158,29 @@ def ensure_snapshot(
     session_id: str | None = None,
     model: str | None = None,
     status: str | None = None,
-) -> SddContextTokenSnapshot:
+) -> ContextTokenSnapshot:
     normalized_job_id = str(ai_job_id or "").strip() or None
     snapshot = None
     if normalized_job_id:
         snapshot = (
-            db.query(SddContextTokenSnapshot)
-            .filter(SddContextTokenSnapshot.ai_job_id == normalized_job_id)
-            .order_by(SddContextTokenSnapshot.created_at.desc(), SddContextTokenSnapshot.id.desc())
+            db.query(ContextTokenSnapshot)
+            .filter(ContextTokenSnapshot.ai_job_id == normalized_job_id)
+            .order_by(ContextTokenSnapshot.created_at.desc(), ContextTokenSnapshot.id.desc())
             .first()
         )
     if snapshot is None and session_id:
-        session_snapshots = db.query(SddContextTokenSnapshot).filter(
-            SddContextTokenSnapshot.workspace_id == workspace_id,
-            SddContextTokenSnapshot.task_id == task_id,
-            SddContextTokenSnapshot.session_id == str(session_id).strip(),
+        session_snapshots = db.query(ContextTokenSnapshot).filter(
+            ContextTokenSnapshot.workspace_id == workspace_id,
+            ContextTokenSnapshot.task_id == task_id,
+            ContextTokenSnapshot.session_id == str(session_id).strip(),
         )
         if normalized_job_id:
-            session_snapshots = session_snapshots.filter(SddContextTokenSnapshot.ai_job_id.is_(None))
+            session_snapshots = session_snapshots.filter(ContextTokenSnapshot.ai_job_id.is_(None))
         snapshot = session_snapshots.order_by(
-            SddContextTokenSnapshot.created_at.desc(), SddContextTokenSnapshot.id.desc()
+            ContextTokenSnapshot.created_at.desc(), ContextTokenSnapshot.id.desc()
         ).first()
     if snapshot is None:
-        snapshot = SddContextTokenSnapshot(
+        snapshot = ContextTokenSnapshot(
             workspace_id=workspace_id,
             task_id=task_id,
             ai_job_id=normalized_job_id,
@@ -214,11 +214,11 @@ def ensure_snapshot(
 
 def ensure_snapshot_for_job(
     db: Session,
-    job: SddAiJob,
+    job: AiJob,
     *,
     model: str | None = None,
     status: str | None = None,
-) -> SddContextTokenSnapshot:
+) -> ContextTokenSnapshot:
     return ensure_snapshot(
         db,
         workspace_id=job.workspace_id,
@@ -236,15 +236,15 @@ def find_snapshot(
     workspace_id: str,
     task_id: str,
     ai_job_id: str | None = None,
-) -> SddContextTokenSnapshot | None:
-    query = db.query(SddContextTokenSnapshot).filter(
-        SddContextTokenSnapshot.workspace_id == workspace_id,
-        SddContextTokenSnapshot.task_id == task_id,
+) -> ContextTokenSnapshot | None:
+    query = db.query(ContextTokenSnapshot).filter(
+        ContextTokenSnapshot.workspace_id == workspace_id,
+        ContextTokenSnapshot.task_id == task_id,
     )
     normalized_job_id = str(ai_job_id or "").strip()
     if normalized_job_id:
-        query = query.filter(SddContextTokenSnapshot.ai_job_id == normalized_job_id)
-    return query.order_by(SddContextTokenSnapshot.created_at.desc(), SddContextTokenSnapshot.id.desc()).first()
+        query = query.filter(ContextTokenSnapshot.ai_job_id == normalized_job_id)
+    return query.order_by(ContextTokenSnapshot.created_at.desc(), ContextTokenSnapshot.id.desc()).first()
 
 
 def _existing_segment(
@@ -256,25 +256,25 @@ def _existing_segment(
     source_ref_id: str | None = None,
     tool_use_id: str | None = None,
     content_hash: str | None = None,
-) -> SddContextTokenSegment | None:
-    query = db.query(SddContextTokenSegment).filter(
-        SddContextTokenSegment.snapshot_id == snapshot_id,
-        SddContextTokenSegment.category == category,
-        SddContextTokenSegment.source_kind == source_kind,
+) -> ContextTokenSegment | None:
+    query = db.query(ContextTokenSegment).filter(
+        ContextTokenSegment.snapshot_id == snapshot_id,
+        ContextTokenSegment.category == category,
+        ContextTokenSegment.source_kind == source_kind,
     )
     if source_ref_id:
-        query = query.filter(SddContextTokenSegment.source_ref_id == source_ref_id)
+        query = query.filter(ContextTokenSegment.source_ref_id == source_ref_id)
     if tool_use_id:
-        query = query.filter(SddContextTokenSegment.tool_use_id == tool_use_id)
+        query = query.filter(ContextTokenSegment.tool_use_id == tool_use_id)
     if content_hash:
-        query = query.filter(SddContextTokenSegment.content_hash == content_hash)
+        query = query.filter(ContextTokenSegment.content_hash == content_hash)
     return query.first()
 
 
 def record_segment(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot,
+    snapshot: ContextTokenSnapshot,
     category: Any,
     source_kind: str,
     content: Any = None,
@@ -292,7 +292,7 @@ def record_segment(
     metadata_json: dict[str, Any] | None = None,
     dedupe: bool = False,
     commit: bool = True,
-) -> SddContextTokenSegment:
+) -> ContextTokenSegment:
     category_value = _coerce_category(category)
     text, char_count, byte_count, content_hash, generated_preview = _text_stats(content)
     final_preview = _preview(preview if preview is not None else generated_preview)
@@ -319,7 +319,7 @@ def record_segment(
         if existing:
             return existing
 
-    row = SddContextTokenSegment(
+    row = ContextTokenSegment(
         snapshot_id=snapshot.id,
         workspace_id=snapshot.workspace_id,
         task_id=snapshot.task_id,
@@ -351,7 +351,7 @@ def record_segment(
 
 def _apply_snapshot_usage(
     db: Session,
-    snapshot: SddContextTokenSnapshot,
+    snapshot: ContextTokenSnapshot,
     *,
     usage: dict[str, Any] | None = None,
     model: str | None = None,
@@ -401,7 +401,7 @@ def _apply_snapshot_usage(
 def update_snapshot_usage(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot | None = None,
+    snapshot: ContextTokenSnapshot | None = None,
     workspace_id: str | None = None,
     task_id: str | None = None,
     ai_job_id: str | None = None,
@@ -412,7 +412,7 @@ def update_snapshot_usage(
     duration_ms: int | None = None,
     total_cost_usd: float | None = None,
     raw_usage_json: Any = None,
-) -> SddContextTokenSnapshot | None:
+) -> ContextTokenSnapshot | None:
     if snapshot is None:
         if not workspace_id or not task_id:
             return None
@@ -454,7 +454,7 @@ def _ensure_batch_snapshots(db, entries, snapshot_update, _snapshot_key):
     if snapshot_update:
         status_by_key.setdefault(_snapshot_key(snapshot_update), snapshot_update.get("status") or "RUNNING")
 
-    snapshots: dict[tuple[str, str, str, str], SddContextTokenSnapshot] = {}
+    snapshots: dict[tuple[str, str, str, str], ContextTokenSnapshot] = {}
     for key, snapshot_status in status_by_key.items():
         workspace_id, task_id, ai_job_id, session_id = key
         snapshots[key] = ensure_snapshot(
@@ -468,15 +468,15 @@ def _ensure_batch_snapshots(db, entries, snapshot_update, _snapshot_key):
     return snapshots
 
 
-def _upsert_job_thinking(db: Session, snapshot: SddContextTokenSnapshot, content: Any) -> SddContextTokenSegment:
+def _upsert_job_thinking(db: Session, snapshot: ContextTokenSnapshot, content: Any) -> ContextTokenSegment:
     """Serialize writers for a job, including databases with historical snapshots."""
     from app.domains.ai.services.ai_job_convergence_service import lock_job_in_txn
 
-    lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=snapshot.ai_job_id, task_id=snapshot.task_id))
+    lock_job_in_txn(db, db.query(AiJob).filter_by(id=snapshot.ai_job_id, task_id=snapshot.task_id))
     row = (
-        db.query(SddContextTokenSegment)
+        db.query(ContextTokenSegment)
         .filter_by(ai_job_id=snapshot.ai_job_id, category=ContextTokenCategory.THINKING)
-        .order_by(SddContextTokenSegment.created_at.desc(), SddContextTokenSegment.id.desc())
+        .order_by(ContextTokenSegment.created_at.desc(), ContextTokenSegment.id.desc())
         .first()
     )
     if row is None:
@@ -538,7 +538,7 @@ def record_segments_batch(
 
     # 批内去重（autoflush=False 下 _existing_segment 看不到同批未 flush 的行）
     seen_dedupe_keys: set = set()
-    thinking_by_job: dict[str, tuple[SddContextTokenSnapshot, Any]] = {}
+    thinking_by_job: dict[str, tuple[ContextTokenSnapshot, Any]] = {}
     try:
         for recorder, kwargs in entries:
             kwargs = dict(kwargs)
@@ -575,11 +575,11 @@ def record_segments_batch(
             elif recorder == "tool_result":
                 tool_use_id = str(kwargs.get("tool_use_id") or "")
                 has_runtime_skill_evidence = (
-                    db.query(SddSkillRuntimeEvent.id)
+                    db.query(SkillRuntimeEvent.id)
                     .filter(
-                        SddSkillRuntimeEvent.task_id == str(kwargs.get("task_id") or ""),
-                        SddSkillRuntimeEvent.tool_use_id == tool_use_id.strip(),
-                        SddSkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
+                        SkillRuntimeEvent.task_id == str(kwargs.get("task_id") or ""),
+                        SkillRuntimeEvent.tool_use_id == tool_use_id.strip(),
+                        SkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
                     )
                     .first()
                     is not None
@@ -663,10 +663,10 @@ def record_segments_batch(
 def record_task_prompt(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot,
+    snapshot: ContextTokenSnapshot,
     prompt_text: str,
     chat_message_id: str | None = None,
-) -> SddContextTokenSegment:
+) -> ContextTokenSegment:
     return record_segment(
         db,
         snapshot=snapshot,
@@ -684,7 +684,7 @@ def record_task_prompt(
 def record_existing_history(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot,
+    snapshot: ContextTokenSnapshot,
     exclude_chat_message_id: str | None = None,
 ) -> None:
     rows = (
@@ -711,10 +711,10 @@ def record_existing_history(
 def record_chat_message(
     db: Session,
     *,
-    snapshot: SddContextTokenSnapshot,
+    snapshot: ContextTokenSnapshot,
     message: ChatMessage,
     category: ContextTokenCategory = ContextTokenCategory.HISTORY,
-) -> SddContextTokenSegment:
+) -> ContextTokenSegment:
     role = _enum_value(message.role)
     msg_type = _enum_value(message.message_type)
     return record_segment(
@@ -735,28 +735,28 @@ def record_chat_message(
     )
 
 
-def _latest_asset_version(db: Session, asset: SddAsset) -> SddAssetVersion | None:
+def _latest_asset_version(db: Session, asset: Asset) -> AssetVersion | None:
     if asset.active_version_id:
-        version = db.query(SddAssetVersion).filter(SddAssetVersion.id == asset.active_version_id).first()
+        version = db.query(AssetVersion).filter(AssetVersion.id == asset.active_version_id).first()
         if version:
             return version
     return (
-        db.query(SddAssetVersion)
-        .filter(SddAssetVersion.asset_id == asset.id)
-        .order_by(SddAssetVersion.version_no.desc(), SddAssetVersion.created_at.desc())
+        db.query(AssetVersion)
+        .filter(AssetVersion.asset_id == asset.id)
+        .order_by(AssetVersion.version_no.desc(), AssetVersion.created_at.desc())
         .first()
     )
 
 
-def record_spec_docs_from_task(db: Session, *, snapshot: SddContextTokenSnapshot, task: SddTask) -> None:
+def record_spec_docs_from_task(db: Session, *, snapshot: ContextTokenSnapshot, task: Task) -> None:
     assets = (
-        db.query(SddAsset)
+        db.query(Asset)
         .filter(
-            SddAsset.workspace_id == task.workspace_id,
-            SddAsset.task_id == task.id,
-            SddAsset.asset_type == AssetType.SPEC,
+            Asset.workspace_id == task.workspace_id,
+            Asset.task_id == task.id,
+            Asset.asset_type == AssetType.SPEC,
         )
-        .order_by(SddAsset.created_at.desc())
+        .order_by(Asset.created_at.desc())
         .limit(20)
         .all()
     )
@@ -797,7 +797,7 @@ def record_spec_docs_from_task(db: Session, *, snapshot: SddContextTokenSnapshot
         )
 
 
-def _iter_superpowers_docs(task: SddTask) -> Iterable[Path]:
+def _iter_superpowers_docs(task: Task) -> Iterable[Path]:
     return iter_task_rule_docs(Path(str(task.project_path or ".")).resolve())
 
 
@@ -821,7 +821,7 @@ def _project_rules(task):
         yield {"path": relative_path, "content": content}
 
 
-def record_superpowers_rules_from_task(db: Session, *, snapshot: SddContextTokenSnapshot, task: SddTask) -> None:
+def record_superpowers_rules_from_task(db: Session, *, snapshot: ContextTokenSnapshot, task: Task) -> None:
     for rule in _project_rules(task):
         relative_path = rule["path"]
         record_segment(
@@ -840,12 +840,12 @@ def record_superpowers_rules_from_task(db: Session, *, snapshot: SddContextToken
 def seed_snapshot_for_job(
     db: Session,
     *,
-    job: SddAiJob,
+    job: AiJob,
     prompt_text: str,
     chat_message_id: str | None = None,
-) -> SddContextTokenSnapshot:
+) -> ContextTokenSnapshot:
     snapshot = ensure_snapshot_for_job(db, job)
-    task = db.query(SddTask).filter(SddTask.id == job.task_id, SddTask.workspace_id == job.workspace_id).first()
+    task = db.query(Task).filter(Task.id == job.task_id, Task.workspace_id == job.workspace_id).first()
     record_task_prompt(db, snapshot=snapshot, prompt_text=prompt_text, chat_message_id=chat_message_id)
     record_existing_history(db, snapshot=snapshot, exclude_chat_message_id=chat_message_id)
     if task:
@@ -864,7 +864,7 @@ def record_tool_input(
     tool_name: str,
     tool_input: Any,
     tool_use_id: str,
-) -> SddContextTokenSegment | None:
+) -> ContextTokenSegment | None:
     snapshot = ensure_snapshot(
         db,
         workspace_id=workspace_id,
@@ -899,7 +899,7 @@ def record_tool_result(
     tool_use_id: str,
     output: Any,
     is_error: bool = False,
-) -> SddContextTokenSegment | None:
+) -> ContextTokenSegment | None:
     snapshot = ensure_snapshot(
         db,
         workspace_id=workspace_id,
@@ -909,11 +909,11 @@ def record_tool_result(
         status="RUNNING",
     )
     has_runtime_skill_evidence = (
-        db.query(SddSkillRuntimeEvent.id)
+        db.query(SkillRuntimeEvent.id)
         .filter(
-            SddSkillRuntimeEvent.task_id == task_id,
-            SddSkillRuntimeEvent.tool_use_id == str(tool_use_id or "").strip(),
-            SddSkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
+            SkillRuntimeEvent.task_id == task_id,
+            SkillRuntimeEvent.tool_use_id == str(tool_use_id or "").strip(),
+            SkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
         )
         .first()
         is not None
@@ -942,7 +942,7 @@ def record_thinking(
     ai_job_id: str | None,
     session_id: str | None,
     content: str,
-) -> SddContextTokenSegment | None:
+) -> ContextTokenSegment | None:
     snapshot = ensure_snapshot(
         db,
         workspace_id=workspace_id,
@@ -978,7 +978,7 @@ def record_hitl(
     prompt: str,
     response: str | None = None,
     source_kind: str = "hitl_prompt",
-) -> SddContextTokenSegment | None:
+) -> ContextTokenSegment | None:
     snapshot = ensure_snapshot(
         db,
         workspace_id=workspace_id,
@@ -1003,10 +1003,10 @@ def record_hitl(
 
 def record_runtime_skill_event(
     db: Session,
-    event: SddSkillRuntimeEvent,
+    event: SkillRuntimeEvent,
     *,
     content: Any = None,
-) -> SddContextTokenSegment | None:
+) -> ContextTokenSegment | None:
     snapshot = ensure_snapshot(
         db,
         workspace_id=event.workspace_id,
@@ -1066,13 +1066,13 @@ def promote_tool_result_to_runtime_skill(
         )
     runtime_ids = [str(value) for value in (runtime_event_ids or []) if str(value or "").strip()]
     segment = (
-        db.query(SddContextTokenSegment)
+        db.query(ContextTokenSegment)
         .filter(
-            SddContextTokenSegment.snapshot_id == snapshot.id,
-            SddContextTokenSegment.tool_use_id == normalized_tool_use_id,
-            SddContextTokenSegment.category == ContextTokenCategory.TOOL_RESULT,
+            ContextTokenSegment.snapshot_id == snapshot.id,
+            ContextTokenSegment.tool_use_id == normalized_tool_use_id,
+            ContextTokenSegment.category == ContextTokenCategory.TOOL_RESULT,
         )
-        .order_by(SddContextTokenSegment.created_at.desc(), SddContextTokenSegment.id.desc())
+        .order_by(ContextTokenSegment.created_at.desc(), ContextTokenSegment.id.desc())
         .first()
     )
     if segment:
@@ -1101,14 +1101,14 @@ def promote_tool_result_to_runtime_skill(
         )
 
 
-def _provider_tokens_payload(snapshot: SddContextTokenSnapshot | None) -> dict[str, Any]:
+def _provider_tokens_payload(snapshot: ContextTokenSnapshot | None) -> dict[str, Any]:
     payload = {field: (getattr(snapshot, field) if snapshot else None) for field in PROVIDER_TOKEN_FIELDS}
     payload["available"] = any(payload[field] is not None for field in PROVIDER_TOKEN_FIELDS)
     payload["status"] = "available" if payload["available"] else "unavailable"
     return payload
 
 
-def _serialize_snapshot(snapshot: SddContextTokenSnapshot | None) -> dict[str, Any] | None:
+def _serialize_snapshot(snapshot: ContextTokenSnapshot | None) -> dict[str, Any] | None:
     if snapshot is None:
         return None
     agent_backend = None
@@ -1132,7 +1132,7 @@ def _serialize_snapshot(snapshot: SddContextTokenSnapshot | None) -> dict[str, A
     }
 
 
-def _serialize_segment(row: SddContextTokenSegment) -> dict[str, Any]:
+def _serialize_segment(row: ContextTokenSegment) -> dict[str, Any]:
     return {
         "id": row.id,
         "snapshot_id": row.snapshot_id,
@@ -1157,7 +1157,7 @@ def _serialize_segment(row: SddContextTokenSegment) -> dict[str, Any]:
     }
 
 
-def _snapshot_has_usable_provider_tokens(snapshot: SddContextTokenSnapshot) -> bool:
+def _snapshot_has_usable_provider_tokens(snapshot: ContextTokenSnapshot) -> bool:
     """判断快照是否带有可展示的 provider token 数据（0 视为无实际用量）。"""
     return any(getattr(snapshot, field, None) not in (None, 0) for field in PROVIDER_TOKEN_FIELDS)
 
@@ -1168,15 +1168,15 @@ def _find_snapshot_with_usage(
     workspace_id: str,
     task_id: str,
     exclude_id: str | None = None,
-) -> SddContextTokenSnapshot | None:
+) -> ContextTokenSnapshot | None:
     """在任务快照中找最近一条有真实 provider token 数据的快照。"""
     rows = (
-        db.query(SddContextTokenSnapshot)
+        db.query(ContextTokenSnapshot)
         .filter(
-            SddContextTokenSnapshot.workspace_id == workspace_id,
-            SddContextTokenSnapshot.task_id == task_id,
+            ContextTokenSnapshot.workspace_id == workspace_id,
+            ContextTokenSnapshot.task_id == task_id,
         )
-        .order_by(SddContextTokenSnapshot.created_at.desc(), SddContextTokenSnapshot.id.desc())
+        .order_by(ContextTokenSnapshot.created_at.desc(), ContextTokenSnapshot.id.desc())
         .all()
     )
     for row in rows:
@@ -1236,15 +1236,15 @@ def get_context_window(
 
     rows = (
         db.query(
-            SddContextTokenSegment.category.label("category"),
-            sqlfunc.count(SddContextTokenSegment.id).label("segment_count"),
-            sqlfunc.coalesce(sqlfunc.sum(SddContextTokenSegment.attribution_units), 0).label("attribution_units"),
-            sqlfunc.coalesce(sqlfunc.sum(SddContextTokenSegment.char_count), 0).label("char_count"),
-            sqlfunc.coalesce(sqlfunc.sum(SddContextTokenSegment.byte_count), 0).label("byte_count"),
-            sqlfunc.sum(SddContextTokenSegment.provider_tokens).label("provider_tokens"),
+            ContextTokenSegment.category.label("category"),
+            sqlfunc.count(ContextTokenSegment.id).label("segment_count"),
+            sqlfunc.coalesce(sqlfunc.sum(ContextTokenSegment.attribution_units), 0).label("attribution_units"),
+            sqlfunc.coalesce(sqlfunc.sum(ContextTokenSegment.char_count), 0).label("char_count"),
+            sqlfunc.coalesce(sqlfunc.sum(ContextTokenSegment.byte_count), 0).label("byte_count"),
+            sqlfunc.sum(ContextTokenSegment.provider_tokens).label("provider_tokens"),
         )
-        .filter(SddContextTokenSegment.snapshot_id == snapshot.id)
-        .group_by(SddContextTokenSegment.category)
+        .filter(ContextTokenSegment.snapshot_id == snapshot.id)
+        .group_by(ContextTokenSegment.category)
         .all()
     )
     total_units = sum(int(row.attribution_units or 0) for row in rows)
@@ -1267,13 +1267,13 @@ def get_context_window(
     segments: list[dict[str, Any]] = []
     segments_total = 0
     if selected_category:
-        segment_query = db.query(SddContextTokenSegment).filter(
-            SddContextTokenSegment.snapshot_id == snapshot.id,
-            SddContextTokenSegment.category == selected_category,
+        segment_query = db.query(ContextTokenSegment).filter(
+            ContextTokenSegment.snapshot_id == snapshot.id,
+            ContextTokenSegment.category == selected_category,
         )
         segments_total = int(segment_query.count() or 0)
         segment_rows = (
-            segment_query.order_by(SddContextTokenSegment.created_at.asc(), SddContextTokenSegment.id.asc())
+            segment_query.order_by(ContextTokenSegment.created_at.asc(), ContextTokenSegment.id.asc())
             .offset((safe_page - 1) * safe_page_size)
             .limit(safe_page_size)
             .all()

@@ -23,7 +23,7 @@ import api from '@/utils/api'
 import BaseSelect from '@/components/BaseSelect.vue'
 import LocalGitRemoteSelect from '@/components/local-agent/LocalGitRemoteSelect.vue'
 import { isNetworkGitRemote } from '@/composables/local-agent/localGitRemotes'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { useLocalServiceConnectionsStore } from '@/stores/localServiceConnections'
 import { useAuthStore } from '@/stores/auth'
 import { useLocalAgentStore } from '@/stores/localAgent'
@@ -37,7 +37,7 @@ const emit = defineEmits<{ saved: [] }>()
 const { items, enabled, busy, error, load, save } = useLocalResources(() => props.workspaceId)
 const auth = useAuthStore()
 const localAgent = useLocalAgentStore()
-const desktop = computed(() => getSddDesktop())
+const desktop = computed(() => getDesktopApi())
 const repoMappings = useServiceRepositoryMappings(() => props.workspaceId, () => String(auth.user?.id || ''))
 const { independent: independentRepos } = repoMappings
 const syncingRepo = ref('')

@@ -225,8 +225,8 @@ class KnowledgeAssetStatus(str, PyEnum):
     ARCHIVED = "ARCHIVED"
 
 
-class SddRequirement(Base):
-    __tablename__ = "sdd_requirements"
+class Requirement(Base):
+    __tablename__ = "requirements"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -234,7 +234,7 @@ class SddRequirement(Base):
     owner_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     reviewer_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     acceptor_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    predecessor_id = Column(String(36), ForeignKey("sdd_requirements.id", ondelete="SET NULL"), nullable=True)
+    predecessor_id = Column(String(36), ForeignKey("requirements.id", ondelete="SET NULL"), nullable=True)
     result_check_required = Column(Boolean, nullable=False, default=False, server_default="false")
     title = Column(String(300), nullable=False)
     body = Column(Text, nullable=True)
@@ -248,13 +248,13 @@ class SddRequirement(Base):
     priority = Column(String(40), nullable=True)
     parent_requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="SET NULL"),
+        ForeignKey("requirements.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     import_batch_id = Column(
         String(36),
-        ForeignKey("sdd_requirement_import_batches.id", ondelete="SET NULL"),
+        ForeignKey("requirement_import_batches.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -268,28 +268,28 @@ class SddRequirement(Base):
     workspace = relationship("Workspace", back_populates="requirements")
     creator = relationship("User", foreign_keys=[created_by_id])
     owner = relationship("User", foreign_keys=[owner_id])
-    predecessor = relationship("SddRequirement", foreign_keys=[predecessor_id], remote_side=[id])
+    predecessor = relationship("Requirement", foreign_keys=[predecessor_id], remote_side=[id])
     reviewer = relationship("User", foreign_keys=[reviewer_id])
     acceptor = relationship("User", foreign_keys=[acceptor_id])
     parent_requirement = relationship(
-        "SddRequirement", foreign_keys=[parent_requirement_id], remote_side=[id], back_populates="child_requirements"
+        "Requirement", foreign_keys=[parent_requirement_id], remote_side=[id], back_populates="child_requirements"
     )
     child_requirements = relationship(
-        "SddRequirement", foreign_keys=[parent_requirement_id], back_populates="parent_requirement"
+        "Requirement", foreign_keys=[parent_requirement_id], back_populates="parent_requirement"
     )
-    import_batch = relationship("SddRequirementImportBatch", back_populates="requirements")
-    task_links = relationship("SddTaskRequirement", back_populates="requirement", cascade="all, delete-orphan")
-    evidence_items = relationship("SddEvidence", back_populates="requirement")
+    import_batch = relationship("RequirementImportBatch", back_populates="requirements")
+    task_links = relationship("TaskRequirement", back_populates="requirement", cascade="all, delete-orphan")
+    evidence_items = relationship("Evidence", back_populates="requirement")
     audit_logs = relationship(
-        "SddRequirementAuditLog",
+        "RequirementAuditLog",
         back_populates="requirement",
         cascade="all, delete-orphan",
-        order_by="SddRequirementAuditLog.created_at.desc()",
+        order_by="RequirementAuditLog.created_at.desc()",
     )
 
 
-class SddRequirementImportBatch(Base):
-    __tablename__ = "sdd_requirement_import_batches"
+class RequirementImportBatch(Base):
+    __tablename__ = "requirement_import_batches"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -319,29 +319,29 @@ class SddRequirementImportBatch(Base):
     workspace = relationship("Workspace")
     creator = relationship("User", foreign_keys=[created_by_id])
     items = relationship(
-        "SddRequirementImportItem",
+        "RequirementImportItem",
         back_populates="batch",
         cascade="all, delete-orphan",
-        order_by="SddRequirementImportItem.order_index.asc()",
+        order_by="RequirementImportItem.order_index.asc()",
     )
-    requirements = relationship("SddRequirement", back_populates="import_batch")
-    audit_logs = relationship("SddRequirementAuditLog", back_populates="import_batch")
+    requirements = relationship("Requirement", back_populates="import_batch")
+    audit_logs = relationship("RequirementAuditLog", back_populates="import_batch")
 
 
-class SddRequirementImportItem(Base):
-    __tablename__ = "sdd_requirement_import_items"
+class RequirementImportItem(Base):
+    __tablename__ = "requirement_import_items"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     batch_id = Column(
         String(36),
-        ForeignKey("sdd_requirement_import_batches.id", ondelete="CASCADE"),
+        ForeignKey("requirement_import_batches.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="SET NULL"),
+        ForeignKey("requirements.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -361,28 +361,28 @@ class SddRequirementImportItem(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    batch = relationship("SddRequirementImportBatch", back_populates="items")
-    requirement = relationship("SddRequirement")
+    batch = relationship("RequirementImportBatch", back_populates="items")
+    requirement = relationship("Requirement")
 
 
-class SddRequirementAuditLog(Base):
-    __tablename__ = "sdd_requirement_audit_logs"
+class RequirementAuditLog(Base):
+    __tablename__ = "requirement_audit_logs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="CASCADE"),
+        ForeignKey("requirements.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
     import_batch_id = Column(
         String(36),
-        ForeignKey("sdd_requirement_import_batches.id", ondelete="SET NULL"),
+        ForeignKey("requirement_import_batches.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
     actor_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     action = Column(Enum(RequirementAuditAction, values_callable=_enum_values), nullable=False, index=True)
     before_json = Column(JSON, nullable=True)
@@ -391,25 +391,25 @@ class SddRequirementAuditLog(Base):
     source_metadata_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    requirement = relationship("SddRequirement", back_populates="audit_logs")
-    import_batch = relationship("SddRequirementImportBatch", back_populates="audit_logs")
-    task = relationship("SddTask")
+    requirement = relationship("Requirement", back_populates="audit_logs")
+    import_batch = relationship("RequirementImportBatch", back_populates="audit_logs")
+    task = relationship("Task")
     actor = relationship("User", foreign_keys=[actor_id])
 
 
-class SddTaskRequirement(Base):
-    __tablename__ = "sdd_task_requirements"
-    __table_args__ = (UniqueConstraint("requirement_id", "task_id", name="uq_sdd_task_requirements_requirement_task"),)
+class TaskRequirement(Base):
+    __tablename__ = "task_requirements"
+    __table_args__ = (UniqueConstraint("requirement_id", "task_id", name="uq_task_requirements_requirement_task"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="CASCADE"),
+        ForeignKey("requirements.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     relation_type = Column(
         Enum(TaskRequirementRelationType, values_callable=_enum_values),
         nullable=False,
@@ -419,22 +419,22 @@ class SddTaskRequirement(Base):
     created_by_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    requirement = relationship("SddRequirement", back_populates="task_links")
-    task = relationship("SddTask", back_populates="requirement_links")
+    requirement = relationship("Requirement", back_populates="task_links")
+    task = relationship("Task", back_populates="requirement_links")
     creator = relationship("User", foreign_keys=[created_by_id])
 
 
-class SddAiOutput(Base):
-    __tablename__ = "sdd_ai_outputs"
+class AiOutput(Base):
+    __tablename__ = "ai_outputs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=True, index=True)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
-    asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -449,18 +449,18 @@ class SddAiOutput(Base):
     content_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="ai_outputs")
-    ai_job = relationship("SddAiJob", back_populates="outputs")
-    asset = relationship("SddAsset")
-    asset_version = relationship("SddAssetVersion")
+    task = relationship("Task", back_populates="ai_outputs")
+    ai_job = relationship("AiJob", back_populates="outputs")
+    asset = relationship("Asset")
+    asset_version = relationship("AssetVersion")
 
 
-class SddHumanReview(Base):
-    __tablename__ = "sdd_human_reviews"
+class HumanReview(Base):
+    __tablename__ = "human_reviews"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     reviewer_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     status = Column(
         Enum(HumanReviewStatus, values_callable=_enum_values),
@@ -481,69 +481,67 @@ class SddHumanReview(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="human_reviews")
+    task = relationship("Task", back_populates="human_reviews")
     reviewer = relationship("User", foreign_keys=[reviewer_id])
     comments = relationship(
-        "SddHumanReviewComment",
+        "HumanReviewComment",
         back_populates="review",
         cascade="all, delete-orphan",
-        order_by="SddHumanReviewComment.created_at.asc()",
+        order_by="HumanReviewComment.created_at.asc()",
     )
-    evidence_items = relationship("SddEvidence", back_populates="human_review")
+    evidence_items = relationship("Evidence", back_populates="human_review")
     clarification_links = relationship(
-        "SddReviewClarificationLink",
+        "ReviewClarificationLink",
         back_populates="review",
         cascade="all, delete-orphan",
-        order_by="SddReviewClarificationLink.created_at.asc()",
+        order_by="ReviewClarificationLink.created_at.asc()",
     )
 
 
-class SddHumanReviewComment(Base):
-    __tablename__ = "sdd_human_review_comments"
+class HumanReviewComment(Base):
+    __tablename__ = "human_review_comments"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    review_id = Column(String(36), ForeignKey("sdd_human_reviews.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    review_id = Column(String(36), ForeignKey("human_reviews.id", ondelete="CASCADE"), nullable=False, index=True)
     author_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     comment_type = Column(String(80), nullable=True)
     body = Column(Text, nullable=False)
     required_change_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="human_review_comments")
-    review = relationship("SddHumanReview", back_populates="comments")
+    task = relationship("Task", back_populates="human_review_comments")
+    review = relationship("HumanReview", back_populates="comments")
     author = relationship("User", foreign_keys=[author_id])
 
 
-class SddReviewClarificationLink(Base):
-    __tablename__ = "sdd_review_clarification_links"
+class ReviewClarificationLink(Base):
+    __tablename__ = "review_clarification_links"
     __table_args__ = (
-        UniqueConstraint(
-            "review_id", "clarification_id", name="uq_sdd_review_clarification_links_review_clarification"
-        ),
+        UniqueConstraint("review_id", "clarification_id", name="uq_review_clarification_links_review_clarification"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    review_id = Column(String(36), ForeignKey("sdd_human_reviews.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    review_id = Column(String(36), ForeignKey("human_reviews.id", ondelete="CASCADE"), nullable=False, index=True)
     clarification_id = Column(
-        String(36), ForeignKey("sdd_clarifications.id", ondelete="CASCADE"), nullable=False, index=True
+        String(36), ForeignKey("clarifications.id", ondelete="CASCADE"), nullable=False, index=True
     )
     link_type = Column(String(80), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    review = relationship("SddHumanReview", back_populates="clarification_links")
-    clarification = relationship("SddClarification", back_populates="review_links")
+    review = relationship("HumanReview", back_populates="clarification_links")
+    clarification = relationship("Clarification", back_populates="review_links")
 
 
-class SddHumanDelta(Base):
-    __tablename__ = "sdd_human_deltas"
+class HumanDelta(Base):
+    __tablename__ = "human_deltas"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     created_by_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
 
     # --- Core references ---
@@ -551,11 +549,9 @@ class SddHumanDelta(Base):
         String(36), ForeignKey("task_collaboration_handoffs.id", ondelete="SET NULL"), nullable=True, unique=True
     )
     proposal_id = Column(
-        String(36), ForeignKey("sdd_task_change_proposals.id", ondelete="SET NULL"), nullable=True, index=True
+        String(36), ForeignKey("task_change_proposals.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    final_evidence_id = Column(
-        String(36), ForeignKey("sdd_evidence.id", ondelete="SET NULL"), nullable=True, index=True
-    )
+    final_evidence_id = Column(String(36), ForeignKey("evidence.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # --- Status ---
     status = Column(
@@ -566,7 +562,7 @@ class SddHumanDelta(Base):
     )
 
     # --- Comparison result ---
-    diff_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    diff_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     changed_files_count = Column(Integer, nullable=True)
     insertions = Column(Integer, nullable=True)
     deletions = Column(Integer, nullable=True)
@@ -584,21 +580,21 @@ class SddHumanDelta(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="human_deltas")
-    proposal = relationship("SddTaskChangeProposal", foreign_keys=[proposal_id])
-    final_evidence = relationship("SddEvidence", foreign_keys=[final_evidence_id])
-    diff_asset = relationship("SddAsset", foreign_keys=[diff_asset_id])
+    task = relationship("Task", back_populates="human_deltas")
+    proposal = relationship("TaskChangeProposal", foreign_keys=[proposal_id])
+    final_evidence = relationship("Evidence", foreign_keys=[final_evidence_id])
+    diff_asset = relationship("Asset", foreign_keys=[diff_asset_id])
     creator = relationship("User", foreign_keys=[created_by_id])
-    decisions = relationship("SddDecision", back_populates="human_delta")
-    regions = relationship("SddDeltaRegion", back_populates="delta", cascade="all, delete-orphan")
+    decisions = relationship("Decision", back_populates="human_delta")
+    regions = relationship("DeltaRegion", back_populates="delta", cascade="all, delete-orphan")
 
 
-class SddDeltaRegion(Base):
-    __tablename__ = "sdd_delta_regions"
+class DeltaRegion(Base):
+    __tablename__ = "delta_regions"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    delta_id = Column(String(36), ForeignKey("sdd_human_deltas.id", ondelete="CASCADE"), nullable=False, index=True)
+    delta_id = Column(String(36), ForeignKey("human_deltas.id", ondelete="CASCADE"), nullable=False, index=True)
     file_path = Column(String(1000), nullable=False)
     old_file_path = Column(String(1000), nullable=True)
     region_type = Column(
@@ -620,26 +616,26 @@ class SddDeltaRegion(Base):
     summary = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    delta = relationship("SddHumanDelta", back_populates="regions")
-    decisions = relationship("SddDecision", back_populates="delta_region")
+    delta = relationship("HumanDelta", back_populates="regions")
+    decisions = relationship("Decision", back_populates="delta_region")
 
 
-class SddEvidence(Base):
-    __tablename__ = "sdd_evidence"
+class Evidence(Base):
+    __tablename__ = "evidence"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="SET NULL"),
+        ForeignKey("requirements.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="SET NULL"), nullable=True, index=True)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
     human_review_id = Column(
         String(36),
-        ForeignKey("sdd_human_reviews.id", ondelete="SET NULL"),
+        ForeignKey("human_reviews.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -673,58 +669,52 @@ class SddEvidence(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    requirement = relationship("SddRequirement", back_populates="evidence_items")
-    task = relationship("SddTask", back_populates="evidence_items")
-    ai_job = relationship("SddAiJob", back_populates="evidence_items")
-    human_review = relationship("SddHumanReview", back_populates="evidence_items")
+    requirement = relationship("Requirement", back_populates="evidence_items")
+    task = relationship("Task", back_populates="evidence_items")
+    ai_job = relationship("AiJob", back_populates="evidence_items")
+    human_review = relationship("HumanReview", back_populates="evidence_items")
     creator = relationship("User", foreign_keys=[created_by_id])
     confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
-    decisions = relationship("SddDecision", back_populates="source_evidence")
-    clarifications = relationship("SddClarification", back_populates="source_evidence")
+    decisions = relationship("Decision", back_populates="source_evidence")
+    clarifications = relationship("Clarification", back_populates="source_evidence")
 
 
-class SddDecision(Base):
-    __tablename__ = "sdd_decisions"
+class Decision(Base):
+    __tablename__ = "decisions"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    requirement_id = Column(
-        String(36), ForeignKey("sdd_requirements.id", ondelete="SET NULL"), nullable=True, index=True
-    )
-    human_delta_id = Column(
-        String(36), ForeignKey("sdd_human_deltas.id", ondelete="SET NULL"), nullable=True, index=True
-    )
-    delta_region_id = Column(
-        String(36), ForeignKey("sdd_delta_regions.id", ondelete="SET NULL"), nullable=True, index=True
-    )
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    requirement_id = Column(String(36), ForeignKey("requirements.id", ondelete="SET NULL"), nullable=True, index=True)
+    human_delta_id = Column(String(36), ForeignKey("human_deltas.id", ondelete="SET NULL"), nullable=True, index=True)
+    delta_region_id = Column(String(36), ForeignKey("delta_regions.id", ondelete="SET NULL"), nullable=True, index=True)
     decided_by_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
-    source_evidence_id = Column(String(36), ForeignKey("sdd_evidence.id", ondelete="SET NULL"), nullable=True)
+    source_evidence_id = Column(String(36), ForeignKey("evidence.id", ondelete="SET NULL"), nullable=True)
     source_chat_message_id = Column(
         String(36), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    source_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     source_asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     source_asset_thread_id = Column(
         String(36),
-        ForeignKey("sdd_asset_threads.id", ondelete="SET NULL"),
+        ForeignKey("asset_threads.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     source_resolution_proposal_id = Column(
         String(36),
-        ForeignKey("sdd_asset_resolution_proposals.id", ondelete="SET NULL"),
+        ForeignKey("asset_resolution_proposals.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     source_final_summary_id = Column(
         String(36),
-        ForeignKey("sdd_task_final_summaries.id", ondelete="SET NULL"),
+        ForeignKey("task_final_summaries.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -750,40 +740,36 @@ class SddDecision(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="decisions")
-    requirement = relationship("SddRequirement")
-    human_delta = relationship("SddHumanDelta", back_populates="decisions")
-    delta_region = relationship("SddDeltaRegion", back_populates="decisions")
+    task = relationship("Task", back_populates="decisions")
+    requirement = relationship("Requirement")
+    human_delta = relationship("HumanDelta", back_populates="decisions")
+    delta_region = relationship("DeltaRegion", back_populates="decisions")
     decided_by = relationship("User", foreign_keys=[decided_by_id])
-    source_evidence = relationship("SddEvidence", back_populates="decisions")
+    source_evidence = relationship("Evidence", back_populates="decisions")
     source_chat_message = relationship("ChatMessage")
-    source_asset = relationship("SddAsset", foreign_keys=[source_asset_id])
-    source_asset_version = relationship("SddAssetVersion", foreign_keys=[source_asset_version_id])
-    source_asset_thread = relationship("SddAssetThread", foreign_keys=[source_asset_thread_id])
-    source_resolution_proposal = relationship(
-        "SddAssetResolutionProposal", foreign_keys=[source_resolution_proposal_id]
-    )
-    source_final_summary = relationship("SddTaskFinalSummary", foreign_keys=[source_final_summary_id])
+    source_asset = relationship("Asset", foreign_keys=[source_asset_id])
+    source_asset_version = relationship("AssetVersion", foreign_keys=[source_asset_version_id])
+    source_asset_thread = relationship("AssetThread", foreign_keys=[source_asset_thread_id])
+    source_resolution_proposal = relationship("AssetResolutionProposal", foreign_keys=[source_resolution_proposal_id])
+    source_final_summary = relationship("TaskFinalSummary", foreign_keys=[source_final_summary_id])
 
 
-class SddClarification(Base):
-    __tablename__ = "sdd_clarifications"
+class Clarification(Base):
+    __tablename__ = "clarifications"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    requirement_id = Column(
-        String(36), ForeignKey("sdd_requirements.id", ondelete="SET NULL"), nullable=True, index=True
-    )
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    requirement_id = Column(String(36), ForeignKey("requirements.id", ondelete="SET NULL"), nullable=True, index=True)
     requester_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     responder_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
-    source_evidence_id = Column(String(36), ForeignKey("sdd_evidence.id", ondelete="SET NULL"), nullable=True)
+    source_evidence_id = Column(String(36), ForeignKey("evidence.id", ondelete="SET NULL"), nullable=True)
     source_review_id = Column(
-        String(36), ForeignKey("sdd_human_reviews.id", ondelete="SET NULL"), nullable=True, index=True
+        String(36), ForeignKey("human_reviews.id", ondelete="SET NULL"), nullable=True, index=True
     )
     converted_requirement_id = Column(
         String(36),
-        ForeignKey("sdd_requirements.id", ondelete="SET NULL"),
+        ForeignKey("requirements.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -810,35 +796,35 @@ class SddClarification(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="clarifications")
-    requirement = relationship("SddRequirement", foreign_keys=[requirement_id])
-    converted_requirement = relationship("SddRequirement", foreign_keys=[converted_requirement_id])
+    task = relationship("Task", back_populates="clarifications")
+    requirement = relationship("Requirement", foreign_keys=[requirement_id])
+    converted_requirement = relationship("Requirement", foreign_keys=[converted_requirement_id])
     requester = relationship("User", foreign_keys=[requester_id])
     responder = relationship("User", foreign_keys=[responder_id])
-    source_evidence = relationship("SddEvidence", back_populates="clarifications")
-    source_review = relationship("SddHumanReview", foreign_keys=[source_review_id])
+    source_evidence = relationship("Evidence", back_populates="clarifications")
+    source_review = relationship("HumanReview", foreign_keys=[source_review_id])
     review_links = relationship(
-        "SddReviewClarificationLink",
+        "ReviewClarificationLink",
         back_populates="clarification",
         cascade="all, delete-orphan",
-        order_by="SddReviewClarificationLink.created_at.asc()",
+        order_by="ReviewClarificationLink.created_at.asc()",
     )
     threads = relationship(
-        "SddClarificationThread",
+        "ClarificationThread",
         back_populates="clarification",
         cascade="all, delete-orphan",
-        order_by="SddClarificationThread.created_at.asc()",
+        order_by="ClarificationThread.created_at.asc()",
     )
 
 
-class SddClarificationThread(Base):
-    __tablename__ = "sdd_clarification_threads"
+class ClarificationThread(Base):
+    __tablename__ = "clarification_threads"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     clarification_id = Column(
-        String(36), ForeignKey("sdd_clarifications.id", ondelete="CASCADE"), nullable=False, index=True
+        String(36), ForeignKey("clarifications.id", ondelete="CASCADE"), nullable=False, index=True
     )
     author_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     entry_type = Column(String(40), nullable=False, default="COMMENT")
@@ -846,17 +832,17 @@ class SddClarificationThread(Base):
     is_answer = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    clarification = relationship("SddClarification", back_populates="threads")
+    clarification = relationship("Clarification", back_populates="threads")
     author = relationship("User", foreign_keys=[author_id])
 
 
-class SddTaskFinalSummary(Base):
-    __tablename__ = "sdd_task_final_summaries"
-    __table_args__ = (UniqueConstraint("task_id", name="uq_sdd_task_final_summaries_task"),)
+class TaskFinalSummary(Base):
+    __tablename__ = "task_final_summaries"
+    __table_args__ = (UniqueConstraint("task_id", name="uq_task_final_summaries_task"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     author_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     final_status = Column(
         Enum(TaskFinalStatus, values_callable=_enum_values),
@@ -874,7 +860,7 @@ class SddTaskFinalSummary(Base):
     decision_summary_json = Column(JSON, nullable=True)
     human_confirmation_review_id = Column(
         String(36),
-        ForeignKey("sdd_human_reviews.id", ondelete="SET NULL"),
+        ForeignKey("human_reviews.id", ondelete="SET NULL"),
         nullable=True,
     )
     verified_at = Column(DateTime, nullable=True)
@@ -882,21 +868,21 @@ class SddTaskFinalSummary(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="final_summary")
+    task = relationship("Task", back_populates="final_summary")
     author = relationship("User", foreign_keys=[author_id])
     verified_by = relationship("User", foreign_keys=[verified_by_id])
-    human_confirmation_review = relationship("SddHumanReview", foreign_keys=[human_confirmation_review_id])
+    human_confirmation_review = relationship("HumanReview", foreign_keys=[human_confirmation_review_id])
 
 
-class SddTaskBaseline(Base):
-    __tablename__ = "sdd_task_baselines"
-    __table_args__ = (UniqueConstraint("task_id", "version", name="uq_sdd_task_baselines_task_version"),)
+class TaskBaseline(Base):
+    __tablename__ = "task_baselines"
+    __table_args__ = (UniqueConstraint("task_id", "version", name="uq_task_baselines_task_version"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     summary_id = Column(
-        String(36), ForeignKey("sdd_task_final_summaries.id", ondelete="SET NULL"), nullable=True, index=True
+        String(36), ForeignKey("task_final_summaries.id", ondelete="SET NULL"), nullable=True, index=True
     )
     version = Column(Integer, nullable=False, default=1)
     snapshot_json = Column(JSON, nullable=True)
@@ -905,17 +891,17 @@ class SddTaskBaseline(Base):
     rollback_from_version = Column(Integer, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="baselines")
-    summary = relationship("SddTaskFinalSummary", foreign_keys=[summary_id])
+    task = relationship("Task", back_populates="baselines")
+    summary = relationship("TaskFinalSummary", foreign_keys=[summary_id])
     baselined_by = relationship("User", foreign_keys=[baselined_by_id])
 
 
-class SddTaskProcessAuditLog(Base):
-    __tablename__ = "sdd_task_process_audit_logs"
+class TaskProcessAuditLog(Base):
+    __tablename__ = "task_process_audit_logs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     actor_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     record_type = Column(Enum(TaskProcessRecordType, values_callable=_enum_values), nullable=False, index=True)
     record_id = Column(String(36), nullable=False, index=True)
@@ -925,26 +911,26 @@ class SddTaskProcessAuditLog(Base):
     reason = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="process_audit_logs")
+    task = relationship("Task", back_populates="process_audit_logs")
     actor = relationship("User", foreign_keys=[actor_id])
 
 
-class SddKnowledgeAsset(Base):
-    __tablename__ = "sdd_knowledge_assets"
+class KnowledgeAsset(Base):
+    __tablename__ = "knowledge_assets"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     promoted_by_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
-    source_task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="SET NULL"), nullable=True, index=True)
-    source_decision_id = Column(String(36), ForeignKey("sdd_decisions.id", ondelete="SET NULL"), nullable=True)
-    source_human_delta_id = Column(String(36), ForeignKey("sdd_human_deltas.id", ondelete="SET NULL"), nullable=True)
+    source_task_id = Column(String(36), ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_decision_id = Column(String(36), ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True)
+    source_human_delta_id = Column(String(36), ForeignKey("human_deltas.id", ondelete="SET NULL"), nullable=True)
     source_clarification_id = Column(
         String(36),
-        ForeignKey("sdd_clarifications.id", ondelete="SET NULL"),
+        ForeignKey("clarifications.id", ondelete="SET NULL"),
         nullable=True,
     )
-    source_review_id = Column(String(36), ForeignKey("sdd_human_reviews.id", ondelete="SET NULL"), nullable=True)
-    source_evidence_id = Column(String(36), ForeignKey("sdd_evidence.id", ondelete="SET NULL"), nullable=True)
+    source_review_id = Column(String(36), ForeignKey("human_reviews.id", ondelete="SET NULL"), nullable=True)
+    source_evidence_id = Column(String(36), ForeignKey("evidence.id", ondelete="SET NULL"), nullable=True)
     asset_type = Column(
         Enum(KnowledgeAssetType, values_callable=_enum_values),
         nullable=False,
@@ -963,9 +949,9 @@ class SddKnowledgeAsset(Base):
 
     workspace = relationship("Workspace", back_populates="knowledge_assets")
     promoted_by = relationship("User", foreign_keys=[promoted_by_id])
-    source_task = relationship("SddTask")
-    source_decision = relationship("SddDecision")
-    source_human_delta = relationship("SddHumanDelta")
-    source_clarification = relationship("SddClarification")
-    source_review = relationship("SddHumanReview")
-    source_evidence = relationship("SddEvidence")
+    source_task = relationship("Task")
+    source_decision = relationship("Decision")
+    source_human_delta = relationship("HumanDelta")
+    source_clarification = relationship("Clarification")
+    source_review = relationship("HumanReview")
+    source_evidence = relationship("Evidence")

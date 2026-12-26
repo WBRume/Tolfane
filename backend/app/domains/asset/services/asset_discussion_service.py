@@ -10,13 +10,13 @@ from typing import Any
 from sqlalchemy.orm import Session, joinedload
 
 from app.domains.asset.models.asset import (
+    Asset,
+    AssetThread,
+    AssetThreadAnchorMapping,
+    AssetThreadMessage,
     AssetThreadMessageRole,
     AssetThreadStatus,
-    SddAsset,
-    SddAssetThread,
-    SddAssetThreadAnchorMapping,
-    SddAssetThreadMessage,
-    SddAssetVersion,
+    AssetVersion,
 )
 from app.domains.asset.services.document.text_source import SOURCE_BLOCK_ID, review_source
 
@@ -26,21 +26,21 @@ def list_threads(
     *,
     asset_id: str,
     version_id: str | None = None,
-) -> list[SddAssetThread]:
+) -> list[AssetThread]:
     query = (
-        db.query(SddAssetThread)
+        db.query(AssetThread)
         .options(
-            joinedload(SddAssetThread.creator),
-            joinedload(SddAssetThread.resolver),
-            joinedload(SddAssetThread.version).load_only(SddAssetVersion.version_no),
-            joinedload(SddAssetThread.messages).joinedload(SddAssetThreadMessage.creator),
-            joinedload(SddAssetThread.proposals),
+            joinedload(AssetThread.creator),
+            joinedload(AssetThread.resolver),
+            joinedload(AssetThread.version).load_only(AssetVersion.version_no),
+            joinedload(AssetThread.messages).joinedload(AssetThreadMessage.creator),
+            joinedload(AssetThread.proposals),
         )
-        .filter(SddAssetThread.asset_id == asset_id)
+        .filter(AssetThread.asset_id == asset_id)
     )
     if version_id:
-        query = query.filter(SddAssetThread.version_id == version_id)
-    return query.order_by(SddAssetThread.created_at.asc()).all()
+        query = query.filter(AssetThread.version_id == version_id)
+    return query.order_by(AssetThread.created_at.asc()).all()
 
 
 def _extract_block_text(block: Any) -> str:
@@ -75,12 +75,12 @@ def get_thread_anchor_mapping(
     *,
     thread_id: str,
     version_id: str,
-) -> SddAssetThreadAnchorMapping | None:
+) -> AssetThreadAnchorMapping | None:
     return (
-        db.query(SddAssetThreadAnchorMapping)
+        db.query(AssetThreadAnchorMapping)
         .filter(
-            SddAssetThreadAnchorMapping.thread_id == thread_id,
-            SddAssetThreadAnchorMapping.version_id == version_id,
+            AssetThreadAnchorMapping.thread_id == thread_id,
+            AssetThreadAnchorMapping.version_id == version_id,
         )
         .first()
     )
@@ -89,7 +89,7 @@ def get_thread_anchor_mapping(
 def upsert_thread_anchor_mapping(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     version_id: str,
     block_id: str,
     selected_text: str | None = None,
@@ -97,10 +97,10 @@ def upsert_thread_anchor_mapping(
     char_end: int | None = None,
     actor_user_id: str | None = None,
     unresolved_reason: str | None = None,
-) -> SddAssetThreadAnchorMapping:
+) -> AssetThreadAnchorMapping:
     resolved_block_id = str(block_id or "").strip() or str(thread.block_id or "").strip()
     if not resolved_block_id:
-        version = db.query(SddAssetVersion).filter(SddAssetVersion.id == version_id).first()
+        version = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
         blocks = list(getattr(version, "blocks_json", []) or [])
         for item in blocks:
             if not isinstance(item, dict):
@@ -116,7 +116,7 @@ def upsert_thread_anchor_mapping(
 
     mapping = get_thread_anchor_mapping(db, thread_id=thread.id, version_id=version_id)
     if mapping is None:
-        mapping = SddAssetThreadAnchorMapping(
+        mapping = AssetThreadAnchorMapping(
             thread_id=thread.id,
             version_id=version_id,
             block_id=resolved_block_id,
@@ -141,8 +141,8 @@ def upsert_thread_anchor_mapping(
 def resolve_thread_anchor_for_version(
     db: Session,
     *,
-    thread: SddAssetThread,
-    context_version: SddAssetVersion | None,
+    thread: AssetThread,
+    context_version: AssetVersion | None,
 ) -> dict[str, Any]:
     anchor = {
         "block_id": str(thread.block_id or "").strip(),
@@ -216,13 +216,13 @@ def list_thread_markers(
     version_id: str,
 ) -> list[dict[str, Any]]:
     context_version = (
-        db.query(SddAssetVersion).filter(SddAssetVersion.id == version_id, SddAssetVersion.asset_id == asset_id).first()
+        db.query(AssetVersion).filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id).first()
     )
     rows = (
-        db.query(SddAssetThread)
-        .options(joinedload(SddAssetThread.messages))
-        .filter(SddAssetThread.asset_id == asset_id)
-        .order_by(SddAssetThread.created_at.asc())
+        db.query(AssetThread)
+        .options(joinedload(AssetThread.messages))
+        .filter(AssetThread.asset_id == asset_id)
+        .order_by(AssetThread.created_at.asc())
         .all()
     )
     markers: list[dict[str, Any]] = []
@@ -260,18 +260,18 @@ def get_thread(
     *,
     asset_id: str,
     thread_id: str,
-) -> SddAssetThread | None:
+) -> AssetThread | None:
     return (
-        db.query(SddAssetThread)
+        db.query(AssetThread)
         .options(
-            joinedload(SddAssetThread.creator),
-            joinedload(SddAssetThread.resolver),
-            joinedload(SddAssetThread.messages).joinedload(SddAssetThreadMessage.creator),
-            joinedload(SddAssetThread.proposals),
+            joinedload(AssetThread.creator),
+            joinedload(AssetThread.resolver),
+            joinedload(AssetThread.messages).joinedload(AssetThreadMessage.creator),
+            joinedload(AssetThread.proposals),
         )
         .filter(
-            SddAssetThread.asset_id == asset_id,
-            SddAssetThread.id == thread_id,
+            AssetThread.asset_id == asset_id,
+            AssetThread.id == thread_id,
         )
         .first()
     )
@@ -280,15 +280,15 @@ def get_thread(
 def create_thread(
     db: Session,
     *,
-    asset: SddAsset,
-    version: SddAssetVersion,
+    asset: Asset,
+    version: AssetVersion,
     creator_id: str,
     block_id: str,
     body: str,
     selected_text: str | None = None,
     char_start: int | None = None,
     char_end: int | None = None,
-) -> SddAssetThread:
+) -> AssetThread:
     normalized_body = (body or "").strip()
     if not block_id.strip():
         raise ValueError("block_id is required")
@@ -297,7 +297,7 @@ def create_thread(
     if char_start is not None and char_end is not None and char_end < char_start:
         raise ValueError("char_end must be greater than or equal to char_start")
 
-    thread = SddAssetThread(
+    thread = AssetThread(
         asset_id=asset.id,
         version_id=version.id,
         task_id=asset.task_id,
@@ -312,7 +312,7 @@ def create_thread(
     db.add(thread)
     db.flush()
 
-    message = SddAssetThreadMessage(
+    message = AssetThreadMessage(
         thread_id=thread.id,
         role=AssetThreadMessageRole.USER,
         content=normalized_body,
@@ -326,13 +326,13 @@ def create_thread(
 def add_thread_message(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     role: AssetThreadMessageRole,
     content: str,
     creator_id: str | None = None,
     metadata_json: dict[str, Any] | None = None,
     allow_resolved_system_message: bool = False,
-) -> SddAssetThreadMessage:
+) -> AssetThreadMessage:
     resolved_system_message = allow_resolved_system_message and role == AssetThreadMessageRole.SYSTEM
     if thread.status == AssetThreadStatus.CLOSED or (
         thread.status == AssetThreadStatus.RESOLVED and not resolved_system_message
@@ -341,7 +341,7 @@ def add_thread_message(
     normalized_content = (content or "").strip()
     if not normalized_content:
         raise ValueError("Message content is required")
-    message = SddAssetThreadMessage(
+    message = AssetThreadMessage(
         thread_id=thread.id,
         role=role,
         content=normalized_content,
@@ -356,11 +356,11 @@ def add_thread_message(
 def set_thread_status(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     status: AssetThreadStatus,
     actor_user_id: str | None = None,
     resolved_version_id: str | None = None,
-) -> SddAssetThread:
+) -> AssetThread:
     thread.status = status
     if status in {AssetThreadStatus.RESOLVED, AssetThreadStatus.CLOSED}:
         thread.resolved_at = datetime.utcnow()
@@ -378,11 +378,11 @@ def set_thread_status(
 def set_thread_close_hint(
     db: Session,
     *,
-    thread: SddAssetThread,
+    thread: AssetThread,
     state: str,
     reason: str | None = None,
     version_id: str | None = None,
-) -> SddAssetThread:
+) -> AssetThread:
     normalized_state = str(state or "none").strip().lower()
     if normalized_state not in {"none", "pending", "no_close_needed"}:
         normalized_state = "none"
@@ -393,7 +393,7 @@ def set_thread_close_hint(
     return thread
 
 
-def get_block_by_id(version: SddAssetVersion, block_id: str) -> dict[str, Any] | None:
+def get_block_by_id(version: AssetVersion, block_id: str) -> dict[str, Any] | None:
     if block_id == SOURCE_BLOCK_ID:
         source = review_source(version)
         return {"id": SOURCE_BLOCK_ID, "type": "paragraph", "text": source} if source is not None else None
@@ -406,7 +406,7 @@ def get_block_by_id(version: SddAssetVersion, block_id: str) -> dict[str, Any] |
     return None
 
 
-def get_block_context(version: SddAssetVersion, block_id: str, window: int = 1) -> dict[str, Any]:
+def get_block_context(version: AssetVersion, block_id: str, window: int = 1) -> dict[str, Any]:
     if block_id == SOURCE_BLOCK_ID:
         return {"selected": get_block_by_id(version, block_id), "neighbors": []}
     blocks = version.blocks_json or []
@@ -440,8 +440,8 @@ def _coerce_optional_int(value: Any) -> int | None:
 def sync_docx_comments_to_threads(
     db: Session,
     *,
-    asset: SddAsset,
-    version: SddAssetVersion,
+    asset: Asset,
+    version: AssetVersion,
     actor_user_id: str | None = None,
 ) -> int:
     render_json = version.render_json or {}
@@ -481,7 +481,7 @@ def sync_docx_comments_to_threads(
             char_start = None
             char_end = None
 
-        thread = SddAssetThread(
+        thread = AssetThread(
             asset_id=asset.id,
             version_id=version.id,
             task_id=asset.task_id,
@@ -512,7 +512,7 @@ def sync_docx_comments_to_threads(
             "initials": initials or None,
             "date": date or None,
         }
-        message = SddAssetThreadMessage(
+        message = AssetThreadMessage(
             thread_id=thread.id,
             role=AssetThreadMessageRole.SYSTEM,
             content=content,

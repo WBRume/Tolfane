@@ -2,7 +2,7 @@
 问题定位任务：诊断文档上传（需求/日志）测试
 
 覆盖：upload-diagnosis-doc 端点、DIAGNOSIS_DOC 资产创建与查询、
-CLI 工作区 .sdd/diagnosis 文件落盘、研发任务拒绝、创建任务时描述兜底。
+CLI 工作区 .workspace-meta/diagnosis 文件落盘、研发任务拒绝、创建任务时描述兜底。
 """
 
 import pytest
@@ -60,7 +60,7 @@ def test_upload_diagnosis_doc_creates_asset_and_cli_copy(tmp_path):
         assert payload["status"] == "success"
         assert payload["filename"] == "issue.log"
         assert payload["asset_id"]
-        assert payload["path"] == ".sdd/diagnosis/issue.log"
+        assert payload["path"] == ".workspace-meta/diagnosis/issue.log"
         assert (tmp_path / payload["path"]).read_bytes() == b"2026-08-15 10:00:00 ERROR timeout"
 
         # 资产列表可查询（诊断文档抽屉数据源）
@@ -127,7 +127,7 @@ def test_upload_diagnosis_doc_zip_archive(tmp_path):
         assert resp.status_code == 200, resp.text
         payload = resp.json()
         assert payload["status"] == "success"
-        assert payload["path"] == ".sdd/diagnosis/crash-logs.zip"
+        assert payload["path"] == ".workspace-meta/diagnosis/crash-logs.zip"
         assert (tmp_path / payload["path"]).read_bytes() == zip_bytes
     finally:
         engine.dispose()

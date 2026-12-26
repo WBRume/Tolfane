@@ -18,7 +18,7 @@ from app.agents.errors import AgentExecutionDetached
 from app.core.logging import bind_ai_context, get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import state
 from app.domains.ai.services.jobs.constants import (
     JOB_KIND_DIAGNOSIS_SUMMARY,
@@ -28,7 +28,7 @@ from app.domains.ai.services.jobs.constants import (
     task_id_from_queue_key,
 )
 from app.domains.ai.services.jobs.registry import runtime
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 from . import asset_thread, diagnosis_summary, task_baseline, task_chat
 
@@ -73,7 +73,7 @@ def load_dispatch_context_sync(job_id: str) -> dict[str, Any] | None:
     """
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         if not job:
             return None
         if job.status in {
@@ -87,7 +87,7 @@ def load_dispatch_context_sync(job_id: str) -> dict[str, Any] | None:
         job_context = job.context_json if isinstance(job.context_json, dict) else {}
         # task 缺失不在分派查询中抛错：runner 兜底收敛与 baseline 只需要
         # task_id/input_revision；聊天执行路径在执行器入口自行校验。
-        task = db.query(SddTask).filter(SddTask.id == job.task_id).first() if job.task_id else None
+        task = db.query(Task).filter(Task.id == job.task_id).first() if job.task_id else None
         if task_id_from_queue_key(job.queue_key) and (
             job.cancel_requested_at is not None or (task and task.status in TASK_QUEUE_PAUSED_STATUSES)
         ):
@@ -115,7 +115,7 @@ def load_failure_context_sync(job_id: str) -> dict[str, Any] | None:
     """异常收尾查询（线程内执行，由 run_db 包装）；None 表示已终态/不存在。"""
     db = SessionLocal()
     try:
-        latest = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        latest = db.query(AiJob).filter(AiJob.id == job_id).first()
         if (
             not latest
             or latest.status

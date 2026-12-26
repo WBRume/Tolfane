@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.task.models.task import SddTask
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddEvidence,
-    SddKnowledgeAsset,
-    SddRequirement,
+    Evidence,
+    KnowledgeAsset,
+    Requirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     KnowledgeAssetResponse,
@@ -70,11 +70,11 @@ def _overview_connection_status(
 
 
 def get_overview(db: Session, workspace_id: str) -> WorkspaceAssetsOverviewResponse:
-    requirement_count = count_rows(db, SddRequirement, workspace_id)
-    task_count = count_rows(db, SddTask, workspace_id)
-    ai_run_count = count_rows(db, SddAiJob, workspace_id)
-    evidence_count = count_rows(db, SddEvidence, workspace_id)
-    knowledge_asset_count = count_rows(db, SddKnowledgeAsset, workspace_id)
+    requirement_count = count_rows(db, Requirement, workspace_id)
+    task_count = count_rows(db, Task, workspace_id)
+    ai_run_count = count_rows(db, AiJob, workspace_id)
+    evidence_count = count_rows(db, Evidence, workspace_id)
+    knowledge_asset_count = count_rows(db, KnowledgeAsset, workspace_id)
     return WorkspaceAssetsOverviewResponse(
         workspace_id=workspace_id,
         requirement_count=requirement_count,
@@ -92,7 +92,7 @@ def get_overview(db: Session, workspace_id: str) -> WorkspaceAssetsOverviewRespo
     )
 
 
-def _knowledge_asset_response(asset: SddKnowledgeAsset) -> KnowledgeAssetResponse:
+def _knowledge_asset_response(asset: KnowledgeAsset) -> KnowledgeAssetResponse:
     return KnowledgeAssetResponse(
         id=asset.id,
         workspace_id=asset.workspace_id,
@@ -113,9 +113,9 @@ def _knowledge_asset_response(asset: SddKnowledgeAsset) -> KnowledgeAssetRespons
 
 def list_knowledge_assets(db: Session, workspace_id: str) -> WorkspaceAssetsKnowledgeResponse:
     assets = (
-        db.query(SddKnowledgeAsset)
-        .filter(SddKnowledgeAsset.workspace_id == workspace_id)
-        .order_by(SddKnowledgeAsset.created_at.desc())
+        db.query(KnowledgeAsset)
+        .filter(KnowledgeAsset.workspace_id == workspace_id)
+        .order_by(KnowledgeAsset.created_at.desc())
         .all()
     )
     total = len(assets)

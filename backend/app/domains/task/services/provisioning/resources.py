@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import bind_task_context, get_logger
 from app.domains.auth.models.user import Workspace
 from app.domains.skill.services.runtime import materialization as skill_runtime_materialization
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
@@ -22,7 +22,7 @@ class ProvisionJobCancelled(Exception):
     """任务创建准备过程被创建人取消（触发回滚：清理磁盘资源并删除任务记录）。"""
 
 
-def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: SddTask) -> None:
+def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: Task) -> None:
     """Seed persistent snapshot indexes while the task is still PROVISIONING."""
     from app.domains.local_resource import service as resource
     from app.domains.local_resource.snapshots import encode
@@ -63,8 +63,8 @@ def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: SddT
     db.commit()
 
 
-def _load_provision_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+def _load_provision_task(db: Session, workspace_id: str, task_id: str) -> Task:
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if not task:
         raise ValueError("Task not found")
     if task.status not in (TaskStatus.PROVISIONING, TaskStatus.INITIALIZED):
@@ -112,8 +112,8 @@ def prepare_task_resources_for_provision(
     task_id: str,
     cancel_check: Callable[[], bool] | None = None,
     snapshot_progress: Callable[[], None] | None = None,
-    before_ready_commit: Callable[[SddTask], None] | None = None,
-) -> SddTask:
+    before_ready_commit: Callable[[Task], None] | None = None,
+) -> Task:
     task = _load_provision_task(db, workspace_id, task_id)
     if task.status == TaskStatus.INITIALIZED:
         return _commit_prepared_task(db, task, before_ready_commit)
@@ -198,7 +198,7 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
     multi-repo → 清理各仓库 worktree；单仓 git → 移除 worktree；非 git → 删除目录。
     任务记录删除后任务不会以 FAILED 形式残留（FAILED 仅允许用户标记触发）。
     """
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if not task:
         return False
 

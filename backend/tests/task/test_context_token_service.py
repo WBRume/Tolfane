@@ -14,20 +14,20 @@ import app.domains.task.models.test_result
 import app.domains.workflow.models.task_change
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.auth.models.user import User, Workspace
 from app.domains.skill.models.skill import (
-    SddSkillRuntimeEvent,
+    SkillRuntimeEvent,
     SkillRuntimeEventStatus,
     SkillRuntimeEventType,
     SkillRuntimeEvidenceLevel,
 )
 from app.domains.task.models.context_token import (
     ContextTokenCategory,
-    SddContextTokenSegment,
+    ContextTokenSegment,
 )
-from app.domains.task.models.log import LogType, SddExecutionLog
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.log import ExecutionLog, LogType
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import context_compaction_service, context_token_service
 from app.engine.claude_event_adapter import extract_claude_compaction_event, extract_claude_usage
 
@@ -41,7 +41,7 @@ class ContextTokenServiceTest(unittest.TestCase):
         self.db = SessionLocal()
         user = User(id="user-1", email="u@example.com", hashed_password="x", display_name="User")
         workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id, project_path=self.tmpdir.name)
-        task = SddTask(
+        task = Task(
             id="task-1",
             workspace_id=workspace.id,
             creator_id=user.id,
@@ -50,7 +50,7 @@ class ContextTokenServiceTest(unittest.TestCase):
             project_path=self.tmpdir.name,
             status=TaskStatus.RUNNING,
         )
-        job = SddAiJob(
+        job = AiJob(
             id="job-1",
             workspace_id=workspace.id,
             task_id=task.id,
@@ -314,7 +314,7 @@ class ContextTokenServiceTest(unittest.TestCase):
             content="subagent worker output",
         )
         self.db.add(
-            SddExecutionLog(
+            ExecutionLog(
                 id="log-compact-1",
                 workspace_id="ws-1",
                 task_id="task-1",
@@ -357,7 +357,7 @@ class ContextTokenServiceTest(unittest.TestCase):
             tool_use_id="tool-1",
             output="runtime skill file content",
         )
-        runtime_event = SddSkillRuntimeEvent(
+        runtime_event = SkillRuntimeEvent(
             id="event-1",
             workspace_id="ws-1",
             task_id="task-1",
@@ -381,7 +381,7 @@ class ContextTokenServiceTest(unittest.TestCase):
             runtime_event_ids=["event-1"],
         )
 
-        row = self.db.query(SddContextTokenSegment).filter(SddContextTokenSegment.snapshot_id == snapshot.id).one()
+        row = self.db.query(ContextTokenSegment).filter(ContextTokenSegment.snapshot_id == snapshot.id).one()
         self.assertEqual(row.category, ContextTokenCategory.RUNTIME_SKILLS)
         self.assertEqual(row.skill_runtime_event_id, "event-1")
 

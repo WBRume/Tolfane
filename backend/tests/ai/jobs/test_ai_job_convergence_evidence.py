@@ -17,7 +17,7 @@ from app.agents.contract import (
     AgentAttemptRuntimeState,
 )
 from app.agents.errors import AgentError
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
@@ -201,7 +201,7 @@ def test_cancel_locks_row_before_finalize_sees_terminating(monkeypatch):
     result = convergence.converge_job_attempt_sync(db, request)
 
     assert result.changed is False
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.TERMINATING
     assert saved.process_pid == 5151
 
@@ -238,7 +238,7 @@ def test_finalize_wins_lock_cancel_becomes_idempotent(monkeypatch):
     cancelled = ai_attempts.cancel_job(db, workspace_id="ws-1", job_id="convergence-job")
 
     assert cancelled.status == AiJobStatus.SUCCESS
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.SUCCESS
     assert saved.cancel_requested_at is None
 
@@ -316,7 +316,7 @@ def test_two_finalizers_only_first_writes(monkeypatch):
 
     assert first.changed is True
     assert second.changed is False
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.SUCCESS
 
 
@@ -348,7 +348,7 @@ def test_stale_run_token_cannot_converge_new_attempt(monkeypatch):
     result = convergence.converge_job_attempt_sync(db, request)
 
     assert result.changed is False
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.RUNNING
     assert saved.process_pid == 5151
 
@@ -358,8 +358,8 @@ def test_termination_convergence_cannot_downgrade_orphaned_business_state():
     factory = _session_factory()
     db = factory()
     _owned_job(db, status=AiJobStatus.ORPHANED, pid=5151)
-    db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").update(
-        {SddAiJob.orphaned_at: datetime.utcnow()}, synchronize_session=False
+    db.query(AiJob).filter(AiJob.id == "convergence-job").update(
+        {AiJob.orphaned_at: datetime.utcnow()}, synchronize_session=False
     )
     db.commit()
 
@@ -367,7 +367,7 @@ def test_termination_convergence_cannot_downgrade_orphaned_business_state():
 
     assert result.changed is True
     assert result.status == AiJobStatus.ORPHANED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.process_pid == 5151
 
 
@@ -380,7 +380,7 @@ def test_termination_convergence_proven_dead_leaves_orphaned_to_business_state()
 
     assert result.changed is True
     assert result.status == AiJobStatus.INTERRUPTED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.process_pid is None
 
 
@@ -418,7 +418,7 @@ def test_active_state_write_without_run_token_is_rejected(monkeypatch):
 
     assert result["broadcast"] is False
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.TERMINATING
     assert saved.progress != 33
     assert saved.message != "late writer"
@@ -429,7 +429,7 @@ def test_late_progress_after_cancel_affects_zero_rows(monkeypatch):
     factory = _session_factory()
     db = factory()
     _seed_owned_running(db, cancel_requested=True)
-    dict(db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first().context_json or {})
+    dict(db.query(AiJob).filter(AiJob.id == "convergence-job").first().context_json or {})
     patch_ai_job_db(monkeypatch, factory)
 
     result = ai_fencing.update_job_state_sync(
@@ -441,9 +441,9 @@ def test_late_progress_after_cancel_affects_zero_rows(monkeypatch):
     )
 
     assert result["broadcast"] is False
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.progress != 80
     assert saved.message != "late progress"
     assert (saved.context_json or {}).get("late") is not True
@@ -463,7 +463,7 @@ def test_old_token_cannot_modify_new_attempt(monkeypatch):
 
     assert result["broadcast"] is False
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.progress != 10
 
 
@@ -481,6 +481,6 @@ def test_cas_progress_write_succeeds_for_current_owner(monkeypatch):
 
     assert result["broadcast"] is True
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.progress == 42
     assert saved.run_token == "run-1"

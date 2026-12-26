@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 logger = get_logger(__name__, category="task_execution")
 
@@ -70,12 +70,12 @@ def _enum_text(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
 
-def lock_task_row(db: Session, task_id: str) -> SddTask | None:
+def lock_task_row(db: Session, task_id: str) -> Task | None:
     """任务行锁（with_for_update）。调用方事务内重复加锁是安全的同事务重入。"""
-    return db.query(SddTask).filter(SddTask.id == task_id).with_for_update(key_share=True).first()
+    return db.query(Task).filter(Task.id == task_id).with_for_update(key_share=True).first()
 
 
-def allocate_change_seq(task: SddTask) -> int:
+def allocate_change_seq(task: Task) -> int:
     """任务行锁内分配下一个阅读变更序号（随源事务提交）。"""
     task.reading_change_seq = int(task.reading_change_seq or 0) + 1
     return int(task.reading_change_seq)
@@ -146,7 +146,7 @@ def _identity_changed(item: TaskReadingItem, projection: dict[str, Any]) -> bool
 
 def _upsert_current_item(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     item_key: str,
     projection: dict[str, Any],

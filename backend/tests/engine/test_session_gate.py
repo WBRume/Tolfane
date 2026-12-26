@@ -29,7 +29,7 @@ def _fake_db(job=None, task=None):
             return self._result
 
     db = SimpleNamespace()
-    db.query = lambda model: _Query(job) if model.__name__ == "SddAiJob" else _Query(task)
+    db.query = lambda model: _Query(job) if model.__name__ == "AiJob" else _Query(task)
     return db
 
 

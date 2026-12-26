@@ -11,12 +11,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app import database
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel
 from app.domains.ai.services.jobs import publishing
 from app.domains.auth.models.user import User
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.task.routers.task import session_runs
 from app.domains.task.services import task_session_control_service as lifecycle
 from app.domains.task.services import task_session_service
@@ -30,7 +30,7 @@ from tests.task.test_collaboration_execution import collaboration_db as collabor
 def initialize_api(collaboration_db, monkeypatch, tmp_path):
     db = collaboration_db
     db.add(User(id="other", email="initialize-other@test.local", hashed_password="x", display_name="Other"))
-    task = db.get(SddTask, "t")
+    task = db.get(Task, "t")
     task.session_id = "previous-session"
     task.status = TaskStatus.INTERRUPTED
     root = tmp_path / "task"
@@ -43,10 +43,10 @@ def initialize_api(collaboration_db, monkeypatch, tmp_path):
     git(upstream, "commit", "-m", "base")
     git(tmp_path, "clone", str(upstream), str(root / "api"))
     task.project_path = str(root)
-    db.get(SddTaskRepository, "api").repo_url = str(upstream)
+    db.get(TaskRepository, "api").repo_url = str(upstream)
     # A different task's failed preparation must not block this task or be reset.
     db.add(
-        SddTask(
+        Task(
             id="unrelated",
             workspace_id="w",
             creator_id="u",
@@ -139,9 +139,9 @@ async def test_initialize_requires_local_receipt_before_new_generation(initializ
         assert first.status_code == 200, first.text
         command = first.json()["local_reset"]
         db.expire_all()
-        assert db.get(SddTask, "t").session_generation == 1
+        assert db.get(Task, "t").session_generation == 1
         assert not state.enabled and state.binding_id != "binding"
-        assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
+        assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
         scheduled.assert_not_awaited()
         status = (await client.get("/api/workspaces/w/tasks/t/initialize")).json()["operation"]
         assert status["state"] == "WAITING_LOCAL"
@@ -154,14 +154,14 @@ async def test_initialize_requires_local_receipt_before_new_generation(initializ
         repeated = await begin(client, local_reset_receipt=receipt(command))
         assert repeated.json()["job"]["id"] == done.json()["job"]["id"]
     db.expire_all()
-    job = db.get(SddAiJob, done.json()["job"]["id"])
-    assert db.get(SddTask, "t").session_generation == job.session_generation == 2
-    assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
+    job = db.get(AiJob, done.json()["job"]["id"])
+    assert db.get(Task, "t").session_generation == job.session_generation == 2
+    assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
     assert state.enabled and state.sync_phase == "RUNNING" and state.run_id == job.id
     assert job.context_json["collaboration"]["binding_id"] == command["binding_id"]
     assert state.input_snapshot_id != "input"
     assert db.get(TaskChatSubmission, "other-pending").status == "PREPARING"
-    assert db.get(SddTask, "unrelated").session_generation == 8
+    assert db.get(Task, "unrelated").session_generation == 8
 
 
 @pytest.mark.asyncio
@@ -172,7 +172,7 @@ async def test_initialize_rejects_missing_or_stale_desktop_before_mutation(initi
         result = await begin(client, collaboration=identity)
         assert result.status_code == 409, result.text
     db.expire_all()
-    assert db.get(SddTask, "t").session_id == "previous-session"
+    assert db.get(Task, "t").session_id == "previous-session"
     assert db.get(CollaborationState, "t").binding_id == "binding"
     scheduled.assert_not_awaited()
 
@@ -204,8 +204,8 @@ async def test_checkpoint_failure_resumes_after_local_receipt_once(initialize_ap
         retried = await begin(client, prompt="changed round")
         assert retried.status_code == 200, retried.text
     db.expire_all()
-    assert db.get(SddTask, "t").session_generation == 2
-    assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
-    assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).one().prompt_text == "Check cloud code"
+    assert db.get(Task, "t").session_generation == 2
+    assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
+    assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).one().prompt_text == "Check cloud code"
     assert db.get(CollaborationState, "t").instance_id == "restarted"
     scheduled.assert_awaited_once()

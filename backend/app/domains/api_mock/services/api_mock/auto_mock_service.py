@@ -13,7 +13,7 @@ from app.agents.domain_tools.validators import validate_mock_cases
 from app.agents.errors import AgentCancelledError
 from app.agents.selection import resolve_workspace_backend
 from app.domains.ai.services.jobs.domain_turn import run_domain_turn
-from app.domains.api_mock.models.api_mock import ApiMockRuleMode, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockProject, ApiMockRuleMode
 
 from .endpoint_service import get_endpoint
 from .job_service import (
@@ -33,7 +33,7 @@ from .utils import _copy_task_workspace, _temp_workspace_path
 
 def auto_generate_mock_cases_for_endpoint(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     job_id: str,
     endpoint_id: str,

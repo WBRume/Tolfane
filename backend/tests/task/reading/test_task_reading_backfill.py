@@ -4,7 +4,7 @@ from datetime import datetime
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import reading_backfill_service as rbs
 from app.domains.task.services import reading_capture_service as rcs
 from app.domains.task.services.conversation import history as task_conversation_history
@@ -34,7 +34,7 @@ def _add_legacy_messages(env, count, *, with_sort_seq=True, task_id=None):
 
 
 def _fresh_task(env, task_id="task-legacy"):
-    task = SddTask(
+    task = Task(
         id=task_id,
         workspace_id=env["ws_id"],
         creator_id="user-a",
@@ -134,7 +134,7 @@ def test_verify_sets_reading_ready_and_detects_missing(seeded_db):
     verify = rbs.verify_task(env["db"], task_id="task-legacy")
     env["db"].commit()
     assert verify["ok"] is True
-    task = env["db"].get(SddTask, "task-legacy")
+    task = env["db"].get(Task, "task-legacy")
     assert task.reading_ready is True
 
 
@@ -150,7 +150,7 @@ def test_verify_flags_active_items_pointing_to_deleted_sources(seeded_db):
     verify = rbs.verify_task(env["db"], task_id="task-legacy")
     env["db"].commit()
     assert verify["ok"] is False and verify["stale_active"]
-    task = env["db"].get(SddTask, "task-legacy")
+    task = env["db"].get(Task, "task-legacy")
     assert task.reading_ready is False
 
 

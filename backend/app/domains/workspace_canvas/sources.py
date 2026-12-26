@@ -4,14 +4,14 @@ from hashlib import sha256
 from sqlalchemy import func, literal, or_
 from sqlalchemy.orm import Session, aliased, joinedload
 
-from app.domains.asset.models.asset import SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetVersion
 from app.domains.auth.models.user import Workspace
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import PlaybookSpec
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_workspace import documents as task_documents
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocument
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement
+from app.domains.workspace_asset.models.requirement_document import RequirementDocument
+from app.domains.workspace_asset.models.workspace_asset import Requirement
 from app.domains.workspace_asset.services.requirements import documents as requirement_docs
 from app.domains.workspace_canvas import documents
 from app.domains.workspace_canvas.quarter_calendar import FiscalCalendar
@@ -30,9 +30,9 @@ from app.domains.workspace_canvas.schemas import (
 )
 
 OBJECT_MODELS = {
-    "requirement": (SddRequirement, SddRequirement.title, SddRequirement.body),
-    "task": (SddTask, SddTask.name, SddTask.description),
-    "case": (SddCase, SddCase.title, SddCase.problem_description),
+    "requirement": (Requirement, Requirement.title, Requirement.body),
+    "task": (Task, Task.name, Task.description),
+    "case": (Case, Case.title, Case.problem_description),
 }
 PLAN_TASKS_PER_PAGE = 6
 PLAN_FILES_PER_TASK = 24
@@ -40,14 +40,14 @@ PLAN_FILES_PER_TASK = 24
 
 def _object_query(db: Session, workspace_id: str, kind: SourceKind):
     model, title, description = OBJECT_MODELS[kind]
-    task_type = SddTask.task_type if kind == "task" else literal(None)
+    task_type = Task.task_type if kind == "task" else literal(None)
     parent_id, has_children = literal(None), literal(False)
     if kind == "requirement":
-        child = aliased(SddRequirement)
-        parent_id = SddRequirement.parent_requirement_id
+        child = aliased(Requirement)
+        parent_id = Requirement.parent_requirement_id
         has_children = (
             db.query(child.id)
-            .filter(child.workspace_id == workspace_id, child.parent_requirement_id == SddRequirement.id)
+            .filter(child.workspace_id == workspace_id, child.parent_requirement_id == Requirement.id)
             .exists()
         )
     return db.query(
@@ -135,7 +135,7 @@ def workspace_assets(
         rows = select(_playbook_query(db, workspace_id), "playbook", PlaybookSpec, len(items))
         items.extend(_playbook_item(row) for row in rows)
     if "requirement_document" in kinds:
-        doc = SddRequirementDocument
+        doc = RequirementDocument
         query = requirement_docs.workspace_documents(db, workspace_id).with_entities(
             doc.id, doc.filename, func.substr(doc.markdown, 1, 600), doc.created_at
         )
@@ -155,17 +155,17 @@ def workspace_assets(
         query = (
             documents.asset_query(db, workspace_id)
             .with_entities(
-                SddAsset.id,
-                SddAsset.name,
-                SddTask.name,
-                SddAsset.task_id,
-                SddAssetVersion.version_no,
-                func.substr(SddAsset.content_text, 1, 600),
-                SddAsset.created_at,
+                Asset.id,
+                Asset.name,
+                Task.name,
+                Asset.task_id,
+                AssetVersion.version_no,
+                func.substr(Asset.content_text, 1, 600),
+                Asset.created_at,
             )
-            .outerjoin(SddAssetVersion, SddAssetVersion.id == SddAsset.active_version_id)
+            .outerjoin(AssetVersion, AssetVersion.id == Asset.active_version_id)
         )
-        rows = select(query, "document", SddAsset, len(items))
+        rows = select(query, "document", Asset, len(items))
         items.extend(
             SourceItem(
                 reference=DocumentReference(id=asset_id),
@@ -205,7 +205,7 @@ def catalog_queries(db: Session, workspace_id: str, kinds: Collection[SourceKind
             db.query(PlaybookSpec.id).filter(PlaybookSpec.workspace_id == workspace_id),
         )
     if "requirement_document" in kinds:
-        doc = SddRequirementDocument
+        doc = RequirementDocument
         yield (
             "requirement_document",
             doc,
@@ -213,7 +213,7 @@ def catalog_queries(db: Session, workspace_id: str, kinds: Collection[SourceKind
             requirement_docs.workspace_documents(db, workspace_id).with_entities(doc.id),
         )
     if "document" in kinds:
-        yield "document", SddAsset, SddAsset.name, documents.asset_query(db, workspace_id).with_entities(SddAsset.id)
+        yield "document", Asset, Asset.name, documents.asset_query(db, workspace_id).with_entities(Asset.id)
 
 
 def reference_for(kind: SourceKind, identifier: str) -> SourceReference:
@@ -252,18 +252,18 @@ def workspace_plan_files(
     if not workspace or not workspace.plan_doc_roots:
         return PlanFilesPage(items=[], next_cursor=None)
     query = (
-        db.query(SddTask)
-        .options(joinedload(SddTask.workspace))
+        db.query(Task)
+        .options(joinedload(Task.workspace))
         .filter(
-            SddTask.workspace_id == workspace_id,
-            SddTask.id.in_(task_ids),
-            SddTask.task_meta_json["initial_workspace_checkpoint"].as_string().is_not(None),
-            or_(SddTask.project_path.is_not(None), SddTask.execution_location == "LOCAL"),
+            Task.workspace_id == workspace_id,
+            Task.id.in_(task_ids),
+            Task.task_meta_json["initial_workspace_checkpoint"].as_string().is_not(None),
+            or_(Task.project_path.is_not(None), Task.execution_location == "LOCAL"),
         )
     )
     if cursor:
-        query = query.filter(SddTask.id > cursor)
-    tasks = query.order_by(SddTask.id).limit(PLAN_TASKS_PER_PAGE + 1).all()
+        query = query.filter(Task.id > cursor)
+    tasks = query.order_by(Task.id).limit(PLAN_TASKS_PER_PAGE + 1).all()
     items: list[CanvasAsset] = []
     for task in tasks[:PLAN_TASKS_PER_PAGE]:
         try:

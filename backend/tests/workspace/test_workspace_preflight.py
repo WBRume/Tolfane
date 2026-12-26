@@ -17,7 +17,7 @@ from app.domains.auth.models.user import User, Workspace
 from app.domains.auth.services.auth_service import create_access_token
 from app.domains.system_config.services import system_config_service as config
 from app.domains.task.services.git_worktree_service import GitWorktreeError, init_git_repository
-from app.domains.workflow.models.provision_job import SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob
 from app.domains.workflow.services import provision_job_service as jobs
 from app.domains.workflow.services.workspace_files import WorkspaceFiles
 from app.domains.workspace.routers import workspace
@@ -109,7 +109,7 @@ def test_active_reservations_block_duplicate_names_and_ignore_input_path(db, tmp
     with make_client(sessionmaker(bind=db.bind), actor) as client:
         first = client.post("/api/workspaces", json={**payload(" Demo "), "project_path": "G:/untrusted/root"})
         assert first.status_code == 202, first.text
-        path = db.get(SddProvisionJob, first.json()["job_id"]).context_json["project_path"]
+        path = db.get(ProvisionJob, first.json()["job_id"]).context_json["project_path"]
         assert path == str(tmp_path / "workspace" / "Demo")
         preview = client.post("/api/workspaces/preflight", json={"name": "demo"}).json()
         assert preview["name_blocked"] and preview["name_conflict"]
@@ -130,7 +130,7 @@ def test_duplicate_names_allocate_daily_sequences_and_recheck_disk_in_worker(db,
         for suffix in ("", f"-{day}-2", f"-{day}-3"):
             response = client.post("/api/workspaces", json=payload("demo"))
             assert response.status_code == 202, response.text
-            job = db.get(SddProvisionJob, response.json()["job_id"])
+            job = db.get(ProvisionJob, response.json()["job_id"])
             path = tmp_path / "workspace" / f"demo{suffix}"
             assert job.context_json["project_path"] == str(path)
             records.append((job.id, dict(job.context_json), path))
@@ -150,7 +150,7 @@ def test_worker_rechecks_revoked_creation_permission(db, tmp_path, monkeypatch):
     with make_client(factory, actor) as client:
         response = client.post("/api/workspaces", json=payload("Demo"))
     assert response.status_code == 202
-    job = db.get(SddProvisionJob, response.json()["job_id"])
+    job = db.get(ProvisionJob, response.json()["job_id"])
     actor.can_create_workspace = False
     db.commit()
     with pytest.raises(GitWorktreeError) as error:
@@ -226,6 +226,6 @@ def test_concurrent_same_name_submissions_have_one_reservation(tmp_path):
             results = list(pool.map(lambda _: client.post("/api/workspaces", json=payload("Concurrent")), range(2)))
         assert sorted(r.status_code for r in results) == [202, 409]
         with factory() as db:
-            assert db.query(SddProvisionJob).count() == 1
+            assert db.query(ProvisionJob).count() == 1
     finally:
         engine.dispose()

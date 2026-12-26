@@ -83,9 +83,10 @@ def test_generate_task_patch_snapshot_includes_worktree_changes_without_pollutin
             handle.write("new\n")
         with open(os.path.join(repo_path, "binary.bin"), "wb") as handle:
             handle.write(b"\x00\x01\x02")
-        os.makedirs(os.path.join(repo_path, ".sdd"), exist_ok=True)
-        with open(os.path.join(repo_path, ".sdd", "hidden.txt"), "w", encoding="utf-8") as handle:
-            handle.write("must not leak\n")
+        for directory in (".workspace-meta", ".sdd"):
+            os.makedirs(os.path.join(repo_path, directory), exist_ok=True)
+            with open(os.path.join(repo_path, directory, "hidden.txt"), "w", encoding="utf-8") as handle:
+                handle.write("must not leak\n")
 
         snapshot = git_patch_service.generate_task_patch_snapshot(_task(repo_path), _workspace(repo_path))
 
@@ -95,8 +96,8 @@ def test_generate_task_patch_snapshot_includes_worktree_changes_without_pollutin
         assert "new_name.txt" in changed_paths
         assert "new_file.txt" in changed_paths
         assert "binary.bin" in changed_paths
-        assert all(not path.startswith(".sdd/") for path in changed_paths)
-        assert ".sdd/hidden.txt" not in snapshot.patch_text
+        assert all(not path.startswith((".workspace-meta/", ".sdd/")) for path in changed_paths)
+        assert ".workspace-meta/hidden.txt" not in snapshot.patch_text
         assert "new_file.txt" in snapshot.patch_text
         assert snapshot.changed_files_count == 5
         assert snapshot.insertions >= 2

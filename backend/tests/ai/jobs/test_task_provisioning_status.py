@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.core.background_tasks import retain_background_task
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     reaper as ai_reaper,
 )
@@ -23,7 +23,7 @@ from app.domains.ai.services.jobs import (
     store as ai_store,
 )
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers import task as task_router
 from app.domains.task.services.provisioning.creation import create_task_record_for_provision
 from app.domains.task.services.provisioning.resources import prepare_task_resources_for_provision
@@ -132,7 +132,7 @@ def test_start_task_persists_user_initial_prompt_and_links_job(tmp_path, monkeyp
         assert resp.status_code == 200, resp.text
         with _session(SessionLocal) as db:
             message = db.query(ChatMessage).filter(ChatMessage.task_id == task_id).one()
-            job = db.query(SddAiJob).filter(SddAiJob.task_id == task_id).one()
+            job = db.query(AiJob).filter(AiJob.task_id == task_id).one()
             assert message.role.value == "user"
             assert message.content == "用户真正提交的启动提示"
             assert message.metadata_json["source"] == "task_start"
@@ -168,7 +168,7 @@ def test_start_task_persists_sop_auto_run_main_switch(tmp_path, monkeypatch):
         )
         assert resp.status_code == 200, resp.text
         with _session(SessionLocal) as db:
-            stored = db.get(SddTask, task_id)
+            stored = db.get(Task, task_id)
             assert stored.task_meta_json["sop_auto_run"] is True
     finally:
         engine.dispose()
@@ -277,14 +277,14 @@ def test_initialize_after_failed_or_interrupted_attempt(tmp_path, monkeypatch, o
         response = client.post(f"/api/workspaces/{ws_id}/tasks/{task_id}/initialize", json={"prompt": "restart"})
         assert response.status_code == 200, response.text
         with _session(factory) as db:
-            from app.domains.task.models.task import SddTask
+            from app.domains.task.models.task import Task
 
-            task = db.get(SddTask, task_id)
+            task = db.get(Task, task_id)
             assert task.session_id is None
             assert task.session_generation == 1
-            jobs = db.query(SddAiJob).filter_by(task_id=task_id, channel=AiJobChannel.TASK_CHAT).all()
+            jobs = db.query(AiJob).filter_by(task_id=task_id, channel=AiJobChannel.TASK_CHAT).all()
             assert len(jobs) == 2
-            assert db.get(SddAiJob, old_id).status == (
+            assert db.get(AiJob, old_id).status == (
                 AiJobStatus.CANCELLED if old_status == AiJobStatus.RUNNING else old_status
             )
             assert next(j for j in jobs if j.id != old_id).status == AiJobStatus.PENDING
@@ -324,7 +324,7 @@ def test_initialize_preserves_or_recovers_session_after_cleanup(monkeypatch, rec
                 async def finish():
                     await asyncio.sleep(0.02)
                     with _session(factory) as db:
-                        old = db.query(SddAiJob).filter_by(task_id=task_id).one()
+                        old = db.query(AiJob).filter_by(task_id=task_id).one()
                         old.status = AiJobStatus.CANCELLED
                         old.run_token = None
                         db.commit()
@@ -346,12 +346,12 @@ def test_initialize_preserves_or_recovers_session_after_cleanup(monkeypatch, rec
         response = client.post(f"/api/workspaces/{ws_id}/tasks/{task_id}/initialize", json={})
         assert response.status_code == (200 if recovery == "late_finalizer" else 409), response.text
         with _session(factory) as db:
-            from app.domains.task.models.task import SddTask
+            from app.domains.task.models.task import Task
 
-            task = db.get(SddTask, task_id)
+            task = db.get(Task, task_id)
             if recovery == "late_finalizer":
                 assert (task.session_id, task.session_generation, task.error_message) == (None, 8, None)
-                assert db.query(SddAiJob).filter_by(task_id=task_id, status=AiJobStatus.PENDING).count() == 1
+                assert db.query(AiJob).filter_by(task_id=task_id, status=AiJobStatus.PENDING).count() == 1
             else:
                 assert (task.session_id, task.session_generation, task.error_message) == (
                     "preserve-session",

@@ -1,5 +1,5 @@
 """
-SDD 任务与计划节点模型
+任务与计划节点模型
 """
 
 from enum import Enum as PyEnum
@@ -51,12 +51,12 @@ class PlanNodeStatus(str, PyEnum):
     SKIPPED = "SKIPPED"
 
 
-class SddTask(Base):
-    __tablename__ = "sdd_tasks"
+class Task(Base):
+    __tablename__ = "tasks"
     __table_args__ = (
-        CheckConstraint("interrupt_kind IN ('MANUAL', 'ABNORMAL')", name="ck_sdd_tasks_interrupt_kind"),
-        Index("ix_sdd_tasks_workspace_created", "workspace_id", "created_at", "id"),
-        Index("ix_sdd_tasks_workspace_activity", "workspace_id", "last_activity_at", "id"),
+        CheckConstraint("interrupt_kind IN ('MANUAL', 'ABNORMAL')", name="ck_tasks_interrupt_kind"),
+        Index("ix_tasks_workspace_created", "workspace_id", "created_at", "id"),
+        Index("ix_tasks_workspace_activity", "workspace_id", "last_activity_at", "id"),
         {"extend_existing": True},
     )
 
@@ -113,67 +113,67 @@ class SddTask(Base):
     creator = relationship("User", foreign_keys=[creator_id])
     interrupted_by = relationship("User", foreign_keys=[interrupted_by_id])
     baselined_by = relationship("User", foreign_keys=[baselined_by_id])
-    plan_nodes = relationship("SddPlanNode", back_populates="task", cascade="all, delete-orphan")
-    execution_logs = relationship("SddExecutionLog", back_populates="task", cascade="all, delete-orphan")
-    test_results = relationship("SddTestResult", back_populates="task", cascade="all, delete-orphan")
-    assets = relationship("SddAsset", back_populates="task", cascade="all, delete-orphan")
+    plan_nodes = relationship("PlanNode", back_populates="task", cascade="all, delete-orphan")
+    execution_logs = relationship("ExecutionLog", back_populates="task", cascade="all, delete-orphan")
+    test_results = relationship("TaskTestResult", back_populates="task", cascade="all, delete-orphan")
+    assets = relationship("Asset", back_populates="task", cascade="all, delete-orphan")
     messages = relationship("ChatMessage", back_populates="task", cascade="all, delete-orphan")
     diagnosis_result = relationship(
-        "SddDiagnosisResult",
+        "DiagnosisResult",
         back_populates="task",
         cascade="all, delete-orphan",
         uselist=False,
     )
-    dashboard_metrics = relationship("SddDashboardMetric", back_populates="task", cascade="all, delete-orphan")
-    skill_links = relationship("SddTaskSkill", back_populates="task", cascade="all, delete-orphan")
-    api_mock_projects = relationship("SddApiMockProject", back_populates="task", cascade="all, delete-orphan")
-    ai_jobs = relationship("SddAiJob", back_populates="task", passive_deletes=True)
+    dashboard_metrics = relationship("DashboardMetric", back_populates="task", cascade="all, delete-orphan")
+    skill_links = relationship("TaskSkill", back_populates="task", cascade="all, delete-orphan")
+    api_mock_projects = relationship("ApiMockProject", back_populates="task", cascade="all, delete-orphan")
+    ai_jobs = relationship("AiJob", back_populates="task", passive_deletes=True)
     session_turns = relationship("TaskSessionTurn", back_populates="task", cascade="all, delete-orphan")
     session_operations = relationship("TaskSessionOperation", back_populates="task", cascade="all, delete-orphan")
-    requirement_links = relationship("SddTaskRequirement", back_populates="task", cascade="all, delete-orphan")
+    requirement_links = relationship("TaskRequirement", back_populates="task", cascade="all, delete-orphan")
 
-    ai_outputs = relationship("SddAiOutput", back_populates="task", cascade="all, delete-orphan")
-    human_reviews = relationship("SddHumanReview", back_populates="task", cascade="all, delete-orphan")
-    human_review_comments = relationship("SddHumanReviewComment", back_populates="task", cascade="all, delete-orphan")
-    human_deltas = relationship("SddHumanDelta", back_populates="task", cascade="all, delete-orphan")
-    evidence_items = relationship("SddEvidence", back_populates="task")
-    decisions = relationship("SddDecision", back_populates="task", cascade="all, delete-orphan")
-    clarifications = relationship("SddClarification", back_populates="task", cascade="all, delete-orphan")
+    ai_outputs = relationship("AiOutput", back_populates="task", cascade="all, delete-orphan")
+    human_reviews = relationship("HumanReview", back_populates="task", cascade="all, delete-orphan")
+    human_review_comments = relationship("HumanReviewComment", back_populates="task", cascade="all, delete-orphan")
+    human_deltas = relationship("HumanDelta", back_populates="task", cascade="all, delete-orphan")
+    evidence_items = relationship("Evidence", back_populates="task")
+    decisions = relationship("Decision", back_populates="task", cascade="all, delete-orphan")
+    clarifications = relationship("Clarification", back_populates="task", cascade="all, delete-orphan")
     final_summary = relationship(
-        "SddTaskFinalSummary",
+        "TaskFinalSummary",
         back_populates="task",
         cascade="all, delete-orphan",
         uselist=False,
     )
     process_audit_logs = relationship(
-        "SddTaskProcessAuditLog",
+        "TaskProcessAuditLog",
         back_populates="task",
         cascade="all, delete-orphan",
-        order_by="SddTaskProcessAuditLog.created_at.desc()",
+        order_by="TaskProcessAuditLog.created_at.desc()",
     )
     baselines = relationship(
-        "SddTaskBaseline",
+        "TaskBaseline",
         back_populates="task",
         cascade="all, delete-orphan",
-        order_by="SddTaskBaseline.version.desc()",
+        order_by="TaskBaseline.version.desc()",
     )
-    change_proposals = relationship("SddTaskChangeProposal", back_populates="task", cascade="all, delete-orphan")
-    verification_runs = relationship("SddTaskVerificationRun", back_populates="task", cascade="all, delete-orphan")
+    change_proposals = relationship("TaskChangeProposal", back_populates="task", cascade="all, delete-orphan")
+    verification_runs = relationship("TaskVerificationRun", back_populates="task", cascade="all, delete-orphan")
     repo_bindings = relationship(
-        "SddTaskRepository",
+        "TaskRepository",
         back_populates="task",
         cascade="all, delete-orphan",
-        order_by="SddTaskRepository.created_at.asc()",
+        order_by="TaskRepository.created_at.asc()",
     )
-    conflict_reports = relationship("SddTaskConflictReport", back_populates="task", cascade="all, delete-orphan")
+    conflict_reports = relationship("TaskConflictReport", back_populates="task", cascade="all, delete-orphan")
     cli_bootstrap = relationship(
-        "SddTaskCliBootstrap",
+        "TaskCliBootstrap",
         back_populates="task",
         cascade="all, delete-orphan",
         uselist=False,
     )
     followers = relationship(
-        "SddTaskFollower",
+        "TaskFollower",
         back_populates="task",
         cascade="all, delete-orphan",
     )
@@ -197,36 +197,36 @@ class TaskSessionVisit(Base):
     __tablename__ = "task_session_visits"
 
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True, index=True)
     last_entered_at = Column(DateTime, nullable=False)
 
 
-class SddTaskFollower(Base):
+class TaskFollower(Base):
     """A user's durable subscription to task messages."""
 
-    __tablename__ = "sdd_task_followers"
-    __table_args__ = (UniqueConstraint("task_id", "user_id", name="uq_sdd_task_followers_task_user"),)
+    __tablename__ = "task_followers"
+    __table_args__ = (UniqueConstraint("task_id", "user_id", name="uq_task_followers_task_user"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="followers")
+    task = relationship("Task", back_populates="followers")
     workspace = relationship("Workspace")
     user = relationship("User")
 
 
-class SddPlanNode(Base):
-    __tablename__ = "sdd_plan_nodes"
+class PlanNode(Base):
+    __tablename__ = "plan_nodes"
     __table_args__ = {"extend_existing": True}
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
-    parent_id = Column(String(36), ForeignKey("sdd_plan_nodes.id"), nullable=True)
+    parent_id = Column(String(36), ForeignKey("plan_nodes.id"), nullable=True)
     title = Column(String(300), nullable=False)
     description = Column(Text, nullable=True)
     status = Column(Enum(PlanNodeStatus), nullable=False, default=PlanNodeStatus.PENDING)
@@ -235,11 +235,11 @@ class SddPlanNode(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     # Relationships
-    task = relationship("SddTask", back_populates="plan_nodes")
-    children = relationship("SddPlanNode", back_populates="parent", cascade="all, delete-orphan")
-    parent = relationship("SddPlanNode", back_populates="children", remote_side=[id])
+    task = relationship("Task", back_populates="plan_nodes")
+    children = relationship("PlanNode", back_populates="parent", cascade="all, delete-orphan")
+    parent = relationship("PlanNode", back_populates="children", remote_side=[id])
 
 
-# Late import registers sdd_task_repositories into Base.metadata for
+# Late import registers task_repositories into Base.metadata for
 # create_all / autogenerate completeness.
 from app.domains.task.models import task_repository as _task_repo_models  # noqa: E402,F401

@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.domains.ai.models.ai_job import AiJobStatus
-from app.domains.api_mock.models.api_mock import SddApiMockJob
+from app.domains.api_mock.models.api_mock import ApiMockJob
 from app.domains.api_mock.schemas.api_mock import ApiMockJobResponse
 from app.domains.api_mock.services.api_mock import job_service
 from tests.ai.jobs.domain_job_test_utils import bound_domain_attempt
@@ -42,12 +42,12 @@ def test_cancel_running_preserves_attempt_until_cleanup(execution_db):
 
 
 def test_replayed_inputs_cannot_replace_the_current_execution_identity(execution_db):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
     factory, _ = execution_db
     job_id = create_mock(factory, inputs={"user_id": "previous-actor", "workspace_id": "other", "task_id": "other"})
     with factory() as db:
-        inputs = db.get(SddAiJob, job_id).context_json["inputs"]
+        inputs = db.get(AiJob, job_id).context_json["inputs"]
         assert inputs["user_id"] == "user"
         assert inputs["workspace_id"] == "workspace"
         assert inputs["task_id"] == "task"
@@ -83,7 +83,7 @@ def test_current_phase_replaces_status_without_appending_execution_content(execu
     factory, _ = execution_db
     job_id = create_mock(factory)
     with factory() as db, bound_domain_attempt(db, job_id):
-        row = db.get(SddApiMockJob, job_id)
+        row = db.get(ApiMockJob, job_id)
         seen = []
         for message in ["正在生成 Mock 场景", "正在校验业务产物", "正在保存 Mock 用例"]:
             job_service._set_job_progress(db, "project", row, 30, message)

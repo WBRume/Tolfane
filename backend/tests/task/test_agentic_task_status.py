@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.task.models.task import TaskStatus
 from app.domains.task.services import task_session_control_service as control
 from tests.workspace_asset.test_workspace_asset_boundary import _seed_workspace
@@ -40,7 +40,7 @@ def test_terminal_tasks_cannot_start_or_initialize(db, status):
 def test_interrupted_task_can_resume_after_its_job_already_stopped(db, job_status):
     user, ws, task = _seed_workspace(db)
     task.status = TaskStatus.INTERRUPTED
-    job = SddAiJob(
+    job = AiJob(
         id="stopped",
         task_id=task.id,
         workspace_id=ws.id,
@@ -67,7 +67,7 @@ def test_resume_cannot_use_a_job_session_from_an_older_turn(db, generation, revi
     task.status = TaskStatus.INTERRUPTED
     task.session_generation = 2
     task.session_revision = 5
-    job = SddAiJob(
+    job = AiJob(
         id="old-turn",
         task_id=task.id,
         workspace_id=ws.id,

@@ -5,7 +5,7 @@ import pytest
 
 from app.domains.task.models.session_turn import TaskSessionTurn
 from app.domains.task.models.task import TaskType
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.task.services import task_session_snapshot_service as snapshots
 from app.domains.workspace_collaboration import content, export, review, service
 from app.domains.workspace_collaboration.models import CollaborationState
@@ -251,7 +251,7 @@ def test_running_cloud_review_waits_for_final_cut_and_never_acquires_lease(envir
 
 def test_repository_free_review_and_zip_preserve_binary_results(environment, tmp_path, monkeypatch):
     db, task, _ = environment
-    db.query(SddTaskRepository).filter_by(task_id=task.id).delete()
+    db.query(TaskRepository).filter_by(task_id=task.id).delete()
     root = tmp_path / "standalone"
     root.mkdir()
     task.project_path = str(root)

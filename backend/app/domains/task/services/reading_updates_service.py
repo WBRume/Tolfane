@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem, TaskReadingReceipt
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.conversation.history import serialize_history_messages
 from app.domains.task.services.reading_capture_service import (
     KIND_CLEARED,
@@ -89,7 +89,7 @@ def list_updates(
     token = unsign_token(window_token, PURPOSE_WINDOW, user_id)
     if str(token.get("task")) != str(task_id) or str(token.get("workspace")) != str(workspace_id):
         raise HTTPException(410, "READING_WINDOW_EXPIRED")
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if task is None:
         raise HTTPException(404, "Task not found")
     if not task.reading_ready:

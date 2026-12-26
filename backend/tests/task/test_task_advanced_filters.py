@@ -7,10 +7,10 @@ from sqlalchemy.pool import StaticPool
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace
-from app.domains.notification.models.notification import SddUserNotification
+from app.domains.notification.models.notification import UserNotification
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.pre_input import SddTaskPreInput
-from app.domains.task.models.task import SddTask, SddTaskFollower
+from app.domains.task.models.pre_input import TaskPreInput
+from app.domains.task.models.task import Task, TaskFollower
 from app.domains.task.services.conversation import messages as task_conversation_messages
 from app.domains.task.services.task_records import commands as task_task_records_commands
 from app.domains.task.services.task_records import queries as task_task_records_queries
@@ -29,23 +29,17 @@ def test_task_advanced_relations_are_scoped_to_current_user_and_workspace():
         other = User(id="user-2", email="two@example.com", hashed_password="x", display_name="Two")
         workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
         other_workspace = Workspace(id="ws-2", name="Other", owner_id=other.id)
-        created = SddTask(id="task-created", workspace_id="ws-1", creator_id=user.id, name="Created", project_path=".")
-        mentioned = SddTask(
+        created = Task(id="task-created", workspace_id="ws-1", creator_id=user.id, name="Created", project_path=".")
+        mentioned = Task(
             id="task-mentioned", workspace_id="ws-1", creator_id=other.id, name="Mentioned", project_path="."
         )
-        messaged = SddTask(
-            id="task-messaged", workspace_id="ws-1", creator_id=other.id, name="Messaged", project_path="."
-        )
-        followed = SddTask(
-            id="task-followed", workspace_id="ws-1", creator_id=other.id, name="Followed", project_path="."
-        )
-        cross_workspace = SddTask(
-            id="task-cross", workspace_id="ws-2", creator_id=user.id, name="Cross", project_path="."
-        )
+        messaged = Task(id="task-messaged", workspace_id="ws-1", creator_id=other.id, name="Messaged", project_path=".")
+        followed = Task(id="task-followed", workspace_id="ws-1", creator_id=other.id, name="Followed", project_path=".")
+        cross_workspace = Task(id="task-cross", workspace_id="ws-2", creator_id=user.id, name="Cross", project_path=".")
         db.add_all([user, other, workspace, other_workspace, created, mentioned, messaged, followed, cross_workspace])
         db.flush()
         db.add(
-            SddTaskPreInput(
+            TaskPreInput(
                 task_id=mentioned.id,
                 workspace_id=workspace.id,
                 creator_id=other.id,
@@ -64,7 +58,7 @@ def test_task_advanced_relations_are_scoped_to_current_user_and_workspace():
                 message_type="text",
             )
         )
-        db.add(SddTaskFollower(task_id=followed.id, workspace_id=workspace.id, user_id=user.id))
+        db.add(TaskFollower(task_id=followed.id, workspace_id=workspace.id, user_id=user.id))
         db.commit()
 
         def ids(relation):
@@ -88,10 +82,10 @@ def test_task_advanced_relations_are_scoped_to_current_user_and_workspace():
         assert task_task_records_commands.set_task_following(db, task=created, user_id=user.id, following=True) is True
         assert task_task_records_commands.set_task_following(db, task=created, user_id=user.id, following=True) is True
         assert (
-            db.query(SddTaskFollower)
+            db.query(TaskFollower)
             .filter(
-                SddTaskFollower.task_id == created.id,
-                SddTaskFollower.user_id == user.id,
+                TaskFollower.task_id == created.id,
+                TaskFollower.user_id == user.id,
             )
             .count()
             == 1
@@ -109,10 +103,10 @@ def test_task_advanced_relations_are_scoped_to_current_user_and_workspace():
             content="A new task message",
         )
         notification = (
-            db.query(SddUserNotification)
+            db.query(UserNotification)
             .filter(
-                SddUserNotification.recipient_user_id == user.id,
-                SddUserNotification.type == "task_message",
+                UserNotification.recipient_user_id == user.id,
+                UserNotification.type == "task_message",
             )
             .one()
         )

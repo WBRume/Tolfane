@@ -55,7 +55,7 @@ from app.agents.tool_activity import mcp_tool_fields, wire_event_time
 from app.config import settings
 from app.core.logging import get_logger
 
-STEERING_REQUEST_PREFIX = "tf-steer-"
+STEERING_REQUEST_PREFIX = "agent-steer-"
 logger = get_logger(__name__, category="ai_session")
 
 
@@ -343,7 +343,7 @@ class DshServerAdapter(AgentBackend):
                 url,
                 json={
                     "type": "client-request",
-                    "rpcId": f"tf-{uuid.uuid4().hex[:12]}",
+                    "rpcId": f"agent-{uuid.uuid4().hex[:12]}",
                     "method": wire_method,
                     "payload": wire_payload,
                 },
@@ -639,7 +639,7 @@ class DshServerAdapter(AgentBackend):
         turn.
         """
         text_events = DshTextEvents()
-        stream_id = f"tf-{uuid.uuid4().hex}"
+        stream_id = f"agent-{uuid.uuid4().hex}"
 
         async with websockets.connect(
             self._ws_url(),
@@ -727,7 +727,7 @@ class DshServerAdapter(AgentBackend):
     async def _send_prompt(self, session_id, prompt_text, images: tuple[AgentInputImage, ...] = ()):
         from app.domains.ai.services.jobs.agent_dispatch import record_dsh_prompt
 
-        request_id = f"tf-{uuid.uuid4().hex}"
+        request_id = f"agent-{uuid.uuid4().hex}"
         await record_dsh_prompt(session_id, request_id)
         self._prompt_request_id = request_id
         return await self._submit_prompt(session_id, request_id, prompt_text, mode="queue", images=images)
@@ -1087,7 +1087,7 @@ class DshServerAdapter(AgentBackend):
         from app.agents.adapters.dsh import session_files
         from app.agents.adapters.dsh.dsh_adapter import dsh_sessions_root
 
-        new_id = f"session-tf-fork-{uuid.uuid4().hex}"
+        new_id = f"session-fork-{uuid.uuid4().hex}"
         try:
             session_files.fork_session_log(
                 dsh_sessions_root(),

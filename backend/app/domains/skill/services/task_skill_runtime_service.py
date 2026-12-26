@@ -7,7 +7,6 @@ This module operates only on task-local materialized skill copies:
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,14 +15,14 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domains.skill.models.skill import SddSkill, SddSkillRuntimeEvent, SkillRuntimeEventType
+from app.domains.skill.models.skill import Skill, SkillRuntimeEvent, SkillRuntimeEventType
 from app.domains.skill.services.packages import storage as storage_service
 from app.domains.skill.services.packages import versions as skill_packages_versions
 from app.domains.skill.services.runtime import bindings as skill_runtime_bindings
 from app.domains.skill.services.runtime import layout as skill_runtime_layout
 from app.domains.skill.services.runtime import materialization as skill_runtime_materialization
 from app.domains.task.models.chat import ChatMessage, MessageType
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.workspace_host import client as workspace_host
 
 
@@ -34,41 +33,16 @@ class RuntimeSkillRecord:
     description: str | None
     dimension: str
     materialized_dir: str
-    skill: SddSkill | None = None
+    skill: Skill | None = None
     config_deleted: bool = False
 
 
-def _task_skills_root(db: Session | None = None, task: SddTask | None = None) -> str:
+def _task_skills_root(db: Session | None = None, task: Task | None = None) -> str:
     # Backward-compatible with the old one-argument signature `_task_skills_root(task)`.
     if task is None:
         task = db
         db = None
     return skill_runtime_layout.resolve_task_skills_root(db, task)
-
-
-def _runtime_manifest_path(db: Session | None = None, task: SddTask | None = None) -> str:
-    if task is None:
-        task = db
-        db = None
-    return os.path.join(_task_skills_root(db, task), skill_runtime_materialization.TASK_SKILLS_MANIFEST)
-
-
-def _read_runtime_manifest(db: Session | None = None, task: SddTask | None = None) -> list[dict[str, Any]]:
-    if task is None:
-        task = db
-        db = None
-    manifest_path = _runtime_manifest_path(db, task)
-    if not os.path.isfile(manifest_path):
-        return []
-    try:
-        with open(manifest_path, encoding="utf-8") as file:
-            payload = json.load(file)
-    except Exception:
-        return []
-    items = payload.get("items") if isinstance(payload, dict) else payload
-    if not isinstance(items, list):
-        return []
-    return [item for item in items if isinstance(item, dict)]
 
 
 def _record_from_manifest_item(item: dict[str, Any], *, root: str) -> RuntimeSkillRecord | None:
@@ -138,7 +112,7 @@ def _resource_backed(task):
     return getattr(task, "execution_location", "SERVER") == "LOCAL" or bool(workspace_host.task_profile(task))
 
 
-def get_task_runtime_skill_records(db: Session, task: SddTask) -> list[RuntimeSkillRecord]:
+def get_task_runtime_skill_records(db: Session, task: Task) -> list[RuntimeSkillRecord]:
     root = _task_skills_root(db, task)
     skills = skill_runtime_bindings.get_task_skills(db, task.id)
     folder_map = skill_runtime_materialization.build_task_skill_folder_map(skills)
@@ -195,7 +169,7 @@ def get_task_runtime_skill_records(db: Session, task: SddTask) -> list[RuntimeSk
                 )
         return records
 
-    for item in _read_runtime_manifest(db, task):
+    for item in skill_runtime_materialization.read_runtime_manifest(root):
         record = _record_from_manifest_item(item, root=root)
         if not record or record.skill_id in seen_skill_ids or record.materialized_dir in seen_folders:
             continue
@@ -207,7 +181,7 @@ def get_task_runtime_skill_records(db: Session, task: SddTask) -> list[RuntimeSk
     return records
 
 
-def _resolve_runtime_skill_root(db: Session, task: SddTask, skill_id: str) -> tuple[RuntimeSkillRecord, str, str]:
+def _resolve_runtime_skill_root(db: Session, task: Task, skill_id: str) -> tuple[RuntimeSkillRecord, str, str]:
     records = get_task_runtime_skill_records(db, task)
     target = next((record for record in records if record.skill_id == skill_id), None)
     if not target:
@@ -230,7 +204,7 @@ def _safe_join_runtime_skill_root(skill_root: str, relative_path: str) -> tuple[
     return normalized, target
 
 
-def _latest_usage_scope_start(db: Session, task: SddTask) -> datetime | None:
+def _latest_usage_scope_start(db: Session, task: Task) -> datetime | None:
     latest_init = (
         db.query(ChatMessage)
         .filter(
@@ -248,7 +222,7 @@ def _latest_usage_scope_start(db: Session, task: SddTask) -> datetime | None:
 
 def _build_usage_stats(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     records: list[RuntimeSkillRecord],
     scope_start_at: datetime | None,
@@ -266,12 +240,12 @@ def _build_usage_stats(
         return usage
     folder_to_skill_id = {record.materialized_dir: record.skill_id for record in records if record.materialized_dir}
 
-    event_scope_query = db.query(SddSkillRuntimeEvent).filter(
-        SddSkillRuntimeEvent.task_id == task.id,
-        SddSkillRuntimeEvent.workspace_id == task.workspace_id,
+    event_scope_query = db.query(SkillRuntimeEvent).filter(
+        SkillRuntimeEvent.task_id == task.id,
+        SkillRuntimeEvent.workspace_id == task.workspace_id,
     )
     if scope_start_at:
-        event_scope_query = event_scope_query.filter(SddSkillRuntimeEvent.created_at >= scope_start_at)
+        event_scope_query = event_scope_query.filter(SkillRuntimeEvent.created_at >= scope_start_at)
     effective_types = [
         SkillRuntimeEventType.ENTRY_READ,
         SkillRuntimeEventType.FILE_READ,
@@ -282,8 +256,8 @@ def _build_usage_stats(
         SkillRuntimeEventType.USAGE_CONFIRMED,
     ]
     rows = (
-        event_scope_query.filter(SddSkillRuntimeEvent.event_type.in_(effective_types))
-        .order_by(SddSkillRuntimeEvent.created_at.asc())
+        event_scope_query.filter(SkillRuntimeEvent.event_type.in_(effective_types))
+        .order_by(SkillRuntimeEvent.created_at.asc())
         .all()
     )
     for row in rows:
@@ -298,7 +272,7 @@ def _build_usage_stats(
     return usage
 
 
-def list_task_runtime_skills(db: Session, task: SddTask) -> dict[str, object]:
+def list_task_runtime_skills(db: Session, task: Task) -> dict[str, object]:
     records = get_task_runtime_skill_records(db, task)
     scope_start_at = _latest_usage_scope_start(db, task)
     usage_by_skill = _build_usage_stats(
@@ -367,7 +341,7 @@ def list_task_runtime_skills(db: Session, task: SddTask) -> dict[str, object]:
 
 def build_task_runtime_skill_file_tree(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     skill_id: str,
 ) -> list[dict[str, object]]:
@@ -412,7 +386,7 @@ def runtime_skill_tree(skill_root: str) -> list[dict]:
 
 def read_task_runtime_skill_file(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     skill_id: str,
     path: str,
@@ -451,7 +425,7 @@ def runtime_skill_read(skill_root: str, path: str) -> dict:
 
 def write_task_runtime_skill_file(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     skill_id: str,
     path: str,

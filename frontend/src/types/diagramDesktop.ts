@@ -1,4 +1,4 @@
-import type { DesktopSaveRequest, DesktopSaveResult } from './sddDesktop'
+import type { DesktopSaveRequest, DesktopSaveResult } from './desktop'
 import type { DesktopWorkspaceWindowsApi } from './workspaceWindows'
 
 export interface DiagramShortcutState {

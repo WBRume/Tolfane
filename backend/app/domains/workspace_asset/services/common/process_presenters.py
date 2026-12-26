@@ -10,25 +10,25 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from app.domains.asset.models.asset import SddAsset
+from app.domains.asset.models.asset import Asset
 from app.domains.asset.services import decision_service
 from app.domains.workflow.models.task_change import (
-    SddTaskChangeProposal,
-    SddTaskChangeProposalFile,
-    SddTaskConflictReport,
-    SddTaskVerificationRun,
+    TaskChangeProposal,
+    TaskChangeProposalFile,
+    TaskConflictReport,
+    TaskVerificationRun,
 )
 from app.domains.workspace_asset.models.evidence_attachment import TaskEvidenceAttachment
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddAiOutput,
-    SddClarification,
-    SddDecision,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddHumanReviewComment,
-    SddTaskFinalSummary,
-    SddTaskProcessAuditLog,
+    AiOutput,
+    Clarification,
+    Decision,
+    Evidence,
+    HumanDelta,
+    HumanReview,
+    HumanReviewComment,
+    TaskFinalSummary,
+    TaskProcessAuditLog,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     ClarificationResponse,
@@ -51,7 +51,7 @@ from app.domains.workspace_asset.services.common.primitives import (
 )
 
 
-def external_evidence_ref(evidence: SddEvidence) -> ExternalEvidenceRef:
+def external_evidence_ref(evidence: Evidence) -> ExternalEvidenceRef:
     return ExternalEvidenceRef(
         source_type=enum_value(evidence.source_type),
         source_uri=evidence.source_uri,
@@ -71,7 +71,7 @@ def evidence_attachment_response(attachment: TaskEvidenceAttachment) -> Evidence
     )
 
 
-def evidence_response(evidence: SddEvidence) -> EvidenceResponse:
+def evidence_response(evidence: Evidence) -> EvidenceResponse:
     return EvidenceResponse(
         id=evidence.id,
         workspace_id=evidence.workspace_id,
@@ -91,7 +91,7 @@ def evidence_response(evidence: SddEvidence) -> EvidenceResponse:
     )
 
 
-def human_review_comment_response(comment: SddHumanReviewComment) -> HumanReviewCommentResponse:
+def human_review_comment_response(comment: HumanReviewComment) -> HumanReviewCommentResponse:
     return HumanReviewCommentResponse(
         id=comment.id,
         workspace_id=comment.workspace_id,
@@ -105,14 +105,14 @@ def human_review_comment_response(comment: SddHumanReviewComment) -> HumanReview
     )
 
 
-def _review_target_refs(review: SddHumanReview) -> list[dict[str, Any]]:
+def _review_target_refs(review: HumanReview) -> list[dict[str, Any]]:
     target_ref = review.target_ref_json
     if isinstance(target_ref, dict) and isinstance(target_ref.get("targets"), list):
         return [item for item in target_ref["targets"] if isinstance(item, dict)]
     return []
 
 
-def human_review_response(review: SddHumanReview) -> HumanReviewResponse:
+def human_review_response(review: HumanReview) -> HumanReviewResponse:
     return HumanReviewResponse(
         id=review.id,
         workspace_id=review.workspace_id,
@@ -139,7 +139,7 @@ def human_review_response(review: SddHumanReview) -> HumanReviewResponse:
 
 
 def human_delta_response(
-    delta: SddHumanDelta,
+    delta: HumanDelta,
     *,
     diff_text: str | None = None,
     file_diffs: list[dict[str, Any]] | None = None,
@@ -187,7 +187,7 @@ def human_delta_response(
     )
 
 
-def decision_response(decision: SddDecision) -> DecisionResponse:
+def decision_response(decision: Decision) -> DecisionResponse:
     return DecisionResponse(
         id=decision.id,
         workspace_id=decision.workspace_id,
@@ -217,7 +217,7 @@ def decision_response(decision: SddDecision) -> DecisionResponse:
     )
 
 
-def clarification_response(clarification: SddClarification) -> ClarificationResponse:
+def clarification_response(clarification: Clarification) -> ClarificationResponse:
     return ClarificationResponse(
         id=clarification.id,
         workspace_id=clarification.workspace_id,
@@ -243,7 +243,7 @@ def clarification_response(clarification: SddClarification) -> ClarificationResp
     )
 
 
-def final_summary_response(summary: SddTaskFinalSummary) -> TaskFinalSummaryResponse:
+def final_summary_response(summary: TaskFinalSummary) -> TaskFinalSummaryResponse:
     return TaskFinalSummaryResponse(
         id=summary.id,
         workspace_id=summary.workspace_id,
@@ -268,7 +268,7 @@ def final_summary_response(summary: SddTaskFinalSummary) -> TaskFinalSummaryResp
     )
 
 
-def process_audit_response(log: SddTaskProcessAuditLog) -> TaskProcessAuditLogResponse:
+def process_audit_response(log: TaskProcessAuditLog) -> TaskProcessAuditLogResponse:
     return TaskProcessAuditLogResponse(
         id=log.id,
         workspace_id=log.workspace_id,
@@ -291,12 +291,12 @@ def process_audit_response(log: SddTaskProcessAuditLog) -> TaskProcessAuditLogRe
 
 def task_file_items(
     *,
-    specs: list[SddAsset],
-    plans: list[SddAsset],
-    ai_outputs: list[SddAiOutput],
-    change_proposals: list[SddTaskChangeProposal],
-    verification_runs: list[SddTaskVerificationRun],
-    conflict_reports: list[SddTaskConflictReport],
+    specs: list[Asset],
+    plans: list[Asset],
+    ai_outputs: list[AiOutput],
+    change_proposals: list[TaskChangeProposal],
+    verification_runs: list[TaskVerificationRun],
+    conflict_reports: list[TaskConflictReport],
 ) -> list[TaskFileItemResponse]:
     items: list[TaskFileItemResponse] = []
     items.extend(task_file_from_asset(asset) for asset in [*specs, *plans])
@@ -309,7 +309,7 @@ def task_file_items(
     return sorted(items, key=lambda item: item.created_at or datetime.min, reverse=True)
 
 
-def task_file_from_asset(asset: SddAsset) -> TaskFileItemResponse:
+def task_file_from_asset(asset: Asset) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=asset.id,
         file_type=enum_value(asset.asset_type),
@@ -325,7 +325,7 @@ def task_file_from_asset(asset: SddAsset) -> TaskFileItemResponse:
     )
 
 
-def task_file_from_ai_output(output: SddAiOutput) -> TaskFileItemResponse:
+def task_file_from_ai_output(output: AiOutput) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=output.id,
         file_type=f"AI_OUTPUT:{enum_value(output.output_type)}",
@@ -340,7 +340,7 @@ def task_file_from_ai_output(output: SddAiOutput) -> TaskFileItemResponse:
     )
 
 
-def task_file_from_change_proposal(proposal: SddTaskChangeProposal) -> TaskFileItemResponse:
+def task_file_from_change_proposal(proposal: TaskChangeProposal) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=proposal.id,
         file_type="GIT_PATCH",
@@ -365,7 +365,7 @@ def task_file_from_change_proposal(proposal: SddTaskChangeProposal) -> TaskFileI
     )
 
 
-def task_file_from_change_file(file_item: SddTaskChangeProposalFile) -> TaskFileItemResponse:
+def task_file_from_change_file(file_item: TaskChangeProposalFile) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=file_item.id,
         file_type="GIT_PATCH_FILE",
@@ -386,7 +386,7 @@ def task_file_from_change_file(file_item: SddTaskChangeProposalFile) -> TaskFile
     )
 
 
-def task_file_from_verification(run: SddTaskVerificationRun) -> TaskFileItemResponse:
+def task_file_from_verification(run: TaskVerificationRun) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=run.id,
         file_type="VERIFICATION_LOG",
@@ -407,7 +407,7 @@ def task_file_from_verification(run: SddTaskVerificationRun) -> TaskFileItemResp
     )
 
 
-def task_file_from_conflict(report: SddTaskConflictReport) -> TaskFileItemResponse:
+def task_file_from_conflict(report: TaskConflictReport) -> TaskFileItemResponse:
     return TaskFileItemResponse(
         id=report.id,
         file_type="CONFLICT_REPORT",

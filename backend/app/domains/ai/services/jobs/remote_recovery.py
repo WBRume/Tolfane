@@ -14,9 +14,9 @@ from app.agents.errors import AgentExecutionDetached
 from app.agents.service_binding import OLD_SERVICE_MESSAGE, OLD_SERVICE_UNKNOWN, SERVER_AGENTS, agent_address_generation
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID, WORKER_ID, runtime
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 REMOTE_CLOSEOUT_PENDING = "REMOTE_CLOSEOUT_PENDING"
 
@@ -54,7 +54,7 @@ def recoverable(job) -> bool:
 def current_task(db, job) -> bool:
     from app.domains.ai.services.jobs.fencing import task_session_matches_job
 
-    return task_session_matches_job(db.get(SddTask, job.task_id), job)
+    return task_session_matches_job(db.get(Task, job.task_id), job)
 
 
 def legacy_binding_unknown(db, job) -> bool:
@@ -62,7 +62,7 @@ def legacy_binding_unknown(db, job) -> bool:
 
     return bool(
         not job.agent_service_binding
-        and not is_local(db.get(SddTask, job.task_id) if job.task_id else None)
+        and not is_local(db.get(Task, job.task_id) if job.task_id else None)
         and job.agent_backend in SERVER_AGENTS
         and agent_address_generation(db, job.agent_backend)
     )
@@ -74,7 +74,7 @@ def save_checkpoint_sync(attempt, checkpoint):
     if not valid_checkpoint(checkpoint):
         raise ValueError("Invalid remote execution checkpoint")
     with SessionLocal() as db:
-        job = lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=attempt.job_id, task_id=attempt.task_id))
+        job = lock_job_in_txn(db, db.query(AiJob).filter_by(id=attempt.job_id, task_id=attempt.task_id))
         if not (
             job
             and job.status == AiJobStatus.RUNNING
@@ -108,7 +108,7 @@ def _persist_stop_admission_sync(checkpoint, *, job_id: str, run_token: str) -> 
     from app.domains.ai.services.ai_job_convergence_service import lock_job_in_txn
 
     with SessionLocal.begin() as db:
-        job = lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=job_id, run_token=run_token))
+        job = lock_job_in_txn(db, db.query(AiJob).filter_by(id=job_id, run_token=run_token))
         saved = job.provider_execution_json if job else None
         if not (
             job
@@ -133,7 +133,7 @@ def claim_existing_sync(job_id, expected_token):
     from app.domains.ai.services.jobs.store import lease_ttl_seconds
 
     with SessionLocal() as db:
-        job = lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=job_id))
+        job = lock_job_in_txn(db, db.query(AiJob).filter_by(id=job_id))
         if not recoverable(job) or job.run_token != expected_token or not current_task(db, job):
             return None
         if legacy_binding_unknown(db, job):
@@ -173,7 +173,7 @@ def defer_observation_sync(attempt, *, failure_code: str | None = None):
     from app.domains.ai.services.jobs.store import serialize_job
 
     with SessionLocal() as db:
-        job = db.query(SddAiJob).filter(SddAiJob.id == attempt.job_id).with_for_update().first()
+        job = db.query(AiJob).filter(AiJob.id == attempt.job_id).with_for_update().first()
         if not (
             recoverable(job) and job.run_token == attempt.run_token and job.worker_boot_id == attempt.worker_boot_id
         ):

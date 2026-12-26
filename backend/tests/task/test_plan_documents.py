@@ -189,7 +189,7 @@ def test_workspace_settings_permissions_isolation_and_path_validation(db):
 
 def test_task_routes_serialize_deltas_and_enforce_workspace_boundaries(db, tmp_path):
     from app.domains.auth.models.user import WorkspaceMember, WorkspaceRole
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
     from app.domains.task.routers.task.spec_docs import router as task_router
 
     owner = User(id="owner", email="owner@example.com", hashed_password="x", display_name="Owner")
@@ -201,7 +201,7 @@ def test_task_routes_serialize_deltas_and_enforce_workspace_boundaries(db, tmp_p
     capture(initial, tmp_path)
     write(tmp_path / "task", "archive/new.md", "new")
     db.add(
-        SddTask(
+        Task(
             id="task",
             name="Task",
             creator_id=owner.id,

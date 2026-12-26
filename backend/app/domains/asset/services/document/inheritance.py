@@ -2,7 +2,7 @@
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import SddAssetVersion
+from app.domains.asset.models.asset import AssetVersion
 from app.domains.asset.services import asset_discussion_service as discussions
 from app.domains.asset.services.document.text_source import SOURCE_BLOCK_ID, review_source
 
@@ -63,9 +63,7 @@ def _locate_table_selection(
     return (new_first["start"] + offset if offset is not None else None), reason
 
 
-def _target(
-    base: SddAssetVersion, version: SddAssetVersion, anchor: dict
-) -> tuple[str, str | None, int | None, str | None]:
+def _target(base: AssetVersion, version: AssetVersion, anchor: dict) -> tuple[str, str | None, int | None, str | None]:
     block_id = anchor["block_id"]
     old_block = str(anchor.get("block_text") or "")
     quote = anchor.get("selected_text")
@@ -97,7 +95,7 @@ def _target(
     return block_id, None, None, None
 
 
-def inherit_anchors(db: Session, base: SddAssetVersion, version: SddAssetVersion, user_id: str) -> None:
+def inherit_anchors(db: Session, base: AssetVersion, version: AssetVersion, user_id: str) -> None:
     for thread in discussions.list_threads(db, asset_id=base.asset_id):
         evaluation = discussions.resolve_thread_anchor_for_version(db, thread=thread, context_version=base)
         anchor = evaluation["effective_anchor"]

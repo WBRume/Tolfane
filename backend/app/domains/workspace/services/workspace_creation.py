@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.domains.auth.models.user import User, Workspace
 from app.domains.system_config.services import system_config_service as configs
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.domains.workflow.models.provision_job import ProvisionJobStatus, ProvisionJobType, SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobStatus, ProvisionJobType
 from app.workspace_host import client as workspace_host
 
 CREATION_LOCK = "workspace-creation"
@@ -69,13 +69,13 @@ def _workspace_base(db: Session, profile: dict | None) -> PurePath:
     return base
 
 
-def _reservations(db: Session, current_job: SddProvisionJob | None):
-    query = db.query(SddProvisionJob.id, SddProvisionJob.context_json, SddProvisionJob.created_at).filter(
-        SddProvisionJob.job_type == ProvisionJobType.CREATE_WORKSPACE,
-        SddProvisionJob.status.in_((ProvisionJobStatus.PENDING, ProvisionJobStatus.RUNNING)),
+def _reservations(db: Session, current_job: ProvisionJob | None):
+    query = db.query(ProvisionJob.id, ProvisionJob.context_json, ProvisionJob.created_at).filter(
+        ProvisionJob.job_type == ProvisionJobType.CREATE_WORKSPACE,
+        ProvisionJob.status.in_((ProvisionJobStatus.PENDING, ProvisionJobStatus.RUNNING)),
     )
     if current_job is not None:
-        query = query.filter(SddProvisionJob.id != current_job.id)
+        query = query.filter(ProvisionJob.id != current_job.id)
     return query.all()
 
 
@@ -129,7 +129,7 @@ def plan_workspace_creation(
     name: str,
     *,
     preflight: bool = False,
-    job: SddProvisionJob | None = None,
+    job: ProvisionJob | None = None,
 ) -> dict:
     require_workspace_creation_permission(db, user)
     name = name.strip()

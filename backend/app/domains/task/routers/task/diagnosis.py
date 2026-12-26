@@ -11,7 +11,7 @@ from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import audit_log, bind_task_context, get_logger
 from app.core.server_paths import redact_server_paths, redact_server_text
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
 from app.domains.ai.services.jobs.constants import JOB_KIND_DIAGNOSIS_SUMMARY
 from app.domains.ai.services.jobs.store import job_kind_of, serialize_job
@@ -81,7 +81,7 @@ def _create_diagnosis_doc_sync(
         "status": "success",
         "path": cli_path
         if include_server_paths or task.execution_location == "LOCAL"
-        else f".sdd/diagnosis/{PureWindowsPath(cli_path).name}",
+        else f".workspace-meta/diagnosis/{PureWindowsPath(cli_path).name}",
         "filename": file_name,
         "asset_id": asset.id,
         "version_id": version.id,
@@ -304,11 +304,11 @@ def get_diagnosis_summary_status(
     """问题定位任务：查询「一键总结问题案例」后台任务状态（供前端轮询收敛）。"""
     verify_workspace_access(ws_id, current_user.id, db)
     job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.id == job_id,
-            SddAiJob.task_id == task_id,
-            SddAiJob.workspace_id == ws_id,
+            AiJob.id == job_id,
+            AiJob.task_id == task_id,
+            AiJob.workspace_id == ws_id,
         )
         .first()
     )

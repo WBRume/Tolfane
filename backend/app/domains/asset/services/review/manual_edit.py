@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import SddAsset, SddAssetThread, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetThread, AssetVersion
 from app.domains.asset.services import asset_discussion_service
 from app.domains.asset.services.asset_resolution_service import (
     ResolutionServiceError,
@@ -58,7 +58,7 @@ def _remap_anchor_selection(
     return old_selected, start, start + len(old_selected)
 
 
-def _edit_docx_review_block(version: SddAssetVersion, block: dict[str, Any], old_text: str, new_text: str) -> bytes:
+def _edit_docx_review_block(version: AssetVersion, block: dict[str, Any], old_text: str, new_text: str) -> bytes:
     spans = block.get("docx_spans") or []
     if len(spans) != 1 or not isinstance(spans[0].get("paragraph"), int):
         raise ResolutionServiceError("The review block has no source DOCX paragraph", status_code=422)
@@ -71,13 +71,13 @@ def _edit_docx_review_block(version: SddAssetVersion, block: dict[str, Any], old
 def manual_edit_block(
     db: Session,
     *,
-    asset: SddAsset,
+    asset: Asset,
     block_id: str,
     new_text: str,
     actor_user_id: str,
     context_version_id: str | None = None,
     change_note: str | None = None,
-) -> tuple[SddAssetVersion, list[SddAssetThread]]:
+) -> tuple[AssetVersion, list[AssetThread]]:
     text = str(new_text or "")
     if not text.strip():
         raise ResolutionServiceError("Edited block content cannot be empty", status_code=422)
@@ -132,7 +132,7 @@ def manual_edit_block(
         output_file_name=asset.source_file_name or f"spec-v{base_version.version_no + 1}.md",
     )
 
-    affected_threads: list[SddAssetThread] = []
+    affected_threads: list[AssetThread] = []
     for thread in asset_discussion_service.list_threads(db, asset_id=asset.id):
         anchor_eval = asset_discussion_service.resolve_thread_anchor_for_version(
             db,

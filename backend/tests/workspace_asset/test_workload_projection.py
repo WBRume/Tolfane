@@ -6,19 +6,19 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import (
+    HumanReview,
     HumanReviewStatus,
+    Requirement,
     RequirementAuditAction,
+    RequirementAuditLog,
     RequirementStatus,
-    SddHumanReview,
-    SddRequirement,
-    SddRequirementAuditLog,
-    SddTaskRequirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.routers import workspace_asset_workload as routes
@@ -42,7 +42,7 @@ class Scenario:
     db: Session
 
     def task(self, task_id, **fields):
-        task = SddTask(
+        task = Task(
             id=task_id,
             **{
                 "workspace_id": WORKSPACE,
@@ -61,7 +61,7 @@ class Scenario:
         return task
 
     def job(self, task, job_id, *, started=-20, current=True, **fields):
-        job = SddAiJob(
+        job = AiJob(
             id=job_id,
             task_id=task.id,
             **{
@@ -87,7 +87,7 @@ class Scenario:
         return job
 
     def requirement(self, requirement_id, *tasks, **fields):
-        item = SddRequirement(
+        item = Requirement(
             id=requirement_id,
             title=requirement_id,
             **{
@@ -105,7 +105,7 @@ class Scenario:
         self.db.add(item)
         self.db.flush()
         self.db.add_all(
-            SddTaskRequirement(
+            TaskRequirement(
                 workspace_id=item.workspace_id,
                 requirement_id=item.id,
                 task_id=task.id,
@@ -168,7 +168,7 @@ class Scenario:
 
     def audit(self, requirement, audit_id, when, **metadata):
         self.db.add(
-            SddRequirementAuditLog(
+            RequirementAuditLog(
                 id=audit_id,
                 workspace_id=WORKSPACE,
                 requirement_id=requirement.id,
@@ -554,7 +554,7 @@ def test_wait_age_uses_actual_result_event_and_review_due_date(scenario):
     task.name = "renamed after return"
     task.updated_at = at(-120)
     scenario.db.add(
-        SddHumanReview(
+        HumanReview(
             id="review-due",
             workspace_id=WORKSPACE,
             task_id=task.id,
@@ -653,7 +653,7 @@ def test_cross_workspace_workload_counts_borrowed_members_without_granting_asset
     waiting = scenario.task("borrowed-missing-question", workspace_id=hidden, status=TaskStatus.AWAITING_INPUT)
     scenario.job(waiting, "borrowed-missing-question-run", status=AiJobStatus.WAITING_HITL)
     scenario.db.add_all(
-        SddHumanReview(
+        HumanReview(
             id=f"{workspace_id}-review",
             workspace_id=workspace_id,
             task_id=task.id,

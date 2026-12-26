@@ -4,7 +4,7 @@ import re
 from pathlib import PurePosixPath
 from uuid import uuid4
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.workspace_host.joint import markdown
 
@@ -103,18 +103,16 @@ def settle(db, task, job, current):
 def pending(db):
     return [
         row[0]
-        for row in db.query(SddAiJob.id)
+        for row in db.query(AiJob.id)
         .join(
             CollaborationOperation,
-            (CollaborationOperation.task_id == SddAiJob.task_id)
-            & (CollaborationOperation.operation_id == "document-" + SddAiJob.id),
+            (CollaborationOperation.task_id == AiJob.task_id)
+            & (CollaborationOperation.operation_id == "document-" + AiJob.id),
         )
         .filter(
             CollaborationOperation.kind == KIND,
             CollaborationOperation.status.in_(["RUNNING", "CHECKING"]),
-            SddAiJob.status.in_(
-                [AiJobStatus.SUCCESS, AiJobStatus.CANCELLED, AiJobStatus.FAILED, AiJobStatus.INTERRUPTED]
-            ),
+            AiJob.status.in_([AiJobStatus.SUCCESS, AiJobStatus.CANCELLED, AiJobStatus.FAILED, AiJobStatus.INTERRUPTED]),
         )
         .order_by(CollaborationOperation.created_at)
         .limit(50)

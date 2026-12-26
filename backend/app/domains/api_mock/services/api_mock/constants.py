@@ -2,6 +2,8 @@
 API MOCK Constants.
 """
 
+from app.core.workspace_paths import METADATA_DIRS
+
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 IGNORED_DIR_NAMES = {
     ".git",
@@ -17,7 +19,7 @@ IGNORED_DIR_NAMES = {
     ".mypy_cache",
     ".claude",
     ".agents",
-    ".sdd",
+    *METADATA_DIRS,
 }
 IGNORED_FILE_SUFFIXES = {
     ".pyc",

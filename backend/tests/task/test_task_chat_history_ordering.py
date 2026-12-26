@@ -20,15 +20,15 @@ from app.database import Base
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember
 from app.domains.search.context import window
 from app.domains.task.models.chat import ChatMessage, MessageType
-from app.domains.task.models.log import LogType, SddExecutionLog
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.log import ExecutionLog, LogType
+from app.domains.task.models.task import Task
 from app.domains.task.schemas.diagnosis import DiagnosisResultPayload
 from app.domains.task.services import diagnosis_result_service
 from app.domains.task.services.conversation import history as task_conversation_history
 from app.domains.task.services.conversation import messages as task_conversation_messages
 from app.domains.task.services.conversation import turn_index
 from app.domains.task.services.history_window_service import fetch_bounded_window
-from app.domains.workspace_asset.models.workspace_asset import SddDecision
+from app.domains.workspace_asset.models.workspace_asset import Decision
 from app.engine.session import TaskAgentEngine
 from app.engine.session import persistence as session_persistence
 
@@ -51,7 +51,7 @@ def db_session():
 def _seed_task(db):
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -180,9 +180,7 @@ def test_turn_index_keeps_consecutive_authors_and_response_boundaries(db_session
     message("image-only", 13, "user", "", meta={"chat_images": [{"id": "img"}]}, generation=2)
     message("image-answer", 14, "assistant", "Image response", generation=2)
     db.flush()
-    db.add(
-        SddDecision(workspace_id=task.workspace_id, task_id=task.id, source_chat_message_id="answer", title="Decision")
-    )
+    db.add(Decision(workspace_id=task.workspace_id, task_id=task.id, source_chat_message_id="answer", title="Decision"))
     db.commit()
 
     def page(*, cursor=None, direction="before", anchor=None, user=None):
@@ -248,7 +246,7 @@ def test_task_history_limits_terminal_logs_and_excludes_provider_noise(db_sessio
 
     for index in range(8):
         db.add(
-            SddExecutionLog(
+            ExecutionLog(
                 id=f"log-{index}",
                 task_id=task.id,
                 workspace_id=task.workspace_id,
@@ -268,7 +266,7 @@ def test_task_history_limits_terminal_logs_and_excludes_provider_noise(db_sessio
         )
     db.add_all(
         [
-            SddExecutionLog(
+            ExecutionLog(
                 id="debug-log",
                 task_id=task.id,
                 workspace_id=task.workspace_id,
@@ -278,7 +276,7 @@ def test_task_history_limits_terminal_logs_and_excludes_provider_noise(db_sessio
                 event_order=100,
                 created_at=base_time + timedelta(seconds=1),
             ),
-            SddExecutionLog(
+            ExecutionLog(
                 id="assistant-copy",
                 task_id=task.id,
                 workspace_id=task.workspace_id,
@@ -351,7 +349,7 @@ async def test_tool_activity_is_replayable_even_when_output_is_truncated(db_sess
     entries = engine.logs._collect()
     engine.logs._persist_sync(entries)
     engine.logs._persist_sync(entries)
-    assert db_session.query(SddExecutionLog).count() == 6
+    assert db_session.query(ExecutionLog).count() == 6
 
     first_turn = {
         "task_id": task.id,

@@ -16,19 +16,19 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
 from app.domains.asset.services import asset_service
 from app.domains.asset.services.document import markdown_blocks, repository, storage, transactions
 from app.domains.asset.services.document.docx import DOCX_MIME, build_docx_bytes, looks_like_docx_bytes
 from app.domains.asset.services.document.payload import guess_ext_and_mime, parse_document_payload
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 def _write_version(
     db: Session,
-    asset: SddAsset,
+    asset: Asset,
     *,
-    task: SddTask,
+    task: Task,
     base_version_id: str | None,
     file_name: str,
     file_content: bytes,
@@ -40,7 +40,7 @@ def _write_version(
     change_note: str | None,
     creator_id: str,
     activate_content: bool = True,
-) -> SddAssetVersion:
+) -> AssetVersion:
     # Uploads and edits also update task.spec_doc_path: keep task -> asset lock order.
     if activate_content:
         transactions.lock_task_for_document_write(db, task)
@@ -51,7 +51,7 @@ def _write_version(
     version_id = str(uuid4())
     original_path = storage.write_original_file(task, asset, version_id, file_name, file_content)
     transactions.track_original_file(db, original_path)
-    version = SddAssetVersion(
+    version = AssetVersion(
         id=version_id,
         asset_id=asset.id,
         version_no=version_no,
@@ -88,8 +88,8 @@ def _write_version(
 
 
 def _activate_version(
-    asset: SddAsset,
-    version: SddAssetVersion,
+    asset: Asset,
+    version: AssetVersion,
     *,
     normalized_markdown: str | None,
     block_count: int,
@@ -114,16 +114,16 @@ def _activate_version(
 
 def _upsert_spec_asset(
     db: Session,
-    task: SddTask,
+    task: Task,
     creator_id: str,
     file_name: str,
     payload: dict[str, Any],
-) -> SddAsset:
+) -> Asset:
     transactions.lock_task_for_document_write(db, task)
     asset = (
-        db.query(SddAsset)
-        .filter(SddAsset.task_id == task.id, SddAsset.asset_type == AssetType.SPEC)
-        .order_by(SddAsset.created_at.asc())
+        db.query(Asset)
+        .filter(Asset.task_id == task.id, Asset.asset_type == AssetType.SPEC)
+        .order_by(Asset.created_at.asc())
         .populate_existing()
         .with_for_update()
         .first()
@@ -131,7 +131,7 @@ def _upsert_spec_asset(
     if asset:
         return asset
 
-    asset = SddAsset(
+    asset = Asset(
         task_id=task.id,
         workspace_id=task.workspace_id,
         creator_id=creator_id,
@@ -148,13 +148,13 @@ def _upsert_spec_asset(
 
 def create_asset_version_from_upload(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     file_name: str,
     file_content: bytes,
     change_note: str | None = None,
-) -> tuple[SddAsset, SddAssetVersion]:
+) -> tuple[Asset, AssetVersion]:
     file_name = storage.document_display_name(file_name)
     payload = parse_document_payload(file_name, file_content)
     asset = _upsert_spec_asset(db, task, creator_id, file_name, payload)
@@ -180,17 +180,17 @@ def create_asset_version_from_upload(
 
 def create_diagnosis_doc_asset_version(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     file_name: str,
     file_content: bytes,
     change_note: str | None = None,
-) -> tuple[SddAsset, SddAssetVersion, str]:
+) -> tuple[Asset, AssetVersion, str]:
     """问题定位任务：上传需求/日志等辅助文档。
 
     - 按「任务 + 文件名」复用同一 DIAGNOSIS_DOC 资产（重复上传生成新版本）；
-    - 原始文件同时写入任务 CLI 工作区 `.sdd/diagnosis/` 目录，AI 会话可直接读取；
+    - 原始文件同时写入任务 CLI 工作区 `.workspace-meta/diagnosis/` 目录，AI 会话可直接读取；
     - 返回 (asset, version, cli_path)。
     """
     safe_name = storage.normalize_filename(file_name)
@@ -198,19 +198,19 @@ def create_diagnosis_doc_asset_version(
 
     transactions.lock_task_for_document_write(db, task)
     asset = (
-        db.query(SddAsset)
+        db.query(Asset)
         .filter(
-            SddAsset.task_id == task.id,
-            SddAsset.asset_type == AssetType.DIAGNOSIS_DOC,
-            SddAsset.name == safe_name,
+            Asset.task_id == task.id,
+            Asset.asset_type == AssetType.DIAGNOSIS_DOC,
+            Asset.name == safe_name,
         )
-        .order_by(SddAsset.created_at.asc())
+        .order_by(Asset.created_at.asc())
         .populate_existing()
         .with_for_update()
         .first()
     )
     if asset is None:
-        asset = SddAsset(
+        asset = Asset(
             task_id=task.id,
             workspace_id=task.workspace_id,
             creator_id=creator_id,
@@ -247,7 +247,7 @@ def create_diagnosis_doc_asset_version(
 
 def create_asset_version_from_normalized_content(
     db: Session,
-    asset: SddAsset,
+    asset: Asset,
     *,
     creator_id: str,
     normalized_markdown: str,
@@ -258,7 +258,7 @@ def create_asset_version_from_normalized_content(
     output_mime: str | None = None,
     output_file_bytes: bytes | None = None,
     output_file_name: str | None = None,
-) -> SddAssetVersion:
+) -> AssetVersion:
     expected_base_version_id = base_version_id if base_version_id is not None else asset.active_version_id
     with db.no_autoflush:
         # Applying an AI proposal may have pending review changes. Flush them only
@@ -312,13 +312,13 @@ def create_asset_version_from_normalized_content(
 
 def create_asset_version_from_source(
     db: Session,
-    asset: SddAsset,
-    base: SddAssetVersion,
+    asset: Asset,
+    base: AssetVersion,
     file_content: bytes,
     creator_id: str,
     *,
     change_note: str = "Published document draft",
-) -> SddAssetVersion:
+) -> AssetVersion:
     """Publish a native-format document using the same version transaction as uploads."""
     task = repository.task_for_asset(db, asset)
     ext = base.original_ext or asset.source_ext
@@ -343,7 +343,7 @@ def create_asset_version_from_source(
 
 def create_task_asset_version_from_bytes(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     asset_type: AssetType,
@@ -355,12 +355,12 @@ def create_task_asset_version_from_bytes(
     change_note: str | None = None,
     source_ext: str | None = None,
     source_mime: str | None = None,
-) -> tuple[SddAsset, SddAssetVersion]:
+) -> tuple[Asset, AssetVersion]:
     """产物类资产（diff/报告等）：不走文档解析，原样存字节。"""
     ext, guessed_mime = guess_ext_and_mime(file_name)
     effective_ext = source_ext if source_ext is not None else ext
     effective_mime = source_mime or guessed_mime
-    asset = SddAsset(
+    asset = Asset(
         task_id=task.id,
         workspace_id=task.workspace_id,
         creator_id=creator_id,
@@ -398,7 +398,7 @@ def create_task_asset_version_from_bytes(
     return asset, version
 
 
-def ensure_spec_asset_backfilled(db: Session, task: SddTask) -> SddAsset | None:
+def ensure_spec_asset_backfilled(db: Session, task: Task) -> Asset | None:
     """遗留任务兜底：从 task.spec_doc_path 懒回填 SPEC 资产/版本。"""
     existing = asset_service.get_spec_asset_by_task(db, task.id)
     if existing:
@@ -429,7 +429,7 @@ def ensure_spec_asset_backfilled(db: Session, task: SddTask) -> SddAsset | None:
     return asset
 
 
-def ensure_asset_has_version(db: Session, asset: SddAsset) -> SddAssetVersion | None:
+def ensure_asset_has_version(db: Session, asset: Asset) -> AssetVersion | None:
     """兜底保证资产存在可用版本（激活指针缺失/历史数据迁移）。"""
     if asset.active_version_id:
         active = repository.get_asset_version(db, asset.id, asset.active_version_id)

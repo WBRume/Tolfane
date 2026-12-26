@@ -572,7 +572,7 @@ const browseEndpoint = async () => {
   const payload = buildBrowseRequest()
   if (!payload) return
 
-  const desktopOpenExternal = window.sddDesktop?.system?.openExternal
+  const desktopOpenExternal = window.desktopApi?.system?.openExternal
   if (desktopOpenExternal) {
     try {
       await desktopOpenExternal(payload.url)

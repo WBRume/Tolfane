@@ -23,13 +23,13 @@ from fastapi.testclient import TestClient
 import app.domains.task.models.task_repository
 import app.domains.workflow.models.provision_job  # noqa: F401
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.routers import task as task_router
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services.provisioning import resources as task_provisioning_resources
 from app.domains.task.services.provisioning.creation import create_task_record_for_provision
 from app.domains.task.services.task_records.queries import list_tasks
-from app.domains.workflow.models.provision_job import ProvisionJobType, SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
 from app.domains.workflow.routers import provision as provision_router
 from app.domains.workflow.services import provision_job_service
 from tests.ai.jobs.domain_job_test_utils import run_provision_job
@@ -70,7 +70,7 @@ def _seed_workspace(
         permissions_json="[]",
         is_expert=True,
     )
-    task = SddTask(
+    task = Task(
         id=task_id,
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -106,7 +106,7 @@ def _fake_worktree_creator(job_id=None, session_factory=None):
             checkout_details.update(base_commit_sha="a" * 40)
         if session_factory is not None and job_id:
             with _session(session_factory) as s:
-                row = s.query(SddProvisionJob).filter(SddProvisionJob.id == job_id).first()
+                row = s.query(ProvisionJob).filter(ProvisionJob.id == job_id).first()
                 row.execution.cancel_requested_at = datetime.utcnow()
                 s.commit()
 
@@ -141,7 +141,7 @@ def test_git_failure_deletes_task_and_keeps_no_failed_record(tmp_path, monkeypat
             job_row = provision_job_service.get_job(db, job.id)
             assert str(job_row.status.value) == "FAILED"
             assert "Authentication failed" in str(job_row.error_message or "")
-            assert db.query(SddTask).filter(SddTask.id == task_id).first() is None
+            assert db.query(Task).filter(Task.id == task_id).first() is None
             assert not os.path.exists(project_path)
     finally:
         engine.dispose()
@@ -162,7 +162,7 @@ def test_cancel_before_prepare_deletes_task(tmp_path, monkeypatch):
             task = create_task_record_for_provision(db, user, workspace.id, name="cancel-queued-task")
             job = _seed_provision_job(db, user=user, workspace=workspace, task=task)
             # 任务尚未开始准备即请求取消
-            job_row = db.query(SddProvisionJob).filter(SddProvisionJob.id == job.id).first()
+            job_row = db.query(ProvisionJob).filter(ProvisionJob.id == job.id).first()
             job_row.execution.cancel_requested_at = datetime.utcnow()
             db.commit()
             task_id, project_path = task.id, task.project_path
@@ -178,7 +178,7 @@ def test_cancel_before_prepare_deletes_task(tmp_path, monkeypatch):
             job_row = provision_job_service.get_job(db, job.id)
             assert str(job_row.status.value) == "CANCELLED"
             assert str(job_row.stage) == "CANCELLED"
-            assert db.query(SddTask).filter(SddTask.id == task_id).first() is None
+            assert db.query(Task).filter(Task.id == task_id).first() is None
             assert not os.path.exists(project_path)
     finally:
         engine.dispose()
@@ -218,7 +218,7 @@ def test_cancel_after_worktree_creation_cleans_worktree_and_task(tmp_path, monke
 
         task_project_path = None
         with _session(SessionLocal) as db:
-            task_row = db.query(SddTask).filter(SddTask.id == task_id).first()
+            task_row = db.query(Task).filter(Task.id == task_id).first()
             task_project_path = task_row.project_path
 
         asyncio.run(run_provision_job(provision_job_service, job.id))
@@ -226,7 +226,7 @@ def test_cancel_after_worktree_creation_cleans_worktree_and_task(tmp_path, monke
         with _session(SessionLocal) as db:
             job_row = provision_job_service.get_job(db, job.id)
             assert str(job_row.stage) == "CANCELLED"
-            assert db.query(SddTask).filter(SddTask.id == task_id).first() is None
+            assert db.query(Task).filter(Task.id == task_id).first() is None
             assert task_project_path in removed_paths
             assert not os.path.exists(task_project_path)
     finally:
@@ -255,7 +255,7 @@ def test_success_path_still_moves_task_to_pending(tmp_path, monkeypatch):
         asyncio.run(run_provision_job(provision_job_service, job.id))
 
         with _session(SessionLocal) as db:
-            task_row = db.query(SddTask).filter(SddTask.id == task_id).first()
+            task_row = db.query(Task).filter(Task.id == task_id).first()
             assert task_row is not None
             assert task_row.status == TaskStatus.INITIALIZED.value
             assert os.path.exists(task_row.project_path)
@@ -289,20 +289,20 @@ def test_snapshot_failure_or_cancel_never_publishes_ready_task(tmp_path, monkeyp
         def initialize(db, ws, task):
             assert task.status == TaskStatus.PROVISIONING
             with _session(SessionLocal) as check:
-                assert check.get(SddProvisionJob, job.id).stage == "INITIALIZING_SNAPSHOT"
+                assert check.get(ProvisionJob, job.id).stage == "INITIALIZING_SNAPSHOT"
             if not cancel_after_snapshot:
                 raise ValueError("snapshot initialization failed")
             original(db, ws, task)
             roots.append(task.task_meta_json["initial_workspace_checkpoint"])
             with _session(SessionLocal) as check:
-                check.get(SddProvisionJob, job.id).execution.cancel_requested_at = datetime.utcnow()
+                check.get(ProvisionJob, job.id).execution.cancel_requested_at = datetime.utcnow()
                 check.commit()
 
         monkeypatch.setattr(task_provisioning_resources, "_prepare_initial_workspace_checkpoint", initialize)
         asyncio.run(run_provision_job(provision_job_service, job.id))
         with _session(SessionLocal) as db:
-            assert db.get(SddTask, task_id) is None
-            row = db.get(SddProvisionJob, job.id)
+            assert db.get(Task, task_id) is None
+            row = db.get(ProvisionJob, job.id)
             assert row.stage == ("CANCELLED" if cancel_after_snapshot else "FAILED")
         assert all(not Path(root).exists() for root in roots)
     finally:
@@ -412,7 +412,7 @@ def test_non_git_failure_removes_directory_and_task(tmp_path, monkeypatch):
         asyncio.run(run_provision_job(provision_job_service, job.id))
 
         with _session(SessionLocal) as db:
-            assert db.query(SddTask).filter(SddTask.id == task_id).first() is None
+            assert db.query(Task).filter(Task.id == task_id).first() is None
             job_row = provision_job_service.get_job(db, job.id)
             assert str(job_row.status.value) == "FAILED"
     finally:
@@ -430,7 +430,7 @@ def test_list_tasks_hides_provisioning(tmp_path):
                 task_id="task-list-prov",
                 project_path=str(tmp_path),
             )
-            ready = SddTask(
+            ready = Task(
                 id="task-list-ready",
                 workspace_id=workspace.id,
                 creator_id=user.id,

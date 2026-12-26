@@ -40,13 +40,13 @@ export function addDocxRevisionHighlights(
     let group = groups.get(marker.region_id)
     if (!group) {
       group = document.createElement('span')
-      group.className = 'tf-revision-markers'
+      group.className = 'doc-revision-markers'
       paragraph.append(group)
       groups.set(marker.region_id, group)
     }
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'tf-revision-marker'
+    button.className = 'doc-revision-marker'
     button.dataset.docxRevision = marker.id
     button.textContent = '•'
     button.setAttribute('aria-label', names[marker.id] || marker.id)

@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.task.models.chat import ChatMessage, MessageRole
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services.task_activity import active_task_chat_turn, task_chat_job_scope
 from app.domains.workspace.services.workspace_service import list_workspace_members
-from app.domains.workspace_asset.models.workspace_asset import HumanReviewStatus, SddHumanReview
+from app.domains.workspace_asset.models.workspace_asset import HumanReview, HumanReviewStatus
 from app.domains.workspace_asset.schemas.workload import (
     MemberWorkload,
     WorkloadItem,
@@ -38,13 +38,13 @@ WAIT_LIMIT = timedelta(minutes=30)
 @register("ExecutionProject")
 def _job_facts(db: Session, workspace_id: str):
     return (
-        db.query(SddAiJob, SddTask)
-        .join(SddTask, SddTask.id == SddAiJob.task_id)
+        db.query(AiJob, Task)
+        .join(Task, Task.id == AiJob.task_id)
         .filter(
             *task_chat_job_scope(workspace_id),
             or_(
-                SddAiJob.status.in_(ACTIVE_STATUSES | {AiJobStatus.WAITING_HITL}),
-                SddTask.status_run_id == SddAiJob.id,
+                AiJob.status.in_(ACTIVE_STATUSES | {AiJobStatus.WAITING_HITL}),
+                Task.status_run_id == AiJob.id,
             ),
         )
         .all()
@@ -53,22 +53,22 @@ def _job_facts(db: Session, workspace_id: str):
 
 def _phase_starts(db: Session, workspace_id: str, task_ids: set[str], phase_ends: dict[str, datetime]):
     conditions = [
-        and_(SddAiJob.task_id == task_id, SddAiJob.started_at > phase_ends[task_id])
+        and_(AiJob.task_id == task_id, AiJob.started_at > phase_ends[task_id])
         for task_id in task_ids & phase_ends.keys()
     ]
     if not conditions:
         return {}
     return dict(
-        db.query(SddAiJob.task_id, func.min(SddAiJob.started_at))
-        .join(SddTask, SddTask.id == SddAiJob.task_id)
+        db.query(AiJob.task_id, func.min(AiJob.started_at))
+        .join(Task, Task.id == AiJob.task_id)
         .filter(
-            SddAiJob.workspace_id == workspace_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.session_generation == SddTask.session_generation,
-            SddAiJob.status != AiJobStatus.PENDING,
+            AiJob.workspace_id == workspace_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.session_generation == Task.session_generation,
+            AiJob.status != AiJobStatus.PENDING,
             or_(*conditions),
         )
-        .group_by(SddAiJob.task_id)
+        .group_by(AiJob.task_id)
         .all()
     )
 
@@ -81,11 +81,11 @@ def _followup_events(db: Session, workspace_id: str, task_ids: set[str]):
     # The initial task launch has a job receipt, but no TaskSessionTurn row.
     # A first persisted human turn following that result is already a follow-up.
     prior_result = exists().where(
-        SddAiJob.task_id == TaskSessionTurn.task_id,
-        SddAiJob.session_generation == TaskSessionTurn.session_generation,
-        SddAiJob.channel == AiJobChannel.TASK_CHAT,
-        SddAiJob.status == AiJobStatus.SUCCESS,
-        SddAiJob.finished_at <= ChatMessage.created_at,
+        AiJob.task_id == TaskSessionTurn.task_id,
+        AiJob.session_generation == TaskSessionTurn.session_generation,
+        AiJob.channel == AiJobChannel.TASK_CHAT,
+        AiJob.status == AiJobStatus.SUCCESS,
+        AiJob.finished_at <= ChatMessage.created_at,
     )
     rows = (
         db.query(
@@ -95,7 +95,7 @@ def _followup_events(db: Session, workspace_id: str, task_ids: set[str]):
             ChatMessage.created_at,
             ChatMessage.metadata_json,
         )
-        .join(SddTask, SddTask.id == TaskSessionTurn.task_id)
+        .join(Task, Task.id == TaskSessionTurn.task_id)
         .join(
             ChatMessage,
             ChatMessage.id == TaskSessionTurn.user_message_id,
@@ -266,12 +266,12 @@ def get_workload(
             gaps += 1
 
     reviews = (
-        db.query(SddHumanReview, SddTask.name)
-        .join(SddTask, SddTask.id == SddHumanReview.task_id)
+        db.query(HumanReview, Task.name)
+        .join(Task, Task.id == HumanReview.task_id)
         .filter(
-            SddHumanReview.workspace_id == workspace_id,
-            SddTask.workspace_id == workspace_id,
-            SddHumanReview.status.in_([HumanReviewStatus.OPEN, HumanReviewStatus.IN_REVIEW]),
+            HumanReview.workspace_id == workspace_id,
+            Task.workspace_id == workspace_id,
+            HumanReview.status.in_([HumanReviewStatus.OPEN, HumanReviewStatus.IN_REVIEW]),
         )
         .all()
     )

@@ -21,7 +21,7 @@ from app.database import Base
 class CollaborationState(Base):
     __tablename__ = "task_collaboration_states"
 
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     enabled = Column(Boolean, nullable=False, default=False)
     sync_phase = Column(String(32), nullable=False, default="DELIVERY_PENDING")
     state_version = Column(Integer, nullable=False, default=1)
@@ -60,7 +60,7 @@ class CollaborationManifest(Base):
 
     __tablename__ = "task_collaboration_manifests"
 
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     content_digest = Column(String(64), primary_key=True)
     repositories_zstd = Column(LargeBinary, nullable=False)
 
@@ -78,7 +78,7 @@ class CollaborationSnapshot(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     manifest_json = Column(JSON, nullable=False)  # Snapshot metadata; inventory lives in CollaborationManifest.
     content_digest = Column(String(64), nullable=False)
     source = Column(String(32), nullable=False)
@@ -90,7 +90,7 @@ class CollaborationOperation(Base):
     __table_args__ = (UniqueConstraint("task_id", "operation_id", name="uq_collaboration_operation"),)
 
     id = Column(String(36), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     operation_id = Column(String(128), nullable=False)
     kind = Column(String(32), nullable=False)
     payload_hash = Column(String(64), nullable=False)
@@ -107,7 +107,7 @@ class CollaborationHandoff(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     operation_id = Column(String(128), nullable=False)
     submission_id = Column(String(36), nullable=True)
     source = Column(String(32), nullable=False, default="ROUND_SNAPSHOT")

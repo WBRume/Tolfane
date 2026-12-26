@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import object_session
 
-from app.domains.task.models.task import SddTask, TaskType
+from app.domains.task.models.task import Task, TaskType
 
 from .models import CollaborationState
 from .schemas import Fence, LeaseRequest
@@ -23,14 +23,14 @@ def fail(code: str, message: str) -> None:
     raise CollaborationError(code, message)
 
 
-def check_task(task: SddTask) -> None:
+def check_task(task: Task) -> None:
     if task.task_type == TaskType.DIAGNOSIS:
         fail("TASK_TYPE_UNSUPPORTED", "问题定位任务不支持本地协同")
     if task.execution_location != "SERVER":
         fail("SERVER_TASK_REQUIRED", "Local collaboration is available only for server tasks")
 
 
-def check_session(state: CollaborationState, task: SddTask) -> None:
+def check_session(state: CollaborationState, task: Task) -> None:
     check_task(task)
     if (state.session_generation, state.session_revision) != (task.session_generation, task.session_revision):
         fail("SESSION_CHANGED", "Task session changed; collaboration must be reconciled")
@@ -72,7 +72,7 @@ def renew_reserved_lease(state: CollaborationState, reserved: tuple | None) -> N
         state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
 
 
-def check_fence(state: CollaborationState, task: SddTask, user_id: str, request: Fence) -> None:
+def check_fence(state: CollaborationState, task: Task, user_id: str, request: Fence) -> None:
     check_driver(state, user_id, request)
     check_session(state, task)
     if (request.session_generation, request.session_revision) != (state.session_generation, state.session_revision):

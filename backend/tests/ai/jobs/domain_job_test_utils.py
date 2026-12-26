@@ -4,10 +4,10 @@ from contextlib import contextmanager
 from datetime import datetime
 from uuid import uuid4
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
-from app.domains.api_mock.models.api_mock import SddApiMockJob
-from app.domains.skill.models.skill import SddSkillAnalysis
-from app.domains.workflow.models.provision_job import SddProvisionJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
+from app.domains.api_mock.models.api_mock import ApiMockJob
+from app.domains.skill.models.skill import SkillAnalysis
+from app.domains.workflow.models.provision_job import ProvisionJob
 
 
 def seed_domain_job(model, kind, source, **kwargs):
@@ -34,7 +34,7 @@ def seed_domain_job(model, kind, source, **kwargs):
     cancel = kwargs.pop("cancel_requested", False)
     fields["status"] = AiJobStatus(getattr(fields.get("status", "PENDING"), "value", fields.get("status", "PENDING")))
     resource = kwargs.get("project_id") or job_id
-    execution = SddAiJob(
+    execution = AiJob(
         id=job_id,
         workspace_id=kwargs.get("workspace_id"),
         task_id=kwargs.get("task_id"),
@@ -52,15 +52,15 @@ def seed_domain_job(model, kind, source, **kwargs):
 
 
 def make_analysis(**kwargs):
-    return seed_domain_job(SddSkillAnalysis, "SKILL_ANALYSIS", "skill_analysis", **kwargs)
+    return seed_domain_job(SkillAnalysis, "SKILL_ANALYSIS", "skill_analysis", **kwargs)
 
 
 def make_mock_job(**kwargs):
-    return seed_domain_job(SddApiMockJob, "API_MOCK", "api_mock", **kwargs)
+    return seed_domain_job(ApiMockJob, "API_MOCK", "api_mock", **kwargs)
 
 
 def make_provision_job(**kwargs):
-    return seed_domain_job(SddProvisionJob, "PROVISION", "provision", **kwargs)
+    return seed_domain_job(ProvisionJob, "PROVISION", "provision", **kwargs)
 
 
 @contextmanager
@@ -81,7 +81,7 @@ def bound_domain_attempt(db, job_id):
         patch.object(registry.runtime, "shutting_down", False),
     ):
         with patch.object(store, "resolve_execution_kind_for_claim", lambda *_args, **_kwargs: "LOCAL_PROCESS"):
-            queue = db.get(SddAiJob, job_id).queue_key
+            queue = db.get(AiJob, job_id).queue_key
             db.commit()
             assert store.take_next_pending_job_id_sync(queue) == job_id
         token = bind_agent_attempt(attempts.load_attempt_context_sync(job_id))
@@ -105,7 +105,7 @@ async def run_provision_job(service, job_id):
 
     factory = service.SessionLocal
     with factory() as db:
-        key = db.get(SddAiJob, job_id).queue_key
+        key = db.get(AiJob, job_id).queue_key
     state = _active_provision_runs.get(factory)
     if state is None:
         stack = ExitStack()

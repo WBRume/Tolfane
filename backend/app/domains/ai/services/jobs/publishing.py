@@ -15,7 +15,7 @@ from sqlalchemy import tuple_
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.models.job_history import JobEvent
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.jobs import constants
@@ -171,20 +171,20 @@ async def publish_domain_snapshot(job_id: str) -> None:
 
     def load():
         with SessionLocal() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             if job is None:
                 return None
             if job.queue_source == "api_mock":
-                from app.domains.api_mock.models.api_mock import SddApiMockJob
+                from app.domains.api_mock.models.api_mock import ApiMockJob
                 from app.domains.api_mock.services.api_mock.job_service import _serialize_job
 
-                row = db.get(SddApiMockJob, job_id)
+                row = db.get(ApiMockJob, job_id)
                 return ("api_mock", row.project_id, _serialize_job(row)) if row else None
             if job.queue_source == "skill_analysis":
-                from app.domains.skill.models.skill import SddSkillAnalysis
+                from app.domains.skill.models.skill import SkillAnalysis
                 from app.domains.skill.services.skill_analysis_service import serialize_analysis
 
-                row = db.get(SddSkillAnalysis, job_id)
+                row = db.get(SkillAnalysis, job_id)
                 from app.domains.skill.services.catalog import policy as skill_policy
                 from app.domains.workspace.services import workspace_service
 
@@ -274,7 +274,7 @@ async def publish_pending_job_events() -> int:
 def _load_job_payload_sync(job_id: str) -> dict[str, Any] | None:
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         if not job:
             return None
         return serialize_job(job)
@@ -316,7 +316,7 @@ def _load_enqueue_state_sync(job_id: str, expected_channel: AiJobChannel | None)
     """入队前置查询（线程内执行，由 run_db 包装）。"""
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         if not job:
             return None
         if expected_channel and job.channel != expected_channel:

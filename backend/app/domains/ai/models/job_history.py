@@ -8,11 +8,11 @@ from app.domains.auth.models.user import generate_uuid
 
 
 class JobAttempt(Base):
-    __tablename__ = "sdd_job_attempts"
+    __tablename__ = "job_attempts"
     __table_args__ = (UniqueConstraint("job_id", "number", name="uq_job_attempt_number"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="CASCADE"), nullable=False)
+    job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="CASCADE"), nullable=False)
     number = Column(Integer, nullable=False)
     run_token = Column(String(36), nullable=False)
     worker_id = Column(String(190), nullable=True)
@@ -21,24 +21,24 @@ class JobAttempt(Base):
     finished_at = Column(DateTime, nullable=True)
     outcome = Column(String(40), nullable=True)
     failure_code = Column(String(64), nullable=True)
-    job = relationship("SddAiJob")
+    job = relationship("AiJob")
 
 
 class JobEvent(Base):
-    __tablename__ = "sdd_job_events"
+    __tablename__ = "job_events"
     __table_args__ = (
         UniqueConstraint("job_id", "version", name="uq_job_event_version"),
         Index("ix_job_event_delivery", "published_at", "created_at"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="CASCADE"), nullable=False)
+    job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="CASCADE"), nullable=False)
     version = Column(Integer, nullable=False)
     attempt = Column(Integer, nullable=False)
     payload_json = Column(JSON, nullable=False)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     published_at = Column(DateTime, nullable=True)
-    job = relationship("SddAiJob")
+    job = relationship("AiJob")
 
 
 def record_event(db, job):
@@ -91,7 +91,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 @event.listens_for(Session, "before_flush")
 def capture_changes(db, _context, _instances):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
     visible_fields = (
         "status",
@@ -109,7 +109,7 @@ def capture_changes(db, _context, _instances):
         "task_id",
     )
     for job in list(db.new) + list(db.dirty):
-        if not isinstance(job, SddAiJob):
+        if not isinstance(job, AiJob):
             continue
         state = inspect(job)
         if job in db.new:
@@ -119,7 +119,7 @@ def capture_changes(db, _context, _instances):
             # Long-lived domain sessions can hold an older identity while a
             # heartbeat/finalizer uses another connection. Allocate the event
             # version under the database lock, never from that cached identity.
-            current = db.query(SddAiJob.version).filter(SddAiJob.id == job.id).with_for_update(key_share=True).scalar()
+            current = db.query(AiJob.version).filter(AiJob.id == job.id).with_for_update(key_share=True).scalar()
             job.version = int(current or 1) + 1
         else:
             continue

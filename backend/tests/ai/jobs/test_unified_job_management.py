@@ -8,14 +8,14 @@ import pytest
 from sqlalchemy import event
 
 from app.agents import bind_agent_attempt, reset_agent_attempt
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.models.job_history import JobAttempt, JobEvent
 from app.domains.ai.services import queue_service
 from app.domains.ai.services.jobs import domain_jobs, reaper, store
 from app.domains.ai.services.jobs.backends import schedule_trigger_key
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError
 from app.domains.auth.models.user import User
-from app.domains.workflow.models.provision_job import ProvisionJobType, SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
 from app.domains.workflow.services import provision_job_service as provision
 from tests.ai.jobs.test_domain_jobs import claim, create_provision
 from tests.ai.jobs.test_domain_jobs import execution_db as execution_fixture
@@ -44,7 +44,7 @@ def test_orphan_command_rechecks_a_cached_status_under_lock(execution_db, comman
             )
         )
         db.add(
-            SddAiJob(
+            AiJob(
                 id="orphan-race",
                 creator_id="user",
                 queue_key="DOMAIN_JOB:PROVISION:orphan",
@@ -54,10 +54,10 @@ def test_orphan_command_rechecks_a_cached_status_under_lock(execution_db, comman
         )
 
     with factory() as stale:
-        cached = stale.get(SddAiJob, "orphan-race")
+        cached = stale.get(AiJob, "orphan-race")
         assert cached.status == AiJobStatus.ORPHANED
         with factory.begin() as writer:
-            writer.get(SddAiJob, cached.id).status = AiJobStatus.FAILED
+            writer.get(AiJob, cached.id).status = AiJobStatus.FAILED
         with pytest.raises(ValueError, match="Only ORPHANED jobs"):
             command(stale, job_id=cached.id, operator_id="user", reason="old observation", **args)
         assert cached.status == AiJobStatus.FAILED and not cached.manual_intervention_required
@@ -69,7 +69,7 @@ def test_complete_history_filters_counts_and_stable_pages(execution_db):
     with factory() as db:
         db.add_all(
             [
-                SddAiJob(
+                AiJob(
                     id=f"job-{i:04}",
                     creator_id="user",
                     channel=AiJobChannel.BACKGROUND,
@@ -85,7 +85,7 @@ def test_complete_history_filters_counts_and_stable_pages(execution_db):
         )
         db.commit()
         # All timestamps deliberately equal: ID is the decisive stable order.
-        db.query(SddAiJob).update({"state_changed_at": stamp})
+        db.query(AiJob).update({"state_changed_at": stamp})
         db.commit()
         rows, total = queue_service.list_queue_jobs(db, user_id="user", status="FAILED", page_size=2)
         assert total == 5
@@ -141,11 +141,11 @@ def test_heartbeat_does_not_change_visible_version_or_order(execution_db):
     job_id = create_provision(factory)
     _, attempt = claim(factory, job_id)
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         stamp, version = job.state_changed_at, job.version
     assert store.heartbeat_job_sync(job_id, attempt.run_token)
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         assert (job.state_changed_at, job.version) == (stamp, version)
         assert db.query(JobAttempt).filter_by(job_id=job_id).one().run_token == attempt.run_token
 
@@ -157,7 +157,7 @@ def test_result_commit_rolls_back_with_artifact_and_rejects_unbound_writer(execu
     token = bind_agent_attempt(attempt)
     try:
         with factory() as db:
-            row = db.get(SddProvisionJob, job_id)
+            row = db.get(ProvisionJob, job_id)
             row.context_json = {"artifact": "uncommitted"}
             domain_jobs.report(db, job_id, status="SUCCESS", result={"workspace_id": "workspace", "task_id": "task"})
             db.flush()
@@ -165,8 +165,8 @@ def test_result_commit_rolls_back_with_artifact_and_rejects_unbound_writer(execu
     finally:
         reset_agent_attempt(token)
     with factory() as db:
-        assert db.get(SddAiJob, job_id).completion_json is None
-        assert db.get(SddProvisionJob, job_id).context_json == {}
+        assert db.get(AiJob, job_id).completion_json is None
+        assert db.get(ProvisionJob, job_id).context_json == {}
         with pytest.raises(AgentAttemptFencedError):
             domain_jobs.report(db, job_id, status="SUCCESS")
 
@@ -183,7 +183,7 @@ def test_committed_result_survives_worker_loss_and_late_cancel(execution_db, mon
     finally:
         reset_agent_attempt(token)
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         assert job.status == AiJobStatus.RUNNING
         assert job.completion_json["outcome"] == "SUCCESS"
         assert domain_jobs.request_cancel(db, job_id) is False
@@ -197,7 +197,7 @@ def test_committed_result_survives_worker_loss_and_late_cancel(execution_db, mon
     monkeypatch.setattr(reaper, "stop_attempt_processes", stop)
     asyncio.run(reaper.reap_stale_jobs())
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         assert job.status == AiJobStatus.SUCCESS
         assert job.error_message is None
         assert job.attempt_count == 1
@@ -212,7 +212,7 @@ def test_failed_report_uses_latest_cancel_intent_with_cached_job(execution_db):
     token = bind_agent_attempt(attempt)
     try:
         with factory() as worker:
-            cached = worker.get(SddAiJob, job_id)
+            cached = worker.get(AiJob, job_id)
             assert cached.cancel_requested_at is None
             with factory() as controller:
                 assert domain_jobs.request_cancel(controller, job_id)
@@ -220,7 +220,7 @@ def test_failed_report_uses_latest_cancel_intent_with_cached_job(execution_db):
             domain_jobs.report(worker, job_id, status="FAILED", error_message="Provider stopped")
             worker.commit()
         with factory() as db:
-            assert db.get(SddAiJob, job_id).completion_json["outcome"] == "CANCELLED"
+            assert db.get(AiJob, job_id).completion_json["outcome"] == "CANCELLED"
     finally:
         reset_agent_attempt(token)
 
@@ -238,14 +238,14 @@ def test_duplicate_user_rerun_preserves_original_terminal_result(execution_db):
         assert first["new_job_id"] != original.id
         assert original.status == AiJobStatus.FAILED
         assert original.error_message == "recorded failure"
-        assert db.get(SddAiJob, first["new_job_id"]).retry_of_job_id == original.id
+        assert db.get(AiJob, first["new_job_id"]).retry_of_job_id == original.id
 
 
 def test_other_backend_cannot_be_claimed_or_reaped(execution_db):
     factory, _ = execution_db
     job_id = create_provision(factory)
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         job.execution_backend = "external"
         queue = job.queue_key
         db.commit()
@@ -268,7 +268,7 @@ def test_deleted_domain_input_keeps_history_without_invalid_actions(execution_db
         item = queue_service.get_queue_job(db, source="provision", job_id=job_id, user_id="user")
         assert item.status == "FAILED"
         assert not item.actions.can_retry and not item.actions.can_open
-        assert db.get(SddAiJob, job_id) is not None
+        assert db.get(AiJob, job_id) is not None
 
 
 def test_old_owner_cannot_report_after_backend_handoff(execution_db):
@@ -276,7 +276,7 @@ def test_old_owner_cannot_report_after_backend_handoff(execution_db):
     job_id = create_provision(factory)
     _, attempt = claim(factory, job_id)
     with factory() as db:
-        db.get(SddAiJob, job_id).execution_backend = "external"
+        db.get(AiJob, job_id).execution_backend = "external"
         db.commit()
     token = bind_agent_attempt(attempt)
     try:
@@ -295,11 +295,11 @@ def test_schedule_trigger_identity_uses_intended_instant():
 
 
 def test_expired_resource_snapshot_preserves_successful_build_history(execution_db):
-    from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap, TaskCliBootstrapStatus
+    from app.domains.task.models.task_cli_bootstrap import TaskCliBootstrap, TaskCliBootstrapStatus
 
     factory, _ = execution_db
     with factory() as db:
-        resource = SddTaskCliBootstrap(id="snapshot", workspace_id="workspace", task_id="task", spec_version_id="v1")
+        resource = TaskCliBootstrap(id="snapshot", workspace_id="workspace", task_id="task", spec_version_id="v1")
         db.add(resource)
         db.commit()
         first = store.create_task_baseline_job(db, workspace_id="workspace", task_id="task", creator_id="user")
@@ -321,7 +321,7 @@ def test_committed_pending_job_dispatches_when_notification_fails(execution_db, 
     factory, _ = execution_db
     with factory() as db:
         job = provision.create_job(db, job_type=ProvisionJobType.CREATE_WORKSPACE, creator_id="user")
-        payload = store.serialize_job(db.get(SddAiJob, job.id))
+        payload = store.serialize_job(db.get(AiJob, job.id))
         job_id, queue_key = payload["id"], payload["queue_key"]
         db.commit()
     scheduled = []
@@ -375,7 +375,7 @@ def test_notification_failure_does_not_block_other_committed_events(execution_db
     assert asyncio.run(publishing.publish_pending_job_events()) == 0
     assert delivered.call_args.args[0]["version"] == 1
     with factory() as db:
-        assert db.get(SddAiJob, job_id).attempt_count == 0
+        assert db.get(AiJob, job_id).attempt_count == 0
 
 
 def test_notification_replays_one_snapshot_and_leaves_a_concurrent_version_pending(execution_db, monkeypatch):
@@ -384,7 +384,7 @@ def test_notification_replays_one_snapshot_and_leaves_a_concurrent_version_pendi
     factory, _ = execution_db
     with factory() as db:
         job_id = provision.create_job(db, job_type=ProvisionJobType.CREATE_WORKSPACE, creator_id="user").id
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         job.progress = 20
         db.commit()
         job.progress = 30
@@ -397,7 +397,7 @@ def test_notification_replays_one_snapshot_and_leaves_a_concurrent_version_pendi
         sent.append(payload["version"])
         if len(sent) == 1:
             with factory() as db:
-                db.get(SddAiJob, job_id).progress = 40
+                db.get(AiJob, job_id).progress = 40
                 db.commit()
 
     monkeypatch.setattr(publishing, "_event_delivery_cursor", None)

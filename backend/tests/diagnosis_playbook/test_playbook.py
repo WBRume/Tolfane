@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook import analysis_guide, router
 from app.domains.diagnosis_playbook.contracts import digest
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec
@@ -45,7 +45,7 @@ def test_retired_verification_records_are_not_served(db):
         active_step="probe",
         data_json={"evidence": [{"execution_id": execution_id, "artifacts": [{"name": "stdout"}]}]},
     )
-    case = SddCase(workspace_id=workspace.id, creator_id=user.id, title="Existing case")
+    case = Case(workspace_id=workspace.id, creator_id=user.id, title="Existing case")
     db.add_all([run, case])
     db.flush()
     db.add(CasePlaybookLink(case_id=case.id, spec_id=spec.id, source_run_id=run.id, revision_json={}))
@@ -90,7 +90,7 @@ def test_technical_case_search_authorization(db):
     from app.domains.search.worker import current_document
 
     user, workspace, task = _seed_workspace(db)
-    case = SddCase(
+    case = Case(
         workspace_id=workspace.id,
         creator_id=user.id,
         title="physical deadlock",

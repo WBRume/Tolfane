@@ -1,1 +1,1 @@
-from app.domains.task.models.task_repository import SddTaskRepository  # noqa: F401
+from app.domains.task.models.task_repository import TaskRepository  # noqa: F401

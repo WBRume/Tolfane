@@ -574,7 +574,7 @@ def create_cli_bridge(cli_path: str | None = None) -> CliBridgeBase:
     兼容策略：real 模式返回 ClaudeCodeAdapter（同时实现 CliBridgeBase 与 AgentBackend）；
     mock 模式继续使用 MockCliBridge，避免旧调用方破坏。
     """
-    if settings.SDD_CLI_MODE == "real":
+    if settings.AGENT_CLI_MODE == "real":
         from app.agents.adapters.claude_code.claude_code_adapter import ClaudeCodeAdapter
 
         return ClaudeCodeAdapter(cli_path=cli_path)

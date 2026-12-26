@@ -67,8 +67,8 @@ def ensure_repo_initialized(repo_path: str) -> None:
     git_dir = os.path.join(repo_path, ".git")
     if not os.path.isdir(git_dir):
         _run_git_checked(repo_path, ["init"])
-        _run_git_checked(repo_path, ["config", "user.name", "SDD Skill Bot"])
-        _run_git_checked(repo_path, ["config", "user.email", "sdd-skill-bot@local"])
+        _run_git_checked(repo_path, ["config", "user.name", "Skill Bot"])
+        _run_git_checked(repo_path, ["config", "user.email", "skill-bot@local"])
 
 
 def get_head_commit(repo_path: str) -> str | None:

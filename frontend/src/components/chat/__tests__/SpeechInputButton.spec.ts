@@ -33,7 +33,7 @@ beforeEach(() => {
   mocks.streamStart.mockResolvedValue(undefined)
   mocks.streamFinish.mockResolvedValue('识别结果')
 })
-afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); delete window.sddDesktop })
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); delete window.desktopApi })
 
 describe('voice input modes and lifecycle', () => {
   it('uses server mode after a build with voice input disabled', async () => {
@@ -238,7 +238,7 @@ describe('voice input modes and lifecycle', () => {
     window.dispatchEvent(new Event('focus')); await flushPromises()
     expect(mocks.get).toHaveBeenCalledTimes(2)
     expect(mocks.post).toHaveBeenCalledTimes(2)
-    window.dispatchEvent(new Event('sdd-server-changed'))
+    window.dispatchEvent(new Event('api:server-changed'))
     await vi.advanceTimersByTimeAsync(1)
     expect(mocks.get).toHaveBeenCalledTimes(3)
     expect(mocks.post).toHaveBeenCalledTimes(3)
@@ -274,7 +274,7 @@ describe('voice input modes and lifecycle', () => {
   function offlineBridge(ready = true) {
     vi.stubEnv('VITE_SPEECH_MODE', 'offline')
     const speech = { status: vi.fn().mockResolvedValue({ available: true, ready }), transcribe: vi.fn().mockResolvedValue({ text: '本地识别结果' }), cancel: vi.fn().mockResolvedValue(undefined) }
-    window.sddDesktop = { speech } as any
+    window.desktopApi = { speech } as any
     return speech
   }
 

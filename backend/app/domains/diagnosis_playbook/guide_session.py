@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 from .contracts import PlaybookError, digest
 
@@ -135,14 +135,14 @@ def command(db, task, request, user_id):
         return public(task)
     if request["expected_version"] != state["version"]:
         raise PlaybookError("STATE_VERSION_CONFLICT", status=409)
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 
     active_job = (
-        db.query(SddAiJob.id)
+        db.query(AiJob.id)
         .filter(
-            SddAiJob.task_id == task.id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.status.in_(
+            AiJob.task_id == task.id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.status.in_(
                 [
                     AiJobStatus.PENDING,
                     AiJobStatus.RUNNING,
@@ -237,7 +237,7 @@ def parse_report(text):
 
 
 def accept_result(db, task_id, fence, text, job_id, streamed_text=""):
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().one()
     if not fence or turn_context(task) != fence:
         return None
     state = snapshot(task)

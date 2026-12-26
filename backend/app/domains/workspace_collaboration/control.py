@@ -74,10 +74,10 @@ async def schedule_control(receipt):
 
 
 def accept_pre_input(db, task_id, actor_id, text, metadata):
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
     from app.domains.task.services.chat_submission_service import PRE_INPUT_CLIENT_ID_PREFIX
 
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     client_id = f"{PRE_INPUT_CLIENT_ID_PREFIX}{metadata['pre_input_id']}"
     if task.status == TaskStatus.INTERRUPTED:
         from app.domains.task.services.task_session_control_service import (
@@ -107,13 +107,13 @@ def accept_pre_input(db, task_id, actor_id, text, metadata):
 
 
 def require_ready(db, task_id, *, actor_id=None):
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
     from app.domains.task.services.repository_updates.storage import require_available
     from app.domains.task.services.task_session_control_service import TaskSessionControlError
     from app.domains.workspace_collaboration.session import cloud_input_available, uses_local_input
 
     try:
-        require_available(db.get(SddTask, task_id))
+        require_available(db.get(Task, task_id))
     except ValueError as exc:
         raise TaskSessionControlError(str(exc), status_code=409) from exc
     state = db.get(CollaborationState, task_id)
@@ -126,9 +126,9 @@ def require_ready(db, task_id, *, actor_id=None):
 
 
 def resume_submission(db, task_id, actor_id, prepared, client_id, metadata=None, *, failed_check=None):
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     return _accept_resumed_control(
         db,
         task,

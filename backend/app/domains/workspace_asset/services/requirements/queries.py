@@ -11,10 +11,10 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased, selectinload
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    SddTaskRequirement,
+    Requirement,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     RequirementDetailResponse,
@@ -62,46 +62,46 @@ def list_requirement_options(
     parent_id: str | None = None,
 ) -> RequirementOptionsResponse:
     """SQL-paged picker: no bodies, evidence, child trees or audit collections."""
-    query = db.query(SddRequirement).filter(SddRequirement.workspace_id == workspace_id)
+    query = db.query(Requirement).filter(Requirement.workspace_id == workspace_id)
     if scope == "roots":
-        query = query.filter(SddRequirement.parent_requirement_id.is_(None))
+        query = query.filter(Requirement.parent_requirement_id.is_(None))
     elif scope == "children":
-        query = query.filter(SddRequirement.parent_requirement_id == parent_id) if parent_id else query.filter(False)
+        query = query.filter(Requirement.parent_requirement_id == parent_id) if parent_id else query.filter(False)
     if ids is not None:
-        query = query.filter(SddRequirement.id.in_(ids))
+        query = query.filter(Requirement.id.in_(ids))
     search = str(q or "").strip()
     if search:
         query = query.filter(
             or_(
-                SddRequirement.id.ilike(f"%{search}%"),
-                SddRequirement.title.ilike(f"%{search}%"),
-                SddRequirement.source_ref.ilike(f"%{search}%"),
+                Requirement.id.ilike(f"%{search}%"),
+                Requirement.title.ilike(f"%{search}%"),
+                Requirement.source_ref.ilike(f"%{search}%"),
             )
         )
     total = query.count()
-    parent = aliased(SddRequirement)
-    child = aliased(SddRequirement)
+    parent = aliased(Requirement)
+    child = aliased(Requirement)
     child_count = (
         select(func.count(child.id))
         .where(
-            child.parent_requirement_id == SddRequirement.id,
+            child.parent_requirement_id == Requirement.id,
             child.workspace_id == workspace_id,
         )
-        .correlate(SddRequirement)
+        .correlate(Requirement)
         .scalar_subquery()
     )
     items = (
-        query.outerjoin(parent, SddRequirement.parent_requirement_id == parent.id)
+        query.outerjoin(parent, Requirement.parent_requirement_id == parent.id)
         .with_entities(
-            SddRequirement.id,
-            SddRequirement.title,
-            SddRequirement.status,
-            SddRequirement.source_ref,
-            SddRequirement.parent_requirement_id,
+            Requirement.id,
+            Requirement.title,
+            Requirement.status,
+            Requirement.source_ref,
+            Requirement.parent_requirement_id,
             parent.title.label("parent_title"),
             child_count.label("child_count"),
         )
-        .order_by(SddRequirement.updated_at.desc(), SddRequirement.id.asc())
+        .order_by(Requirement.updated_at.desc(), Requirement.id.asc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -128,58 +128,50 @@ def list_requirement_options(
 
 def requirement_load_options() -> tuple[Any, ...]:
     return (
-        selectinload(SddRequirement.owner),
-        selectinload(SddRequirement.reviewer),
-        selectinload(SddRequirement.acceptor),
-        selectinload(SddRequirement.predecessor),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.reviewer),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.acceptor),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.predecessor),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.owner),
-        selectinload(SddRequirement.parent_requirement),
-        selectinload(SddRequirement.child_requirements),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.task_links),
-        selectinload(SddRequirement.child_requirements)
-        .selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.requirement_links),
-        selectinload(SddRequirement.child_requirements)
-        .selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.evidence_items),
-        selectinload(SddRequirement.child_requirements)
-        .selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.human_reviews),
-        selectinload(SddRequirement.child_requirements)
-        .selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.human_deltas),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.evidence_items),
-        selectinload(SddRequirement.child_requirements).selectinload(SddRequirement.audit_logs),
-        selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.requirement_links),
-        selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.evidence_items),
-        selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.human_reviews),
-        selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.human_deltas),
-        selectinload(SddRequirement.task_links).selectinload(SddTaskRequirement.task).selectinload(SddTask.creator),
-        selectinload(SddRequirement.child_requirements)
-        .selectinload(SddRequirement.task_links)
-        .selectinload(SddTaskRequirement.task)
-        .selectinload(SddTask.creator),
-        selectinload(SddRequirement.evidence_items),
-        selectinload(SddRequirement.audit_logs),
+        selectinload(Requirement.owner),
+        selectinload(Requirement.reviewer),
+        selectinload(Requirement.acceptor),
+        selectinload(Requirement.predecessor),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.reviewer),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.acceptor),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.predecessor),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.owner),
+        selectinload(Requirement.parent_requirement),
+        selectinload(Requirement.child_requirements),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.task_links),
+        selectinload(Requirement.child_requirements)
+        .selectinload(Requirement.task_links)
+        .selectinload(TaskRequirement.task)
+        .selectinload(Task.requirement_links),
+        selectinload(Requirement.child_requirements)
+        .selectinload(Requirement.task_links)
+        .selectinload(TaskRequirement.task)
+        .selectinload(Task.evidence_items),
+        selectinload(Requirement.child_requirements)
+        .selectinload(Requirement.task_links)
+        .selectinload(TaskRequirement.task)
+        .selectinload(Task.human_reviews),
+        selectinload(Requirement.child_requirements)
+        .selectinload(Requirement.task_links)
+        .selectinload(TaskRequirement.task)
+        .selectinload(Task.human_deltas),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.evidence_items),
+        selectinload(Requirement.child_requirements).selectinload(Requirement.audit_logs),
+        selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.requirement_links),
+        selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.evidence_items),
+        selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.human_reviews),
+        selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.human_deltas),
+        selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.creator),
+        selectinload(Requirement.child_requirements)
+        .selectinload(Requirement.task_links)
+        .selectinload(TaskRequirement.task)
+        .selectinload(Task.creator),
+        selectinload(Requirement.evidence_items),
+        selectinload(Requirement.audit_logs),
     )
 
 
-def _requirement_sort_key(requirement: SddRequirement, sort_by: str) -> Any:
+def _requirement_sort_key(requirement: Requirement, sort_by: str) -> Any:
     if sort_by == "title":
         return (requirement.title or "").lower()
     if sort_by == "status":
@@ -197,11 +189,11 @@ def _requirement_sort_key(requirement: SddRequirement, sort_by: str) -> Any:
 
 def get_requirement(
     db: Session, workspace_id: str, requirement_id: str, *, for_update: bool = False
-) -> SddRequirement | None:
+) -> Requirement | None:
     query = (
-        db.query(SddRequirement)
+        db.query(Requirement)
         .options(*requirement_load_options())
-        .filter(SddRequirement.workspace_id == workspace_id, SddRequirement.id == requirement_id)
+        .filter(Requirement.workspace_id == workspace_id, Requirement.id == requirement_id)
     )
     if for_update:
         query = query.populate_existing().with_for_update()
@@ -230,42 +222,36 @@ def list_requirements(
     page_value = max(1, int(page or 1))
     page_size_value = max(1, min(200, int(page_size or 50)))
 
-    query = (
-        db.query(SddRequirement)
-        .options(*requirement_load_options())
-        .filter(SddRequirement.workspace_id == workspace_id)
-    )
+    query = db.query(Requirement).options(*requirement_load_options()).filter(Requirement.workspace_id == workspace_id)
     if scope_value == "tree":
-        query = query.filter(SddRequirement.parent_requirement_id.is_(None))
+        query = query.filter(Requirement.parent_requirement_id.is_(None))
     elif scope_value == "children":
         if parent_id:
-            query = query.filter(SddRequirement.parent_requirement_id == parent_id)
+            query = query.filter(Requirement.parent_requirement_id == parent_id)
         else:
-            query = query.filter(SddRequirement.parent_requirement_id.isnot(None))
+            query = query.filter(Requirement.parent_requirement_id.isnot(None))
     elif parent_id:
-        query = query.filter(SddRequirement.parent_requirement_id == parent_id)
+        query = query.filter(Requirement.parent_requirement_id == parent_id)
 
     search = str(q or "").strip()
     if search:
         like = f"%{search}%"
         query = query.filter(
-            or_(
-                SddRequirement.title.ilike(like), SddRequirement.body.ilike(like), SddRequirement.source_ref.ilike(like)
-            )
+            or_(Requirement.title.ilike(like), Requirement.body.ilike(like), Requirement.source_ref.ilike(like))
         )
     if status:
-        query = query.filter(SddRequirement.status == status)
+        query = query.filter(Requirement.status == status)
     if priority:
-        query = query.filter(SddRequirement.priority == priority)
+        query = query.filter(Requirement.priority == priority)
     if source_kind:
-        query = query.filter(SddRequirement.source_kind == source_kind)
+        query = query.filter(Requirement.source_kind == source_kind)
 
     if work_scope != "all":
-        query = query.filter(SddRequirement.status.in_(OPEN_STATUSES), ~SddRequirement.child_requirements.any())
+        query = query.filter(Requirement.status.in_(OPEN_STATUSES), ~Requirement.child_requirements.any())
         if work_scope == "mine":
-            query = query.filter(SddRequirement.owner_id == actor_id)
+            query = query.filter(Requirement.owner_id == actor_id)
         elif work_scope == "claimable":
-            query = query.filter(SddRequirement.owner_id.is_(None), SddRequirement.status.in_(READY_STATUSES))
+            query = query.filter(Requirement.owner_id.is_(None), Requirement.status.in_(READY_STATUSES))
     requirements = query.all()
     starts = None
     if work_scope != "all":
@@ -302,7 +288,7 @@ def list_requirements(
     )
 
 
-def _activity_times(db: Session, workspace_id: str, requirements: list[SddRequirement]) -> dict[str, datetime]:
+def _activity_times(db: Session, workspace_id: str, requirements: list[Requirement]) -> dict[str, datetime]:
     return activity_times(
         db,
         workspace_id,

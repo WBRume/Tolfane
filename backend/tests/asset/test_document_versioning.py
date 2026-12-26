@@ -16,7 +16,7 @@ TEST_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if TEST_ROOT not in sys.path:
     sys.path.insert(0, TEST_ROOT)
 
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion  # noqa: E402
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion  # noqa: E402
 from app.domains.asset.services.document.docx import build_docx_bytes, looks_like_docx_bytes  # noqa: E402
 from app.domains.asset.services.document.repair import repair_docx_version_if_needed  # noqa: E402
 from app.domains.asset.services.document.versioning import (  # noqa: E402
@@ -66,7 +66,7 @@ def test_create_asset_version_from_upload_upserts_spec_and_increments_versions(t
             assert asset2.active_version_id == version2.id
             assert asset2.content_text == "# Updated\n"
 
-            assets = db.query(SddAsset).filter(SddAsset.task_id == task.id).all()
+            assets = db.query(Asset).filter(Asset.task_id == task.id).all()
             assert len(assets) == 1
     finally:
         engine.dispose()
@@ -82,7 +82,7 @@ def test_upload_spec_preserves_docx_extension_for_chinese_filename(tmp_path):
 
             path, _, version_id = upload_task_spec(db, task.id, "需求文档.docx", content)
 
-            version = db.get(SddAssetVersion, version_id)
+            version = db.get(AssetVersion, version_id)
             assert Path(path).suffix == ".docx"
             assert Path(path).read_bytes() == content
             assert version.original_ext == ".docx"
@@ -104,7 +104,7 @@ def test_create_diagnosis_doc_reuses_asset_by_name_and_writes_cli_copy(tmp_path)
             assert asset.asset_type == AssetType.DIAGNOSIS_DOC
             assert asset.name == "error_log.txt"
             assert version.version_no == 1
-            assert cli_path == os.path.join(str(tmp_path), ".sdd", "diagnosis", "error_log.txt")
+            assert cli_path == os.path.join(str(tmp_path), ".workspace-meta", "diagnosis", "error_log.txt")
             assert os.path.isfile(cli_path)
 
             asset_again, version_again, _cli = create_diagnosis_doc_asset_version(
@@ -118,7 +118,7 @@ def test_create_diagnosis_doc_reuses_asset_by_name_and_writes_cli_copy(tmp_path)
             )
             assert version_other.version_no == 1
 
-            assets = db.query(SddAsset).filter(SddAsset.task_id == task.id).all()
+            assets = db.query(Asset).filter(Asset.task_id == task.id).all()
             assert len(assets) == 2
     finally:
         engine.dispose()
@@ -209,7 +209,7 @@ def test_ensure_asset_has_version_backfills_from_legacy_content(tmp_path):
     try:
         with _session(SessionLocal) as db:
             _ws, task = _seed_task_with_project(db, tmp_path)
-            asset = SddAsset(
+            asset = Asset(
                 task_id=task.id,
                 workspace_id=task.workspace_id,
                 creator_id=task.creator_id,
@@ -265,7 +265,7 @@ def test_repair_docx_version_if_needed_rebuilds_corrupt_version(tmp_path):
             corrupt_path = os.path.join(str(tmp_path), "corrupt.docx")
             with open(corrupt_path, "wb") as f:
                 f.write(b"this is not a zip")
-            version = SddAssetVersion(
+            version = AssetVersion(
                 asset_id=asset.id,
                 version_no=2,
                 original_path=corrupt_path,

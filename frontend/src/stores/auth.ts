@@ -2,7 +2,7 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import api from '@/utils/api'
 import router from '@/router'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 
 export type AssetDisplayMode = 'table' | 'canvas'
 
@@ -22,7 +22,7 @@ type AuthUser = {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string | null>(localStorage.getItem('sdd_token'))
+  const token = ref<string | null>(localStorage.getItem('auth.token'))
   const user = ref<AuthUser | null>(null)
   const boundProviders = ref<string[]>([])
   const savingAssetDisplay = ref(false)
@@ -33,7 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
   
   function setToken(newToken: string) {
     adoptToken(newToken)
-    localStorage.setItem('sdd_token', newToken)
+    localStorage.setItem('auth.token', newToken)
   }
 
   function adoptToken(nextToken: string | null) {
@@ -50,7 +50,7 @@ export const useAuthStore = defineStore('auth', () => {
    * 旧 token 恢复回来，表现为"登出无效，刷新又登录"。
    */
   function clearDesktopPersistedToken() {
-    const desktop = getSddDesktop()
+    const desktop = getDesktopApi()
     if (!desktop) return
     void desktop.config.setConfig({ token: null }).catch((error: unknown) => {
       console.error('Failed to clear persisted desktop token', error)
@@ -60,7 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
   function logout() {
     token.value = null
     user.value = null
-    localStorage.removeItem('sdd_token')
+    localStorage.removeItem('auth.token')
     clearDesktopPersistedToken()
     router.push('/')
   }
@@ -69,7 +69,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null
     user.value = null
     boundProviders.value = []
-    localStorage.removeItem('sdd_token')
+    localStorage.removeItem('auth.token')
     clearDesktopPersistedToken()
   }
 

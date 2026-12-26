@@ -34,7 +34,7 @@ def _enum_values(enum_class: type[PyEnum]) -> list[str]:
     return [item.value for item in enum_class]
 
 
-class SddWorkspaceRepository(Base):
+class WorkspaceRepository(Base):
     __tablename__ = "workspace_repositories"
     __table_args__ = (
         UniqueConstraint(
@@ -75,7 +75,7 @@ class SddWorkspaceRepository(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     workspace = relationship("Workspace", back_populates="repositories")
-    repository = relationship("SddManagementRepository")
+    repository = relationship("ManagementRepository")
 
 
-__all__ = ["WorkspaceRepositoryState", "SddWorkspaceRepository"]
+__all__ = ["WorkspaceRepositoryState", "WorkspaceRepository"]

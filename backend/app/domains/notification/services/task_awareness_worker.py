@@ -8,7 +8,7 @@ from sqlalchemy import or_
 
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.auth.models.user import Workspace
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookDelivery, TaskWebhookEndpoint
 from app.domains.notification.services.task_webhooks import (
@@ -48,7 +48,7 @@ def _claim_events(db):
         definition = EVENT_CATALOG.get(row.event_type)
         notify = False
         if definition and definition.category == "runtime" and row.job_id:
-            job = db.get(SddAiJob, row.job_id)
+            job = db.get(AiJob, row.job_id)
             workspace = db.get(Workspace, row.workspace_id)
             # Old transient states must not appear as fresh changes after an outage.
             notify = bool(

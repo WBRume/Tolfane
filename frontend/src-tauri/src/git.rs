@@ -192,7 +192,8 @@ fn prepare(root: &Path, p: &Value) -> Result<Value> {
     let b = s(&p["branch"]);
     ensure!(
         is_sha(sha)
-            && regex::Regex::new(r"^sdd/[a-zA-Z0-9_-]+/v[0-9]+(?:-[a-zA-Z0-9_.-]+)?$")?.is_match(b),
+            && regex::Regex::new(r"^task-patch/[a-zA-Z0-9_-]+/v[0-9]+(?:-[a-zA-Z0-9_.-]+)?$")?
+                .is_match(b),
         "Invalid patch identity"
     );
     branch(s(&p["baseBranch"]))?;

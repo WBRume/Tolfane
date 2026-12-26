@@ -6,7 +6,7 @@ import { usePinnedFloatsStore, type PinnedSearchItem } from '@/stores/pinnedFloa
 import { useTaskAwarenessStore } from '@/stores/taskAwareness'
 import { taskFloatChannel, type SessionPreview, type TaskFloatMessage, type TaskFloatSession } from '@/desktop/taskFloatChannel'
 import type { PanelDrag, TaskFloatPlacement } from '@/types/taskFloat'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { getApiServerUrl } from '@/utils/api'
 import { fitFloatingPosition } from '@/components/floating/floatingGeometry'
 
@@ -27,7 +27,7 @@ type OpenFloat = {
 }
 
 export function useDesktopTaskFloats() {
-  const bridge = getSddDesktop()?.taskFloats
+  const bridge = getDesktopApi()?.taskFloats
   const auth = useAuthStore()
   const awareness = useTaskAwarenessStore()
   const pins = usePinnedFloatsStore()
@@ -203,12 +203,12 @@ export function useDesktopTaskFloats() {
       }
     }, { flush: 'sync' })
     watch(() => auth.token, closeAll, { flush: 'sync' })
-    window.addEventListener('sdd-server-changed', onServerChanged)
+    window.addEventListener('api:server-changed', onServerChanged)
     window.addEventListener('task-context-changed', refreshContext)
     onScopeDispose(() => {
       closeAll()
       unlisten()
-      window.removeEventListener('sdd-server-changed', onServerChanged)
+      window.removeEventListener('api:server-changed', onServerChanged)
       window.removeEventListener('task-context-changed', refreshContext)
     })
   }

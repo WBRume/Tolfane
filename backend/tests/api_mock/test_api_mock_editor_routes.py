@@ -5,11 +5,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.api_mock.models.api_mock import ApiMockSourceType, SddApiMockProject, SddApiMockSourceVersion
+from app.domains.api_mock.models.api_mock import ApiMockProject, ApiMockSourceType, ApiMockSourceVersion
 from app.domains.api_mock.routers.api_mock import router
 from app.domains.api_mock.services.api_mock.source_version_service import persist_source_version
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 BASE = "/api/workspaces/w/api-mock/projects/t"
 CASES = "/api/workspaces/w/api-mock"
@@ -21,10 +21,8 @@ def editor(db, tmp_path):
     db.add(user)
     db.add(Workspace(id="w", name="Workspace", owner_id="u"))
     db.add(WorkspaceMember(workspace_id="w", user_id="u", role=WorkspaceRole.OWNER))
-    db.add(SddTask(id="t", workspace_id="w", creator_id="u", name="Mock", project_path=str(tmp_path)))
-    project = SddApiMockProject(
-        id="p", workspace_id="w", task_id="t", creator_id="u", temp_workspace_path=str(tmp_path)
-    )
+    db.add(Task(id="t", workspace_id="w", creator_id="u", name="Mock", project_path=str(tmp_path)))
+    project = ApiMockProject(id="p", workspace_id="w", task_id="t", creator_id="u", temp_workspace_path=str(tmp_path))
     db.add(project)
     db.commit()
     source = persist_source_version(
@@ -60,7 +58,7 @@ def endpoint(client):
 
 def test_endpoint_editor_renames_and_preserves_history_cases_and_scope(editor, db):
     client, original_id = editor
-    original = copy.deepcopy(db.get(SddApiMockSourceVersion, original_id).normalized_oas_json)
+    original = copy.deepcopy(db.get(ApiMockSourceVersion, original_id).normalized_oas_json)
     old = endpoint(client)
     entity = ok(
         client.post(
@@ -82,13 +80,13 @@ def test_endpoint_editor_renames_and_preserves_history_cases_and_scope(editor, d
     copied = ok(client.get(CASES + f"/endpoints/{new['id']}/mock-cases"))["items"]
     assert len(copied) == 1 and copied[0]["static_body_json"] == case["static_body_json"]
     assert ok(client.get(BASE + "/entities"))["items"][0]["endpoint_id"] == new["id"]
-    count = db.query(SddApiMockSourceVersion).count()
+    count = db.query(ApiMockSourceVersion).count()
     assert client.put(BASE + f"/endpoints/{old['id']}", json=payload).status_code == 409
     assert client.put(BASE + f"/endpoints/{new['id']}", json={**payload, "row_version": 99}).status_code == 409
-    assert db.query(SddApiMockSourceVersion).count() == count
+    assert db.query(ApiMockSourceVersion).count() == count
     db.expire_all()
-    assert db.get(SddApiMockSourceVersion, original_id).normalized_oas_json == original
-    assert db.get(SddApiMockSourceVersion, original_id).source_name == "original.json"
+    assert db.get(ApiMockSourceVersion, original_id).normalized_oas_json == original
+    assert db.get(ApiMockSourceVersion, original_id).source_name == "original.json"
 
 
 def test_entity_editor_scope_survives_commit_and_stale_write_rejected(editor, db):

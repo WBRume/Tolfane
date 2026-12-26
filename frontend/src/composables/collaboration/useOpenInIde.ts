@@ -1,9 +1,9 @@
 import { shallowRef } from 'vue'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import type { CollaborationContext } from './useCollaborationPresentation'
 
 export function useOpenInIde(context: () => CollaborationContext, workspaceId: () => string) {
-  const desktop = getSddDesktop(), error = shallowRef('')
+  const desktop = getDesktopApi(), error = shallowRef('')
   const hint = (repositoryId: string) => !desktop?.system.openInIde ? '请在桌面客户端中打开本地 IDE'
     : !context().mappings[repositoryId] ? '先配置此仓库的本地映射' : '在 IDE 中打开本地文件（本地内容可能与云端不同）'
   async function open(repositoryId: string, path: string, line = 1, column = 1) {

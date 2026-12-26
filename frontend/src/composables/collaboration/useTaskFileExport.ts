@@ -1,4 +1,4 @@
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { computed, shallowRef, watch, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -17,7 +17,7 @@ type ExportOptions = {
 }
 
 export async function downloadTaskExport(blob: Blob, name: string) {
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   if (desktop) {
     const result = await desktop.download.save({
       suggestedName: name,

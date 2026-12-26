@@ -1,1 +1,1 @@
-from app.domains.workflow.models.provision_job import SddProvisionJob  # noqa: F401
+from app.domains.workflow.models.provision_job import ProvisionJob  # noqa: F401

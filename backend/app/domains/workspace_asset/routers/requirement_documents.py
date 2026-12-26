@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
+from app.domains.workspace_asset.models.requirement_document import RequirementDocumentLink
 from app.domains.workspace_asset.routers.workspace_asset import _verify_manage_requirements, _verify_view_assets
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
 from app.domains.workspace_asset.services.requirements import documents
@@ -91,7 +91,7 @@ def detach_document(
     _verify_manage_requirements(ws_id, user, db)
     link = (
         documents.requirement_links(db, ws_id)
-        .filter(SddRequirementDocumentLink.requirement_id == requirement_id, SddRequirementDocumentLink.id == link_id)
+        .filter(RequirementDocumentLink.requirement_id == requirement_id, RequirementDocumentLink.id == link_id)
         .one_or_none()
     )
     if link is None:

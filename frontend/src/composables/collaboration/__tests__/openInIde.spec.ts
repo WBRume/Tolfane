@@ -4,7 +4,7 @@ import { useOpenInIde } from '../useOpenInIde'
 import type { CollaborationContext } from '../useCollaborationPresentation'
 
 const bridge = vi.hoisted(() => ({ openInIde: vi.fn() }))
-vi.mock('@/utils/runtime', () => ({ getSddDesktop: () => ({ system: bridge }) }))
+vi.mock('@/utils/runtime', () => ({ getDesktopApi: () => ({ system: bridge }) }))
 afterEach(() => vi.clearAllMocks())
 
 describe('IDE navigation without collaboration', () => {

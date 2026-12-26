@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 from sqlalchemy import text
 
-from app.domains.workspace_asset.models.workspace_asset import SddHumanDelta
+from app.domains.workspace_asset.models.workspace_asset import HumanDelta
 from app.domains.workspace_asset.services.tasks.sections import get_task_delta_workbench, get_task_human_deltas
 from app.domains.workspace_collaboration import content, history, service
 from tests.workspace_collaboration.test_service import environment as repository_environment
@@ -60,7 +60,7 @@ def test_handoff_is_indexed_once_and_comparison_survives_later_edits(environment
     db.commit()
     service.handoff(db, task, "u", request)
     db.commit()
-    assert db.query(SddHumanDelta).filter_by(task_id=task.id).count() == 1
+    assert db.query(HumanDelta).filter_by(task_id=task.id).count() == 1
     indexed = get_task_human_deltas(db, "w", "t").items[0]
     assert indexed.changed_files_count == 4
     assert indexed.collaboration_handoff_id
@@ -96,4 +96,4 @@ def test_no_change_does_not_create_human_delta(environment):
     service.handoff(db, task, "u", input_request(environment, state))
     db.commit()
     assert service.handoff_history(db, task.id) == []
-    assert db.query(SddHumanDelta).filter_by(task_id=task.id).count() == 0
+    assert db.query(HumanDelta).filter_by(task_id=task.id).count() == 0

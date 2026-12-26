@@ -1,1 +1,1 @@
-from app.domains.dashboard.models.metric import SddDashboardMetric  # noqa: F401
+from app.domains.dashboard.models.metric import DashboardMetric  # noqa: F401

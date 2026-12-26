@@ -25,14 +25,14 @@ class TestStatus(str, PyEnum):
     SKIP = "SKIP"
 
 
-class SddTestResult(Base):
-    __tablename__ = "sdd_test_results"
+class TaskTestResult(Base):
+    __tablename__ = "test_results"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
-    plan_node_id = Column(String(36), ForeignKey("sdd_plan_nodes.id"), nullable=True)
+    plan_node_id = Column(String(36), ForeignKey("plan_nodes.id"), nullable=True)
     test_type = Column(Enum(TestType), nullable=False)
     test_name = Column(String(300), nullable=False)
     status = Column(Enum(TestStatus), nullable=False)
@@ -42,4 +42,4 @@ class SddTestResult(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     # Relationships
-    task = relationship("SddTask", back_populates="test_results")
+    task = relationship("Task", back_populates="test_results")

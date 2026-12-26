@@ -25,7 +25,7 @@ from app.agents.contract import (
     AgentProcessIdentity,
 )
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
@@ -110,7 +110,7 @@ def _job(
     pid=None,
     cancel_requested=False,
 ):
-    job = SddAiJob(
+    job = AiJob(
         id="convergence-job",
         workspace_id="ws-1",
         channel=AiJobChannel.TASK_CHAT,

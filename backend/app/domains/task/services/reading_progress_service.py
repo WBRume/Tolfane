@@ -31,7 +31,7 @@ from app.domains.task.models.reading import (
     TaskReadingReceipt,
     TaskReadingState,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.reading_capture_service import (
     KIND_RETRACTED,
     history_cleared_item_key,
@@ -203,7 +203,7 @@ def serialize_resume(state: TaskReadingState) -> dict[str, Any] | None:
     }
 
 
-def serialize_state(db: Session, task: SddTask, state: TaskReadingState | None) -> dict[str, Any]:
+def serialize_state(db: Session, task: Task, state: TaskReadingState | None) -> dict[str, Any]:
     """按 8.1 合同序列化个人状态（GET 不写状态）。"""
     latest = int(task.reading_change_seq or 0)
     if state is None or int(state.reading_epoch or 0) != int(task.reading_epoch or 1):
@@ -335,7 +335,7 @@ def open_reading_session(db: Session, *, user_id: str, workspace_id: str, task_i
     return _session_payload(db, task, state)
 
 
-def _session_payload(db: Session, task: SddTask, state: TaskReadingState) -> dict[str, Any]:
+def _session_payload(db: Session, task: Task, state: TaskReadingState) -> dict[str, Any]:
     epoch = int(state.reading_epoch)
     lower = int(state.read_frontier_seq or 0)
     upper = int(task.reading_change_seq or 0)
@@ -355,7 +355,7 @@ def _session_payload(db: Session, task: SddTask, state: TaskReadingState) -> dic
 
 def read_only_progress(db: Session, *, user_id: str, workspace_id: str, task_id: str) -> dict[str, Any]:
     """GET /reading-progress：只读快照，不建状态、不写库、不触发通知。"""
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if task is None:
         raise HTTPException(404, "Task not found")
     state = get_state(db, user_id, task_id)

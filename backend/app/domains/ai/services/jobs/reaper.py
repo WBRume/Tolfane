@@ -34,7 +34,7 @@ from app.agents.supervision import process_supervisor
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.ai_job_convergence_service import (
     REMOTE_STOP_UNCONFIRMED,
     AttemptTerminationRequest,
@@ -84,7 +84,7 @@ class ReapReservation:
     locator: dict[str, Any]
 
 
-def _stop_locator(db, job: SddAiJob, reason: str) -> dict[str, Any]:
+def _stop_locator(db, job: AiJob, reason: str) -> dict[str, Any]:
     return {
         "job_id": str(job.id),
         "task_id": str(job.task_id or "") or None,
@@ -103,17 +103,17 @@ def _stop_locator(db, job: SddAiJob, reason: str) -> dict[str, Any]:
 
 def _reclaimable_jobs_query(db: Session, now: datetime) -> Query:
     """Apply the same lease, backoff and ownership rules at scan and reservation."""
-    return db.query(SddAiJob).filter(
-        SddAiJob.execution_backend == "durable",
-        SddAiJob.manual_intervention_required.isnot(True),
+    return db.query(AiJob).filter(
+        AiJob.execution_backend == "durable",
+        AiJob.manual_intervention_required.isnot(True),
         or_(
             and_(
-                SddAiJob.status.in_([AiJobStatus.RUNNING, AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]),
-                or_(SddAiJob.lease_expires_at.is_(None), SddAiJob.lease_expires_at <= now),
-                or_(SddAiJob.next_reap_at.is_(None), SddAiJob.next_reap_at <= now),
+                AiJob.status.in_([AiJobStatus.RUNNING, AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]),
+                or_(AiJob.lease_expires_at.is_(None), AiJob.lease_expires_at <= now),
+                or_(AiJob.next_reap_at.is_(None), AiJob.next_reap_at <= now),
             ),
             # Historical interrupted rows with attached process ownership need immediate verification.
-            and_(SddAiJob.status == AiJobStatus.INTERRUPTED, attempt_ownership_predicate()),
+            and_(AiJob.status == AiJobStatus.INTERRUPTED, attempt_ownership_predicate()),
         ),
     )
 
@@ -123,7 +123,7 @@ def list_reclaimable_jobs_sync(task_id: str | None = None) -> list[ReapCandidate
     try:
         query = _reclaimable_jobs_query(db, datetime.utcnow())
         if task_id is not None:
-            query = query.filter(SddAiJob.task_id == task_id)
+            query = query.filter(AiJob.task_id == task_id)
         candidates = []
         for job in query.all():
             if job.status == AiJobStatus.INTERRUPTED:
@@ -155,8 +155,8 @@ def adopt_reclaimable_job_sync(
     try:
         now = datetime.utcnow()
         query = _reclaimable_jobs_query(db, now).filter(
-            SddAiJob.id == job_id,
-            SddAiJob.run_token == expected_run_token,
+            AiJob.id == job_id,
+            AiJob.run_token == expected_run_token,
         )
         job = lock_job_in_txn(db, query)
         if job is None:
@@ -172,17 +172,17 @@ def adopt_reclaimable_job_sync(
             return None
         affected = query.update(
             {
-                SddAiJob.status: AiJobStatus.TERMINATING,
-                SddAiJob.version: SddAiJob.version + 1,
-                SddAiJob.state_changed_at: func.now(),
-                SddAiJob.worker_id: WORKER_ID,
-                SddAiJob.worker_boot_id: WORKER_BOOT_ID,
-                SddAiJob.run_token: adopted_run_token,
-                SddAiJob.termination_attempts: SddAiJob.termination_attempts + 1,
-                SddAiJob.terminal_reason: reason,
-                SddAiJob.failure_code: reason,
-                SddAiJob.last_reap_attempt_at: now,
-                SddAiJob.lease_expires_at: now + timedelta(seconds=60),
+                AiJob.status: AiJobStatus.TERMINATING,
+                AiJob.version: AiJob.version + 1,
+                AiJob.state_changed_at: func.now(),
+                AiJob.worker_id: WORKER_ID,
+                AiJob.worker_boot_id: WORKER_BOOT_ID,
+                AiJob.run_token: adopted_run_token,
+                AiJob.termination_attempts: AiJob.termination_attempts + 1,
+                AiJob.terminal_reason: reason,
+                AiJob.failure_code: reason,
+                AiJob.last_reap_attempt_at: now,
+                AiJob.lease_expires_at: now + timedelta(seconds=60),
             },
             synchronize_session=False,
         )
@@ -191,7 +191,7 @@ def adopt_reclaimable_job_sync(
         db.expire_all()
         from app.domains.ai.models.job_history import record_event
 
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         reservation = ReapReservation(job.termination_attempts, locator)
         record_event(db, job)
         db.commit()
@@ -545,10 +545,10 @@ def mark_worker_jobs_terminating_sync(reason: str) -> list[dict[str, Any]]:
         candidate_ids = [
             str(row[0])
             for row in (
-                db.query(SddAiJob.id)
+                db.query(AiJob.id)
                 .filter(
-                    SddAiJob.worker_boot_id == WORKER_BOOT_ID,
-                    SddAiJob.status.in_(
+                    AiJob.worker_boot_id == WORKER_BOOT_ID,
+                    AiJob.status.in_(
                         [
                             AiJobStatus.RUNNING,
                             AiJobStatus.TERMINATING,
@@ -562,7 +562,7 @@ def mark_worker_jobs_terminating_sync(reason: str) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         changed = False
         for job_id in sorted(candidate_ids):
-            candidate = db.get(SddAiJob, job_id)
+            candidate = db.get(AiJob, job_id)
             if remote_recovery.recoverable(candidate) and remote_recovery.current_task(db, candidate):
                 continue
             if candidate.agent_service_binding:
@@ -576,7 +576,7 @@ def mark_worker_jobs_terminating_sync(reason: str) -> list[dict[str, Any]]:
                     mode="WORKER_SHUTDOWN",
                 ),
             )
-            job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+            job = db.query(AiJob).filter(AiJob.id == job_id).first()
             if job is None:
                 continue
             if termination.changed:

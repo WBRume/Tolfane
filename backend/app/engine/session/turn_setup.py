@@ -14,7 +14,7 @@ from app.database import SessionLocal
 from app.domains.auth.services import auth_service
 from app.domains.skill.services import skill_runtime_trace_service
 from app.domains.skill.services.runtime import materialization as skill_runtime_materialization
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 
 logger = get_logger(__name__, category="task_execution")
@@ -22,11 +22,11 @@ logger = get_logger(__name__, category="task_execution")
 
 def task_model_sync(task_id: str, job_id: str | None = None) -> str | None:
     from app.agents.model_selection import task_selection
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
     with SessionLocal() as db:
-        task = db.get(SddTask, task_id)
-        job = db.get(SddAiJob, job_id) if job_id else None
+        task = db.get(Task, task_id)
+        job = db.get(AiJob, job_id) if job_id else None
         selected = (job.context_json or {}).get("agent_model") if job else None
         selected = selected or (task_selection(task) if task else None)
         return selected.get("model") if selected else None
@@ -36,7 +36,7 @@ def playbook_context_sync(task_id: str) -> str:
     from app.domains.diagnosis_playbook.analysis_guide import prompt_suffix
 
     with SessionLocal() as db:
-        task = db.get(SddTask, task_id)
+        task = db.get(Task, task_id)
         return prompt_suffix(task) if task else ""
 
 
@@ -44,7 +44,7 @@ def playbook_turn_sync(task_id: str) -> dict:
     from app.domains.diagnosis_playbook.guide_session import prompt, turn_context
 
     with SessionLocal() as db:
-        task = db.get(SddTask, task_id)
+        task = db.get(Task, task_id)
         fence = turn_context(task) if task else None
         suffix = prompt(task) if fence else ""
         if task and any(
@@ -72,7 +72,7 @@ def resolve_project_path_sync(task_id: str) -> str:
 
     db = SessionLocal()
     try:
-        task = db.query(SddTask).filter(SddTask.id == task_id).first()
+        task = db.query(Task).filter(Task.id == task_id).first()
         if not task:
             return "."
         return task_task_workspace_repositories.resolve_task_cli_dir(db, task)
@@ -93,7 +93,7 @@ def build_runtime_skill_index_sync(task_id: str) -> list[Any]:
     """线程内执行：构建技能运行时追踪索引（失败降级为空索引）。"""
     db = SessionLocal()
     try:
-        task = db.query(SddTask).filter(SddTask.id == task_id).first()
+        task = db.query(Task).filter(Task.id == task_id).first()
         if not task:
             return []
         return skill_runtime_trace_service.build_runtime_skill_index(db, task)

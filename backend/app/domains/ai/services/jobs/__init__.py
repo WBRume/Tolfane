@@ -1,10 +1,10 @@
-"""AI 异步作业（SddAiJob）运行时子包。
+"""AI 异步作业（AiJob）运行时子包。
 
 模块分层（依赖单向，自上而下）：
 
 - ``constants``      状态集合、作业类别、队列键等共享词汇
 - ``registry``       进程内运行时：worker 身份、取消信号、心跳任务、队列 runner、关停标志
-- ``store``          SddAiJob 持久层（同步 DB 段 + run_db 包装）
+- ``store``          AiJob 持久层（同步 DB 段 + run_db 包装）
 - ``fencing``        带 run-token fence 的状态写入（CAS 与终态 convergence 转交）
 - ``attempts``       attempt 绑定/证据解析/终止收敛与取消入口
 - ``state``          异步状态推进（写库 + 广播 + 调度）

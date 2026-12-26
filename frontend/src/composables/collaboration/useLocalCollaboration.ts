@@ -2,7 +2,7 @@ import { taskBusy, timedOut } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import { formatApiError } from '@/utils/error'
 import { loadLocalRepoMapping, onRepoPreferencesChanged, readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
 import { remoteUrlsMatch } from '@/composables/local-agent/localAgentUtils'
@@ -23,7 +23,7 @@ function clientId() {
   return id
 }
 function createController(options: { workspaceId: () => string; task: () => Record<string, any> | null }, t: ReturnType<typeof useI18n>['t'], auth: ReturnType<typeof useAuthStore>) {
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   const state = shallowRef<CollaborationState | null>(null), local = shallowRef<LocalCollaborationStatus | null>(null)
   function describeError(reason: unknown) {
     if (taskBusy(reason)) return t('collaboration.busy')
@@ -960,7 +960,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     receiveReviewed: async (action?: 'receive' | 'rework') => { await active.value?.receiveReviewed(action) },
     leave: async () => active.value ? active.value.leave(true) : true, receiveOnce: async () => { await active.value?.receiveOnce() },
     viewerId: computed(() => auth.user?.id),
-    supported: computed(() => Boolean(active.value)), available: Boolean(getSddDesktop()?.collaboration),
+    supported: computed(() => Boolean(active.value)), available: Boolean(getDesktopApi()?.collaboration),
     state: computed(() => active.value?.state.value || null), local: computed(() => active.value?.local.value || null),
     cloud: computed(() => active.value?.cloud.value || null), input: computed(() => active.value?.input.value || null),
     error: computed(() => active.value?.error.value || ''), busy: computed(() => active.value?.busy.value || false),

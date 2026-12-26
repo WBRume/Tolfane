@@ -13,19 +13,19 @@ if TEST_ROOT not in sys.path:
 
 from app.domains.task.models.task import TaskStatus  # noqa: E402
 from app.domains.workspace_asset.models.workspace_asset import (  # noqa: E402
+    Evidence,
     EvidenceSourceType,
     EvidenceStatus,
     EvidenceType,
+    HumanReview,
     HumanReviewOutcome,
     HumanReviewStatus,
+    Requirement,
     RequirementStatus,
-    SddEvidence,
-    SddHumanReview,
-    SddRequirement,
-    SddTaskBaseline,
-    SddTaskFinalSummary,
-    SddTaskRequirement,
+    TaskBaseline,
     TaskFinalStatus,
+    TaskFinalSummary,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from tests.workspace_asset.test_workspace_asset_boundary import (  # noqa: E402
@@ -41,14 +41,14 @@ def _seed_baselined_task(db, workspace_id: str, task_id: str):
     task.status = TaskStatus.COMPLETED
     task.baselined_at = datetime.utcnow()
     task.baseline_version = 1
-    requirement = SddRequirement(
+    requirement = Requirement(
         id=f"req-{task_id}",
         workspace_id=workspace.id,
         created_by_id=user.id,
         title="Frozen requirement",
         status=RequirementStatus.ACTIVE,
     )
-    link = SddTaskRequirement(
+    link = TaskRequirement(
         id=f"link-{task_id}",
         workspace_id=workspace.id,
         requirement_id=requirement.id,
@@ -56,7 +56,7 @@ def _seed_baselined_task(db, workspace_id: str, task_id: str):
         relation_type=TaskRequirementRelationType.COVERS,
         created_by_id=user.id,
     )
-    review = SddHumanReview(
+    review = HumanReview(
         id=f"review-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -66,7 +66,7 @@ def _seed_baselined_task(db, workspace_id: str, task_id: str):
         title="Accepted expert review",
         review_type="EXPERT_FINAL_REVIEW",
     )
-    evidence = SddEvidence(
+    evidence = Evidence(
         id=f"evidence-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -80,7 +80,7 @@ def _seed_baselined_task(db, workspace_id: str, task_id: str):
         source_ref="manual-confirmation",
         title="Manual confirmation",
     )
-    summary = SddTaskFinalSummary(
+    summary = TaskFinalSummary(
         id=f"summary-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -97,7 +97,7 @@ def _seed_baselined_task(db, workspace_id: str, task_id: str):
         "evidence_ids": [evidence.id],
         "review_ids": [review.id],
     }
-    baseline = SddTaskBaseline(
+    baseline = TaskBaseline(
         id=f"baseline-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,

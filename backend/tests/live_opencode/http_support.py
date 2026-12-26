@@ -53,7 +53,7 @@ def baseline():
     from sqlalchemy import func, select, text
 
     from app.database import engine
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
     from app.domains.ai.services.queue_service import QUEUE_SOURCE_PROVISION
 
     assert engine.dialect.name == "postgresql", "This acceptance requires the configured PostgreSQL"
@@ -62,20 +62,20 @@ def baseline():
             dict(row)
             for row in db.execute(
                 text(
-                    "SELECT id, status FROM sdd_ai_jobs WHERE status IN ('PENDING', 'RUNNING', 'WAITING_HITL', 'TERMINATING')"
+                    "SELECT id, status FROM ai_jobs WHERE status IN ('PENDING', 'RUNNING', 'WAITING_HITL', 'TERMINATING')"
                 )
             ).mappings()
         ]
         assert not active, f"Other jobs are active; do not restart: {active}"
-        orphaned = db.execute(text("SELECT id FROM sdd_ai_jobs WHERE status = 'ORPHANED'")).scalars().all()
+        orphaned = db.execute(text("SELECT id FROM ai_jobs WHERE status = 'ORPHANED'")).scalars().all()
         migration = db.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
         postgres_version = db.execute(text("SHOW server_version")).scalar()
         provisioning = db.scalar(
             select(func.count())
-            .select_from(SddAiJob)
+            .select_from(AiJob)
             .where(
-                SddAiJob.queue_source == QUEUE_SOURCE_PROVISION,
-                SddAiJob.status.in_([AiJobStatus.PENDING, AiJobStatus.RUNNING]),
+                AiJob.queue_source == QUEUE_SOURCE_PROVISION,
+                AiJob.status.in_([AiJobStatus.PENDING, AiJobStatus.RUNNING]),
             )
         )
         assert not provisioning, "Provisioning jobs are active; do not restart"
@@ -126,11 +126,11 @@ def seed_workspace(root):
 
 def seed_task(config, ids, root):
     from app.database import SessionLocal
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
 
     with SessionLocal() as db:
         db.add(
-            SddTask(
+            Task(
                 id=config["task_id"],
                 workspace_id=ids["workspace_id"],
                 creator_id=ids["owner_id"],
@@ -147,12 +147,12 @@ def seed_task(config, ids, root):
 
 def read_state(task_id):
     from app.database import SessionLocal
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.models.chat_submission import TaskChatSubmission
     from tests.live_opencode.worker import snapshot
 
     with SessionLocal() as db:
-        job = db.query(SddAiJob).filter_by(task_id=task_id).one_or_none()
+        job = db.query(AiJob).filter_by(task_id=task_id).one_or_none()
         receipt = db.query(TaskChatSubmission).filter_by(task_id=task_id).one_or_none()
         data = {
             "receipt_status": receipt.status if receipt else None,
@@ -193,13 +193,13 @@ async def cleanup_fixture(root):
     from app.domains.auth.models.user import User, Workspace
     from app.domains.auth.services.auth_service import create_access_token
     from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookDelivery
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     ids = json.loads((root / "fixture-ids.json").read_text(encoding="utf-8"))
     expected_task_ids = [json.loads(path.read_text(encoding="utf-8"))["task_id"] for path in root.glob("*/config.json")]
     with SessionLocal() as db:
         workspace = db.get(Workspace, ids["workspace_id"])
-        tasks = db.query(SddTask).filter_by(workspace_id=ids["workspace_id"]).all()
+        tasks = db.query(Task).filter_by(workspace_id=ids["workspace_id"]).all()
         if workspace:
             assert workspace.owner_id == ids["owner_id"]
             assert Path(workspace.project_path).resolve() == (root / "workspace").resolve()
@@ -231,7 +231,7 @@ async def cleanup_fixture(root):
         db.execute(delete(User).where(User.id.in_([ids["owner_id"], ids["reader_id"]])))
         db.commit()
         assert not db.get(Workspace, ids["workspace_id"])
-        assert not db.query(SddTask).filter_by(workspace_id=ids["workspace_id"]).count()
+        assert not db.query(Task).filter_by(workspace_id=ids["workspace_id"]).count()
     (root / "cleanup.json").write_text(
         json.dumps(
             {

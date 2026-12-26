@@ -4,7 +4,7 @@ import pytest
 from workspace_collaboration import test_service as shared
 
 from app.domains.workflow.services.change_proposal_service import ChangeProposalError, create_change_proposal
-from app.domains.workspace_asset.models.workspace_asset import SddTaskBaseline, SddTaskFinalSummary
+from app.domains.workspace_asset.models.workspace_asset import TaskBaseline, TaskFinalSummary
 from app.domains.workspace_asset.schemas.task_final_workflow import WorkflowFinalSummaryUpsertRequest
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
 from app.domains.workspace_asset.services.task_final_workflow import baseline_service, summary_service
@@ -31,14 +31,14 @@ def test_unresolved_collaboration_cannot_be_finalized_through_direct_services(en
         with pytest.raises(WorkspaceAssetError, match="本地代码交付") as baseline_error:
             baseline_service.baseline_task(db, task, "u")
         assert baseline_error.value.status_code == 409
-    assert db.query(SddTaskBaseline).count() == 0
-    assert db.query(SddTaskFinalSummary).count() == 0
+    assert db.query(TaskBaseline).count() == 0
+    assert db.query(TaskFinalSummary).count() == 0
 
     # Drafting observations remains available while code conflicts are unresolved.
     draft = summary_service.upsert_final_summary(
         db, "w", task.id, "u", WorkflowFinalSummaryUpsertRequest(final_status="PARTIAL", summary="investigating")
     )
-    assert db.get(SddTaskFinalSummary, draft).summary == "investigating"
+    assert db.get(TaskFinalSummary, draft).summary == "investigating"
     state.sync_phase = "READY"
     db.flush()
     baseline_service.ensure_collaboration_ready(db, task.id)

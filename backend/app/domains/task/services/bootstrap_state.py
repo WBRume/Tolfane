@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from app.agents.domain_tools.runtime import Milestone
 from app.domains.ai.models.ai_job import AiJobStatus
-from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap, TaskCliBootstrapStatus
+from app.domains.task.models.task_cli_bootstrap import TaskCliBootstrap, TaskCliBootstrapStatus
 
 MESSAGE_UNSET = object()
 
@@ -44,7 +44,7 @@ def resource_status(record):
     return record.status
 
 
-def serialize_bootstrap(record: SddTaskCliBootstrap) -> dict[str, Any]:
+def serialize_bootstrap(record: TaskCliBootstrap) -> dict[str, Any]:
     status = resource_status(record)
     job = record.execution
     context = (job.context_json or {}) if job else {}

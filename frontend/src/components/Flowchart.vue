@@ -340,7 +340,7 @@ onMounted(() => {
 
           <div class="node-card node-sys">
             <div class="node-header txt-sys"><Archive class="w-5 h-5" /> 系统：生成结构化诊断报告与统一队列后台提炼</div>
-            <div class="node-desc">记录逐条证据链、修复建议与验证耗时；规程晋升并入 sdd_ai_jobs 队列并支持浮窗并行</div>
+            <div class="node-desc">记录逐条证据链、修复建议与验证耗时；规程晋升并入 ai_jobs 队列并支持浮窗并行</div>
           </div>
           <div class="flow-line" style="height: 40px;"></div><div class="flow-arrow"></div>
 

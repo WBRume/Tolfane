@@ -6,26 +6,26 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.domains.auth.models.user import User
-from app.domains.skill.models.skill import SddSkill, SddSkillVersion
+from app.domains.skill.models.skill import Skill, SkillVersion
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
 
 
 def _next_version_no(db: Session, skill_id: str) -> int:
-    max_no = db.query(func.max(SddSkillVersion.version_no)).filter(SddSkillVersion.skill_id == skill_id).scalar()
+    max_no = db.query(func.max(SkillVersion.version_no)).filter(SkillVersion.skill_id == skill_id).scalar()
     return int(max_no or 0) + 1
 
 
 def record_published_version(
     db: Session,
     *,
-    skill: SddSkill,
+    skill: Skill,
     creator_id: str,
     commit_meta: git_service.CommitMeta,
     change_note: str | None,
-) -> SddSkillVersion:
-    version = SddSkillVersion(
+) -> SkillVersion:
+    version = SkillVersion(
         skill_id=skill.id,
         version_no=_next_version_no(db, skill.id),
         commit_sha=commit_meta.commit_sha,
@@ -43,39 +43,39 @@ def record_published_version(
     return version
 
 
-def get_latest_skill_version(db: Session, skill_id: str) -> SddSkillVersion | None:
+def get_latest_skill_version(db: Session, skill_id: str) -> SkillVersion | None:
     return (
-        db.query(SddSkillVersion)
-        .options(joinedload(SddSkillVersion.creator))
-        .filter(SddSkillVersion.skill_id == skill_id)
-        .order_by(SddSkillVersion.version_no.desc())
+        db.query(SkillVersion)
+        .options(joinedload(SkillVersion.creator))
+        .filter(SkillVersion.skill_id == skill_id)
+        .order_by(SkillVersion.version_no.desc())
         .first()
     )
 
 
-def list_skill_versions(db: Session, skill_id: str) -> list[SddSkillVersion]:
+def list_skill_versions(db: Session, skill_id: str) -> list[SkillVersion]:
     return (
-        db.query(SddSkillVersion)
-        .options(joinedload(SddSkillVersion.creator))
-        .filter(SddSkillVersion.skill_id == skill_id)
-        .order_by(SddSkillVersion.version_no.desc())
+        db.query(SkillVersion)
+        .options(joinedload(SkillVersion.creator))
+        .filter(SkillVersion.skill_id == skill_id)
+        .order_by(SkillVersion.version_no.desc())
         .all()
     )
 
 
-def get_skill_version(db: Session, skill_id: str, version_id: str) -> SddSkillVersion | None:
+def get_skill_version(db: Session, skill_id: str, version_id: str) -> SkillVersion | None:
     return (
-        db.query(SddSkillVersion)
-        .options(joinedload(SddSkillVersion.creator))
+        db.query(SkillVersion)
+        .options(joinedload(SkillVersion.creator))
         .filter(
-            SddSkillVersion.skill_id == skill_id,
-            SddSkillVersion.id == version_id,
+            SkillVersion.skill_id == skill_id,
+            SkillVersion.id == version_id,
         )
         .first()
     )
 
 
-def _resolve_ref_to_commit_sha(db: Session, skill: SddSkill, ref: str | None) -> str | None:
+def _resolve_ref_to_commit_sha(db: Session, skill: Skill, ref: str | None) -> str | None:
     normalized = str(ref or "WORKTREE").strip()
     if not normalized:
         return None
@@ -88,10 +88,10 @@ def _resolve_ref_to_commit_sha(db: Session, skill: SddSkill, ref: str | None) ->
         return version.commit_sha
 
     match = (
-        db.query(SddSkillVersion)
+        db.query(SkillVersion)
         .filter(
-            SddSkillVersion.skill_id == skill.id,
-            SddSkillVersion.commit_sha == normalized,
+            SkillVersion.skill_id == skill.id,
+            SkillVersion.commit_sha == normalized,
         )
         .first()
     )
@@ -104,10 +104,10 @@ def _resolve_ref_to_commit_sha(db: Session, skill: SddSkill, ref: str | None) ->
 def commit_skill_package(
     db: Session,
     user: User,
-    skill: SddSkill,
+    skill: Skill,
     *,
     change_note: str | None,
-) -> SddSkillVersion:
+) -> SkillVersion:
     if not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to commit this skill")
     skill_catalog_policy._ensure_not_source_locked(skill)
@@ -133,7 +133,7 @@ def commit_skill_package(
     return version
 
 
-def get_skill_package_publish_status(skill: SddSkill) -> dict[str, int | bool | str]:
+def get_skill_package_publish_status(skill: Skill) -> dict[str, int | bool | str]:
     repo_path = storage_service.package_abs_path(skill)
     git_service.ensure_repo_initialized(repo_path)
     changed_count = int(git_service.changed_files_count(repo_path) or 0)
@@ -146,10 +146,10 @@ def get_skill_package_publish_status(skill: SddSkill) -> dict[str, int | bool | 
 
 def compare_skill_versions(
     db: Session,
-    skill: SddSkill,
+    skill: Skill,
     *,
-    from_version: SddSkillVersion,
-    to_version: SddSkillVersion,
+    from_version: SkillVersion,
+    to_version: SkillVersion,
 ) -> list[dict[str, object]]:
     _ = db
     repo_path = storage_service.package_abs_path(skill)
@@ -191,10 +191,10 @@ def _read_text_at_commit(repo_path: str, commit_sha: str, path: str) -> str | No
 
 
 def compare_skill_file_between_versions(
-    skill: SddSkill,
+    skill: Skill,
     *,
-    from_version: SddSkillVersion,
-    to_version: SddSkillVersion,
+    from_version: SkillVersion,
+    to_version: SkillVersion,
     path: str,
 ) -> dict[str, object]:
     repo_path = storage_service.package_abs_path(skill)
@@ -221,9 +221,9 @@ def compare_skill_file_between_versions(
 def restore_skill_version(
     db: Session,
     user: User,
-    skill: SddSkill,
-    version: SddSkillVersion,
-) -> SddSkillVersion:
+    skill: Skill,
+    version: SkillVersion,
+) -> SkillVersion:
     if not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to restore this skill")
     skill_catalog_policy._ensure_not_source_locked(skill)

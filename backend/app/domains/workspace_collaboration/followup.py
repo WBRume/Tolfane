@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.logging import get_logger
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.workspace_host.joint import compose
 from app.workspace_host.joint.trees import digest
 
@@ -58,8 +58,8 @@ def index(db, row, actors):
 def inbox(db, workspace, viewer):
     entries = (
         db.query(Op)
-        .join(SddTask, SddTask.id == Op.task_id)
-        .filter(SddTask.workspace_id == workspace, Op.kind == "EXPERT_CASE")
+        .join(Task, Task.id == Op.task_id)
+        .filter(Task.workspace_id == workspace, Op.kind == "EXPERT_CASE")
         .order_by(Op.created_at.desc(), Op.id)
         .all()
     )
@@ -271,7 +271,7 @@ def fence_submission(db, task_id, submission_id):
 def _dispatch(db, ids, rows):
     from . import expert
 
-    tasks = db.query(SddTask).filter(SddTask.id.in_(ids)).order_by(SddTask.id).with_for_update().all()
+    tasks = db.query(Task).filter(Task.id.in_(ids)).order_by(Task.id).with_for_update().all()
     if len(tasks) != len(ids):
         service._fail("JOINT_CHANGED", "参与任务已移除")
     decisions = {row.result_json["version"]: row.result_json["rule"] for row in rows}
@@ -329,7 +329,7 @@ def _sealed_batch(db, subs):
     # cohort before interpreting even the first participant's verification.
     sealed = {}
     for ident, sub in subs.items():
-        task = db.get(SddTask, ident)
+        task = db.get(Task, ident)
         state = db.get(CollaborationState, ident)
         ctx = joint.context(task)
         if ctx and ctx["running"]:
@@ -373,7 +373,7 @@ def _finished(db, rows):
 
 
 def _queue_observers(db, rows, waiting):
-    tasks = [db.get(SddTask, t) for t in sorted({r.task_id for r in waiting})]
+    tasks = [db.get(Task, t) for t in sorted({r.task_id for r in waiting})]
     validate(db, tasks, [r.result_json["rule"] for r in waiting])
     for task in tasks:
         _submit(db, task, rows)
@@ -497,7 +497,7 @@ def _poll(db, ident):
     )
     if not row:
         return
-    task = db.get(SddTask, row.task_id)
+    task = db.get(Task, row.task_id)
     ctx = joint.context(task)
     if ctx and ctx.get("running"):
         return

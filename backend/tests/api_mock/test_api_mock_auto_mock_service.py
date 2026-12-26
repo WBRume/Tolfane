@@ -20,7 +20,7 @@ def test_auto_generate_mock_cases_persists_request_matchers_and_prompt_fields(mo
         id="project-1",
         workspace_id="ws-1",
         task_id="task-1",
-        task=SimpleNamespace(project_path="G:/proj/SDD-native"),
+        task=SimpleNamespace(project_path="G:/proj/workspace"),
     )
     endpoint = SimpleNamespace(
         id="endpoint-1", method="POST", path="/users", parameters_json=[], request_schema_json={}, responses_json={}

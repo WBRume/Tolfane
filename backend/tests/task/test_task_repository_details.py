@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
 from app.domains.local_resource.models import TaskExecutionBinding
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState
 from app.domains.task.routers.task import crud
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services import task_repository_details as details
@@ -31,7 +31,7 @@ def seed_repo(db, task, **overrides):
         "rel_path": "source",
         "state": TaskRepositoryState.PENDING,
     }
-    repo = SddTaskRepository(**{**values, **overrides})
+    repo = TaskRepository(**{**values, **overrides})
     db.add(repo)
     db.commit()
     return repo

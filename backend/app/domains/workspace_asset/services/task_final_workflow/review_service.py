@@ -7,14 +7,14 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import (
+    Clarification,
     ClarificationBlockingLevel,
     ClarificationStatus,
+    Evidence,
+    HumanReview,
     HumanReviewStatus,
-    SddClarification,
-    SddEvidence,
-    SddHumanReview,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -47,7 +47,7 @@ WAITING_CLARIFICATION_STATUSES = {
 }
 
 
-def _review_clarifications(review: SddHumanReview) -> list[SddClarification]:
+def _review_clarifications(review: HumanReview) -> list[Clarification]:
     linked = [
         link.clarification
         for link in (review.clarification_links or [])
@@ -59,7 +59,7 @@ def _review_clarifications(review: SddHumanReview) -> list[SddClarification]:
     return [*linked, *source_linked]
 
 
-def _blocking_clarifications(review: SddHumanReview) -> list[SddClarification]:
+def _blocking_clarifications(review: HumanReview) -> list[Clarification]:
     return [
         item
         for item in _review_clarifications(review)
@@ -68,7 +68,7 @@ def _blocking_clarifications(review: SddHumanReview) -> list[SddClarification]:
 
 
 def derive_review_status(
-    review: SddHumanReview,
+    review: HumanReview,
     *,
     task_is_baselined: bool | None = None,
 ) -> ReviewDerivedStatus:
@@ -95,7 +95,7 @@ def derive_review_status(
     return "WAITING_ANSWER"
 
 
-def sync_review_status_from_clarifications(review: SddHumanReview) -> HumanReviewStatus:
+def sync_review_status_from_clarifications(review: HumanReview) -> HumanReviewStatus:
     derived = derive_review_status(review)
     if derived == "CLOSED":
         review.status = HumanReviewStatus.CLOSED
@@ -148,7 +148,7 @@ def _review_clarification_question(title: str, body: str | None) -> str:
     return title
 
 
-def _evidence_target_refs(evidence: Iterable[SddEvidence]) -> list[dict]:
+def _evidence_target_refs(evidence: Iterable[Evidence]) -> list[dict]:
     return [
         {
             "target_type": "EVIDENCE",
@@ -167,26 +167,26 @@ def _evidence_target_refs(evidence: Iterable[SddEvidence]) -> list[dict]:
 
 def ensure_expert_review_for_task(
     db: Session,
-    task: SddTask,
+    task: Task,
     actor_id: str | None,
     *,
     include_current_evidence: bool = False,
-) -> SddHumanReview | None:
+) -> HumanReview | None:
     """Ensure the default review exists and include missing evidence at closeout."""
     if enum_value(task.status) != TaskStatus.COMPLETED.value:
         return None
-    evidence = db.query(SddEvidence).filter_by(workspace_id=task.workspace_id, task_id=task.id).all()
+    evidence = db.query(Evidence).filter_by(workspace_id=task.workspace_id, task_id=task.id).all()
     if not evidence:
         return None
 
     existing_reviews = (
-        db.query(SddHumanReview)
+        db.query(HumanReview)
         .filter(
-            SddHumanReview.workspace_id == task.workspace_id,
-            SddHumanReview.task_id == task.id,
-            SddHumanReview.review_type == EXPERT_REVIEW_TYPE,
+            HumanReview.workspace_id == task.workspace_id,
+            HumanReview.task_id == task.id,
+            HumanReview.review_type == EXPERT_REVIEW_TYPE,
         )
-        .order_by(SddHumanReview.created_at.asc())
+        .order_by(HumanReview.created_at.asc())
         .all()
     )
     existing_default = next(
@@ -203,7 +203,7 @@ def ensure_expert_review_for_task(
             _append_default_review_targets(db, existing_default, actor_id, targets)
         return existing_default
 
-    review = SddHumanReview(
+    review = HumanReview(
         workspace_id=task.workspace_id,
         task_id=task.id,
         reviewer_id=actor_id or task.creator_id,
@@ -235,9 +235,7 @@ def ensure_expert_review_for_task(
     return review
 
 
-def _append_default_review_targets(
-    db: Session, review: SddHumanReview, actor_id: str | None, targets: list[dict]
-) -> None:
+def _append_default_review_targets(db: Session, review: HumanReview, actor_id: str | None, targets: list[dict]) -> None:
     before = human_review_response(review)
     existing_evidence_ids = {ref.get("target_id") for ref in before.target_refs if ref.get("target_type") == "EVIDENCE"}
     missing = [ref for ref in targets if ref["target_id"] not in existing_evidence_ids]
@@ -265,7 +263,7 @@ def create_review(
     task_id: str,
     actor_id: str | None,
     payload: FinalWorkflowReviewUpsertRequest,
-) -> SddHumanReview:
+) -> HumanReview:
     task = get_task_or_error(db, workspace_id, task_id)
     baseline_service.ensure_task_mutable(task)
     title = clean_optional(payload.title, limit=300)
@@ -273,7 +271,7 @@ def create_review(
         raise WorkspaceAssetError("Review title is required.", status_code=422)
     target_refs = _normalize_target_refs(payload.target_refs)
 
-    review = SddHumanReview(
+    review = HumanReview(
         workspace_id=workspace_id,
         task_id=task_id,
         reviewer_id=actor_id,
@@ -331,7 +329,7 @@ def update_review(
     review_id: str,
     actor_id: str | None,
     payload: FinalWorkflowReviewUpsertRequest,
-) -> SddHumanReview:
+) -> HumanReview:
     review = ensure_human_review(db, workspace_id, task_id, review_id)
     assert review is not None
     baseline_service.ensure_task_mutable(review.task)

@@ -29,13 +29,13 @@ class TaskCliBootstrapStatus(str, PyEnum):
     STALE = "STALE"
 
 
-class SddTaskCliBootstrap(Base):
-    __tablename__ = "sdd_task_cli_bootstraps"
+class TaskCliBootstrap(Base):
+    __tablename__ = "task_cli_bootstraps"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="CASCADE"),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
         nullable=False,
         unique=True,
         index=True,
@@ -48,13 +48,13 @@ class SddTaskCliBootstrap(Base):
     )
     spec_asset_id = Column(
         String(36),
-        ForeignKey("sdd_assets.id", ondelete="SET NULL"),
+        ForeignKey("assets.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     spec_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -66,8 +66,8 @@ class SddTaskCliBootstrap(Base):
     )
     progress = Column(Integer, nullable=False, default=0)
     message = Column(Text, nullable=True)
-    execution_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
-    execution = relationship("SddAiJob", foreign_keys=[execution_job_id])
+    execution_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    execution = relationship("AiJob", foreign_keys=[execution_job_id])
     baseline_dir = Column(String(700), nullable=True)
     baseline_session_id = Column(String(120), nullable=True)
     # baseline 粘性 agent backend：baseline 会话建立后固定，不随后端配置切换
@@ -78,7 +78,7 @@ class SddTaskCliBootstrap(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=True)
 
-    task = relationship("SddTask", back_populates="cli_bootstrap")
+    task = relationship("Task", back_populates="cli_bootstrap")
     workspace = relationship("Workspace")
-    spec_asset = relationship("SddAsset", foreign_keys=[spec_asset_id])
-    spec_version = relationship("SddAssetVersion", foreign_keys=[spec_version_id])
+    spec_asset = relationship("Asset", foreign_keys=[spec_asset_id])
+    spec_version = relationship("AssetVersion", foreign_keys=[spec_version_id])

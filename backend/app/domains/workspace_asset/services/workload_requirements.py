@@ -5,15 +5,15 @@ from datetime import datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
-from app.domains.task.models.task import SddTask
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_activity import task_chat_job_scope
 from app.domains.workspace_asset.models.workspace_asset import (
-    RequirementStatus as Status,
+    Requirement,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    SddTaskRequirement,
+    RequirementStatus as Status,
 )
 from app.domains.workspace_asset.schemas.workload import WorkloadItem
 from app.domains.workspace_asset.services.requirements.delivery import (
@@ -33,15 +33,15 @@ def _result_times(db: Session, workspace_id: str, task_ids: set[str], as_of: dat
     if not task_ids:
         return {}
     return dict(
-        db.query(SddAiJob.task_id, func.max(SddAiJob.finished_at))
-        .join(SddTask, SddTask.id == SddAiJob.task_id)
+        db.query(AiJob.task_id, func.max(AiJob.finished_at))
+        .join(Task, Task.id == AiJob.task_id)
         .filter(
             *task_chat_job_scope(workspace_id),
-            SddAiJob.task_id.in_(task_ids),
-            SddAiJob.status == AiJobStatus.SUCCESS,
-            SddAiJob.finished_at <= as_of,
+            AiJob.task_id.in_(task_ids),
+            AiJob.status == AiJobStatus.SUCCESS,
+            AiJob.finished_at <= as_of,
         )
-        .group_by(SddAiJob.task_id)
+        .group_by(AiJob.task_id)
         .all()
     )
 
@@ -49,12 +49,12 @@ def _result_times(db: Session, workspace_id: str, task_ids: set[str], as_of: dat
 @register("FollowupCheckProject")
 def requirement_workload(db: Session, workspace_id: str, producing_tasks: set[str], as_of: datetime):
     requirements = (
-        db.query(SddRequirement)
+        db.query(Requirement)
         .filter_by(workspace_id=workspace_id)
         .options(
-            selectinload(SddRequirement.child_requirements),
-            selectinload(SddRequirement.task_links).selectinload(SddTaskRequirement.task),
-            selectinload(SddRequirement.audit_logs),
+            selectinload(Requirement.child_requirements),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task),
+            selectinload(Requirement.audit_logs),
         )
         .all()
     )

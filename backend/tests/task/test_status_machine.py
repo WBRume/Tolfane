@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.models.task import TaskStatus as S
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.models.task_status_event import TaskStatusEvent
@@ -97,7 +97,7 @@ def test_complete_state_transition_matrix(db, state, trigger):
 
 def test_creation_is_audited_and_broadcast_in_the_same_transaction(db):
     _, ws, _ = _seed_workspace(db)
-    task = SddTask(id=str(uuid4()), workspace_id=ws.id, creator_id="user-1", name="new")
+    task = Task(id=str(uuid4()), workspace_id=ws.id, creator_id="user-1", name="new")
     sm.initialize(db, task)
     assert (task.status, task.status_seq) == (S.PROVISIONING, 1)
     assert db.query(TaskStatusEvent).filter_by(task_id=task.id).one().from_status is None
@@ -113,7 +113,7 @@ def test_creation_entry_cannot_reset_a_persisted_terminal_task(db):
 
 def test_duplicate_created_event_returns_original_receipt_after_readiness(db):
     _, ws, _ = _seed_workspace(db)
-    task = SddTask(id=str(uuid4()), workspace_id=ws.id, creator_id="user-1", name="new")
+    task = Task(id=str(uuid4()), workspace_id=ws.id, creator_id="user-1", name="new")
     sm.initialize(db, task)
     sm.dispatch(db, task, sm.Trigger.RESOURCES_READY, event_key="ready")
     result = sm.dispatch(db, task, sm.Trigger.CREATED, event_key="created", actor_id=task.creator_id)
@@ -199,7 +199,7 @@ def test_revert_of_a_completed_round_versions_the_new_revision_even_when_status_
 def test_stale_orm_identity_map_cannot_override_a_concurrent_terminal_transition(db):
     task = seed(db)
     with Session(db.get_bind()) as closer:
-        other = closer.get(SddTask, task.id)
+        other = closer.get(Task, task.id)
         event(closer, other, sm.Trigger.COMPLETE, "complete")
         closer.commit()
     assert task.status == S.RUNNING  # Deliberately stale in this Session.
@@ -241,7 +241,7 @@ def test_receipt_survives_session_restart_and_does_not_touch_a_new_run(db):
     event(db, task, sm.Trigger.BIND_EXECUTION, "bind")
     db.commit()
     with Session(db.get_bind()) as restarted:
-        current = restarted.get(SddTask, task.id)
+        current = restarted.get(Task, task.id)
         replay = event(restarted, current, sm.Trigger.INTERRUPT, "stop")
         assert replay == {**first, "duplicate": True}
         assert (current.status, current.status_run_id, current.status_seq) == (S.RUNNING, "next-job", 13)
@@ -253,11 +253,11 @@ def test_receipt_survives_session_restart_and_does_not_touch_a_new_run(db):
     [(True, "INTERRUPT", "MANUAL"), (False, "SYSTEM_INTERRUPT", "ABNORMAL")],
 )
 def test_interrupt_command_atomically_persists_its_stop_intent(db, user_requested, trigger, kind):
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
     from app.domains.task.services.task_session_control_service import _accept_interrupt_command
 
     task = seed(db)
-    job = SddAiJob(
+    job = AiJob(
         id="job",
         workspace_id=task.workspace_id,
         task_id=task.id,
@@ -273,9 +273,9 @@ def test_interrupt_command_atomically_persists_its_stop_intent(db, user_requeste
     )
     assert receipt["interrupt_kind"] == kind
     with Session(db.get_bind()) as restarted:
-        assert restarted.get(SddTask, task.id).status == S.INTERRUPTED
-        assert restarted.get(SddTask, task.id).interrupt_kind == kind
-        stopped = restarted.get(SddAiJob, job.id)
+        assert restarted.get(Task, task.id).status == S.INTERRUPTED
+        assert restarted.get(Task, task.id).interrupt_kind == kind
+        stopped = restarted.get(AiJob, job.id)
         assert stopped.cancel_requested_at is not None
         assert stopped.context_json["termination_mode"] == "INTERRUPT"
         assert stopped.context_json["interrupt_kind"] == kind
@@ -359,7 +359,7 @@ def test_pre_input_turn_uses_input_transition_and_binds_its_actual_job(db):
 
 def test_stale_job_interruption_cannot_overwrite_new_session_metadata(db):
     from app.agents.contract import AttemptFinalizerEvidence
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
     from app.domains.ai.services.ai_job_convergence_service import (
         AttemptConvergenceRequest,
         _apply_task_interrupt_in_txn,
@@ -368,7 +368,7 @@ def test_stale_job_interruption_cannot_overwrite_new_session_metadata(db):
     task = seed(db)
     task.session_id = "new-session"
     task.interrupt_reason = None
-    job = SddAiJob(
+    job = AiJob(
         id="old-job",
         workspace_id=task.workspace_id,
         task_id=task.id,

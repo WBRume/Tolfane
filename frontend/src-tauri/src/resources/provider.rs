@@ -67,7 +67,7 @@ pub fn fork(dir: &Path, key: &str, cwd: &Path) -> Result<String> {
         h["type"] == "session" && h["id"] == key,
         "DSH_SESSION_HEADER_INVALID"
     );
-    let next = format!("session-tf-revert-{}", id().replace('-', ""));
+    let next = format!("session-revert-{}", id().replace('-', ""));
     h["id"] = json!(next);
     h["cwd"] = json!(cwd);
     let mut expected = 0;
@@ -123,7 +123,7 @@ pub fn fork(dir: &Path, key: &str, cwd: &Path) -> Result<String> {
 }
 pub fn cleanup(root: &Path, id: &str) -> Result<()> {
     ensure!(
-        regex::Regex::new("^session-tf-revert-[a-f0-9]{32}$")?.is_match(id),
+        regex::Regex::new("^session-revert-[a-f0-9]{32}$")?.is_match(id),
         "DSH_FORK_OWNERSHIP_REQUIRED"
     );
     if let Some(file) = locate(root, id)? {

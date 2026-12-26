@@ -49,15 +49,15 @@ class VerificationRunStatus(str, PyEnum):
     CANCELLED = "cancelled"
 
 
-class SddTaskChangeProposal(Base):
-    __tablename__ = "sdd_task_change_proposals"
+class TaskChangeProposal(Base):
+    __tablename__ = "task_change_proposals"
     __table_args__ = (
         UniqueConstraint("task_id", "proposal_no", name="uq_task_change_proposals_task_proposal_no"),
         UniqueConstraint("task_id", "patch_set_no", name="uq_task_change_proposals_task_patch_set_no"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     proposal_no = Column(Integer, nullable=False)
     patch_set_no = Column(Integer, nullable=False)
@@ -77,40 +77,40 @@ class SddTaskChangeProposal(Base):
     deletions = Column(Integer, nullable=False, default=0)
     summary = Column(Text, nullable=True)
     risk_notes = Column(Text, nullable=True)
-    patch_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    patch_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     patch_asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="change_proposals")
+    task = relationship("Task", back_populates="change_proposals")
     workspace = relationship("Workspace")
-    patch_asset = relationship("SddAsset", foreign_keys=[patch_asset_id])
-    patch_asset_version = relationship("SddAssetVersion", foreign_keys=[patch_asset_version_id])
+    patch_asset = relationship("Asset", foreign_keys=[patch_asset_id])
+    patch_asset_version = relationship("AssetVersion", foreign_keys=[patch_asset_version_id])
     files = relationship(
-        "SddTaskChangeProposalFile",
+        "TaskChangeProposalFile",
         back_populates="proposal",
         cascade="all, delete-orphan",
     )
     verification_runs = relationship(
-        "SddTaskVerificationRun",
+        "TaskVerificationRun",
         back_populates="proposal",
         cascade="all, delete-orphan",
     )
     conflict_reports = relationship(
-        "SddTaskConflictReport",
+        "TaskConflictReport",
         back_populates="proposal",
         cascade="all, delete-orphan",
     )
     repo_patches = relationship(
-        "SddTaskChangeProposalRepo",
+        "TaskChangeProposalRepo",
         back_populates="proposal",
         cascade="all, delete-orphan",
-        order_by="SddTaskChangeProposalRepo.created_at.asc()",
+        order_by="TaskChangeProposalRepo.created_at.asc()",
     )
 
     @property
@@ -118,15 +118,15 @@ class SddTaskChangeProposal(Base):
         return list(self.repo_patches)
 
 
-class SddTaskChangeProposalRepo(Base):
+class TaskChangeProposalRepo(Base):
     """Per-repository patch details of a multi-repository change proposal."""
 
-    __tablename__ = "sdd_task_change_proposal_repos"
+    __tablename__ = "task_change_proposal_repos"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     proposal_id = Column(
         String(36),
-        ForeignKey("sdd_task_change_proposals.id", ondelete="CASCADE"),
+        ForeignKey("task_change_proposals.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -148,36 +148,36 @@ class SddTaskChangeProposalRepo(Base):
     deletions = Column(Integer, nullable=False, default=0)
     patch_asset_id = Column(
         String(36),
-        ForeignKey("sdd_assets.id", ondelete="SET NULL"),
+        ForeignKey("assets.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     patch_asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    proposal = relationship("SddTaskChangeProposal", back_populates="repo_patches")
-    repository = relationship("SddManagementRepository")
-    patch_asset = relationship("SddAsset", foreign_keys=[patch_asset_id])
-    patch_asset_version = relationship("SddAssetVersion", foreign_keys=[patch_asset_version_id])
+    proposal = relationship("TaskChangeProposal", back_populates="repo_patches")
+    repository = relationship("ManagementRepository")
+    patch_asset = relationship("Asset", foreign_keys=[patch_asset_id])
+    patch_asset_version = relationship("AssetVersion", foreign_keys=[patch_asset_version_id])
     files = relationship(
-        "SddTaskChangeProposalFile",
+        "TaskChangeProposalFile",
         back_populates="proposal_repo",
     )
 
 
-class SddTaskChangeProposalFile(Base):
-    __tablename__ = "sdd_task_change_proposal_files"
+class TaskChangeProposalFile(Base):
+    __tablename__ = "task_change_proposal_files"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     proposal_id = Column(
         String(36),
-        ForeignKey("sdd_task_change_proposals.id", ondelete="CASCADE"),
+        ForeignKey("task_change_proposals.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -192,7 +192,7 @@ class SddTaskChangeProposalFile(Base):
     )
     proposal_repo_id = Column(
         String(36),
-        ForeignKey("sdd_task_change_proposal_repos.id", ondelete="SET NULL"),
+        ForeignKey("task_change_proposal_repos.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -206,20 +206,20 @@ class SddTaskChangeProposalFile(Base):
     is_binary = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    proposal = relationship("SddTaskChangeProposal", back_populates="files")
-    repository = relationship("SddManagementRepository")
-    proposal_repo = relationship("SddTaskChangeProposalRepo", back_populates="files")
+    proposal = relationship("TaskChangeProposal", back_populates="files")
+    repository = relationship("ManagementRepository")
+    proposal_repo = relationship("TaskChangeProposalRepo", back_populates="files")
 
 
-class SddTaskVerificationRun(Base):
-    __tablename__ = "sdd_task_verification_runs"
+class TaskVerificationRun(Base):
+    __tablename__ = "task_verification_runs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     proposal_id = Column(
         String(36),
-        ForeignKey("sdd_task_change_proposals.id", ondelete="CASCADE"),
+        ForeignKey("task_change_proposals.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -238,10 +238,10 @@ class SddTaskVerificationRun(Base):
     base_commit_sha = Column(String(64), nullable=False)
     local_head_sha = Column(String(64), nullable=True)
     log_excerpt = Column(Text, nullable=True)
-    log_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    log_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     log_asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -249,23 +249,23 @@ class SddTaskVerificationRun(Base):
     finished_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="verification_runs")
+    task = relationship("Task", back_populates="verification_runs")
     workspace = relationship("Workspace")
-    proposal = relationship("SddTaskChangeProposal", back_populates="verification_runs")
+    proposal = relationship("TaskChangeProposal", back_populates="verification_runs")
     user = relationship("User")
-    log_asset = relationship("SddAsset", foreign_keys=[log_asset_id])
-    log_asset_version = relationship("SddAssetVersion", foreign_keys=[log_asset_version_id])
+    log_asset = relationship("Asset", foreign_keys=[log_asset_id])
+    log_asset_version = relationship("AssetVersion", foreign_keys=[log_asset_version_id])
 
 
-class SddTaskConflictReport(Base):
-    __tablename__ = "sdd_task_conflict_reports"
+class TaskConflictReport(Base):
+    __tablename__ = "task_conflict_reports"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     proposal_id = Column(
         String(36),
-        ForeignKey("sdd_task_change_proposals.id", ondelete="CASCADE"),
+        ForeignKey("task_change_proposals.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -277,21 +277,21 @@ class SddTaskConflictReport(Base):
     conflicted_files_json = Column(JSON, nullable=True)
     git_apply_stderr = Column(Text, nullable=True)
     conflict_excerpt = Column(Text, nullable=True)
-    report_asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="SET NULL"), nullable=True, index=True)
+    report_asset_id = Column(String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True)
     report_asset_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="conflict_reports")
+    task = relationship("Task", back_populates="conflict_reports")
     workspace = relationship("Workspace")
-    proposal = relationship("SddTaskChangeProposal", back_populates="conflict_reports")
+    proposal = relationship("TaskChangeProposal", back_populates="conflict_reports")
     user = relationship("User")
-    report_asset = relationship("SddAsset", foreign_keys=[report_asset_id])
-    report_asset_version = relationship("SddAssetVersion", foreign_keys=[report_asset_version_id])
+    report_asset = relationship("Asset", foreign_keys=[report_asset_id])
+    report_asset_version = relationship("AssetVersion", foreign_keys=[report_asset_version_id])
 
 
 # Late import registers mgmt_* FK target tables into Base.metadata for

@@ -100,7 +100,7 @@ def cloned_public_repo(
     source_subdir: str | None = None,
 ) -> Iterator[str]:
     repo_ref = parse_public_repo_url(repo_url)
-    with tempfile.TemporaryDirectory(prefix="sdd_skill_import_") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="skill_import_") as temp_dir:
         repo_root = os.path.join(temp_dir, "repo")
         try:
             if skill_name:

@@ -47,6 +47,6 @@ export interface TaskFloatWindowApi {
 
 declare global {
   interface Window {
-    sddTaskFloat?: TaskFloatWindowApi
+    taskFloatControls?: TaskFloatWindowApi
   }
 }

@@ -10,12 +10,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.auth.models.user import User, Workspace
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent
 from app.domains.notification.types import EVENT_CATALOG, EventDefinition
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 LONG_RUN_SECONDS = 10
 
@@ -49,7 +49,7 @@ def run_state(job):
 
 
 def task_context(db, *, task_id, workspace_id, initiator_id):
-    task = db.get(SddTask, task_id) if task_id else None
+    task = db.get(Task, task_id) if task_id else None
     workspace = db.get(Workspace, workspace_id) if workspace_id else None
     creator = db.get(User, initiator_id)
     return {
@@ -149,7 +149,7 @@ def capture_flush(db):
         job = None
         prompt = None
         if value(message.role) == "assistant" and isinstance(confirmation, dict):
-            job = db.query(SddAiJob).filter(SddAiJob.id == confirmation.get("job_id")).with_for_update().first()
+            job = db.query(AiJob).filter(AiJob.id == confirmation.get("job_id")).with_for_update().first()
             if job and job.awareness_state and value(job.status) in {"RUNNING", "WAITING_HITL"}:
                 interaction = str(confirmation.get("interaction_id") or "")
                 if interaction:
@@ -157,8 +157,8 @@ def capture_flush(db):
                     prompt = message.content
         elif value(message.role) == "assistant" and isinstance(resolution, dict):
             job = (
-                db.query(SddAiJob)
-                .filter(SddAiJob.id == resolution.get("job_id"), SddAiJob.task_id == message.task_id)
+                db.query(AiJob)
+                .filter(AiJob.id == resolution.get("job_id"), AiJob.task_id == message.task_id)
                 .with_for_update()
                 .first()
             )
@@ -170,7 +170,7 @@ def capture_flush(db):
             parent = db.get(ChatMessage, metadata.get("reply_to_message_id"))
             parent_meta = parent.metadata_json if parent and isinstance(parent.metadata_json, dict) else {}
             parent_confirmation = parent_meta.get("confirmation") or {}
-            job = db.query(SddAiJob).filter(SddAiJob.id == parent_confirmation.get("job_id")).with_for_update().first()
+            job = db.query(AiJob).filter(AiJob.id == parent_confirmation.get("job_id")).with_for_update().first()
             if job and job.awareness_state:
                 job.awareness_pending_json = [
                     item for item in job.awareness_pending_json or [] if item != metadata["interaction_id"]
@@ -178,7 +178,7 @@ def capture_flush(db):
         if job:
             capture_job(db, job, summary=prompt)
     for job in list(db.dirty):
-        if isinstance(job, SddAiJob) and inspect(job).attrs.status.history.has_changes():
+        if isinstance(job, AiJob) and inspect(job).attrs.status.history.has_changes():
             capture_job(db, job)
 
 
@@ -241,7 +241,7 @@ def capture_inbox(
     event_id = str(uuid4())
     event_type = event.event_type
     if not actor_id:
-        task = db.get(SddTask, task_id) if task_id else None
+        task = db.get(Task, task_id) if task_id else None
         actor_id = task.creator_id if task else recipient_ids[0]
     context = task_context(db, task_id=task_id, workspace_id=workspace_id, initiator_id=actor_id)
     event_key = sha256(dedupe_key.encode()).hexdigest() if dedupe_key else event_id

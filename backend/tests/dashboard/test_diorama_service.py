@@ -24,24 +24,24 @@ if BACKEND_ROOT not in sys.path:
 
 from app.core.subprocess_runner import run_git  # noqa: E402
 from app.dependencies import get_db  # noqa: E402
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob  # noqa: E402
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus  # noqa: E402
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole  # noqa: E402
 from app.domains.auth.services.auth_service import create_access_token  # noqa: E402
 from app.domains.dashboard.routers.dashboard import router  # noqa: E402
 from app.domains.dashboard.services import diorama_repository, diorama_service  # noqa: E402
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType  # noqa: E402
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus  # noqa: E402
-from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus  # noqa: E402
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState  # noqa: E402
 from app.domains.workflow.models.task_change import (  # noqa: E402
     ChangeProposalFileType,
     ChangeProposalStatus,
-    SddTaskChangeProposal,
-    SddTaskChangeProposalFile,
-    SddTaskChangeProposalRepo,
+    TaskChangeProposal,
+    TaskChangeProposalFile,
+    TaskChangeProposalRepo,
 )
 from app.domains.workspace.models.workspace_repository import (  # noqa: E402
-    SddWorkspaceRepository,
+    WorkspaceRepository,
     WorkspaceRepositoryState,
 )
 
@@ -88,7 +88,7 @@ def _init_git_repo(repo_dir: Path, files: dict[str, str], message: str) -> None:
 
 
 def _task_message(
-    task: SddTask,
+    task: Task,
     created_at: datetime | None = None,
     *,
     role: MessageRole = MessageRole.USER,
@@ -145,7 +145,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
     user = User(id="u-1", email="dev@example.com", hashed_password="x", display_name="林工")
     ws = Workspace(id="ws-dio-1", name="MultiRepo WS", owner_id=user.id)
     member = WorkspaceMember(workspace_id=ws.id, user_id=user.id, role=WorkspaceRole.OWNER)
-    repo_fe = SddWorkspaceRepository(
+    repo_fe = WorkspaceRepository(
         id="wr-fe",
         workspace_id=ws.id,
         repo_url="https://git.local/web-fe.git",
@@ -155,7 +155,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         base_dir=str(fe_dir),
         state=WorkspaceRepositoryState.READY,
     )
-    repo_be = SddWorkspaceRepository(
+    repo_be = WorkspaceRepository(
         id="wr-be",
         workspace_id=ws.id,
         repo_url="https://git.local/core-be.git",
@@ -165,7 +165,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         base_dir=str(be_dir),
         state=WorkspaceRepositoryState.READY,
     )
-    repo_missing = SddWorkspaceRepository(
+    repo_missing = WorkspaceRepository(
         id="wr-missing",
         workspace_id=ws.id,
         repo_url="https://git.local/uncloned.git",
@@ -175,14 +175,14 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         base_dir=str(tmp_path / "does-not-exist"),
         state=WorkspaceRepositoryState.PENDING,
     )
-    task = SddTask(
+    task = Task(
         id="task-dio-1",
         workspace_id=ws.id,
         creator_id=user.id,
         name="打通多仓看板接口与页面",
         status=TaskStatus.RUNNING,
     )
-    binding = SddTaskRepository(
+    binding = TaskRepository(
         task_id=task.id,
         repo_url=repo_fe.repo_url,
         repo_name=repo_fe.repo_name,
@@ -191,7 +191,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         rel_path="web-fe",
         state=TaskRepositoryState.READY,
     )
-    proposal = SddTaskChangeProposal(
+    proposal = TaskChangeProposal(
         id="prop-1",
         task_id=task.id,
         workspace_id=ws.id,
@@ -202,7 +202,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         base_commit_sha="abc123",
         cloud_task_branch="task/task-dio-1",
     )
-    prop_repo = SddTaskChangeProposalRepo(
+    prop_repo = TaskChangeProposalRepo(
         id="pr-1",
         proposal_id=proposal.id,
         repo_url=repo_fe.repo_url,
@@ -212,7 +212,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
         base_commit_sha="abc123",
         cloud_task_branch="task/task-dio-1",
     )
-    prop_file = SddTaskChangeProposalFile(
+    prop_file = TaskChangeProposalFile(
         id="pf-1",
         proposal_id=proposal.id,
         proposal_repo_id=prop_repo.id,
@@ -263,14 +263,14 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
     assert result.tasks[0].added == 18
     assert result.tasks[0].deleted == 4
 
-    ambiguous_file = SddTaskChangeProposalFile(
+    ambiguous_file = TaskChangeProposalFile(
         proposal_id=proposal.id,
         file_path="app/domains/task/service.py",
         change_type=ChangeProposalFileType.MODIFIED,
         insertions=7,
         deletions=1,
     )
-    second_binding = SddTaskRepository(
+    second_binding = TaskRepository(
         task_id=task.id,
         repo_url=repo_be.repo_url,
         repo_name=repo_be.repo_name,
@@ -287,7 +287,7 @@ def test_get_repo_diorama_scans_real_multi_repos_and_links_tasks(db: Session, tm
     assert older_patch.tasks[0].added == 25
 
     db.add(
-        SddTaskChangeProposal(
+        TaskChangeProposal(
             task_id=task.id,
             workspace_id=ws.id,
             proposal_no=2,
@@ -526,7 +526,7 @@ def test_conditional_diorama_checks_permissions_and_projection_versions(db: Sess
     _init_git_repo(tmp_path, {"code.py": "value = 1\n"}, "source")
     user = User(id="conditional-user", email="conditional@example.com", hashed_password="x", display_name="Before")
     ws = Workspace(id="conditional-ws", name="Conditional", owner_id=user.id)
-    repo = SddWorkspaceRepository(
+    repo = WorkspaceRepository(
         workspace_id=ws.id,
         repo_url="https://git.local/example.git",
         repo_name="example",
@@ -573,7 +573,7 @@ def test_conditional_diorama_checks_permissions_and_projection_versions(db: Sess
         member_changed = changed(binding_changed.headers["etag"])
         assert member_changed.json()["members"][0]["display_name"] == "After"
 
-        task = SddTask(
+        task = Task(
             id="conditional-task", workspace_id=ws.id, creator_id=user.id, name="Latest", status=TaskStatus.RUNNING
         )
         db.add_all([task, _task_message(task)])
@@ -648,7 +648,7 @@ def test_get_repo_diorama_repo_less_workspace_omits_empty_legacy_slab(db: Sessio
     user = User(id="u-rl", email="rl@example.com", hashed_password="x", display_name="yk")
     ws = Workspace(id="ws-repoless-1", name="workspace", owner_id=user.id, project_path=str(ws_dir))
     member = WorkspaceMember(workspace_id=ws.id, user_id=user.id, role=WorkspaceRole.OWNER)
-    task = SddTask(
+    task = Task(
         id="task-rl-1",
         workspace_id=ws.id,
         creator_id=user.id,
@@ -678,8 +678,8 @@ def test_get_repo_diorama_ranks_recent_conversation_and_execution_activity(db: S
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     old = now - timedelta(days=90)
 
-    def make_task(task_id: str, status: TaskStatus, timestamp: datetime = old) -> SddTask:
-        return SddTask(
+    def make_task(task_id: str, status: TaskStatus, timestamp: datetime = old) -> Task:
+        return Task(
             id=task_id,
             workspace_id=workspace.id,
             creator_id=user.id,
@@ -690,7 +690,7 @@ def test_get_repo_diorama_ranks_recent_conversation_and_execution_activity(db: S
         )
 
     def make_job(
-        task: SddTask,
+        task: Task,
         *,
         status: AiJobStatus = AiJobStatus.SUCCESS,
         channel: AiJobChannel = AiJobChannel.TASK_CHAT,
@@ -699,8 +699,8 @@ def test_get_repo_diorama_ranks_recent_conversation_and_execution_activity(db: S
         visibility: str = "workspace",
         session_generation: int | None = None,
         session_turn_id: str | None = None,
-    ) -> SddAiJob:
-        return SddAiJob(
+    ) -> AiJob:
+        return AiJob(
             task_id=task.id,
             workspace_id=task.workspace_id,
             creator_id=task.creator_id,

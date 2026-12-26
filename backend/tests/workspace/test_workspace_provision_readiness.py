@@ -14,7 +14,7 @@ from app.domains.ai.models.ai_job import AiJobStatus
 from app.domains.ai.models.job_history import JobEvent
 from app.domains.ai.services import queue_service
 from app.domains.auth.models.user import User, Workspace
-from app.domains.management.models.management import SddManagementRepository
+from app.domains.management.models.management import ManagementRepository
 from app.domains.system_config.services import system_config_service as configs
 from app.domains.task.services import git_worktree_service as git
 from app.domains.workflow.models.provision_job import ProvisionJobStatus, ProvisionJobType
@@ -48,7 +48,7 @@ def workspace_job(db, tmp_path, monkeypatch):
         _git(source, "tag", "v1")
         _git(source, "checkout", "main")
         db.add(
-            SddManagementRepository(
+            ManagementRepository(
                 id=f"repo-{index}",
                 name=f"repo-{index}",
                 git_url=str(source),

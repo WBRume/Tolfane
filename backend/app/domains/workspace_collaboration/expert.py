@@ -8,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from app.domains.auth.models.user import WorkspaceMember
 from app.domains.notification.services.notification_service import create_notifications
 from app.domains.task.models.chat import ChatMessage, MessageRole
-from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput, SddTaskPreInputContribution
+from app.domains.task.models.pre_input import PreInputStatus, TaskPreInput, TaskPreInputContribution
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.workspace_host.joint.trees import digest
 
 from . import followup, joint, service
@@ -18,9 +18,7 @@ from .models import CollaborationOperation, CollaborationState
 
 
 def _assign(db, workspace, choices):
-    tasks = {
-        t.id: t for t in db.query(SddTask).filter(SddTask.workspace_id == workspace, SddTask.id.in_(choices)).all()
-    }
+    tasks = {t.id: t for t in db.query(Task).filter(Task.workspace_id == workspace, Task.id.in_(choices)).all()}
     if set(tasks) != set(choices):
         service._fail("JOINT_CHANGED", "Conflict participants changed")
     experts = {uid for (uid,) in db.query(WorkspaceMember.user_id).filter_by(workspace_id=workspace, is_expert=True)}
@@ -30,12 +28,12 @@ def _assign(db, workspace, choices):
     # An invitation or following a task is not a contribution to this generation.
     messages = (
         db.query(ChatMessage)
-        .join(SddTask, ChatMessage.task_id == SddTask.id)
+        .join(Task, ChatMessage.task_id == Task.id)
         .filter(
             ChatMessage.task_id.in_(choices),
             ChatMessage.workspace_id == workspace,
             ChatMessage.role == MessageRole.USER,
-            ChatMessage.session_generation == SddTask.session_generation,
+            ChatMessage.session_generation == Task.session_generation,
         )
     )
     peers = defaultdict(set)
@@ -44,16 +42,16 @@ def _assign(db, workspace, choices):
     ):
         peers[t].add(uid)
     submitted = (
-        messages.join(SddTaskPreInput, SddTaskPreInput.submitted_message_id == ChatMessage.id)
-        .join(SddTaskPreInputContribution, SddTaskPreInputContribution.pre_input_id == SddTaskPreInput.id)
+        messages.join(TaskPreInput, TaskPreInput.submitted_message_id == ChatMessage.id)
+        .join(TaskPreInputContribution, TaskPreInputContribution.pre_input_id == TaskPreInput.id)
         .filter(
-            SddTaskPreInput.workspace_id == workspace,
-            SddTaskPreInput.task_id == ChatMessage.task_id,
-            SddTaskPreInput.status == PreInputStatus.SUBMITTED,
-            SddTaskPreInputContribution.user_id.in_(experts),
+            TaskPreInput.workspace_id == workspace,
+            TaskPreInput.task_id == ChatMessage.task_id,
+            TaskPreInput.status == PreInputStatus.SUBMITTED,
+            TaskPreInputContribution.user_id.in_(experts),
         )
     )
-    for t, uid in submitted.with_entities(ChatMessage.task_id, SddTaskPreInputContribution.user_id):
+    for t, uid in submitted.with_entities(ChatMessage.task_id, TaskPreInputContribution.user_id):
         peers[t].add(uid)
     return tasks, "participant", peers
 
@@ -243,9 +241,9 @@ def decide(db, task, user_id, request):
     except IntegrityError:
         service._fail("JOINT_CHANGED", "This version was already decided")
     tasks = (
-        db.query(SddTask)
-        .filter(SddTask.workspace_id == task.workspace_id, SddTask.id.in_(ids))
-        .order_by(SddTask.id)
+        db.query(Task)
+        .filter(Task.workspace_id == task.workspace_id, Task.id.in_(ids))
+        .order_by(Task.id)
         .with_for_update()
         .all()
     )

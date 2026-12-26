@@ -160,7 +160,7 @@ export function useChatViewModel() {
   const chatDecision = useChatDecision()
 
   // ─── 工作台模式与滚动 ───
-  const CHAT_WORKBENCH_MODE_KEY = 'sdd.chat.workbench.mode'
+  const CHAT_WORKBENCH_MODE_KEY = 'chat.workbench.mode'
   const chatWorkbenchMode = ref<ChatWorkbenchMode>('platform')
   const workbenchScroll = useChatWorkbenchScroll({
     activeMode: chatWorkbenchMode,

@@ -13,10 +13,10 @@ from app.agents.errors import AgentError, AgentSteeringClosedError, AgentSteerin
 from app.core.distributed_lock import lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.services import chat_images, reading_capture_service, task_session_service
 from app.domains.task.services.chat_submission_service import SubmissionError, require_chat_actor, wake_event_publisher
@@ -43,7 +43,7 @@ def _prepare(
     db: Session, *, ws_id, task_id, actor_id, job_id, client_id, content, image_ids, message_id, run_token, session_id
 ) -> tuple[dict, int | None, tuple[AgentInputImage, ...]]:
     # Match Job convergence and message reading capture: Task before Job.
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one_or_none()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one_or_none()
     if task is None:
         raise SubmissionError("Task not found", "TASK_NOT_FOUND", 404)
     require_chat_actor(db, task, actor_id)
@@ -65,10 +65,7 @@ def _prepare(
     except ValueError as exc:
         raise SubmissionError(str(exc), "REPOSITORY_UPDATE_BUSY") from exc
     job = (
-        db.query(SddAiJob)
-        .filter_by(id=job_id, task_id=task_id, channel=AiJobChannel.TASK_CHAT)
-        .with_for_update()
-        .first()
+        db.query(AiJob).filter_by(id=job_id, task_id=task_id, channel=AiJobChannel.TASK_CHAT).with_for_update().first()
     )
     if (
         job is None
@@ -126,7 +123,7 @@ async def mark_delivered(job_id: str, message_id: str) -> None:
     await wake_event_publisher()
 
 
-def finalize_in_txn(db: Session, job: SddAiJob) -> None:
+def finalize_in_txn(db: Session, job: AiJob) -> None:
     steering = ChatMessage.metadata_json["steering"]
     messages = (
         db.query(ChatMessage)

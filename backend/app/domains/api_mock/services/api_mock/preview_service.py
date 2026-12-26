@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.domains.api_mock.models.api_mock import ApiMockRuleMode, SddApiMockEndpoint, SddApiMockProject, SddApiMockRule
+from app.domains.api_mock.models.api_mock import ApiMockEndpoint, ApiMockProject, ApiMockRule, ApiMockRuleMode
 
 from .endpoint_service import get_endpoint
 from .mock_case_service import get_mock_case, list_mock_cases_for_endpoint
@@ -54,7 +54,7 @@ def _build_no_match_payload(
 
 
 def _case_matchers_satisfied(
-    case: SddApiMockRule,
+    case: ApiMockRule,
     *,
     path_params: dict[str, str],
     query: dict[str, Any] | None,
@@ -104,20 +104,20 @@ def _case_matchers_satisfied(
 
 def _resolve_automatic_mock_case(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     endpoint_id: str,
     *,
     path_params: dict[str, str],
     query: dict[str, Any] | None,
     body: Any | None,
-) -> tuple[SddApiMockRule | None, list[str]]:
+) -> tuple[ApiMockRule | None, list[str]]:
     cases = list_mock_cases_for_endpoint(db, project, endpoint_id)
     enabled_cases = [item for item in cases if item.enabled]
     checked_case_ids = [item.id for item in enabled_cases]
     if not enabled_cases:
         return None, checked_case_ids
 
-    matched_cases: list[tuple[int, SddApiMockRule]] = []
+    matched_cases: list[tuple[int, ApiMockRule]] = []
     for case in enabled_cases:
         matched, specificity = _case_matchers_satisfied(
             case,
@@ -277,7 +277,7 @@ def _restc_command(ws_id: str, task_id: str, method: str, path: str) -> str:
 
 def execute_preview(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     ws_id: str,
     task_id: str,
@@ -302,7 +302,7 @@ def execute_preview(
     if path_params is None:
         raise ValueError("Path mismatch with selected endpoint")
 
-    rule: SddApiMockRule | None = None
+    rule: ApiMockRule | None = None
     checked_case_ids: list[str] = []
     if mock_case_id:
         rule = get_mock_case(db, project, mock_case_id)
@@ -392,21 +392,21 @@ def execute_preview(
 
 def _find_endpoint_by_method_path(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     method: str,
     path: str,
-) -> SddApiMockEndpoint | None:
+) -> ApiMockEndpoint | None:
     source_id = project.active_source_version_id
     if not source_id:
         return None
 
     candidates = (
-        db.query(SddApiMockEndpoint)
+        db.query(ApiMockEndpoint)
         .filter(
-            SddApiMockEndpoint.project_id == project.id,
-            SddApiMockEndpoint.source_version_id == source_id,
-            SddApiMockEndpoint.method == method.upper(),
+            ApiMockEndpoint.project_id == project.id,
+            ApiMockEndpoint.source_version_id == source_id,
+            ApiMockEndpoint.method == method.upper(),
         )
         .all()
     )
@@ -421,7 +421,7 @@ def _find_endpoint_by_method_path(
 
 def execute_gateway(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     ws_id: str,
     task_id: str,

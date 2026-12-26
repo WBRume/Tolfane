@@ -11,12 +11,12 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
 from app.core.timestamps import utc_isoformat
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import constants as ai_job_constants
 from app.domains.ai.services.jobs import store as ai_job_store
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services import task_confirmation_service, task_session_snapshot_service
 from app.domains.task.services.chat_images import CHAT_IMAGES_KEY
@@ -154,7 +154,7 @@ def _prepare_chat_turn_sync(
     checkpoint 失败仅留下一次多余的 revision 推进（单调、无 job 引用，无副作用），
     消息/turn/job 仍只在持久化段可见，维持"checkpoint 先于消息可见"的边界。
     """
-    task = db.query(SddTask).filter(SddTask.id == task_id).with_for_update().first()
+    task = db.query(Task).filter(Task.id == task_id).with_for_update().first()
     if not task:
         raise TaskSessionUndoError("Task not found", code="TASK_NOT_FOUND", status_code=404)
     from app.domains.task.services.chat_submission_service import assert_no_preparing_submission
@@ -164,10 +164,10 @@ def _prepare_chat_turn_sync(
     if is_terminal(task.status):
         raise TaskSessionUndoError("Terminal tasks cannot accept messages", code="TASK_TERMINAL")
     active_job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.task_id == task_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
             ai_job_store.blocking_attempt_predicate(),
         )
         .first()
@@ -285,7 +285,7 @@ def _persist_chat_turn_sync(
     revision = int(prepared["revision"])
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().one()
     if (
         is_terminal(task.status)
         or int(task.session_generation or 0) != generation
@@ -389,10 +389,10 @@ def _persist_chat_turn_sync(
     _supersede_interrupted_job(db, submission, job.id)
     _apply_initialization(db, task, prepared, job, checkpoint_root)
     if submission is not None and metadata.get("_collaboration_control") and metadata.get("pre_input_id"):
-        from app.domains.task.models.pre_input import PreInputStatus, SddTaskPreInput
+        from app.domains.task.models.pre_input import PreInputStatus, TaskPreInput
 
         pre_input = (
-            db.query(SddTaskPreInput)
+            db.query(TaskPreInput)
             .filter_by(
                 id=metadata["pre_input_id"],
                 task_id=task_id,
@@ -448,7 +448,7 @@ def _supersede_interrupted_job(db: Session, submission, new_job_id: str) -> None
     if not old_job_id:
         return
     prior = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter_by(id=old_job_id, task_id=submission.task_id, status=AiJobStatus.INTERRUPTED)
         .populate_existing()
         .with_for_update()
@@ -575,9 +575,7 @@ async def create_task_chat_turn(
             from app.domains.task.services.initialization.state import current
 
             try:
-                committed_or_unknown = await run_db_txn(
-                    lambda db: bool(current(db.get(SddTask, task_id)).get("job_id"))
-                )
+                committed_or_unknown = await run_db_txn(lambda db: bool(current(db.get(Task, task_id)).get("job_id")))
             except Exception:
                 committed_or_unknown = True
         if checkpoint_root and not committed_or_unknown:
@@ -598,7 +596,7 @@ async def create_task_chat_turn(
 def persist_confirmation_reply(
     db: Session,
     *,
-    task: SddTask,
+    task: Task,
     parent: ChatMessage,
     actor_user_id: str,
     content: str,

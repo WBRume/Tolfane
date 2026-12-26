@@ -6,7 +6,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User, WorkspaceMember
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 
 
@@ -16,19 +16,19 @@ def _build_skill_scope_query(
     scope: str = "all",
 ):
     normalized_scope = (scope or "all").lower()
-    query = db.query(SddSkill)
+    query = db.query(Skill)
 
     if normalized_scope == "global":
-        query = query.filter(SddSkill.dimension == SkillDimension.GLOBAL)
+        query = query.filter(Skill.dimension == SkillDimension.GLOBAL)
     elif normalized_scope == "workspace":
         query = query.filter(
-            SddSkill.dimension == SkillDimension.WORKSPACE,
-            SddSkill.workspace_id == workspace_id,
+            Skill.dimension == SkillDimension.WORKSPACE,
+            Skill.workspace_id == workspace_id,
         )
     else:
         query = query.filter(
-            (SddSkill.dimension == SkillDimension.GLOBAL)
-            | ((SddSkill.dimension == SkillDimension.WORKSPACE) & (SddSkill.workspace_id == workspace_id))
+            (Skill.dimension == SkillDimension.GLOBAL)
+            | ((Skill.dimension == SkillDimension.WORKSPACE) & (Skill.workspace_id == workspace_id))
         )
 
     return query
@@ -43,7 +43,7 @@ def _build_skill_scope_query_for_user(
 ):
     normalized_scope = (scope or "all").lower()
     normalized_workspace_id = str(workspace_id or "").strip() or None
-    query = db.query(SddSkill)
+    query = db.query(Skill)
 
     if normalized_workspace_id:
         if not skill_catalog_policy._is_workspace_member(db, normalized_workspace_id, user_id):
@@ -54,22 +54,22 @@ def _build_skill_scope_query_for_user(
     member_workspace_ids = [str(row[0]) for row in member_workspace_rows if row and row[0]]
 
     if normalized_scope == "global":
-        return query.filter(SddSkill.dimension == SkillDimension.GLOBAL)
+        return query.filter(Skill.dimension == SkillDimension.GLOBAL)
 
     if normalized_scope == "workspace":
         if not member_workspace_ids:
-            return query.filter(SddSkill.id == "__NO_MATCH__")
+            return query.filter(Skill.id == "__NO_MATCH__")
         return query.filter(
-            SddSkill.dimension == SkillDimension.WORKSPACE,
-            SddSkill.workspace_id.in_(member_workspace_ids),
+            Skill.dimension == SkillDimension.WORKSPACE,
+            Skill.workspace_id.in_(member_workspace_ids),
         )
 
     # all
     if not member_workspace_ids:
-        return query.filter(SddSkill.dimension == SkillDimension.GLOBAL)
+        return query.filter(Skill.dimension == SkillDimension.GLOBAL)
     return query.filter(
-        (SddSkill.dimension == SkillDimension.GLOBAL)
-        | ((SddSkill.dimension == SkillDimension.WORKSPACE) & (SddSkill.workspace_id.in_(member_workspace_ids)))
+        (Skill.dimension == SkillDimension.GLOBAL)
+        | ((Skill.dimension == SkillDimension.WORKSPACE) & (Skill.workspace_id.in_(member_workspace_ids)))
     )
 
 
@@ -82,7 +82,7 @@ def list_skills_for_workspace_paginated(
     keyword: str | None = None,
     page: int = 1,
     page_size: int = 20,
-) -> tuple[list[SddSkill], int]:
+) -> tuple[list[Skill], int]:
     if not skill_catalog_policy._is_workspace_member(db, workspace_id, user.id):
         raise PermissionError("No access to this workspace")
 
@@ -93,14 +93,14 @@ def list_skills_for_workspace_paginated(
         like_pattern = f"%{normalized_keyword}%"
         query = query.filter(
             or_(
-                SddSkill.name.ilike(like_pattern),
-                SddSkill.description.ilike(like_pattern),
+                Skill.name.ilike(like_pattern),
+                Skill.description.ilike(like_pattern),
             )
         )
 
     total = int(query.count())
     items = (
-        query.order_by(SddSkill.created_at.desc())
+        query.order_by(Skill.created_at.desc())
         .offset((max(page, 1) - 1) * max(page_size, 1))
         .limit(max(page_size, 1))
         .all()
@@ -117,7 +117,7 @@ def list_skills_paginated(
     keyword: str | None = None,
     page: int = 1,
     page_size: int = 20,
-) -> tuple[list[SddSkill], int]:
+) -> tuple[list[Skill], int]:
     query = _build_skill_scope_query_for_user(
         db,
         user.id,
@@ -130,14 +130,14 @@ def list_skills_paginated(
         like_pattern = f"%{normalized_keyword}%"
         query = query.filter(
             or_(
-                SddSkill.name.ilike(like_pattern),
-                SddSkill.description.ilike(like_pattern),
+                Skill.name.ilike(like_pattern),
+                Skill.description.ilike(like_pattern),
             )
         )
 
     total = int(query.count())
     items = (
-        query.order_by(SddSkill.created_at.desc())
+        query.order_by(Skill.created_at.desc())
         .offset((max(page, 1) - 1) * max(page_size, 1))
         .limit(max(page_size, 1))
         .all()
@@ -145,5 +145,5 @@ def list_skills_paginated(
     return items, total
 
 
-def get_skill(db: Session, skill_id: str) -> SddSkill | None:
-    return db.query(SddSkill).filter(SddSkill.id == skill_id).first()
+def get_skill(db: Session, skill_id: str) -> Skill | None:
+    return db.query(Skill).filter(Skill.id == skill_id).first()

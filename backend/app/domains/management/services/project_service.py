@@ -14,17 +14,17 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.logging import audit_log
 from app.domains.management.models.management import (
+    ManagementProduct,
+    ManagementProductVersion,
+    ManagementProject,
+    ManagementProjectProduct,
+    ManagementProjectRelease,
+    ManagementProjectReleaseRepo,
+    ManagementRepository,
     ProjectLifecycleStatus,
     ReleaseRepoKind,
     ReleaseStatus,
     RepoRefType,
-    SddManagementProduct,
-    SddManagementProductVersion,
-    SddManagementProject,
-    SddManagementProjectProduct,
-    SddManagementProjectRelease,
-    SddManagementProjectReleaseRepo,
-    SddManagementRepository,
 )
 from app.domains.management.services import git_ref_service, product_service
 
@@ -105,7 +105,7 @@ def _allowed_lifecycle_targets(current: ProjectLifecycleStatus) -> list[ProjectL
     ]
 
 
-def serialize_project(project: SddManagementProject) -> dict[str, object]:
+def serialize_project(project: ManagementProject) -> dict[str, object]:
     return {
         "id": project.id,
         "name": project.name,
@@ -128,24 +128,24 @@ def list_projects(
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[dict[str, object]], int]:
-    query = db.query(SddManagementProject).options(joinedload(SddManagementProject.products))
+    query = db.query(ManagementProject).options(joinedload(ManagementProject.products))
     normalized_keyword = str(keyword or "").strip()
     if normalized_keyword:
         pattern = f"%{normalized_keyword}%"
         query = query.filter(
             or_(
-                SddManagementProject.name.ilike(pattern),
-                SddManagementProject.code.ilike(pattern),
-                SddManagementProject.customer.ilike(pattern),
-                SddManagementProject.organization.ilike(pattern),
+                ManagementProject.name.ilike(pattern),
+                ManagementProject.code.ilike(pattern),
+                ManagementProject.customer.ilike(pattern),
+                ManagementProject.organization.ilike(pattern),
             )
         )
     if lifecycle_status:
-        query = query.filter(SddManagementProject.lifecycle_status == _normalize_lifecycle(lifecycle_status))
+        query = query.filter(ManagementProject.lifecycle_status == _normalize_lifecycle(lifecycle_status))
 
     total = query.count()
     projects = (
-        query.order_by(SddManagementProject.created_at.desc())
+        query.order_by(ManagementProject.created_at.desc())
         .offset((max(1, page) - 1) * page_size)
         .limit(page_size)
         .all()
@@ -153,20 +153,20 @@ def list_projects(
     return [serialize_project(project) for project in projects], total
 
 
-def get_project(db: Session, project_id: str) -> SddManagementProject | None:
+def get_project(db: Session, project_id: str) -> ManagementProject | None:
     return (
-        db.query(SddManagementProject)
+        db.query(ManagementProject)
         .options(
-            joinedload(SddManagementProject.releases).joinedload(SddManagementProjectRelease.repos),
-            joinedload(SddManagementProject.products).joinedload(SddManagementProjectProduct.product),
-            joinedload(SddManagementProject.products).joinedload(SddManagementProjectProduct.version),
+            joinedload(ManagementProject.releases).joinedload(ManagementProjectRelease.repos),
+            joinedload(ManagementProject.products).joinedload(ManagementProjectProduct.product),
+            joinedload(ManagementProject.products).joinedload(ManagementProjectProduct.version),
         )
-        .filter(SddManagementProject.id == project_id)
+        .filter(ManagementProject.id == project_id)
         .first()
     )
 
 
-def serialize_project_product(link: SddManagementProjectProduct) -> dict[str, object]:
+def serialize_project_product(link: ManagementProjectProduct) -> dict[str, object]:
     product = link.product
     version = link.version
     return {
@@ -182,7 +182,7 @@ def serialize_project_product(link: SddManagementProjectProduct) -> dict[str, ob
     }
 
 
-def serialize_release(release: SddManagementProjectRelease) -> dict[str, object]:
+def serialize_release(release: ManagementProjectRelease) -> dict[str, object]:
     product = release.product
     return {
         "id": release.id,
@@ -211,7 +211,7 @@ def serialize_release(release: SddManagementProjectRelease) -> dict[str, object]
     }
 
 
-def serialize_project_detail(project: SddManagementProject) -> dict[str, object]:
+def serialize_project_detail(project: ManagementProject) -> dict[str, object]:
     payload = serialize_project(project)
     payload["releases"] = [serialize_release(release) for release in project.releases]
     payload["products"] = [serialize_project_product(link) for link in project.products]
@@ -227,15 +227,15 @@ def create_project(
     organization: str | None = None,
     description: str | None = None,
     creator_id: str | None = None,
-) -> SddManagementProject:
+) -> ManagementProject:
     normalized_name = str(name or "").strip()
     normalized_code = str(code or "").strip()
     if not normalized_name or not normalized_code:
         raise ProjectServiceError("Project name and code are required", status_code=400)
-    existing = db.query(SddManagementProject).filter(SddManagementProject.code == normalized_code).first()
+    existing = db.query(ManagementProject).filter(ManagementProject.code == normalized_code).first()
     if existing:
         raise ProjectServiceError("A project with this code already exists", status_code=409)
-    project = SddManagementProject(
+    project = ManagementProject(
         name=normalized_name,
         code=normalized_code,
         customer=(str(customer or "").strip() or None),
@@ -251,21 +251,21 @@ def create_project(
 
 def update_project(
     db: Session,
-    project: SddManagementProject,
+    project: ManagementProject,
     *,
     name: str | None = None,
     code: str | None = None,
     customer: str | None = None,
     organization: str | None = None,
     description: str | None = None,
-) -> SddManagementProject:
+) -> ManagementProject:
     if name is not None:
         project.name = str(name).strip() or project.name
     if code is not None:
         normalized_code = str(code).strip()
         existing = (
-            db.query(SddManagementProject)
-            .filter(SddManagementProject.code == normalized_code, SddManagementProject.id != project.id)
+            db.query(ManagementProject)
+            .filter(ManagementProject.code == normalized_code, ManagementProject.id != project.id)
             .first()
         )
         if existing:
@@ -282,7 +282,7 @@ def update_project(
     return project
 
 
-def delete_project(db: Session, project: SddManagementProject) -> None:
+def delete_project(db: Session, project: ManagementProject) -> None:
     product_count = len(project.products or [])
     release_count = len(project.releases or [])
     if product_count > 0 or release_count > 0:
@@ -297,10 +297,10 @@ def delete_project(db: Session, project: SddManagementProject) -> None:
 
 def transition_lifecycle(
     db: Session,
-    project: SddManagementProject,
+    project: ManagementProject,
     target_status: str,
     actor_user_id: str,
-) -> SddManagementProject:
+) -> ManagementProject:
     target = _normalize_lifecycle(target_status)
     if target == project.lifecycle_status:
         raise ProjectServiceError("Project is already in this lifecycle status", status_code=409)
@@ -332,8 +332,8 @@ def transition_lifecycle(
 
 def _assert_no_custom_baseline_conflict(
     db: Session,
-    project: SddManagementProject,
-    product: SddManagementProduct,
+    project: ManagementProject,
+    product: ManagementProduct,
 ) -> None:
     """禁止同时绑定定制产品与其基线产品。
 
@@ -341,10 +341,10 @@ def _assert_no_custom_baseline_conflict(
     """
     if product.baseline_product_id:
         baseline_exists = (
-            db.query(SddManagementProjectProduct)
+            db.query(ManagementProjectProduct)
             .filter(
-                SddManagementProjectProduct.project_id == project.id,
-                SddManagementProjectProduct.product_id == product.baseline_product_id,
+                ManagementProjectProduct.project_id == project.id,
+                ManagementProjectProduct.product_id == product.baseline_product_id,
             )
             .first()
         )
@@ -356,14 +356,14 @@ def _assert_no_custom_baseline_conflict(
             )
 
     baseline_conflict = (
-        db.query(SddManagementProjectProduct)
+        db.query(ManagementProjectProduct)
         .join(
-            SddManagementProduct,
-            SddManagementProjectProduct.product_id == SddManagementProduct.id,
+            ManagementProduct,
+            ManagementProjectProduct.product_id == ManagementProduct.id,
         )
         .filter(
-            SddManagementProjectProduct.project_id == project.id,
-            SddManagementProduct.baseline_product_id == product.id,
+            ManagementProjectProduct.project_id == project.id,
+            ManagementProduct.baseline_product_id == product.id,
         )
         .first()
     )
@@ -378,20 +378,20 @@ def _assert_no_custom_baseline_conflict(
 
 def add_project_product(
     db: Session,
-    project: SddManagementProject,
+    project: ManagementProject,
     *,
     product_id: str,
     product_version_id: str | None = None,
     creator_id: str | None = None,
-) -> SddManagementProjectProduct:
-    product = db.query(SddManagementProduct).filter(SddManagementProduct.id == product_id).first()
+) -> ManagementProjectProduct:
+    product = db.query(ManagementProduct).filter(ManagementProduct.id == product_id).first()
     if not product:
         raise ProjectServiceError("Product not found", status_code=404)
     existing = (
-        db.query(SddManagementProjectProduct)
+        db.query(ManagementProjectProduct)
         .filter(
-            SddManagementProjectProduct.project_id == project.id,
-            SddManagementProjectProduct.product_id == product.id,
+            ManagementProjectProduct.project_id == project.id,
+            ManagementProjectProduct.product_id == product.id,
         )
         .first()
     )
@@ -402,10 +402,10 @@ def add_project_product(
     version = None
     if product_version_id:
         version = (
-            db.query(SddManagementProductVersion)
+            db.query(ManagementProductVersion)
             .filter(
-                SddManagementProductVersion.id == product_version_id,
-                SddManagementProductVersion.product_id == product.id,
+                ManagementProductVersion.id == product_version_id,
+                ManagementProductVersion.product_id == product.id,
             )
             .first()
         )
@@ -418,7 +418,7 @@ def add_project_product(
             "Product has no versions yet; create a version before adding it to a project",
             status_code=409,
         )
-    link = SddManagementProjectProduct(
+    link = ManagementProjectProduct(
         project_id=project.id,
         product_id=product.id,
         product_version_id=version.id if version else None,
@@ -431,23 +431,23 @@ def add_project_product(
     return link
 
 
-def remove_project_product(db: Session, link: SddManagementProjectProduct) -> None:
+def remove_project_product(db: Session, link: ManagementProjectProduct) -> None:
     db.delete(link)
     db.commit()
 
 
 def update_project_product_version(
     db: Session,
-    link: SddManagementProjectProduct,
+    link: ManagementProjectProduct,
     *,
     product_version_id: str,
     actor_user_id: str,
-) -> SddManagementProjectProduct:
+) -> ManagementProjectProduct:
     version = (
-        db.query(SddManagementProductVersion)
+        db.query(ManagementProductVersion)
         .filter(
-            SddManagementProductVersion.id == product_version_id,
-            SddManagementProductVersion.product_id == link.product_id,
+            ManagementProductVersion.id == product_version_id,
+            ManagementProductVersion.product_id == link.product_id,
         )
         .first()
     )
@@ -474,10 +474,10 @@ def update_project_product_version(
 
 def transition_project_product_delivery(
     db: Session,
-    link: SddManagementProjectProduct,
+    link: ManagementProjectProduct,
     target_status: str,
     actor_user_id: str,
-) -> SddManagementProjectProduct:
+) -> ManagementProjectProduct:
     target = _normalize_lifecycle(target_status)
     if target == link.delivery_status:
         raise ProjectServiceError("Product is already in this delivery status", status_code=409)
@@ -506,16 +506,16 @@ def transition_project_product_delivery(
     return link
 
 
-def get_project_product(db: Session, project_id: str, product_id: str) -> SddManagementProjectProduct | None:
+def get_project_product(db: Session, project_id: str, product_id: str) -> ManagementProjectProduct | None:
     return (
-        db.query(SddManagementProjectProduct)
+        db.query(ManagementProjectProduct)
         .options(
-            joinedload(SddManagementProjectProduct.product),
-            joinedload(SddManagementProjectProduct.version),
+            joinedload(ManagementProjectProduct.product),
+            joinedload(ManagementProjectProduct.version),
         )
         .filter(
-            SddManagementProjectProduct.project_id == project_id,
-            SddManagementProjectProduct.product_id == product_id,
+            ManagementProjectProduct.project_id == project_id,
+            ManagementProjectProduct.product_id == product_id,
         )
         .first()
     )
@@ -526,7 +526,7 @@ def get_project_product(db: Session, project_id: str, product_id: str) -> SddMan
 
 def create_release(
     db: Session,
-    project: SddManagementProject,
+    project: ManagementProject,
     *,
     release_no: str,
     name: str,
@@ -536,16 +536,16 @@ def create_release(
     notes: str | None = None,
     custom_repos: list[dict[str, str]] | None = None,
     creator_id: str | None = None,
-) -> SddManagementProjectRelease:
+) -> ManagementProjectRelease:
     normalized_no = str(release_no or "").strip()
     normalized_name = str(name or "").strip()
     if not normalized_no or not normalized_name:
         raise ProjectServiceError("release_no and name are required", status_code=400)
     existing = (
-        db.query(SddManagementProjectRelease)
+        db.query(ManagementProjectRelease)
         .filter(
-            SddManagementProjectRelease.project_id == project.id,
-            SddManagementProjectRelease.release_no == normalized_no,
+            ManagementProjectRelease.project_id == project.id,
+            ManagementProjectRelease.release_no == normalized_no,
         )
         .first()
     )
@@ -554,11 +554,11 @@ def create_release(
 
     product = None
     if product_id:
-        product = db.query(SddManagementProduct).filter(SddManagementProduct.id == product_id).first()
+        product = db.query(ManagementProduct).filter(ManagementProduct.id == product_id).first()
         if not product:
             raise ProjectServiceError("Product not found", status_code=404)
 
-    release = SddManagementProjectRelease(
+    release = ManagementProjectRelease(
         project_id=project.id,
         release_no=normalized_no,
         name=normalized_name,
@@ -584,7 +584,7 @@ def create_release(
             bindings = product_service.resolve_effective_version_bindings(version)
             for binding in bindings:
                 db.add(
-                    SddManagementProjectReleaseRepo(
+                    ManagementProjectReleaseRepo(
                         release_id=release.id,
                         repository_id=binding["repository_id"],
                         ref_type=binding["ref_type"],
@@ -600,14 +600,14 @@ def create_release(
         ref_type = _normalize_ref_type(str((item or {}).get("ref_type") or "BRANCH"))
         if not repository_id:
             continue
-        repository = db.query(SddManagementRepository).filter(SddManagementRepository.id == repository_id).first()
+        repository = db.query(ManagementRepository).filter(ManagementRepository.id == repository_id).first()
         if not repository:
             raise ProjectServiceError(f"Repository not found: {repository_id}", status_code=404)
         if not ref_name:
             ref_name = repository.default_branch
         git_ref_service.validate_ref_exists(repository.git_url, ref_type.value, ref_name)
         db.add(
-            SddManagementProjectReleaseRepo(
+            ManagementProjectReleaseRepo(
                 release_id=release.id,
                 repository_id=repository.id,
                 ref_type=ref_type,
@@ -621,13 +621,13 @@ def create_release(
     return release
 
 
-def get_release(db: Session, project_id: str, release_id: str) -> SddManagementProjectRelease | None:
+def get_release(db: Session, project_id: str, release_id: str) -> ManagementProjectRelease | None:
     return (
-        db.query(SddManagementProjectRelease)
-        .options(joinedload(SddManagementProjectRelease.repos))
+        db.query(ManagementProjectRelease)
+        .options(joinedload(ManagementProjectRelease.repos))
         .filter(
-            SddManagementProjectRelease.id == release_id,
-            SddManagementProjectRelease.project_id == project_id,
+            ManagementProjectRelease.id == release_id,
+            ManagementProjectRelease.project_id == project_id,
         )
         .first()
     )
@@ -635,22 +635,22 @@ def get_release(db: Session, project_id: str, release_id: str) -> SddManagementP
 
 def update_release(
     db: Session,
-    release: SddManagementProjectRelease,
+    release: ManagementProjectRelease,
     *,
     release_no: str | None = None,
     name: str | None = None,
     status: str | None = None,
     release_date: datetime | None = None,
     notes: str | None = None,
-) -> SddManagementProjectRelease:
+) -> ManagementProjectRelease:
     if release_no is not None:
         normalized_no = str(release_no).strip()
         existing = (
-            db.query(SddManagementProjectRelease)
+            db.query(ManagementProjectRelease)
             .filter(
-                SddManagementProjectRelease.project_id == release.project_id,
-                SddManagementProjectRelease.release_no == normalized_no,
-                SddManagementProjectRelease.id != release.id,
+                ManagementProjectRelease.project_id == release.project_id,
+                ManagementProjectRelease.release_no == normalized_no,
+                ManagementProjectRelease.id != release.id,
             )
             .first()
         )
@@ -670,7 +670,7 @@ def update_release(
     return release
 
 
-def delete_release(db: Session, release: SddManagementProjectRelease) -> None:
+def delete_release(db: Session, release: ManagementProjectRelease) -> None:
     db.delete(release)
     db.commit()
 
@@ -680,7 +680,7 @@ def delete_release(db: Session, release: SddManagementProjectRelease) -> None:
 
 def resolve_project_repo_set(
     db: Session,
-    project: SddManagementProject,
+    project: ManagementProject,
     product_ids: list[str] | None = None,
 ) -> list[dict[str, object]]:
     """Resolve the effective repository set for a project and product selection.

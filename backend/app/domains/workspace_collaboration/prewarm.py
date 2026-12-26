@@ -6,7 +6,7 @@ from threading import BoundedSemaphore
 from loguru import logger
 from sqlalchemy import select
 
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="review-prewarm")
 _pending = BoundedSemaphore(8)
@@ -19,7 +19,7 @@ def _warm(task_id: str) -> None:
 
     try:
         with SessionLocal() as db:
-            task = db.get(SddTask, task_id)
+            task = db.get(Task, task_id)
             if task is None or task.status != TaskStatus.INITIALIZED or not service.has_repository_bindings(db, task):
                 return
             repositories = service.repository_metadata(db, task)
@@ -32,7 +32,7 @@ def _warm(task_id: str) -> None:
         # can enter while the immutable commit is warming.
         inventory = review.build_baseline(task, store, repositories)
         with SessionLocal.begin() as db:
-            task = db.scalar(select(SddTask).where(SddTask.id == task_id).with_for_update(skip_locked=True))
+            task = db.scalar(select(Task).where(Task.id == task_id).with_for_update(skip_locked=True))
             if (
                 task
                 and review.baseline_key(service.repository_metadata(db, task)) == key

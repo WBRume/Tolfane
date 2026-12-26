@@ -5,7 +5,7 @@ import { diagramMessages } from '../locales/diagram'
 
 const i18n = createI18n({
   legacy: false, // 使用 Composition API
-  locale: localStorage.getItem('sdd_lang') || 'zh',
+  locale: localStorage.getItem('ui.language') || 'zh',
   fallbackLocale: 'en',
   messages: {
     zh: { ...zh, diagram: diagramMessages.zh },

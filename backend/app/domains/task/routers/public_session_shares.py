@@ -17,7 +17,7 @@ from app.dependencies import get_db
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.auth.models.user import User
 from app.domains.task.models.session_share import TaskSessionShare
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.schemas.session_share import (
     SharedHistoryResponse,
     ShareExchangeRequest,
@@ -86,7 +86,7 @@ async def exchange_share_token(
         if share is None:
             # 未知令牌响应不包含资源信息
             raise session_share_service.ShareError("链接不存在或已失效", code="SHARE_NOT_FOUND", status_code=404)
-        task = session.get(SddTask, share.task_id)
+        task = session.get(Task, share.task_id)
         view = session_share_service.resolve_share_view(
             session,
             share=share,
@@ -244,7 +244,7 @@ async def submit_share_suggestion(
         )
         if locked_share is None:
             raise session_share_service.ShareError("分享不存在", code="SHARE_NOT_FOUND", status_code=404)
-        task = session.get(SddTask, locked_share.task_id)
+        task = session.get(Task, locked_share.task_id)
         # 复用解析断言：撤销/过期/换代/发起人失权立即拒绝
         session_share_service.resolve_share_view(session, share=locked_share, task=task)
         row = share_suggestion_service.submit_suggestion_in_txn(

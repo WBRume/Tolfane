@@ -1,4 +1,4 @@
-"""SddAiJob 持久层。
+"""AiJob 持久层。
 
 所有对作业行的读取、创建、认领、租约与所有权字段操作都收敛在本模块；
 函数分两类：
@@ -30,7 +30,7 @@ from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.core.timestamps import utc_isoformat
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import constants
 from app.domains.ai.services.jobs.constants import (
     ACTIVE_STATUSES,
@@ -51,8 +51,8 @@ from app.domains.ai.services.jobs.constants import (
     task_id_from_queue_key,
 )
 from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID, WORKER_ID, runtime
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_cli_bootstrap import TaskCliBootstrap
 from app.domains.task.services import status_machine as sm
 
 # A productive turn can legitimately run longer than ten minutes now.  Stale
@@ -88,19 +88,19 @@ _OWNERSHIP_FIELDS = (
 )
 
 
-def has_attempt_ownership(job: SddAiJob) -> bool:
+def has_attempt_ownership(job: AiJob) -> bool:
     return any(getattr(job, field) is not None for field in _OWNERSHIP_FIELDS)
 
 
 def attempt_ownership_predicate():
-    return or_(*(getattr(SddAiJob, field).isnot(None) for field in _OWNERSHIP_FIELDS))
+    return or_(*(getattr(AiJob, field).isnot(None) for field in _OWNERSHIP_FIELDS))
 
 
-def is_settled_job(job: SddAiJob) -> bool:
+def is_settled_job(job: AiJob) -> bool:
     return job.status in FINAL_STATUSES or (job.status == AiJobStatus.INTERRUPTED and not has_attempt_ownership(job))
 
 
-def row_has_leaked_interrupted_ownership(job: SddAiJob) -> bool:
+def row_has_leaked_interrupted_ownership(job: AiJob) -> bool:
     """Pre-upgrade dirty INTERRUPTED rows that still claim process ownership.
 
     These rows must first converge back to ORPHANED and then run the existing
@@ -110,22 +110,22 @@ def row_has_leaked_interrupted_ownership(job: SddAiJob) -> bool:
     return job.status == AiJobStatus.INTERRUPTED and has_attempt_ownership(job)
 
 
-def blocks_task_session(job: SddAiJob) -> bool:
+def blocks_task_session(job: AiJob) -> bool:
     return job.status in SESSION_GUARD_STATUSES or row_has_leaked_interrupted_ownership(job)
 
 
 def blocking_attempt_predicate():
     """SQL equivalent of blocks_task_session for guards and recovery scans."""
     return or_(
-        SddAiJob.status.in_(SESSION_GUARD_STATUSES),
-        and_(SddAiJob.status == AiJobStatus.INTERRUPTED, attempt_ownership_predicate()),
+        AiJob.status.in_(SESSION_GUARD_STATUSES),
+        and_(AiJob.status == AiJobStatus.INTERRUPTED, attempt_ownership_predicate()),
     )
 
 
 # ────────────────────────── 执行类别 ──────────────────────────
 
 
-def row_execution_kind(job: SddAiJob) -> str:
+def row_execution_kind(job: AiJob) -> str:
     """Read the durable explicit execution kind; never infer from PIDs.
 
     兼容存量行（claim 之前写入的 RUNNING 行）：缺省按 LOCAL_PROCESS 处理
@@ -168,7 +168,7 @@ def resolve_agent_for_claim(
 ) -> str | None:
     name: str | None = None
     if task_id:
-        row = db.query(SddTask.agent_backend).filter(SddTask.id == task_id).first()
+        row = db.query(Task.agent_backend).filter(Task.id == task_id).first()
         name = str(row[0] or "").strip() or None if row else None
     if not name and workspace_id:
         try:
@@ -193,7 +193,7 @@ def resolve_execution_kind_for_claim(db: Session, *, task_id: str | None, worksp
 
 def _job_agent_for_claim(db, job):
     if (job.context_json or {}).get("job_kind") == JOB_KIND_TASK_BASELINE and job.resource_id:
-        bootstrap = db.get(SddTaskCliBootstrap, job.resource_id)
+        bootstrap = db.get(TaskCliBootstrap, job.resource_id)
         if bootstrap and bootstrap.agent_backend:
             return bootstrap.agent_backend
     return job.agent_backend or resolve_agent_for_claim(db, task_id=job.task_id, workspace_id=job.workspace_id)
@@ -203,7 +203,7 @@ def dispatch_service(db, job, backend_name):
     from app.domains.auth.models.user import Workspace
     from app.domains.local_resource.service import is_local
 
-    task = db.get(SddTask, job.task_id) if job.task_id else None
+    task = db.get(Task, job.task_id) if job.task_id else None
     if is_local(task):
         backend_name = None
     if job.workspace_id:
@@ -212,16 +212,16 @@ def dispatch_service(db, job, backend_name):
     if not job.workspace_id:
         return (service.persist() if service else None), False
     active = (
-        db.query(SddAiJob.agent_service_binding, SddAiJob.failure_code, SddAiJob.agent_backend)
+        db.query(AiJob.agent_service_binding, AiJob.failure_code, AiJob.agent_backend)
         .filter(
-            SddAiJob.workspace_id == job.workspace_id,
-            SddAiJob.process_execution_kind == EXECUTION_KIND_REMOTE_SESSION,
-            SddAiJob.status.in_(
+            AiJob.workspace_id == job.workspace_id,
+            AiJob.process_execution_kind == EXECUTION_KIND_REMOTE_SESSION,
+            AiJob.status.in_(
                 [AiJobStatus.RUNNING, AiJobStatus.WAITING_HITL, AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]
             ),
             or_(
-                SddAiJob.agent_backend.in_(SERVER_AGENTS),
-                SddAiJob.agent_service_binding["backend"].as_string().in_(SERVER_AGENTS),
+                AiJob.agent_backend.in_(SERVER_AGENTS),
+                AiJob.agent_service_binding["backend"].as_string().in_(SERVER_AGENTS),
             ),
         )
         .with_for_update(read=True)
@@ -251,7 +251,7 @@ def dispatch_service(db, job, backend_name):
 # ────────────────────────── 序列化 ──────────────────────────
 
 
-def serialize_job(job: SddAiJob) -> dict[str, Any]:
+def serialize_job(job: AiJob) -> dict[str, Any]:
     task = job.task if object_session(job) is not None else job.__dict__.get("task")
     return {
         "id": job.id,
@@ -330,12 +330,12 @@ def normalize_job_kind(value: str | None) -> str:
     return JOB_KIND_THREAD_AI_REPLY
 
 
-def job_kind_from_job(job: SddAiJob) -> str:
+def job_kind_from_job(job: AiJob) -> str:
     context = job.context_json if isinstance(job.context_json, dict) else {}
     return normalize_job_kind(str(context.get("job_kind") or ""))
 
 
-def job_kind_of(job: SddAiJob) -> str:
+def job_kind_of(job: AiJob) -> str:
     context = job.context_json if isinstance(job.context_json, dict) else {}
     return str(context.get("job_kind") or "").strip().upper()
 
@@ -343,17 +343,17 @@ def job_kind_of(job: SddAiJob) -> str:
 def has_diagnosis_summary_job(db, task_id: str) -> bool:
     """任务是否发起过「一键总结问题案例」任务（含进行中/成功/失败历史）。"""
     jobs = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.task_id == task_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
         )
         .all()
     )
     return any(job_kind_of(job) == JOB_KIND_DIAGNOSIS_SUMMARY for job in jobs)
 
 
-def find_active_summary_job(db, task_id: str) -> SddAiJob | None:
+def find_active_summary_job(db, task_id: str) -> AiJob | None:
     """查找仍占用任务会话的一键总结作业。"""
     for job in list_task_jobs(db, task_id=task_id):
         if job_kind_of(job) == JOB_KIND_DIAGNOSIS_SUMMARY:
@@ -361,7 +361,7 @@ def find_active_summary_job(db, task_id: str) -> SddAiJob | None:
     return None
 
 
-def find_active_chat_job(db, task_id: str) -> SddAiJob | None:
+def find_active_chat_job(db, task_id: str) -> AiJob | None:
     """查找仍占用任务会话的聊天作业。"""
     for job in list_task_jobs(db, task_id=task_id):
         if job_kind_of(job) != JOB_KIND_DIAGNOSIS_SUMMARY:
@@ -371,10 +371,10 @@ def find_active_chat_job(db, task_id: str) -> SddAiJob | None:
 
 def has_blocking_chat_job(db: Session, task_id: str) -> bool:
     return (
-        db.query(SddAiJob.id)
+        db.query(AiJob.id)
         .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.task_id == task_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
             blocking_attempt_predicate(),
         )
         .first()
@@ -382,8 +382,8 @@ def has_blocking_chat_job(db: Session, task_id: str) -> bool:
     )
 
 
-def get_job(db: Session, *, job_id: str) -> SddAiJob | None:
-    return db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+def get_job(db: Session, *, job_id: str) -> AiJob | None:
+    return db.query(AiJob).filter(AiJob.id == job_id).first()
 
 
 def list_thread_jobs(
@@ -391,15 +391,15 @@ def list_thread_jobs(
     *,
     thread_id: str,
     active_only: bool = True,
-) -> list[SddAiJob]:
+) -> list[AiJob]:
     cleanup_stale_running_jobs(db, thread_id=thread_id)
-    query = db.query(SddAiJob).filter(
-        SddAiJob.thread_id == thread_id,
-        SddAiJob.channel == AiJobChannel.ASSET_THREAD,
+    query = db.query(AiJob).filter(
+        AiJob.thread_id == thread_id,
+        AiJob.channel == AiJobChannel.ASSET_THREAD,
     )
     if active_only:
-        query = query.filter(SddAiJob.status.in_(list(ACTIVE_STATUSES)))
-    return query.order_by(SddAiJob.created_at.desc()).all()
+        query = query.filter(AiJob.status.in_(list(ACTIVE_STATUSES)))
+    return query.order_by(AiJob.created_at.desc()).all()
 
 
 def list_task_jobs(
@@ -407,14 +407,14 @@ def list_task_jobs(
     *,
     task_id: str,
     active_only: bool = True,
-) -> list[SddAiJob]:
-    query = db.query(SddAiJob).filter(
-        SddAiJob.task_id == task_id,
-        SddAiJob.channel == AiJobChannel.TASK_CHAT,
+) -> list[AiJob]:
+    query = db.query(AiJob).filter(
+        AiJob.task_id == task_id,
+        AiJob.channel == AiJobChannel.TASK_CHAT,
     )
     if active_only:
         query = query.filter(blocking_attempt_predicate())
-    return query.order_by(SddAiJob.created_at.desc()).all()
+    return query.order_by(AiJob.created_at.desc()).all()
 
 
 # ────────────────────────── 陈旧作业清理 ──────────────────────────
@@ -426,10 +426,10 @@ def cleanup_stale_running_jobs(
     thread_id: str,
 ) -> None:
     cutoff = datetime.utcnow() - timedelta(minutes=_RUNNING_STALE_MINUTES)
-    query = db.query(SddAiJob).filter(
-        SddAiJob.status == AiJobStatus.RUNNING,
-        SddAiJob.thread_id == thread_id,
-        SddAiJob.channel == AiJobChannel.ASSET_THREAD,
+    query = db.query(AiJob).filter(
+        AiJob.status == AiJobStatus.RUNNING,
+        AiJob.thread_id == thread_id,
+        AiJob.channel == AiJobChannel.ASSET_THREAD,
     )
     jobs = query.all()
     dirty = False
@@ -467,14 +467,14 @@ def create_asset_thread_job(
     prompt_text: str | None,
     job_kind: str = JOB_KIND_THREAD_AI_REPLY,
     context_json: dict[str, Any] | None = None,
-) -> SddAiJob:
+) -> AiJob:
     normalized_kind = normalize_job_kind(job_kind)
     payload_context = {
         "job_kind": normalized_kind,
     }
     if isinstance(context_json, dict):
         payload_context.update(context_json)
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=task_id,
         asset_id=asset_id,
@@ -508,14 +508,14 @@ def create_task_chat_job(
     session_generation: int | None = None,
     session_revision: int | None = None,
     commit: bool = True,
-) -> SddAiJob:
+) -> AiJob:
     payload_context = {"source": "task_chat"}
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     if task and task.status in {TaskStatus.COMPLETED, TaskStatus.FAILED}:
         raise ValueError("Terminal tasks cannot accept new chat jobs")
     if isinstance(context_json, dict):
         payload_context.update(context_json)
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=task_id,
         asset_id=None,
@@ -567,20 +567,20 @@ def create_diagnosis_summary_job(
     workspace_id: str,
     task_id: str,
     creator_id: str,
-) -> SddAiJob:
+) -> AiJob:
     """创建独立队列中的只读诊断总结任务。"""
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     source_session_id = str(getattr(task, "session_id", None) or "").strip()
     source_job_id: str | None = None
     if not source_session_id:
         source_job = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.task_id == task_id,
-                SddAiJob.channel == AiJobChannel.TASK_CHAT,
-                SddAiJob.session_id.isnot(None),
+                AiJob.task_id == task_id,
+                AiJob.channel == AiJobChannel.TASK_CHAT,
+                AiJob.session_id.isnot(None),
             )
-            .order_by(SddAiJob.created_at.desc())
+            .order_by(AiJob.created_at.desc())
             .first()
         )
         if source_job:
@@ -593,7 +593,7 @@ def create_diagnosis_summary_job(
         "source_job_id": source_job_id,
         "summary_session_mode": "fork_read_only" if source_session_id else "transcript_fallback",
     }
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=task_id,
         asset_id=None,
@@ -621,13 +621,13 @@ def create_task_baseline_job(
     task_id: str,
     creator_id: str,
     retry_of_job_id: str | None = None,
-) -> SddAiJob:
+) -> AiJob:
     """Reuse active work; each new build retains an independent history."""
     record = (
-        db.query(SddTaskCliBootstrap)
+        db.query(TaskCliBootstrap)
         .filter(
-            SddTaskCliBootstrap.task_id == task_id,
-            SddTaskCliBootstrap.workspace_id == workspace_id,
+            TaskCliBootstrap.task_id == task_id,
+            TaskCliBootstrap.workspace_id == workspace_id,
         )
         .with_for_update()
         .first()
@@ -637,14 +637,14 @@ def create_task_baseline_job(
     key = queue_key_for_task_baseline(task_id)
     input_revision = str(record.spec_version_id or "missing")
     existing_jobs = (
-        db.query(SddAiJob)
-        .filter(SddAiJob.task_id == task_id, SddAiJob.queue_key == key)
-        .order_by(SddAiJob.created_at.desc())
+        db.query(AiJob)
+        .filter(AiJob.task_id == task_id, AiJob.queue_key == key)
+        .order_by(AiJob.created_at.desc())
         .with_for_update()
         .all()
     )
     if retry_of_job_id:
-        previous = db.query(SddAiJob).filter_by(command_key=f"rerun:{retry_of_job_id}").with_for_update().first()
+        previous = db.query(AiJob).filter_by(command_key=f"rerun:{retry_of_job_id}").with_for_update().first()
         if previous:
             return previous
     for existing in existing_jobs:
@@ -656,7 +656,7 @@ def create_task_baseline_job(
         if existing.status == AiJobStatus.SUCCESS and record.status.value == "READY" and not retry_of_job_id:
             return existing
 
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=task_id,
         channel=AiJobChannel.TASK_CHAT,
@@ -695,7 +695,7 @@ def is_job_cancelled_or_final_sync(job_id: str) -> bool:
     """DB 部分取消/终态检查（线程内执行，由 run_db 包装）。"""
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         return bool(
             job
             and (
@@ -711,7 +711,7 @@ def is_job_cancelled_or_final_sync(job_id: str) -> bool:
 def get_job_status_sync(job_id: str) -> AiJobStatus | None:
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob.status).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob.status).filter(AiJob.id == job_id).first()
         if not job:
             return None
         return job[0]
@@ -736,18 +736,18 @@ def heartbeat_job_sync(job_id: str, run_token: str) -> bool:
         now = datetime.utcnow()
         lease = now + timedelta(seconds=lease_ttl_seconds())
         affected = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.id == job_id,
-                SddAiJob.status == AiJobStatus.RUNNING,
-                SddAiJob.run_token == run_token,
-                SddAiJob.worker_boot_id == WORKER_BOOT_ID,
-                (SddAiJob.cancel_requested_at.is_(None) | (SddAiJob.channel == AiJobChannel.BACKGROUND)),
+                AiJob.id == job_id,
+                AiJob.status == AiJobStatus.RUNNING,
+                AiJob.run_token == run_token,
+                AiJob.worker_boot_id == WORKER_BOOT_ID,
+                (AiJob.cancel_requested_at.is_(None) | (AiJob.channel == AiJobChannel.BACKGROUND)),
             )
             .update(
                 {
-                    SddAiJob.heartbeat_at: now,
-                    SddAiJob.lease_expires_at: lease,
+                    AiJob.heartbeat_at: now,
+                    AiJob.lease_expires_at: lease,
                 },
                 synchronize_session=False,
             )
@@ -765,7 +765,7 @@ def is_task_queue_paused(db: Session, queue_key: str) -> bool:
     task_id = task_id_from_queue_key(queue_key)
     if not task_id:
         return False
-    row = db.query(SddTask.status).filter(SddTask.id == task_id).with_for_update().first()
+    row = db.query(Task.status).filter(Task.id == task_id).with_for_update().first()
     if not row:
         return False
     return row[0] in TASK_QUEUE_PAUSED_STATUSES
@@ -778,7 +778,7 @@ def _worker_can_run_task():
     """Only intranet workers can reach the user's local resources in a shared queue."""
     if settings.LOCAL_RESOURCES_MODE == "intranet":
         return True
-    return ~exists().where(SddTask.id == SddAiJob.task_id, SddTask.execution_location == "LOCAL")
+    return ~exists().where(Task.id == AiJob.task_id, Task.execution_location == "LOCAL")
 
 
 def take_next_pending_job_id_sync(queue_key: str) -> str | None:
@@ -789,34 +789,34 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
     try:
         if is_task_queue_paused(db, queue_key):
             return None
-        blocking = SddAiJob.status.in_(BLOCKING_STATUSES)
+        blocking = AiJob.status.in_(BLOCKING_STATUSES)
         if task_id_from_queue_key(queue_key) or queue_key.startswith(f"{constants.QUEUE_KEY_DIAGNOSIS_SUMMARY}:"):
             # A cleaned-up summary can be regenerated even while the source chat stays interrupted.
-            blocking = blocking & ((SddAiJob.status != AiJobStatus.INTERRUPTED) | attempt_ownership_predicate())
+            blocking = blocking & ((AiJob.status != AiJobStatus.INTERRUPTED) | attempt_ownership_predicate())
         # Cancelled domain workflows may still need a worker for compensation.
-        can_claim = True if is_domain_queue else SddAiJob.cancel_requested_at.is_(None)
+        can_claim = True if is_domain_queue else AiJob.cancel_requested_at.is_(None)
         active = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.queue_key == queue_key,
-                SddAiJob.execution_backend == "durable",
+                AiJob.queue_key == queue_key,
+                AiJob.execution_backend == "durable",
                 blocking,
             )
-            .order_by(SddAiJob.created_at.asc())
+            .order_by(AiJob.created_at.asc())
             .first()
         )
         if active:
             return None
         candidate = (
-            db.query(SddAiJob.id)
+            db.query(AiJob.id)
             .filter(
-                SddAiJob.queue_key == queue_key,
-                SddAiJob.status == AiJobStatus.PENDING,
-                SddAiJob.execution_backend == "durable",
+                AiJob.queue_key == queue_key,
+                AiJob.status == AiJobStatus.PENDING,
+                AiJob.execution_backend == "durable",
                 can_claim,
                 _worker_can_run_task(),
             )
-            .order_by(SddAiJob.created_at.asc())
+            .order_by(AiJob.created_at.asc())
             .first()
         )
         if not candidate:
@@ -827,7 +827,7 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
 
         # Claim 必须在同一事务内解析并写入显式 execution kind，
         # 运行中的 job 不允许长期保持 None。
-        claim_target = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        claim_target = db.query(AiJob).filter(AiJob.id == job_id).first()
         execution_kind = resolve_execution_kind_for_claim(
             db,
             task_id=claim_target.task_id,
@@ -850,41 +850,41 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
         run_token = str(uuid.uuid4())
         lease_expires_at = now + timedelta(seconds=lease_ttl_seconds())
         affected_rows = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.id == job_id,
-                SddAiJob.status == AiJobStatus.PENDING,
+                AiJob.id == job_id,
+                AiJob.status == AiJobStatus.PENDING,
                 can_claim,
                 _worker_can_run_task(),
             )
             .update(
                 {
-                    SddAiJob.status: AiJobStatus.RUNNING,
-                    SddAiJob.version: SddAiJob.version + 1,
-                    SddAiJob.state_changed_at: func.now(),
-                    SddAiJob.started_at: now,
-                    SddAiJob.finished_at: None,
-                    SddAiJob.progress: 5,
-                    SddAiJob.message: "Job running",
-                    SddAiJob.attempt_count: SddAiJob.attempt_count + 1,
-                    SddAiJob.run_token: run_token,
-                    SddAiJob.worker_id: WORKER_ID,
-                    SddAiJob.worker_boot_id: WORKER_BOOT_ID,
-                    SddAiJob.heartbeat_at: now,
-                    SddAiJob.lease_expires_at: lease_expires_at,
-                    SddAiJob.process_pid: None,
-                    SddAiJob.process_started_at: None,
-                    SddAiJob.process_group_id: None,
+                    AiJob.status: AiJobStatus.RUNNING,
+                    AiJob.version: AiJob.version + 1,
+                    AiJob.state_changed_at: func.now(),
+                    AiJob.started_at: now,
+                    AiJob.finished_at: None,
+                    AiJob.progress: 5,
+                    AiJob.message: "Job running",
+                    AiJob.attempt_count: AiJob.attempt_count + 1,
+                    AiJob.run_token: run_token,
+                    AiJob.worker_id: WORKER_ID,
+                    AiJob.worker_boot_id: WORKER_BOOT_ID,
+                    AiJob.heartbeat_at: now,
+                    AiJob.lease_expires_at: lease_expires_at,
+                    AiJob.process_pid: None,
+                    AiJob.process_started_at: None,
+                    AiJob.process_group_id: None,
                     # Attempt containment id derived from the run token: it is
                     # durable before any child PID exists, so a worker that is
                     # SIGKILLed before PID attach can still be reclaimed by
                     # containment id / run token (doc 7.1/7.3).
-                    SddAiJob.process_containment_id: _containment_id_for_run_token(run_token),
-                    SddAiJob.process_execution_kind: execution_kind,
-                    SddAiJob.agent_service_binding: service_binding,
-                    SddAiJob.termination_attempts: 0,
-                    SddAiJob.failure_code: None,
-                    SddAiJob.terminal_reason: None,
+                    AiJob.process_containment_id: _containment_id_for_run_token(run_token),
+                    AiJob.process_execution_kind: execution_kind,
+                    AiJob.agent_service_binding: service_binding,
+                    AiJob.termination_attempts: 0,
+                    AiJob.failure_code: None,
+                    AiJob.terminal_reason: None,
                 },
                 synchronize_session=False,
             )
@@ -895,10 +895,10 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
         db.expire_all()
         from app.domains.notification.services.task_awareness import capture_job
 
-        capture_job(db, db.get(SddAiJob, job_id), allow_start=True)
+        capture_job(db, db.get(AiJob, job_id), allow_start=True)
         from app.domains.ai.models.job_history import record_event
 
-        record_event(db, db.get(SddAiJob, job_id))
+        record_event(db, db.get(AiJob, job_id))
         db.commit()
         return job_id
     finally:
@@ -919,10 +919,8 @@ def list_pending_queue_keys_sync() -> list[str]:
     db = SessionLocal()
     try:
         rows = (
-            db.query(SddAiJob.queue_key)
-            .filter(
-                SddAiJob.status == AiJobStatus.PENDING, SddAiJob.execution_backend == "durable", _worker_can_run_task()
-            )
+            db.query(AiJob.queue_key)
+            .filter(AiJob.status == AiJobStatus.PENDING, AiJob.execution_backend == "durable", _worker_can_run_task())
             .distinct()
             .all()
         )

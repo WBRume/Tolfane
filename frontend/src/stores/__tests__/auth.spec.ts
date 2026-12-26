@@ -11,7 +11,7 @@ const desktopMock = vi.hoisted(() => ({
 }))
 
 vi.mock('@/utils/runtime', () => ({
-  getSddDesktop: () => desktopMock,
+  getDesktopApi: () => desktopMock,
   isDesktop: () => true,
 }))
 
@@ -45,7 +45,7 @@ describe('auth store logout', () => {
 
   const seedSession = (store: ReturnType<typeof useAuthStore>) => {
     store.setToken('token-abc')
-    expect(localStorage.getItem('sdd_token')).toBe('token-abc')
+    expect(localStorage.getItem('auth.token')).toBe('token-abc')
   }
 
   it('keeps the saved session across network outages but rejects an invalid credential', async () => {
@@ -72,7 +72,7 @@ describe('auth store logout', () => {
 
     expect(store.token).toBeNull()
     expect(store.isAuthenticated).toBe(false)
-    expect(localStorage.getItem('sdd_token')).toBeNull()
+    expect(localStorage.getItem('auth.token')).toBeNull()
     await vi.waitFor(() => {
       expect(desktopMock.config.setConfig).toHaveBeenCalledWith({ token: null })
     })
@@ -85,7 +85,7 @@ describe('auth store logout', () => {
     store.clearSession()
 
     expect(store.token).toBeNull()
-    expect(localStorage.getItem('sdd_token')).toBeNull()
+    expect(localStorage.getItem('auth.token')).toBeNull()
     await vi.waitFor(() => {
       expect(desktopMock.config.setConfig).toHaveBeenCalledWith({ token: null })
     })
@@ -100,7 +100,7 @@ describe('auth store logout', () => {
     store.logout()
 
     expect(store.token).toBeNull()
-    expect(localStorage.getItem('sdd_token')).toBeNull()
+    expect(localStorage.getItem('auth.token')).toBeNull()
     await vi.waitFor(() => {
       expect(consoleError).toHaveBeenCalled()
     })

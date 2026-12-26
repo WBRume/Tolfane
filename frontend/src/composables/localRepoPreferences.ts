@@ -1,5 +1,5 @@
 import type { RepositoryMapping } from './useLocalResources'
-import type { SddDesktopApi } from '@/types/sddDesktop'
+import type { DesktopApi } from '@/types/desktop'
 import { remoteUrlsMatch } from './local-agent/localAgentUtils'
 const key = (workspaceId: string, userId: string) => `local-repo-mappings:${location.origin}:${userId}:${workspaceId}`
 const changedEvent = 'repo-mappings:changed'
@@ -9,7 +9,7 @@ export function readRepoPreferences(workspaceId: string, userId: string): Reposi
 }
 
 export async function loadLocalRepoMapping(
-  config: SddDesktopApi['config'] | undefined,
+  config: DesktopApi['config'] | undefined,
   workspaceId: string,
   repo: { repository_id: string; repo_url: string },
   preferences: RepositoryMapping[],

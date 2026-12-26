@@ -102,7 +102,7 @@ export type DesktopOAuthTicketListener = (payload: DesktopOAuthStartResult) => v
 
 import type { OAuthClientType, OAuthIntent } from './oauth'
 
-export type SddDesktopApi = {
+export type DesktopApi = {
   diagram?: import('./diagramDesktop').DiagramLauncher
   workspaceWindows?: import('./workspaceWindows').DesktopWorkspaceWindowsApi
   taskFloats?: import('./taskFloat').DesktopTaskFloatsApi
@@ -163,7 +163,7 @@ export type SddDesktopApi = {
 
 declare global {
   interface Window {
-    sddDesktop?: SddDesktopApi
+    desktopApi?: DesktopApi
   }
 }
 

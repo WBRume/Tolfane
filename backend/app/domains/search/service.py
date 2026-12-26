@@ -14,7 +14,7 @@ from app.core.feature_settings import feature_settings as settings
 from app.core.offload import run_db_txn
 from app.core.timestamps import utc_isoformat
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.search import postgres_index, sessions
 from app.domains.search.embedding import EmbeddingError, embed
 from app.domains.search.es import scope_filters
@@ -30,7 +30,7 @@ from app.domains.search.rrf import search_target
 from app.domains.search.storage import semantic_enabled
 from app.domains.search.worker import dto
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.avatar_service import resolve_avatar_svg
 
 # Search responses are size-capped (see _search), so oversized custom avatar SVGs
@@ -73,7 +73,7 @@ def authorized_scope(db, user_id, workspace_id=None, task_id=None):
             raise HTTPException(403, "No access to this workspace")
         ids = [workspace_id]
     if task_id:
-        task = db.query(SddTask.workspace_id).filter(SddTask.id == task_id, SddTask.workspace_id.in_(ids)).first()
+        task = db.query(Task.workspace_id).filter(Task.id == task_id, Task.workspace_id.in_(ids)).first()
         if not task:
             raise HTTPException(404, "Task not found")
         ids = [task[0]]
@@ -226,9 +226,9 @@ def hydrate(db, user, candidates, offset, limit, query, scope):
     task_ids = list({c["task_id"] for c in remaining})
     tasks = {
         t.id: t
-        for t in db.query(SddTask)
-        .options(load_only(SddTask.id, SddTask.name, SddTask.workspace_id))
-        .filter(SddTask.id.in_(task_ids), SddTask.workspace_id.in_(allowed))
+        for t in db.query(Task)
+        .options(load_only(Task.id, Task.name, Task.workspace_id))
+        .filter(Task.id.in_(task_ids), Task.workspace_id.in_(allowed))
     }
     workspaces = {
         w.id: w.name
@@ -245,10 +245,10 @@ def hydrate(db, user, candidates, offset, limit, query, scope):
     cases = (
         {
             c.id: c
-            for c in db.query(SddCase).filter(
-                SddCase.id.in_(case_ids),
-                SddCase.workspace_id.in_(allowed),
-                SddCase.status.in_(["APPROVED", "TECHNICALLY_VERIFIED"]),
+            for c in db.query(Case).filter(
+                Case.id.in_(case_ids),
+                Case.workspace_id.in_(allowed),
+                Case.status.in_(["APPROVED", "TECHNICALLY_VERIFIED"]),
             )
         }
         if case_ids
@@ -276,8 +276,8 @@ def hydrate(db, user, candidates, offset, limit, query, scope):
     }
     selected_tasks = {
         t.id: t
-        for t in db.query(SddTask)
-        .filter(SddTask.id.in_([c["task_id"] for c in selected if c["kind"] == "task"]))
+        for t in db.query(Task)
+        .filter(Task.id.in_([c["task_id"] for c in selected if c["kind"] == "task"]))
         .populate_existing()
     }
     # Creator identity (name/avatar) so the UI can attribute user messages; same

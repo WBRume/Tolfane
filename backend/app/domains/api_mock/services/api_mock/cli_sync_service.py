@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.errors import AgentCancelledError
 from app.agents.selection import resolve_workspace_backend
-from app.domains.api_mock.models.api_mock import ApiMockSourceType, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockProject, ApiMockSourceType
 
 from .job_service import (
     JobCancelledError,
@@ -33,7 +33,7 @@ from .utils import (
 
 def run_import_job_internal(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     job_id: str,
     source_name: str | None,
@@ -133,7 +133,7 @@ def analyze_workspace(
 
 def analyze_workspace_and_sync(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     job_id: str,
     clone_from_source_id: str | None = None,

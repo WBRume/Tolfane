@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 from pydantic import BaseModel, Field
 
 from app.core.subprocess_runner import ProcessTimeoutError, run_git
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task import Task, TaskType
+from app.domains.task.models.task_repository import TaskRepository
 
 from . import content, identity, manifest_store, review, service
 from .models import CollaborationState
@@ -48,23 +48,23 @@ def _baseline(db, task, repositories):
 
 def _peers(db, task, ids, peer_id):
     query = (
-        db.query(SddTask, CollaborationState)
-        .join(CollaborationState, CollaborationState.task_id == SddTask.id)
+        db.query(Task, CollaborationState)
+        .join(CollaborationState, CollaborationState.task_id == Task.id)
         .filter(
-            SddTask.workspace_id == task.workspace_id,
-            SddTask.id != task.id,
-            SddTask.execution_location == "SERVER",
-            SddTask.task_type == TaskType.DEVELOPMENT,
-            SddTask.business_state == "TASK_IN_PROGRESS",
-            SddTask.baselined_at.is_(None),
+            Task.workspace_id == task.workspace_id,
+            Task.id != task.id,
+            Task.execution_location == "SERVER",
+            Task.task_type == TaskType.DEVELOPMENT,
+            Task.business_state == "TASK_IN_PROGRESS",
+            Task.baselined_at.is_(None),
             CollaborationState.snapshot_id.isnot(None),
             CollaborationState.sync_phase != "OFF",
-            SddTask.id.in_(db.query(SddTaskRepository.task_id).filter(SddTaskRepository.repository_id.in_(ids))),
+            Task.id.in_(db.query(TaskRepository.task_id).filter(TaskRepository.repository_id.in_(ids))),
         )
     )
     if peer_id:
-        query = query.filter(SddTask.id == peer_id)
-    return query.order_by(CollaborationState.updated_at.desc(), SddTask.id).limit(MAX_PEERS + 1).all()
+        query = query.filter(Task.id == peer_id)
+    return query.order_by(CollaborationState.updated_at.desc(), Task.id).limit(MAX_PEERS + 1).all()
 
 
 def _text(task, file):

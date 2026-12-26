@@ -10,10 +10,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.agents import bind_agent_attempt, reset_agent_attempt
 from app.database import Base
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import attempts, domain_jobs, registry, store
 from app.domains.auth.models.user import User
-from app.domains.workflow.models.provision_job import ProvisionJobType, SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
 from app.domains.workflow.services import provision_job_service as provision
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 from tests.postgres_support import temporary_postgres_schema
@@ -42,7 +42,7 @@ def test_completion_lock_serializes_cancel_and_preserves_artifact(postgres_jobs)
     session = factory()
     token = bind_agent_attempt(attempt)
     try:
-        row = session.get(SddProvisionJob, job_id)
+        row = session.get(ProvisionJob, job_id)
         domain_jobs.report(session, job_id, status="SUCCESS", result={"workspace_id": "created"})
         row.context_json = {"committed_artifact": "created"}
         session.flush()
@@ -70,10 +70,10 @@ def test_completion_lock_serializes_cancel_and_preserves_artifact(postgres_jobs)
         assert done.is_set() and "error" not in result
         assert result["accepted"] is False
         with factory() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             assert job.completion_json["outcome"] == "SUCCESS"
             assert job.cancel_requested_at is None
-            assert db.get(SddProvisionJob, job_id).context_json["committed_artifact"] == "created"
+            assert db.get(ProvisionJob, job_id).context_json["committed_artifact"] == "created"
     finally:
         reset_agent_attempt(token)
         session.close()
@@ -89,13 +89,13 @@ def test_cancel_wins_before_completion_and_rolls_back_artifact(postgres_jobs):
     token = bind_agent_attempt(attempt)
     try:
         with factory() as db:
-            db.get(SddProvisionJob, job_id).context_json = {"must_rollback": True}
+            db.get(ProvisionJob, job_id).context_json = {"must_rollback": True}
             with pytest.raises(AgentCancelledError):
                 domain_jobs.report(db, job_id, status="SUCCESS", result={"workspace_id": "late"})
             db.rollback()
         with factory() as db:
-            assert db.get(SddAiJob, job_id).completion_json is None
-            assert db.get(SddProvisionJob, job_id).context_json == {}
+            assert db.get(AiJob, job_id).completion_json is None
+            assert db.get(ProvisionJob, job_id).context_json == {}
     finally:
         reset_agent_attempt(token)
 
@@ -105,7 +105,7 @@ def test_cached_worker_reads_committed_cancel(postgres_jobs):
     token = bind_agent_attempt(attempt)
     try:
         with factory() as worker:
-            cached = worker.get(SddAiJob, job_id)
+            cached = worker.get(AiJob, job_id)
             assert cached.cancel_requested_at is None
             with factory() as controller:
                 assert domain_jobs.request_cancel(controller, job_id)
@@ -113,7 +113,7 @@ def test_cached_worker_reads_committed_cancel(postgres_jobs):
             domain_jobs.report(worker, job_id, status="FAILED", error_message="Provider stopped")
             worker.commit()
         with factory() as db:
-            assert db.get(SddAiJob, job_id).completion_json["outcome"] == "CANCELLED"
+            assert db.get(AiJob, job_id).completion_json["outcome"] == "CANCELLED"
     finally:
         reset_agent_attempt(token)
 
@@ -123,7 +123,7 @@ def test_business_timestamp_uses_database_clock_after_claim_and_report(postgres_
     token = bind_agent_attempt(attempt)
     try:
         with factory() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             database_now = db.execute(text("SELECT CURRENT_TIMESTAMP::timestamp")).scalar()
             assert abs((job.state_changed_at - database_now).total_seconds()) < 10
             domain_jobs.report(db, job_id, progress=45, message="Clock verification")
@@ -140,7 +140,7 @@ def test_expired_attempt_cannot_commit_even_with_matching_token(postgres_jobs):
 
     factory, job_id, attempt = postgres_jobs
     with factory() as db:
-        db.get(SddAiJob, job_id).lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.get(AiJob, job_id).lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
         db.commit()
     token = bind_agent_attempt(attempt)
     try:
@@ -159,7 +159,7 @@ def test_concurrent_rerun_commands_share_one_successor(postgres_jobs, monkeypatc
     factory, job_id, _attempt = postgres_jobs
     monkeypatch.setattr(registry.runtime, "schedule_queue", lambda *_args: None)
     with factory() as db:
-        original = db.get(SddAiJob, job_id)
+        original = db.get(AiJob, job_id)
         original.status = AiJobStatus.FAILED
         db.commit()
     ready = threading.Barrier(2)
@@ -167,7 +167,7 @@ def test_concurrent_rerun_commands_share_one_successor(postgres_jobs, monkeypatc
     def rerun():
         with factory() as db:
             # Load the original job before either command acquires the lock.
-            db.get(SddAiJob, job_id)
+            db.get(AiJob, job_id)
             ready.wait(timeout=10)
             return queue_service.retry_queue_job(db, source="provision", job_id=job_id, user_id="user")["new_job_id"]
 
@@ -175,5 +175,5 @@ def test_concurrent_rerun_commands_share_one_successor(postgres_jobs, monkeypatc
         results = list(executor.map(lambda _index: rerun(), range(2)))
     assert results[0] == results[1] and results[0] != job_id
     with factory() as db:
-        assert db.query(SddAiJob).filter_by(retry_of_job_id=job_id).count() == 1
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.FAILED
+        assert db.query(AiJob).filter_by(retry_of_job_id=job_id).count() == 1
+        assert db.get(AiJob, job_id).status == AiJobStatus.FAILED

@@ -6,7 +6,7 @@ import { ExternalLink, PencilLine } from '@/components/icons'
 import { DEFAULT_DIAGRAM_SHORTCUT, diagramShortcutFromKey } from '@/desktop/diagramShortcut'
 import type { DiagramShortcutState } from '@/types/diagramDesktop'
 
-const launcher = window.sddDesktop?.diagram
+const launcher = window.desktopApi?.diagram
 const { t } = useI18n()
 const state = shallowRef<DiagramShortcutState>()
 const recording = shallowRef(false)

@@ -11,28 +11,28 @@ TEST_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if TEST_ROOT not in sys.path:
     sys.path.insert(0, TEST_ROOT)
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob  # noqa: E402
-from app.domains.asset.models.asset import AssetType, SddAsset  # noqa: E402
-from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus  # noqa: E402
+from app.domains.asset.models.asset import Asset, AssetType  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus  # noqa: E402
 from app.domains.workspace_asset.models.workspace_asset import (  # noqa: E402
+    AiOutput,
     AiOutputType,
+    Clarification,
+    Decision,
     DecisionStatus,
+    Evidence,
     EvidenceSourceType,
     EvidenceStatus,
     EvidenceType,
+    HumanDelta,
     HumanDeltaStatus,
+    HumanReview,
     HumanReviewStatus,
+    Requirement,
     RequirementStatus,
-    SddAiOutput,
-    SddClarification,
-    SddDecision,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddRequirement,
-    SddReviewClarificationLink,
-    SddTaskBaseline,
-    SddTaskRequirement,
+    ReviewClarificationLink,
+    TaskBaseline,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from tests.workspace_asset.test_workspace_asset_boundary import (  # noqa: E402
@@ -46,14 +46,14 @@ from tests.workspace_asset.test_workspace_asset_boundary import (  # noqa: E402
 def _seed_done_task_with_requirement(db, workspace_id: str, task_id: str):
     user, workspace, task = _seed_workspace(db, workspace_id=workspace_id, task_id=task_id)
     task.status = TaskStatus.COMPLETED
-    requirement = SddRequirement(
+    requirement = Requirement(
         id=f"req-{task_id}",
         workspace_id=workspace.id,
         created_by_id=user.id,
         title="Final workflow requirement",
         status=RequirementStatus.ACTIVE,
     )
-    link = SddTaskRequirement(
+    link = TaskRequirement(
         id=f"link-{task_id}",
         workspace_id=workspace.id,
         requirement_id=requirement.id,
@@ -88,7 +88,7 @@ def _create_human_confirmation_evidence(
 
 def _seed_preview_targets(db, workspace_id: str, task_id: str):
     user, workspace, task, requirement = _seed_done_task_with_requirement(db, workspace_id, task_id)
-    spec = SddAsset(
+    spec = Asset(
         id=f"spec-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -98,7 +98,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         content_text="Owner-facing final state spec.",
         content_json={"acceptance": ["Owner can clarify concrete content."]},
     )
-    plan = SddAsset(
+    plan = Asset(
         id=f"plan-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -108,7 +108,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         content_text="Review clarification context before baseline.",
         content_json={"steps": ["Open clarification context."]},
     )
-    task_file = SddAsset(
+    task_file = Asset(
         id=f"task-file-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -118,7 +118,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         content_text="Runtime note for the task owner.",
         source_file_name="runtime.log",
     )
-    diff_asset = SddAsset(
+    diff_asset = Asset(
         id=f"diff-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -139,7 +139,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
             ]
         },
     )
-    ai_job = SddAiJob(
+    ai_job = AiJob(
         id=f"job-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -150,7 +150,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         prompt_text="Create final state context.",
         creator_id=user.id,
     )
-    ai_output = SddAiOutput(
+    ai_output = AiOutput(
         id=f"ai-output-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -160,7 +160,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         content_text="AI changed checkout validation.",
         content_json={"files": ["src/checkout.ts"]},
     )
-    evidence = SddEvidence(
+    evidence = Evidence(
         id=f"evidence-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -174,7 +174,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         title="Manual confirmation",
         summary="Owner confirmed the final state.",
     )
-    delta = SddHumanDelta(
+    delta = HumanDelta(
         id=f"delta-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -187,7 +187,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         comparison_summary="Owner adjusted checkout validation after AI.",
         change_category="Human adjustment",
     )
-    decision = SddDecision(
+    decision = Decision(
         id=f"decision-{task_id}",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -199,7 +199,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         impact_scope="checkout",
         source_evidence_id=evidence.id,
     )
-    other_task = SddTask(
+    other_task = Task(
         id=f"other-{task_id}",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -208,7 +208,7 @@ def _seed_preview_targets(db, workspace_id: str, task_id: str):
         project_path="G:/repo",
         status=TaskStatus.COMPLETED,
     )
-    other_evidence = SddEvidence(
+    other_evidence = Evidence(
         id=f"other-evidence-{task_id}",
         workspace_id=workspace.id,
         task_id=other_task.id,
@@ -283,7 +283,7 @@ def test_final_workflow_review_target_preview_reads_each_target_type_and_respect
         assert bad_type.status_code == 422
 
         with _session(SessionLocal) as db:
-            task = db.get(SddTask, "task-preview")
+            task = db.get(Task, "task-preview")
             task.status = TaskStatus.COMPLETED
             task.baselined_at = datetime.utcnow()
             task.baseline_version = 1
@@ -455,15 +455,15 @@ def test_final_workflow_uses_multiple_review_items_and_message_driven_clarificat
         assert all(item["status"] != "block" for item in verified_body["checklist"])
 
         with _session(SessionLocal) as db:
-            task = db.get(SddTask, "task-final-workflow")
-            review = db.get(SddHumanReview, review_id)
-            clarification_row = db.get(SddClarification, clarification_id)
-            baseline = db.query(SddTaskBaseline).filter(SddTaskBaseline.task_id == task.id).one()
+            task = db.get(Task, "task-final-workflow")
+            review = db.get(HumanReview, review_id)
+            clarification_row = db.get(Clarification, clarification_id)
+            baseline = db.query(TaskBaseline).filter(TaskBaseline.task_id == task.id).one()
             link_count = (
-                db.query(SddReviewClarificationLink)
+                db.query(ReviewClarificationLink)
                 .filter(
-                    SddReviewClarificationLink.review_id == review_id,
-                    SddReviewClarificationLink.clarification_id == clarification_id,
+                    ReviewClarificationLink.review_id == review_id,
+                    ReviewClarificationLink.clarification_id == clarification_id,
                 )
                 .count()
             )

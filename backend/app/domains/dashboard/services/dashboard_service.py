@@ -9,8 +9,8 @@ from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
 from app.domains.asset.schemas.asset import DashboardOverview, PhaseDurationData, RetryHeatmapData, SuccessRateData
-from app.domains.dashboard.models.metric import SddDashboardMetric
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.dashboard.models.metric import DashboardMetric
+from app.domains.task.models.task import Task, TaskStatus
 
 # 成功率口径：DONE 与 BASELINED 视为完成
 SUCCESS_STATUSES = (TaskStatus.COMPLETED,)
@@ -28,24 +28,24 @@ HEATMAP_DAYS = 7
 def get_overview(db: Session, workspace_id: str) -> DashboardOverview:
     total_tasks, active, done_count, failed_count = (
         db.query(
-            sqlfunc.count(SddTask.id),
-            sqlfunc.count(case((SddTask.status.notin_(ACTIVE_EXCLUDED_STATUSES), 1))),
-            sqlfunc.count(case((SddTask.status.in_(SUCCESS_STATUSES), 1))),
-            sqlfunc.count(case((SddTask.status.in_(FAILURE_STATUSES), 1))),
+            sqlfunc.count(Task.id),
+            sqlfunc.count(case((Task.status.notin_(ACTIVE_EXCLUDED_STATUSES), 1))),
+            sqlfunc.count(case((Task.status.in_(SUCCESS_STATUSES), 1))),
+            sqlfunc.count(case((Task.status.in_(FAILURE_STATUSES), 1))),
         )
-        .filter(SddTask.workspace_id == workspace_id)
+        .filter(Task.workspace_id == workspace_id)
         .one()
     )
     finished_count = done_count + failed_count
     success_rate = done_count / finished_count if finished_count > 0 else 0.0
 
     metrics = dict(
-        db.query(SddDashboardMetric.metric_type, sqlfunc.sum(SddDashboardMetric.metric_value))
+        db.query(DashboardMetric.metric_type, sqlfunc.sum(DashboardMetric.metric_value))
         .filter(
-            SddDashboardMetric.workspace_id == workspace_id,
-            SddDashboardMetric.metric_type.in_(("COST", "REQUIREMENT_DURATION", "DURATION")),
+            DashboardMetric.workspace_id == workspace_id,
+            DashboardMetric.metric_type.in_(("COST", "REQUIREMENT_DURATION", "DURATION")),
         )
-        .group_by(SddDashboardMetric.metric_type)
+        .group_by(DashboardMetric.metric_type)
         .all()
     )
     time_saved_hours = max(0.0, metrics.get("REQUIREMENT_DURATION", 0.0) - metrics.get("DURATION", 0.0) / 3600000.0)
@@ -63,15 +63,15 @@ def get_success_rate(db: Session, workspace_id: str) -> list[SuccessRateData]:
     # 状态分布基于 Task 实时状态：
     # DONE / FAILED / PENDING 单独统计，其它状态归并为 RUNNING
     status_bucket = case(
-        (SddTask.status == TaskStatus.COMPLETED, "COMPLETED"),
-        (SddTask.status == TaskStatus.FAILED, "FAILED"),
-        (SddTask.status == TaskStatus.INITIALIZED, "INITIALIZED"),
+        (Task.status == TaskStatus.COMPLETED, "COMPLETED"),
+        (Task.status == TaskStatus.FAILED, "FAILED"),
+        (Task.status == TaskStatus.INITIALIZED, "INITIALIZED"),
         else_="RUNNING",
     ).label("status_bucket")
 
     results = (
-        db.query(status_bucket, sqlfunc.count(SddTask.id))
-        .filter(SddTask.workspace_id == workspace_id)
+        db.query(status_bucket, sqlfunc.count(Task.id))
+        .filter(Task.workspace_id == workspace_id)
         .group_by(status_bucket)
         .all()
     )
@@ -91,11 +91,11 @@ def get_phase_duration(db: Session, workspace_id: str) -> list[PhaseDurationData
     relevant_types = ["REQUIREMENT_DURATION", "DURATION"]
     results = (
         db.query(
-            SddDashboardMetric.metric_type,
-            sqlfunc.avg(SddDashboardMetric.metric_value),
+            DashboardMetric.metric_type,
+            sqlfunc.avg(DashboardMetric.metric_value),
         )
-        .filter(SddDashboardMetric.workspace_id == workspace_id, SddDashboardMetric.metric_type.in_(relevant_types))
-        .group_by(SddDashboardMetric.metric_type)
+        .filter(DashboardMetric.workspace_id == workspace_id, DashboardMetric.metric_type.in_(relevant_types))
+        .group_by(DashboardMetric.metric_type)
         .all()
     )
 
@@ -120,28 +120,28 @@ def get_retry_heatmap(db: Session, workspace_id: str) -> list[RetryHeatmapData]:
     # 1. 获取重试总计与总任务数 (按天)
     task_stats = (
         db.query(
-            sqlfunc.date(SddTask.created_at).label("date"),
-            sqlfunc.sum(SddTask.retry_count).label("retry_count"),
-            sqlfunc.count(SddTask.id).label("task_count"),
+            sqlfunc.date(Task.created_at).label("date"),
+            sqlfunc.sum(Task.retry_count).label("retry_count"),
+            sqlfunc.count(Task.id).label("task_count"),
         )
-        .filter(SddTask.workspace_id == workspace_id, SddTask.created_at >= window_start)
-        .group_by(sqlfunc.date(SddTask.created_at))
+        .filter(Task.workspace_id == workspace_id, Task.created_at >= window_start)
+        .group_by(sqlfunc.date(Task.created_at))
         .all()
     )
 
     # 2. 获取失败总计 (按天) - 从指标表统计 TASK_RESULT = 0.0
     failure_stats = (
         db.query(
-            sqlfunc.date(SddDashboardMetric.recorded_at).label("date"),
-            sqlfunc.count(SddDashboardMetric.id).label("failure_count"),
+            sqlfunc.date(DashboardMetric.recorded_at).label("date"),
+            sqlfunc.count(DashboardMetric.id).label("failure_count"),
         )
         .filter(
-            SddDashboardMetric.workspace_id == workspace_id,
-            SddDashboardMetric.metric_type == "TASK_RESULT",
-            SddDashboardMetric.metric_value == 0.0,
-            SddDashboardMetric.recorded_at >= window_start,
+            DashboardMetric.workspace_id == workspace_id,
+            DashboardMetric.metric_type == "TASK_RESULT",
+            DashboardMetric.metric_value == 0.0,
+            DashboardMetric.recorded_at >= window_start,
         )
-        .group_by(sqlfunc.date(SddDashboardMetric.recorded_at))
+        .group_by(sqlfunc.date(DashboardMetric.recorded_at))
         .all()
     )
 

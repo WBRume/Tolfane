@@ -7,11 +7,11 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.domains.asset.models.asset import SddAsset, SddAssetResolutionProposal, SddAssetThread, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetResolutionProposal, AssetThread, AssetVersion
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.context_token import ContextTokenCategory
 from app.domains.task.services import context_token_service
-from app.domains.workspace_asset.models.workspace_asset import DecisionSourceType, SddDecision, SddTaskFinalSummary
+from app.domains.workspace_asset.models.workspace_asset import Decision, DecisionSourceType, TaskFinalSummary
 from app.domains.workspace_asset.schemas.workspace_asset import (
     ChatMessageDecisionCreateRequest,
     DecisionCreateRequest,
@@ -47,7 +47,7 @@ def normalize_source_type(value: str | None) -> DecisionSourceType:
         raise DecisionSourceError(f"Unsupported Decision source type: {value}", status_code=422) from exc
 
 
-def decision_source_response(decision: SddDecision) -> DecisionSourceResponse:
+def decision_source_response(decision: Decision) -> DecisionSourceResponse:
     source_type = normalize_source_type(enum_value(decision.source_type))
     labels = {
         DecisionSourceType.CHAT_MESSAGE: "Chat message",
@@ -89,13 +89,13 @@ def _ensure_chat_message(db: Session, workspace_id: str, task_id: str, message_i
     return message
 
 
-def _ensure_asset(db: Session, workspace_id: str, task_id: str, asset_id: str | None) -> SddAsset | None:
+def _ensure_asset(db: Session, workspace_id: str, task_id: str, asset_id: str | None) -> Asset | None:
     normalized = clean_optional(asset_id)
     if not normalized:
         return None
     asset = (
-        db.query(SddAsset)
-        .filter(SddAsset.workspace_id == workspace_id, SddAsset.task_id == task_id, SddAsset.id == normalized)
+        db.query(Asset)
+        .filter(Asset.workspace_id == workspace_id, Asset.task_id == task_id, Asset.id == normalized)
         .first()
     )
     if not asset:
@@ -105,15 +105,15 @@ def _ensure_asset(db: Session, workspace_id: str, task_id: str, asset_id: str | 
 
 def _ensure_asset_version(
     db: Session,
-    asset: SddAsset | None,
+    asset: Asset | None,
     version_id: str | None,
-) -> SddAssetVersion | None:
+) -> AssetVersion | None:
     normalized = clean_optional(version_id)
     if not normalized:
         return None
-    query = db.query(SddAssetVersion).filter(SddAssetVersion.id == normalized)
+    query = db.query(AssetVersion).filter(AssetVersion.id == normalized)
     if asset:
-        query = query.filter(SddAssetVersion.asset_id == asset.id)
+        query = query.filter(AssetVersion.asset_id == asset.id)
     version = query.first()
     if not version:
         raise DecisionSourceError("Spec / Plan version source not found.", status_code=404)
@@ -125,16 +125,16 @@ def _ensure_asset_thread(
     workspace_id: str,
     task_id: str,
     thread_id: str | None,
-) -> SddAssetThread | None:
+) -> AssetThread | None:
     normalized = clean_optional(thread_id)
     if not normalized:
         return None
     thread = (
-        db.query(SddAssetThread)
+        db.query(AssetThread)
         .filter(
-            SddAssetThread.workspace_id == workspace_id,
-            SddAssetThread.task_id == task_id,
-            SddAssetThread.id == normalized,
+            AssetThread.workspace_id == workspace_id,
+            AssetThread.task_id == task_id,
+            AssetThread.id == normalized,
         )
         .first()
     )
@@ -145,15 +145,15 @@ def _ensure_asset_thread(
 
 def _ensure_resolution_proposal(
     db: Session,
-    thread: SddAssetThread | None,
+    thread: AssetThread | None,
     proposal_id: str | None,
-) -> SddAssetResolutionProposal | None:
+) -> AssetResolutionProposal | None:
     normalized = clean_optional(proposal_id)
     if not normalized:
         return None
-    query = db.query(SddAssetResolutionProposal).filter(SddAssetResolutionProposal.id == normalized)
+    query = db.query(AssetResolutionProposal).filter(AssetResolutionProposal.id == normalized)
     if thread:
-        query = query.filter(SddAssetResolutionProposal.thread_id == thread.id)
+        query = query.filter(AssetResolutionProposal.thread_id == thread.id)
     proposal = query.first()
     if not proposal:
         raise DecisionSourceError("Spec / Plan resolution proposal source not found.", status_code=404)
@@ -165,16 +165,16 @@ def _ensure_final_summary(
     workspace_id: str,
     task_id: str,
     summary_id: str | None,
-) -> SddTaskFinalSummary | None:
+) -> TaskFinalSummary | None:
     normalized = clean_optional(summary_id)
     if not normalized:
         return None
     summary = (
-        db.query(SddTaskFinalSummary)
+        db.query(TaskFinalSummary)
         .filter(
-            SddTaskFinalSummary.workspace_id == workspace_id,
-            SddTaskFinalSummary.task_id == task_id,
-            SddTaskFinalSummary.id == normalized,
+            TaskFinalSummary.workspace_id == workspace_id,
+            TaskFinalSummary.task_id == task_id,
+            TaskFinalSummary.id == normalized,
         )
         .first()
     )
@@ -212,7 +212,7 @@ def validate_decision_source(
         return
 
 
-def record_decision_context_segment(db: Session, decision: SddDecision) -> None:
+def record_decision_context_segment(db: Session, decision: Decision) -> None:
     content = "\n\n".join(
         text
         for text in [
@@ -253,7 +253,7 @@ def record_decision_context_segment(db: Session, decision: SddDecision) -> None:
     )
 
 
-def safe_record_decision_context_segment(db: Session, decision: SddDecision) -> None:
+def safe_record_decision_context_segment(db: Session, decision: Decision) -> None:
     try:
         record_decision_context_segment(db, decision)
     except Exception as exc:
@@ -271,11 +271,11 @@ def mark_chat_message_as_decision(
 ) -> DecisionResponse:
     message = _ensure_chat_message(db, workspace_id, task_id, message_id)
     existing = (
-        db.query(SddDecision)
+        db.query(Decision)
         .filter(
-            SddDecision.workspace_id == workspace_id,
-            SddDecision.task_id == task_id,
-            SddDecision.source_chat_message_id == message.id,
+            Decision.workspace_id == workspace_id,
+            Decision.task_id == task_id,
+            Decision.source_chat_message_id == message.id,
         )
         .first()
     )
@@ -308,7 +308,7 @@ def mark_chat_message_as_decision(
         actor_id,
         decision_payload,
     )
-    decision = db.query(SddDecision).filter(SddDecision.id == decision_id).first()
+    decision = db.query(Decision).filter(Decision.id == decision_id).first()
     if not decision:
         raise DecisionSourceError("Decision was not created.", status_code=500)
     return decision_response(decision)

@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.agents.adapters.opencode.event_mapper import map_opencode_event
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.engine.session.engine import TaskAgentEngine
 from app.engine.session.frontend import FrontendFeed
@@ -22,7 +22,7 @@ def engine_factory(db, monkeypatch):
     monkeypatch.setattr("app.engine.session.frontend.SessionLocal", sessions)
     monkeypatch.setattr("app.engine.session.persistence.SessionLocal", sessions)
     db.add(
-        SddTask(
+        Task(
             id="replay-task",
             workspace_id="workspace",
             creator_id="user",
@@ -34,7 +34,7 @@ def engine_factory(db, monkeypatch):
         )
     )
     db.add(
-        SddAiJob(
+        AiJob(
             id="replay-job",
             task_id="replay-task",
             workspace_id="workspace",
@@ -228,14 +228,14 @@ async def test_chained_questions_project_from_all_open_interactions(db, engine_f
 
     db.expire_all()
     question = db.query(ChatMessage).filter_by(task_id=engine.task_id, content="Second").one()
-    assert db.get(SddTask, engine.task_id).status == TaskStatus.AWAITING_INPUT
+    assert db.get(Task, engine.task_id).status == TaskStatus.AWAITING_INPUT
     second_id = engine._confirmation_id("second")
     assert validate_reply_sync(db, engine.task_id, second_id, question.id)["job_id"] == engine.current_job_id
     db.rollback()
     await engine._on_ask_user_resolved({"ask_user_id": "second", "status": "cancelled"})
     await engine_factory()._on_ask_user(second)
     db.expire_all()
-    assert db.get(SddTask, engine.task_id).status == TaskStatus.RUNNING
+    assert db.get(Task, engine.task_id).status == TaskStatus.RUNNING
 
 
 @pytest.mark.asyncio
@@ -252,7 +252,7 @@ async def test_confirmation_and_its_status_rollback_together(db, engine_factory,
     engine = engine_factory()
     with pytest.raises(RuntimeError, match="failed confirmation transaction"):
         await engine._on_ask_user({"ask_user_id": "missing", "question": "Do not commit"})
-    assert db.get(SddTask, engine.task_id).status == TaskStatus.RUNNING
+    assert db.get(Task, engine.task_id).status == TaskStatus.RUNNING
     assert db.query(ChatMessage).filter_by(task_id=engine.task_id).count() == 0
     assert db.query(TaskEventOutbox).filter_by(task_id=engine.task_id).count() == 0
 
@@ -269,8 +269,8 @@ async def test_turn_question_stays_in_snapshot_until_stopped(db, engine_factory)
     interaction = question.metadata_json["confirmation"]["interaction_id"]
     assert question.metadata_json["confirmation"]["delivery_mode"] == "turn"
 
-    task = db.get(SddTask, "replay-task")
-    job = db.get(SddAiJob, "replay-job")
+    task = db.get(Task, "replay-task")
+    job = db.get(AiJob, "replay-job")
     job.status = AiJobStatus.SUCCESS
     sm.execution_event(
         db,
@@ -370,7 +370,7 @@ async def test_answer_page_and_provider_event_include_full_question_context(db, 
     )
     assert pushed["metadata"]["confirmation_context"]["fields"] == fields
     assert pushed["metadata"]["confirmation_context"]["answer_message_id"] == reply.id
-    task = db.get(SddTask, "replay-task")
+    task = db.get(Task, "replay-task")
     page = serialize_history_messages(db, task, [reply], "workspace", "replay-task")
     assert page[0]["metadata"]["confirmation_context"]["fields"] == fields
     assert "confirmation_context" not in reply.metadata_json
@@ -390,11 +390,11 @@ async def test_stale_native_question_is_rejected_even_without_a_resolution(db, e
     interaction = next(iter(engine._pending_confirmations))
     prompt = db.query(ChatMessage).filter_by(task_id="replay-task").one()
     if stale == "generation":
-        db.get(SddTask, "replay-task").session_generation += 1
+        db.get(Task, "replay-task").session_generation += 1
     elif stale == "job":
-        db.get(SddAiJob, "replay-job").status = AiJobStatus.SUCCESS
+        db.get(AiJob, "replay-job").status = AiJobStatus.SUCCESS
     elif stale == "task":
-        db.get(SddTask, "replay-task").status = "INTERRUPTED"
+        db.get(Task, "replay-task").status = "INTERRUPTED"
     else:
         prompt.role = "user"
     db.commit()

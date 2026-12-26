@@ -8,12 +8,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import update
 
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
-from app.domains.notification.models.notification import SddUserNotification
+from app.domains.notification.models.notification import UserNotification
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookDelivery
 from app.domains.notification.routers import task_awareness as routes
 from app.domains.notification.services import delivery, task_awareness_worker, task_webhooks
 from app.domains.notification.transports.base import OutboundEndpoint, TransportRegistry
-from app.domains.task.models.task import SddTask, SddTaskFollower
+from app.domains.task.models.task import Task, TaskFollower
 from app.domains.task.services.conversation.messages import save_chat_message
 from app.domains.task.services.conversation.notifications import notify_followers
 from tests.notification.test_task_awareness import endpoint
@@ -54,10 +54,10 @@ def test_inbox_and_outbox_commit_together_and_deduplicate_replay(seeded, monkeyp
     _notice(db, workspace, task, actor, [recipient.id])
     db.rollback()
     assert not pushed
-    assert db.query(SddUserNotification).count() == db.query(TaskAwarenessEvent).count() == 0
+    assert db.query(UserNotification).count() == db.query(TaskAwarenessEvent).count() == 0
 
     # Ensure a real outer transaction exists before the SQLite savepoint.
-    db.execute(update(SddTask).where(SddTask.id == task.id).values(name=task.name))
+    db.execute(update(Task).where(Task.id == task.id).values(name=task.name))
     with db.begin_nested():
         _notice(db, workspace, task, actor, [recipient.id, recipient.id, ""])
     assert not pushed
@@ -65,7 +65,7 @@ def test_inbox_and_outbox_commit_together_and_deduplicate_replay(seeded, monkeyp
 
     _notice(db, workspace, task, actor, [recipient.id])
     db.commit()
-    inbox = db.query(SddUserNotification).one()
+    inbox = db.query(UserNotification).one()
     event = db.query(TaskAwarenessEvent).one()
     assert [item["id"] for item in pushed] == [inbox.id]
     assert event.recipient_user_ids_json == [recipient.id]
@@ -132,20 +132,20 @@ def test_subscription_routes_enable_inbox_only_for_personal_webhooks(seeded):
 def test_followed_messages_keep_one_unread_then_allow_a_new_notice(seeded, monkeypatch):
     db, _, actor, workspace, task = seeded
     member = _member(db, workspace, "follower@example.test")
-    db.add(SddTaskFollower(task_id=task.id, workspace_id=workspace.id, user_id=member.id))
+    db.add(TaskFollower(task_id=task.id, workspace_id=workspace.id, user_id=member.id))
     db.commit()
     pushed = []
     monkeypatch.setattr(delivery.notification_ws_manager, "publish_committed_inbox", pushed.extend)
     first = save_chat_message(db, task.id, workspace.id, actor.id, "assistant", "First message")
     save_chat_message(db, task.id, workspace.id, actor.id, "assistant", "Next chunk")
-    assert db.query(SddUserNotification).count() == db.query(TaskAwarenessEvent).count() == len(pushed) == 1
+    assert db.query(UserNotification).count() == db.query(TaskAwarenessEvent).count() == len(pushed) == 1
 
-    db.query(SddUserNotification).one().read_at = datetime.utcnow()
+    db.query(UserNotification).one().read_at = datetime.utcnow()
     db.commit()
     notify_followers(db, first)
     assert db.query(TaskAwarenessEvent).count() == 1
     save_chat_message(db, task.id, workspace.id, actor.id, "assistant", "Next message after reading")
-    assert db.query(SddUserNotification).count() == db.query(TaskAwarenessEvent).count() == len(pushed) == 2
+    assert db.query(UserNotification).count() == db.query(TaskAwarenessEvent).count() == len(pushed) == 2
 
 
 @pytest.mark.asyncio

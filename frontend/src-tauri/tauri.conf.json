@@ -3,7 +3,7 @@
   "productName": "Tolfane",
   "mainBinaryName": "Tolfane",
   "version": "../package.json",
-  "identifier": "com.sddnative.desktop.tauri",
+  "identifier": "com.tolfane.desktop",
   "build": {
     "beforeDevCommand": "npm run dev -- --host 127.0.0.1",
     "devUrl": "http://127.0.0.1:5173",

@@ -12,7 +12,7 @@ from workspace_collaboration.test_service import (
     preparing,
 )
 
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.workspace_collaboration import content, identity, service
 
 environment = collaboration_fixtures.environment
@@ -40,7 +40,7 @@ def seed_links(environment):
         (root / "directory-link").symlink_to("directory", target_is_directory=True)
         git(root, "add", ".")
         git(root, "commit", "-m", "links")
-        db.get(SddTaskRepository, repo).base_commit_sha = git(root, "rev-parse", "HEAD")
+        db.get(TaskRepository, repo).base_commit_sha = git(root, "rev-parse", "HEAD")
     db.commit()
 
 

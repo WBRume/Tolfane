@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs import publishing
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
 from app.domains.diagnosis_playbook import promotion
@@ -57,7 +57,7 @@ def test_failed_dismissal_preserves_error_and_does_not_hide_other_jobs(db, monke
     assert response.status_code == 200, response.text
     assert response.json()["error"] == "Provider connection failed"
     db.expire_all()
-    assert db.get(SddAiJob, failed.id).status == AiJobStatus.FAILED
+    assert db.get(AiJob, failed.id).status == AiJobStatus.FAILED
     assert [item["job_id"] for item in client.get(url).json()["items"]] == [active.id]
     assert [item["job_id"] for item in client.get("/cases/playbook-promotions/active").json()["items"]] == [active.id]
 

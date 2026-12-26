@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.domains.workflow.models.task_change import SddTaskChangeProposal
+from app.domains.workflow.models.task_change import TaskChangeProposal
 from app.domains.workspace_asset.models.workspace_asset import (
+    HumanReview,
+    HumanReviewComment,
     HumanReviewOutcome,
     HumanReviewStatus,
-    SddHumanReview,
-    SddHumanReviewComment,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -50,7 +50,7 @@ def create_human_review(
 ) -> None:
     task = get_task_or_error(db, workspace_id, task_id)
     ensure_task_not_baselined(task)
-    review = SddHumanReview(
+    review = HumanReview(
         workspace_id=workspace_id,
         task_id=task_id,
         reviewer_id=actor_id,
@@ -143,7 +143,7 @@ def create_human_review_comment(
     body = clean_optional(payload.body)
     if not body:
         raise WorkspaceAssetError("Review comment body is required.", status_code=422)
-    comment = SddHumanReviewComment(
+    comment = HumanReviewComment(
         workspace_id=workspace_id,
         task_id=task_id,
         review_id=review_id,
@@ -173,17 +173,17 @@ def _ensure_proposal(
     workspace_id: str,
     task_id: str,
     proposal_id: str | None,
-) -> SddTaskChangeProposal | None:
-    from app.domains.workflow.models.task_change import SddTaskChangeProposal
+) -> TaskChangeProposal | None:
+    from app.domains.workflow.models.task_change import TaskChangeProposal
 
     if not proposal_id:
         return None
     proposal = (
-        db.query(SddTaskChangeProposal)
+        db.query(TaskChangeProposal)
         .filter(
-            SddTaskChangeProposal.workspace_id == workspace_id,
-            SddTaskChangeProposal.task_id == task_id,
-            SddTaskChangeProposal.id == proposal_id,
+            TaskChangeProposal.workspace_id == workspace_id,
+            TaskChangeProposal.task_id == task_id,
+            TaskChangeProposal.id == proposal_id,
         )
         .first()
     )

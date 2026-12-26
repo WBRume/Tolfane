@@ -16,21 +16,21 @@ from app.core.distributed_lock import get_lock_provider, lock_task
 from app.core.feature_settings import feature_settings as settings
 from app.core.logging import get_logger
 from app.core.offload import run_db, run_db_txn_with_bind, run_git_job
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.jobs import registry as ai_job_registry
-from app.domains.skill.models.skill import SddSkillRuntimeEvent
+from app.domains.skill.models.skill import SkillRuntimeEvent
 from app.domains.skill.services import skill_runtime_trace_service
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.context_token import SddContextTokenSegment, SddContextTokenSnapshot
-from app.domains.task.models.log import SddExecutionLog
+from app.domains.task.models.context_token import ContextTokenSegment, ContextTokenSnapshot
+from app.domains.task.models.log import ExecutionLog
 from app.domains.task.models.session_turn import (
     TaskSessionOperation,
     TaskSessionOperationStatus,
     TaskSessionTurn,
     TaskSessionTurnStatus,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services import task_session_snapshot_service
 from app.domains.task.services.conversation import history as task_conversation_history
@@ -45,7 +45,7 @@ from app.domains.task.services.task_session_turn_service import (
     create_task_chat_turn,
 )
 from app.domains.websocket.ws.manager import manager
-from app.domains.workspace_asset.models.workspace_asset import SddAiOutput, SddDecision, SddEvidence
+from app.domains.workspace_asset.models.workspace_asset import AiOutput, Decision, Evidence
 from app.engine.session import get_engine
 from app.workspace_host import client as workspace_host
 
@@ -71,7 +71,7 @@ __all__ = [
 
 
 def _load_turn_target(
-    db: Session, task: SddTask, message_id: str, *, recovering_turn_id: str | None = None
+    db: Session, task: Task, message_id: str, *, recovering_turn_id: str | None = None
 ) -> tuple[TaskSessionTurn, ChatMessage]:
     message = db.query(ChatMessage).filter(ChatMessage.id == message_id, ChatMessage.task_id == task.id).first()
     if not message:
@@ -91,13 +91,13 @@ def _load_turn_target(
         raise TaskSessionUndoError("This session turn has already been reverted", code="UNDO_ALREADY_REVERTED")
     if int(turn.session_revision or 0) <= int((task.task_meta_json or {}).get("repository_update_revision", -1)):
         raise TaskSessionUndoError("代码基线已更新，更新前的消息不能撤销。", code="UNDO_BEFORE_REPOSITORY_UPDATE")
-    from app.domains.workspace_asset.models.workspace_asset import SddDecision
+    from app.domains.workspace_asset.models.workspace_asset import Decision
 
     if (
-        db.query(SddDecision.id)
+        db.query(Decision.id)
         .filter(
-            SddDecision.task_id == task.id,
-            SddDecision.source_chat_message_id == message.id,
+            Decision.task_id == task.id,
+            Decision.source_chat_message_id == message.id,
         )
         .first()
     ):
@@ -105,7 +105,7 @@ def _load_turn_target(
     return turn, message
 
 
-def _suffix_turns(db: Session, task: SddTask, target: TaskSessionTurn) -> list[TaskSessionTurn]:
+def _suffix_turns(db: Session, task: Task, target: TaskSessionTurn) -> list[TaskSessionTurn]:
     return (
         db.query(TaskSessionTurn)
         .filter(
@@ -120,7 +120,7 @@ def _suffix_turns(db: Session, task: SddTask, target: TaskSessionTurn) -> list[T
 
 
 def _suffix_message_ids(
-    db: Session, task: SddTask, target_message: ChatMessage, suffix_turns: list[TaskSessionTurn]
+    db: Session, task: Task, target_message: ChatMessage, suffix_turns: list[TaskSessionTurn]
 ) -> list[str]:
     # Assistant/tool messages may predate session_turn_id backfilling.  Use
     # the persisted order as a conservative fallback and remove everything at
@@ -199,7 +199,7 @@ async def _cancel_dsh_without_engine(session_id: str | None, task_id: str | None
 
 
 async def _restore_provider_for_suffix(
-    task: SddTask,
+    task: Task,
     target: TaskSessionTurn,
     suffix: list[TaskSessionTurn],
     *,
@@ -273,7 +273,7 @@ async def _restore_provider_for_suffix(
 
 
 def _redact_suffix(
-    db: Session, task: SddTask, suffix: list[TaskSessionTurn], message_ids: list[str], operation_id: str | None = None
+    db: Session, task: Task, suffix: list[TaskSessionTurn], message_ids: list[str], operation_id: str | None = None
 ) -> None:
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
@@ -302,15 +302,15 @@ def _redact_suffix(
         if path:
             trace_paths.append(path)
     if job_ids:
-        db.query(SddContextTokenSegment).filter(
-            SddContextTokenSegment.task_id == task.id,
-            SddContextTokenSegment.ai_job_id.in_(job_ids),
+        db.query(ContextTokenSegment).filter(
+            ContextTokenSegment.task_id == task.id,
+            ContextTokenSegment.ai_job_id.in_(job_ids),
         ).delete(synchronize_session=False)
-        db.query(SddContextTokenSnapshot).filter(
-            SddContextTokenSnapshot.task_id == task.id,
-            SddContextTokenSnapshot.ai_job_id.in_(job_ids),
+        db.query(ContextTokenSnapshot).filter(
+            ContextTokenSnapshot.task_id == task.id,
+            ContextTokenSnapshot.ai_job_id.in_(job_ids),
         ).delete(synchronize_session=False)
-        jobs = db.query(SddAiJob).filter(SddAiJob.id.in_(job_ids), SddAiJob.task_id == task.id).all()
+        jobs = db.query(AiJob).filter(AiJob.id.in_(job_ids), AiJob.task_id == task.id).all()
         for job in jobs:
             job.status = AiJobStatus.REVERTED
             job.prompt_text = None
@@ -325,32 +325,32 @@ def _redact_suffix(
                 pass
         # Runtime skill events can contain tool input/result previews and are
         # separate from context-token segments, so remove them by job too.
-        db.query(SddSkillRuntimeEvent).filter(
-            SddSkillRuntimeEvent.task_id == task.id,
-            SddSkillRuntimeEvent.ai_job_id.in_(job_ids),
+        db.query(SkillRuntimeEvent).filter(
+            SkillRuntimeEvent.task_id == task.id,
+            SkillRuntimeEvent.ai_job_id.in_(job_ids),
         ).delete(synchronize_session=False)
-        db.query(SddAiOutput).filter(
-            SddAiOutput.task_id == task.id,
-            SddAiOutput.ai_job_id.in_(job_ids),
+        db.query(AiOutput).filter(
+            AiOutput.task_id == task.id,
+            AiOutput.ai_job_id.in_(job_ids),
         ).delete(synchronize_session=False)
-        db.query(SddEvidence).filter(
-            SddEvidence.task_id == task.id,
-            SddEvidence.ai_job_id.in_(job_ids),
+        db.query(Evidence).filter(
+            Evidence.task_id == task.id,
+            Evidence.ai_job_id.in_(job_ids),
         ).delete(synchronize_session=False)
     suffix_turn_ids = [turn.id for turn in suffix]
     if suffix_turn_ids:
-        db.query(SddExecutionLog).filter(
-            SddExecutionLog.task_id == task.id,
-            SddExecutionLog.session_turn_id.in_(suffix_turn_ids),
+        db.query(ExecutionLog).filter(
+            ExecutionLog.task_id == task.id,
+            ExecutionLog.session_turn_id.in_(suffix_turn_ids),
         ).delete(synchronize_session=False)
     if message_ids:
         # A decision is keyed to the source chat message.  Removing only the
         # message would leave a decision card pointing at history that no
         # longer exists, and would make a later undo look like a durable
         # decision survived the reverted turn.
-        db.query(SddDecision).filter(
-            SddDecision.task_id == task.id,
-            SddDecision.source_chat_message_id.in_(message_ids),
+        db.query(Decision).filter(
+            Decision.task_id == task.id,
+            Decision.source_chat_message_id.in_(message_ids),
         ).delete(synchronize_session=False)
         db.query(ChatMessage).filter(
             ChatMessage.task_id == task.id,
@@ -367,14 +367,14 @@ def _redact_suffix(
                 ) from exc
 
 
-def _undo_provider_metadata(db: Session, task: SddTask, turn: TaskSessionTurn) -> dict:
+def _undo_provider_metadata(db: Session, task: Task, turn: TaskSessionTurn) -> dict:
     metadata = dict(turn.provider_message_ids_json or {})
     if turn.provider != "opencode" or metadata.get("provider_user_message_id"):
         return metadata
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.ai.services.jobs.remote_recovery import valid_checkpoint
 
-    job = db.get(SddAiJob, turn.ai_job_id) if turn.ai_job_id else None
+    job = db.get(AiJob, turn.ai_job_id) if turn.ai_job_id else None
     checkpoint = job.provider_execution_json if job else None
     if (
         job
@@ -424,7 +424,7 @@ def _prepare_undo_sync(
     operation_id: str,
 ) -> dict[str, Any]:
     """Create the undo fence and return only detached scalar snapshots."""
-    task = db.query(SddTask).filter(SddTask.id == task_id).with_for_update().first()
+    task = db.query(Task).filter(Task.id == task_id).with_for_update().first()
     if not task:
         raise TaskSessionUndoError("Task not found", code="TASK_NOT_FOUND", status_code=404)
     from app.domains.local_resource.client import ResourceError
@@ -568,7 +568,7 @@ def _complete_undo_sync(
     actor_user_id: str,
     forked_dsh_session_id: str | None,
 ) -> dict[str, Any]:
-    task = db.query(SddTask).filter(SddTask.id == context["task_id"]).first()
+    task = db.query(Task).filter(Task.id == context["task_id"]).first()
     if not task:
         raise TaskSessionUndoError("Task not found", code="TASK_NOT_FOUND", status_code=404)
     suffix_ids = [turn.id for turn in context["suffix"]]
@@ -716,7 +716,7 @@ async def _notify_undo(task_id: str, operation_id: str, result: dict[str, Any]) 
 
 
 def _managed_undo_target(db, task_id: str, message_id: str, operation_id: str) -> tuple[dict, str] | None:
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     host = workspace_host.task_profile(task) if task else None
     if not host or db.query(TaskSessionOperation.id).filter_by(task_id=task_id, operation_id=operation_id).first():
         return None
@@ -861,7 +861,7 @@ async def _run_legacy_undo(run_txn, context: dict, task_snapshot, actor_user_id:
 async def undo_task_message(
     db: Session,
     *,
-    task: SddTask | None = None,
+    task: Task | None = None,
     task_id: str | None = None,
     message_id: str,
     actor_user_id: str,

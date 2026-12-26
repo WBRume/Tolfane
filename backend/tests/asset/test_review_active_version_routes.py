@@ -2,10 +2,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs.constants import JOB_KIND_RESOLUTION_REWRITE
 from app.domains.ai.services.jobs.store import create_asset_thread_job
-from app.domains.asset.models.asset import SddAssetResolutionProposal
+from app.domains.asset.models.asset import AssetResolutionProposal
 from app.domains.asset.routers.assets import resolutions, threads
 from app.domains.asset.services import asset_discussion_service
 from app.domains.asset.services.document.versioning import create_asset_version_from_upload
@@ -22,7 +22,7 @@ def test_thread_reads_and_anchor_precheck_resolve_active_version(db, tmp_path):
     thread = asset_discussion_service.create_thread(
         db, asset=asset, version=version, creator_id=user.id, block_id="blk-2", body="Clarify contract"
     )
-    proposal = SddAssetResolutionProposal(thread_id=thread.id, base_version_id=version.id, creator_id=user.id)
+    proposal = AssetResolutionProposal(thread_id=thread.id, base_version_id=version.id, creator_id=user.id)
     db.add(proposal)
     db.commit()
     app = FastAPI()
@@ -76,7 +76,7 @@ def test_background_comparison_snapshot_requires_the_job_owner(db, tmp_path):
         assert listed.status_code == 200, listed.text
         assert [item["id"] for item in listed.json()] == [job_id]
 
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         job.status = AiJobStatus.SUCCESS
         job.result_json = {"proposal_id": "saved-draft"}
         db.commit()

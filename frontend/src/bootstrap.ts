@@ -1,6 +1,8 @@
+import { migrateStorage } from './utils/storageMigration'
 import { TASK_FLOAT_ROUTE } from './types/taskFloat'
 
 async function startApp(): Promise<void> {
+  migrateStorage()
   if ('__TAURI_INTERNALS__' in window && location.hash.startsWith(`#${TASK_FLOAT_ROUTE}?`)) {
     const { initializeTaskFloatRuntime } = await import('./desktop/initialize')
     await initializeTaskFloatRuntime()
@@ -8,7 +10,7 @@ async function startApp(): Promise<void> {
     return
   }
   // Initialize native IPC and HTTP before the router evaluates its API constants.
-  if (!window.sddDesktop && '__TAURI_INTERNALS__' in window) {
+  if (!window.desktopApi && '__TAURI_INTERNALS__' in window) {
     const { initializeDesktopRuntime } = await import('./desktop/initialize')
     await initializeDesktopRuntime()
   }

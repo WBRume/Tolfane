@@ -4,7 +4,7 @@
 
 - 已读事实（receipts）按集合合并，允许乱序/晚到提交合并，不倒退；
 - 续读位置只有一个，使用独立 resume_revision CAS，最后到达不覆盖；
-- 阅读变更顺序由服务器在任务行锁内分配（sdd_tasks.reading_change_seq），
+- 阅读变更顺序由服务器在任务行锁内分配（tasks.reading_change_seq），
   不使用客户端时间 / UUID / 可变 created_at 推断顺序；
 - 只保存定位与操作所需的最少元数据，不复制消息正文。
 """
@@ -37,7 +37,7 @@ class TaskReadingItem(Base):
 
     __tablename__ = "task_reading_items"
 
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     item_key = Column(String(100), primary_key=True)
     workspace_id = Column(String(36), nullable=False, index=True)
     # message / messages_retracted / history_cleared
@@ -63,7 +63,7 @@ class TaskReadingItem(Base):
     boundary_after_id = Column(String(36), nullable=True)
     changed_at = Column(DateTime, nullable=False, server_default=func.now())
 
-    task = relationship("SddTask", foreign_keys=[task_id])
+    task = relationship("Task", foreign_keys=[task_id])
 
     __table_args__ = (
         UniqueConstraint("task_id", "change_seq", name="uq_task_reading_items_task_change_seq"),
@@ -84,7 +84,7 @@ class TaskReadingState(Base):
     __tablename__ = "task_reading_states"
 
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     workspace_id = Column(String(36), nullable=False, index=True)
     reading_epoch = Column(BigInteger, nullable=False, default=1, server_default="1")
     baseline_seq = Column(BigInteger, nullable=False, default=0, server_default="0")
@@ -108,7 +108,7 @@ class TaskReadingReceipt(Base):
     __tablename__ = "task_reading_receipts"
 
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     reading_epoch = Column(BigInteger, primary_key=True)
     item_key = Column(String(100), primary_key=True)
     seen_change_seq = Column(BigInteger, nullable=False)

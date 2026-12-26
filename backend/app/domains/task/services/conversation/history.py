@@ -8,14 +8,14 @@ from app.core.server_paths import redact_server_log, redact_server_paths
 from app.core.timestamps import utc_isoformat
 from app.domains.auth.models.user import User, WorkspaceMember
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.log import LogType, SddExecutionLog
+from app.domains.task.models.log import ExecutionLog, LogType
 from app.domains.task.models.session_turn import (
     TaskSessionOperation,
     TaskSessionOperationStatus,
     TaskSessionTurn,
     TaskSessionTurnStatus,
 )
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.history_window_service import history_order_columns, order_key_of
 
 TERMINAL_LOG_HISTORY_LIMIT = 500
@@ -24,8 +24,8 @@ TERMINAL_LOG_HISTORY_LIMIT = 500
 def _terminal_execution_log_filter():
     """Select replayable terminal records while excluding provider debug noise."""
     return or_(
-        SddExecutionLog.log_type != LogType.STDOUT,
-        SddExecutionLog.content.like('{"contract_version": 2, "event_type": "tool_%'),
+        ExecutionLog.log_type != LogType.STDOUT,
+        ExecutionLog.content.like('{"contract_version": 2, "event_type": "tool_%'),
     )
 
 
@@ -42,7 +42,7 @@ def sort_chat_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
 def export_task_session(
     db: Session, task_id: str, workspace_id: str, *, include_server_paths: bool = True
 ) -> dict | None:
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if not task:
         return None
 
@@ -90,7 +90,7 @@ def get_task_history(
     log_page: int = 1,
     include_server_paths: bool = True,
 ) -> dict:
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
 
     if not task:
         return {
@@ -131,18 +131,18 @@ def get_task_history(
     # 终端历史只返回可回放的结构化事件。provider debug、assistant 文本副本等
     # 已在文件日志/聊天消息中有权威来源，不应放大 CLI 历史响应。
     log_limit = max(1, int(log_limit or TERMINAL_LOG_HISTORY_LIMIT))
-    log_query = db.query(SddExecutionLog).filter(
-        SddExecutionLog.task_id == task_id,
-        SddExecutionLog.workspace_id == workspace_id,
+    log_query = db.query(ExecutionLog).filter(
+        ExecutionLog.task_id == task_id,
+        ExecutionLog.workspace_id == workspace_id,
         _terminal_execution_log_filter(),
     )
     if log_session_turn_id is not None:
-        log_query = log_query.filter(SddExecutionLog.session_turn_id == log_session_turn_id)
+        log_query = log_query.filter(ExecutionLog.session_turn_id == log_session_turn_id)
     log_rows_desc = (
         log_query.order_by(
-            SddExecutionLog.event_order.desc().nulls_last(),
-            SddExecutionLog.created_at.desc(),
-            SddExecutionLog.id.desc(),
+            ExecutionLog.event_order.desc().nulls_last(),
+            ExecutionLog.created_at.desc(),
+            ExecutionLog.id.desc(),
         )
         .offset((max(1, log_page) - 1) * log_limit)
         .limit(log_limit + 1)
@@ -182,10 +182,10 @@ def clear_task_history(db: Session, task_id: str, workspace_id: str) -> dict:
     Old-data compatibility is intentionally not required.
     """
     task = (
-        db.query(SddTask)
+        db.query(Task)
         .filter(
-            SddTask.id == task_id,
-            SddTask.workspace_id == workspace_id,
+            Task.id == task_id,
+            Task.workspace_id == workspace_id,
         )
         .first()
     )
@@ -209,10 +209,10 @@ def clear_task_history(db: Session, task_id: str, workspace_id: str) -> dict:
     )
 
     deleted_logs = (
-        db.query(SddExecutionLog)
+        db.query(ExecutionLog)
         .filter(
-            SddExecutionLog.task_id == task_id,
-            SddExecutionLog.workspace_id == workspace_id,
+            ExecutionLog.task_id == task_id,
+            ExecutionLog.workspace_id == workspace_id,
         )
         .delete(synchronize_session=False)
     )
@@ -251,16 +251,16 @@ def serialize_history_messages(db, task, msg_query, workspace_id, task_id):
         if creator_ids
         else set()
     )
-    from app.domains.workspace_asset.models.workspace_asset import SddDecision
+    from app.domains.workspace_asset.models.workspace_asset import Decision
 
     decisions_by_message_id = (
         {
             decision.source_chat_message_id: decision.id
-            for decision in db.query(SddDecision)
+            for decision in db.query(Decision)
             .filter(
-                SddDecision.workspace_id == workspace_id,
-                SddDecision.task_id == task_id,
-                SddDecision.source_chat_message_id.in_(message_ids),
+                Decision.workspace_id == workspace_id,
+                Decision.task_id == task_id,
+                Decision.source_chat_message_id.in_(message_ids),
             )
             .all()
         }

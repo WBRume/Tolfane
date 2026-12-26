@@ -109,7 +109,7 @@ class PromotionRequest(StrictRequest):
 
 @global_router.get("/playbook-promotions/active")
 def active_promotions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.ai.services.jobs.constants import FINAL_STATUSES
     from app.domains.auth.models.user import WorkspaceMember
 
@@ -119,15 +119,15 @@ def active_promotions(db: Session = Depends(get_db), user: User = Depends(get_cu
     from sqlalchemy import func, or_
 
     rows = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.creator_id == user.id,
-            SddAiJob.workspace_id.in_(accessible),
-            SddAiJob.queue_key.like(f"{KIND}:%"),
-            func.coalesce(SddAiJob.result_json["dismissed"].as_boolean(), False).is_(False),
-            or_(SddAiJob.status.notin_(FINAL_STATUSES), SddAiJob.result_json["review_state"].as_string() == "PENDING"),
+            AiJob.creator_id == user.id,
+            AiJob.workspace_id.in_(accessible),
+            AiJob.queue_key.like(f"{KIND}:%"),
+            func.coalesce(AiJob.result_json["dismissed"].as_boolean(), False).is_(False),
+            or_(AiJob.status.notin_(FINAL_STATUSES), AiJob.result_json["review_state"].as_string() == "PENDING"),
         )
-        .order_by(SddAiJob.created_at.desc())
+        .order_by(AiJob.created_at.desc())
         .limit(100)
         .all()
     )
@@ -157,22 +157,18 @@ def promotion_jobs(
     ws_id: str, job_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ):
     access(db, ws_id, user)
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
     from .promotion import KIND, view
 
-    query = (
-        db.query(SddAiJob)
-        .filter_by(workspace_id=ws_id, creator_id=user.id)
-        .filter(SddAiJob.queue_key.like(f"{KIND}:%"))
-    )
+    query = db.query(AiJob).filter_by(workspace_id=ws_id, creator_id=user.id).filter(AiJob.queue_key.like(f"{KIND}:%"))
     if job_id:
         query = query.filter_by(id=job_id)
     else:
         from sqlalchemy import func
 
-        query = query.filter(func.coalesce(SddAiJob.result_json["dismissed"].as_boolean(), False).is_(False))
-    rows = query.order_by(SddAiJob.created_at.desc()).limit(20).all()
+        query = query.filter(func.coalesce(AiJob.result_json["dismissed"].as_boolean(), False).is_(False))
+    rows = query.order_by(AiJob.created_at.desc()).limit(20).all()
     return {"items": [view(job) for job in rows]}
 
 
@@ -505,13 +501,13 @@ def extract_case(
     user: User = Depends(get_current_user),
 ):
     access(db, ws_id, user, write=True)
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
 
     from .analysis_guide import case_guide_document, source_snapshot
     from .contracts import digest
 
     def extract():
-        case = db.query(SddCase).filter_by(id=case_id, workspace_id=ws_id).with_for_update().first()
+        case = db.query(Case).filter_by(id=case_id, workspace_id=ws_id).with_for_update().first()
         if case is None:
             raise PlaybookError("CASE_NOT_FOUND", status=404)
         source = {
@@ -571,12 +567,12 @@ def save_extracted_spec(
     user: User = Depends(get_current_user),
 ):
     access(db, ws_id, user, write=True)
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
 
     from .compiler import compile_spec, require
 
     def save():
-        case = db.query(SddCase).filter_by(id=case_id, workspace_id=ws_id).with_for_update().first()
+        case = db.query(Case).filter_by(id=case_id, workspace_id=ws_id).with_for_update().first()
         link = db.query(CasePlaybookLink).filter_by(id=extraction_id, case_id=case_id, source_run_id=None).first()
         if case is None or link is None:
             raise PlaybookError("EXTRACTION_NOT_FOUND", status=404)

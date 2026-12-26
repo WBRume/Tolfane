@@ -14,7 +14,7 @@ from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, Workspace
 from app.domains.local_resource import service as resources
 from app.domains.local_resource.client import ResourceError
-from app.domains.task.models.context_token import SddContextTokenSnapshot
+from app.domains.task.models.context_token import ContextTokenSnapshot
 from app.workspace_host import client as workspace_host
 
 from .deps import get_db_bind, get_task_or_404, run_route_db_txn, verify_workspace_access
@@ -47,13 +47,13 @@ def catalogue_context(db, ws_id, user_id, task_id=None, resource_id=None):
     observed = None
     if task and task.session_id:
         snapshot = (
-            db.query(SddContextTokenSnapshot)
+            db.query(ContextTokenSnapshot)
             .filter(
-                SddContextTokenSnapshot.task_id == task.id,
-                SddContextTokenSnapshot.session_id == task.session_id,
-                SddContextTokenSnapshot.model.isnot(None),
+                ContextTokenSnapshot.task_id == task.id,
+                ContextTokenSnapshot.session_id == task.session_id,
+                ContextTokenSnapshot.model.isnot(None),
             )
-            .order_by(SddContextTokenSnapshot.created_at.desc())
+            .order_by(ContextTokenSnapshot.created_at.desc())
             .first()
         )
         observed = snapshot.model if snapshot else None

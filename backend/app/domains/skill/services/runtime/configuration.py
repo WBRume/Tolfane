@@ -3,12 +3,12 @@
 from sqlalchemy.orm import Session
 
 from app.domains.skill.services.runtime import bindings, materialization
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 def replace_task_skills_for_initialize(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     workspace_id: str,
     skill_ids: list[str],

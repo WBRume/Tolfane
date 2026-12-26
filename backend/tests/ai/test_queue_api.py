@@ -23,7 +23,7 @@ def _override_db() -> Iterator[_FakeDb]:
 
 
 def _override_user():
-    return SimpleNamespace(id="user-1", display_name="tester")
+    return SimpleNamespace(id="user-1", display_name="tester", is_admin=False)
 
 
 def _queue_item(**overrides):
@@ -45,7 +45,7 @@ def _queue_item(**overrides):
         "actions": {"can_stop": False, "can_retry": True, "can_open": False},
     }
     payload.update(overrides)
-    return payload
+    return queue_router.QueueJobItem.model_validate(payload)
 
 
 def test_list_queue_jobs_returns_items(monkeypatch):

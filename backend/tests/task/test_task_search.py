@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.task.services.task_records.queries import list_tasks
 
 
@@ -27,7 +27,7 @@ def search_db():
             ("cross", "Search elsewhere", "other-ws", TaskStatus.COMPLETED, TaskType.DIAGNOSIS),
         ]:
             db.add(
-                SddTask(
+                Task(
                     id=task_id,
                     name=name,
                     workspace_id=workspace_id,

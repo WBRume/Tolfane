@@ -25,7 +25,7 @@ from app.core.offload import run_db
 from app.database import SessionLocal
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.skill.models.skill import (
-    SddSkillRuntimeEvent,
+    SkillRuntimeEvent,
     SkillRuntimeEventStatus,
     SkillRuntimeEventType,
     SkillRuntimeEvidenceLevel,
@@ -33,7 +33,7 @@ from app.domains.skill.models.skill import (
 from app.domains.skill.services import task_skill_runtime_service
 from app.domains.skill.services.packages import storage as storage_service
 from app.domains.skill.services.runtime import layout as skill_runtime_layout
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import context_token_service
 from app.domains.websocket.ws.manager import manager as ws_manager
 
@@ -67,7 +67,7 @@ def _enum_value(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value or "")
 
 
-def serialize_runtime_event(event: SddSkillRuntimeEvent) -> dict[str, Any]:
+def serialize_runtime_event(event: SkillRuntimeEvent) -> dict[str, Any]:
     return {
         "id": event.id,
         "workspace_id": event.workspace_id,
@@ -89,7 +89,7 @@ def serialize_runtime_event(event: SddSkillRuntimeEvent) -> dict[str, Any]:
     }
 
 
-def build_runtime_skill_index(db: Session, task: SddTask) -> list[RuntimeSkillIndexItem]:
+def build_runtime_skill_index(db: Session, task: Task) -> list[RuntimeSkillIndexItem]:
     records = task_skill_runtime_service.get_task_runtime_skill_records(db, task)
     from app.domains.local_resource.service import is_local, local_path
     from app.workspace_host import client as workspace_host
@@ -563,9 +563,9 @@ def _write_tool_use_events_sync(payload: dict[str, Any]) -> list[dict[str, Any]]
         return []
     db = SessionLocal()
     try:
-        rows: list[SddSkillRuntimeEvent] = []
+        rows: list[SkillRuntimeEvent] = []
         for event in events:
-            row = SddSkillRuntimeEvent(
+            row = SkillRuntimeEvent(
                 id=event.get("id") or str(uuid.uuid4()),
                 workspace_id=event.get("workspace_id"),
                 task_id=event.get("task_id"),
@@ -608,20 +608,20 @@ def _write_tool_result_sync(payload: dict[str, Any]) -> list[dict[str, Any]]:
     db = SessionLocal()
     try:
         existing = (
-            db.query(SddSkillRuntimeEvent)
+            db.query(SkillRuntimeEvent)
             .filter(
-                SddSkillRuntimeEvent.task_id == task_id,
-                SddSkillRuntimeEvent.tool_use_id == tool_use_id,
-                SddSkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
+                SkillRuntimeEvent.task_id == task_id,
+                SkillRuntimeEvent.tool_use_id == tool_use_id,
+                SkillRuntimeEvent.event_type != SkillRuntimeEventType.TOOL_RESULT,
             )
-            .order_by(SddSkillRuntimeEvent.created_at.asc(), SddSkillRuntimeEvent.id.asc())
+            .order_by(SkillRuntimeEvent.created_at.asc(), SkillRuntimeEvent.id.asc())
             .all()
         )
         if not existing:
             return []
 
         preview = str(payload.get("tool_result_preview") or "")[:RESULT_PREVIEW_LIMIT]
-        changed: list[SddSkillRuntimeEvent] = []
+        changed: list[SkillRuntimeEvent] = []
         for row in existing:
             row.tool_result_preview = preview
             row.status = (
@@ -629,14 +629,14 @@ def _write_tool_result_sync(payload: dict[str, Any]) -> list[dict[str, Any]]:
             )
             changed.append(row)
 
-        result_rows: list[SddSkillRuntimeEvent] = []
+        result_rows: list[SkillRuntimeEvent] = []
         seen: set[tuple[str | None, str | None]] = set()
         for row in existing:
             key = (row.skill_id, row.materialized_dir)
             if key in seen:
                 continue
             seen.add(key)
-            result_row = SddSkillRuntimeEvent(
+            result_row = SkillRuntimeEvent(
                 id=str(uuid.uuid4()),
                 workspace_id=row.workspace_id,
                 task_id=row.task_id,
@@ -685,28 +685,26 @@ def _write_tool_result_sync(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 def list_task_runtime_events(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     skill_id: str | None = None,
     event_type: str | None = None,
     limit: int = 100,
     group_by_skill: bool = False,
 ) -> dict[str, Any]:
-    query = db.query(SddSkillRuntimeEvent).filter(
-        SddSkillRuntimeEvent.task_id == task.id,
-        SddSkillRuntimeEvent.workspace_id == task.workspace_id,
+    query = db.query(SkillRuntimeEvent).filter(
+        SkillRuntimeEvent.task_id == task.id,
+        SkillRuntimeEvent.workspace_id == task.workspace_id,
     )
     skill_id_norm = str(skill_id or "").strip()
     if skill_id_norm:
-        query = query.filter(SddSkillRuntimeEvent.skill_id == skill_id_norm)
+        query = query.filter(SkillRuntimeEvent.skill_id == skill_id_norm)
     event_type_norm = str(event_type or "").strip().upper()
     if event_type_norm:
-        query = query.filter(SddSkillRuntimeEvent.event_type == event_type_norm)
+        query = query.filter(SkillRuntimeEvent.event_type == event_type_norm)
 
     safe_limit = max(1, min(int(limit or 100), TRACE_EVENT_LIMIT))
-    rows = (
-        query.order_by(SddSkillRuntimeEvent.created_at.desc(), SddSkillRuntimeEvent.id.desc()).limit(safe_limit).all()
-    )
+    rows = query.order_by(SkillRuntimeEvent.created_at.desc(), SkillRuntimeEvent.id.desc()).limit(safe_limit).all()
     rows = list(reversed(rows))
     items = [serialize_runtime_event(row) for row in rows]
     grouped = None

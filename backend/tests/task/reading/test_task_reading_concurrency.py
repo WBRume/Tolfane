@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import reading_progress_service as rps
 from app.domains.task.services.conversation import history as task_conversation_history
 from app.domains.task.services.conversation import messages as task_conversation_messages
@@ -34,7 +34,7 @@ def seed(postgres_db):
     for u in (ua, ub):
         db.add(WorkspaceMember(id=f"cm-{u.id}", workspace_id=ws.id, user_id=u.id))
     db.add(
-        SddTask(
+        Task(
             id="task-c1",
             workspace_id=ws.id,
             creator_id=ua.id,
@@ -47,7 +47,7 @@ def seed(postgres_db):
         )
     )
     db.add(
-        SddTask(
+        Task(
             id="task-c2",
             workspace_id=ws.id,
             creator_id=ua.id,
@@ -112,7 +112,7 @@ def test_concurrent_message_writes_allocate_unique_change_seq(seed):
         ]
         assert len(seqs) == 20
         assert len(set(seqs)) == 20, "change_seq must be globally unique per task"
-        task = db.get(SddTask, "task-c1")
+        task = db.get(Task, "task-c1")
         assert int(task.reading_change_seq) == 20
     finally:
         db.close()

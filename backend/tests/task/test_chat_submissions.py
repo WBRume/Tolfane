@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agents.supervision import process_supervisor
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     publishing as ai_publishing,
 )
@@ -26,7 +26,7 @@ from app.domains.search.projection import build_search_projection
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.models.task_status_event import TaskStatusEvent
 from app.domains.task.services import (
@@ -68,15 +68,15 @@ def recovery_env(task_db, monkeypatch):
 async def test_send_releases_terminal_receipt_and_keeps_session(task_db, recovery_env, status):
     row = accepted(task_db)
     execution(task_db, row, status)
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.session_id = "original-session"
     task_db.commit()
     receipt = await service.accept(task_id="t", actor_id="u", client_message_id="next", content="continue")
     task_db.expire_all()
     assert receipt["status"] == "PREPARING"
     assert task_db.get(TaskChatSubmission, row.id).active_task_id is None
-    assert task_db.get(SddTask, "t").session_id == "original-session"
-    assert task_db.get(SddTask, "t").session_generation == 1
+    assert task_db.get(Task, "t").session_id == "original-session"
+    assert task_db.get(Task, "t").session_generation == 1
 
 
 @pytest.mark.asyncio
@@ -84,7 +84,7 @@ async def test_missing_agent_session_can_be_restored_at_the_same_address(task_db
     from app.agents.service_binding import AgentService
     from app.domains.task.services import agent_session_switch
 
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.agent_backend = "opencode"
     task.session_id = "original-session"
     key = agent_session_switch.session_key("opencode", 3, task.session_id, task.project_path)
@@ -117,11 +117,11 @@ async def test_address_version_reuses_each_session_result_without_reusing_other_
     from app.core.offload import run_db_txn
     from app.domains.task.services import agent_session_switch as switch
 
-    current = task_db.get(SddTask, "t")
+    current = task_db.get(Task, "t")
     current.agent_backend = "opencode"
     current.session_id = "session-a"
     for task_id, sid in (("other-a", "second-session-a"), ("b", "session-b"), ("new", "new-session-a")):
-        task = SddTask(
+        task = Task(
             id=task_id,
             workspace_id="w",
             creator_id="u",
@@ -175,7 +175,7 @@ async def test_send_after_restart_reclaims_persisted_attempt(task_db, recovery_e
     receipt = await service.accept(task_id="t", actor_id="u", client_message_id="after-restart", content="continue")
     task_db.expire_all()
     assert receipt["status"] == "PREPARING"
-    assert not ai_store.blocks_task_session(task_db.get(SddAiJob, "job"))
+    assert not ai_store.blocks_task_session(task_db.get(AiJob, "job"))
     assert task_db.get(TaskChatSubmission, row.id).active_task_id is None
     assert scheduled == [receipt["id"]]
     stop.assert_awaited_once()
@@ -198,8 +198,8 @@ async def test_send_does_not_cancel_healthy_attempt(task_db, recovery_env, monke
         await service.accept(task_id="t", actor_id="u", client_message_id="next", content="continue")
     assert exc.value.status_code == 409
     task_db.expire_all()
-    assert task_db.get(SddAiJob, "job").status == AiJobStatus.RUNNING
-    assert task_db.get(SddAiJob, "job").cancel_requested_at is None
+    assert task_db.get(AiJob, "job").status == AiJobStatus.RUNNING
+    assert task_db.get(AiJob, "job").cancel_requested_at is None
     stop.assert_not_awaited()
     assert scheduled == []
 
@@ -218,8 +218,8 @@ async def test_unconfirmed_process_remains_blocking_on_send(task_db, recovery_en
         await service.accept(task_id="t", actor_id="u", client_message_id="next", content="continue")
     assert exc.value.status_code == 409
     task_db.expire_all()
-    assert task_db.get(SddAiJob, "job").status == AiJobStatus.ORPHANED
-    assert task_db.get(SddAiJob, "job").run_token == "unknown-token"
+    assert task_db.get(AiJob, "job").status == AiJobStatus.ORPHANED
+    assert task_db.get(AiJob, "job").run_token == "unknown-token"
     assert task_db.query(TaskChatSubmission).count() == 1
     assert scheduled == []
 
@@ -262,7 +262,7 @@ async def test_recovered_send_creates_one_turn_using_existing_provider_session(t
 
     row = accepted(task_db)
     execution(task_db, row, AiJobStatus.FAILED)
-    task_db.get(SddTask, "t").session_id = "preserved-session"
+    task_db.get(Task, "t").session_id = "preserved-session"
     task_db.commit()
     monkeypatch.setattr(
         task_session_service.task_session_snapshot_service,
@@ -277,10 +277,10 @@ async def test_recovered_send_creates_one_turn_using_existing_provider_session(t
     task_db.expire_all()
     new = task_db.get(TaskChatSubmission, receipt["id"])
     assert new.status == "EXECUTING"
-    job = task_db.get(SddAiJob, new.ai_job_id)
+    job = task_db.get(AiJob, new.ai_job_id)
     assert job.session_id == "preserved-session"
     assert job.prompt_text == "try again"
-    assert task_db.query(SddAiJob).count() == 2
+    assert task_db.query(AiJob).count() == 2
     events = task_db.query(TaskEventOutbox).filter_by(receipt_id=new.id).order_by(TaskEventOutbox.receipt_version).all()
     assert [(event.receipt_version, event.payload_json["receipt"]["status"]) for event in events] == [
         (1, "PREPARING"),
@@ -310,7 +310,7 @@ def task_db(tmp_path):
     db.add(Workspace(id="w", name="Workspace", owner_id="u"))
     db.add(WorkspaceMember(workspace_id="w", user_id="u", role=WorkspaceRole.OWNER))
     db.add(
-        SddTask(
+        Task(
             id="t",
             workspace_id="w",
             creator_id="u",
@@ -337,7 +337,7 @@ def accepted(db, client_id="c", content="private prompt"):
 
 
 def test_model_selection_is_durable_and_part_of_idempotency(task_db):
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.agent_backend = "dsh"
     task.task_meta_json = {"phenomenon": "slow"}
     chosen = {"backend": "dsh", "model": "private/new-model"}
@@ -346,7 +346,7 @@ def test_model_selection_is_durable_and_part_of_idempotency(task_db):
     task_db.expire_all()
     row = task_db.get(TaskChatSubmission, result["id"])
     assert row.metadata_json["agent_model"] == chosen
-    assert task_db.get(SddTask, "t").task_meta_json == {"phenomenon": "slow", "agent_model": chosen}
+    assert task_db.get(Task, "t").task_meta_json == {"phenomenon": "slow", "agent_model": chosen}
     assert (
         service._existing_submission_sync(task_db, "t", "u", "model-send", "hello", {"agent_model": chosen})["id"]
         == row.id
@@ -361,7 +361,7 @@ def test_model_selection_is_durable_and_part_of_idempotency(task_db):
 async def test_same_client_key_from_two_members_can_resume_independently(task_db, recovery_env):
     task_db.add(User(id="other", email="other@test.local", hashed_password="x", display_name="Other"))
     task_db.add(WorkspaceMember(workspace_id="w", user_id="other", role=WorkspaceRole.DEVELOPER))
-    task_db.get(SddTask, "t").status = TaskStatus.INTERRUPTED
+    task_db.get(Task, "t").status = TaskStatus.INTERRUPTED
     task_db.commit()
     first = await task_session_control_service.resume_interrupted_task(
         task_id="t",
@@ -385,18 +385,18 @@ async def test_same_client_key_from_two_members_can_resume_independently(task_db
 def test_recovered_sends_from_two_members_with_same_client_key_do_not_conflict(task_db):
     task_db.add(User(id="other", email="other@test.local", hashed_password="x", display_name="Other"))
     task_db.add(WorkspaceMember(workspace_id="w", user_id="other", role=WorkspaceRole.DEVELOPER))
-    task_db.get(SddTask, "t").status = TaskStatus.INTERRUPTED
+    task_db.get(Task, "t").status = TaskStatus.INTERRUPTED
     task_db.commit()
     first = service._accept_sync(task_db, "t", "u", "same-key", "first actor", {}, after_recovery=True)
     service._fail_sync(task_db, first["id"], "preparation failed")
     task_db.commit()
     second = service._accept_sync(task_db, "t", "other", "same-key", "second actor", {}, after_recovery=True)
     assert second["id"] != first["id"] and second["creator_id"] == "other"
-    assert task_db.get(SddTask, "t").status == TaskStatus.RUNNING
+    assert task_db.get(Task, "t").status == TaskStatus.RUNNING
 
 
 def test_wrong_engine_model_is_rejected_before_acceptance(task_db):
-    task_db.get(SddTask, "t").agent_backend = "claude-code"
+    task_db.get(Task, "t").agent_backend = "claude-code"
     task_db.commit()
     with pytest.raises(service.SubmissionError) as exc:
         service._accept_sync(
@@ -410,7 +410,7 @@ def test_turn_freezes_model_for_execution_and_restart(task_db, monkeypatch):
     from app.domains.task.services import context_token_service
     from app.engine.session import turn_setup
 
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.agent_backend = "dsh"
     chosen = {"backend": "dsh", "model": "private/new-model"}
     monkeypatch.setattr(context_token_service, "seed_snapshot_for_job", lambda *a, **k: None)
@@ -431,7 +431,7 @@ def test_turn_freezes_model_for_execution_and_restart(task_db, monkeypatch):
         client_message_id="frozen",
     )
     task_db.commit()
-    assert task_db.get(SddAiJob, result.job_id).context_json["agent_model"] == chosen
+    assert task_db.get(AiJob, result.job_id).context_json["agent_model"] == chosen
     task.task_meta_json = {"agent_model": {"backend": "dsh", "model": "private/later"}}
     task_db.commit()
     from sqlalchemy.orm import sessionmaker
@@ -446,7 +446,7 @@ def test_model_catalogue_scope_uses_sticky_task_engine_and_checks_access(task_db
     from app.domains.task.routers.task.models import catalogue_context
 
     task_db.get(Workspace, "w").agent_backend = "opencode"
-    task_db.get(SddTask, "t").agent_backend = "dsh"
+    task_db.get(Task, "t").agent_backend = "dsh"
     task_db.commit()
     assert catalogue_context(task_db, "w", "u")["backend"] == "opencode"
     assert catalogue_context(task_db, "w", "u", "t")["backend"] == "dsh"
@@ -462,8 +462,8 @@ async def test_model_catalogue_failure_keeps_persisted_model(task_db, monkeypatc
     from app.agents.errors import AgentError
     from app.domains.task.routers.task import models
 
-    task_db.get(SddTask, "t").agent_backend = "dsh"
-    task_db.get(SddTask, "t").task_meta_json = {"agent_model": {"backend": "dsh", "model": "private/current"}}
+    task_db.get(Task, "t").agent_backend = "dsh"
+    task_db.get(Task, "t").task_meta_json = {"agent_model": {"backend": "dsh", "model": "private/current"}}
     task_db.commit()
 
     async def txn(db, bind, body):
@@ -490,7 +490,7 @@ async def test_opencode_creation_and_chat_share_catalogue_but_keep_session_model
     workspace = task_db.get(Workspace, "w")
     workspace.agent_backend = "opencode"
     workspace.project_path = "/workspace"
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.agent_backend = "opencode"
     task.project_path = "/workspace/task"
     task.session_id = "session"
@@ -528,7 +528,7 @@ def test_local_opencode_catalogue_uses_bound_resource_workspace(task_db, monkeyp
     from app.domains.task.routers.task import models
 
     task_db.get(Workspace, "w").agent_backend = "opencode"
-    task_db.get(SddTask, "t").agent_backend = "opencode"
+    task_db.get(Task, "t").agent_backend = "opencode"
     task_db.commit()
     config = {"backend": "opencode", "workspace_root": "/local/workspace"}
     monkeypatch.setattr(models.resources, "is_local", lambda _: True)
@@ -565,7 +565,7 @@ def test_create_task_persists_model_preference_without_losing_diagnosis_metadata
 
 
 def execution(db, row, status=AiJobStatus.RUNNING):
-    job = SddAiJob(
+    job = AiJob(
         id="job",
         task_id="t",
         workspace_id="w",
@@ -617,7 +617,7 @@ def test_receipt_durable_without_message_job_or_search_event(task_db):
     state = service.build_session_state(task_db, "t", actor_id="u")
     assert state["receipts"][0]["status"] == "PREPARING"
     assert state["receipts"][0]["version"] == 1
-    assert task_db.query(ChatMessage).count() == task_db.query(SddAiJob).count() == 0
+    assert task_db.query(ChatMessage).count() == task_db.query(AiJob).count() == 0
     assert task_db.query(SearchOutbox).count() == before
     assert row.active_task_id == "t"
     events = task_db.query(TaskEventOutbox).all()
@@ -652,7 +652,7 @@ def test_failed_execution_never_becomes_knowledge(task_db, status):
     from app.domains.ai.services.jobs.executors.diagnosis_summary import _prepare_diagnosis_summary_sync
     from app.domains.ai.services.jobs.store import create_diagnosis_summary_job
 
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.task_type = "DIAGNOSIS"
     task.session_id = "failed-session"
     task_db.commit()
@@ -680,7 +680,7 @@ def test_success_publishes_sources_once_with_transactional_outbox(task_db):
 
 
 def test_start_job_failure_rolls_back_message_and_status(task_db, monkeypatch):
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.status = TaskStatus.INITIALIZED
     task_db.commit()
 
@@ -699,7 +699,7 @@ def test_start_job_failure_rolls_back_message_and_status(task_db, monkeypatch):
         )
     task_db.rollback()
     assert task.status == TaskStatus.INITIALIZED
-    assert task_db.query(ChatMessage).count() == task_db.query(SddAiJob).count() == 0
+    assert task_db.query(ChatMessage).count() == task_db.query(AiJob).count() == 0
     assert task_db.query(TaskStatusEvent).count() == task_db.query(TaskEventOutbox).count() == 0
 
 
@@ -707,7 +707,7 @@ def test_start_job_failure_rolls_back_message_and_status(task_db, monkeypatch):
 def test_recovery_closes_receipt_with_missing_job_without_interrupting_a_new_revision(task_db, replaced):
     row = accepted(task_db)
     row.status = "EXECUTING"
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.status_run_id = "missing-job"
     if replaced:
         task.session_revision += 1
@@ -725,7 +725,7 @@ def test_recovery_skips_waiting_desktop_and_closes_expired_input(task_db):
     now = datetime.utcnow()
     for task_id, expired in [("waiting", False), ("expired", True)]:
         task_db.add(
-            SddTask(
+            Task(
                 id=task_id,
                 workspace_id="w",
                 creator_id="u",
@@ -773,18 +773,18 @@ def test_recovery_skips_waiting_desktop_and_closes_expired_input(task_db):
     assert service._load_preparation(task_db, "expired") is None
     task_db.commit()
     assert task_db.get(TaskChatSubmission, "expired").status == "FAILED"
-    assert task_db.get(SddTask, "expired").status == TaskStatus.INTERRUPTED
+    assert task_db.get(Task, "expired").status == TaskStatus.INTERRUPTED
     assert task_db.get(TaskChatSubmission, "waiting").status == "PREPARING"
     assert service._reconcile_sync(task_db) == [ready.id]
 
 
 def test_task_job_reads_preserve_legacy_ownership_and_session(task_db):
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.session_id = "current-session"
     task.session_revision = 2
     task.status_run_id = "current-job"
     old_time = datetime.utcnow() - timedelta(days=2)
-    job = SddAiJob(
+    job = AiJob(
         task_id=task.id,
         workspace_id="w",
         creator_id="u",
@@ -809,7 +809,7 @@ def test_task_job_reads_preserve_legacy_ownership_and_session(task_db):
 
 @pytest.mark.asyncio
 async def test_preparation_failure_releases_slot_and_allows_resume(task_db, recovery_env, monkeypatch):
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.status = TaskStatus.ROUND_COMPLETED
     task.session_id = "original-session"
     task_db.commit()
@@ -823,7 +823,7 @@ async def test_preparation_failure_releases_slot_and_allows_resume(task_db, reco
     assert task.session_id == "original-session"
     transition = task_db.query(TaskStatusEvent).filter_by(trigger="INPUT_PREPARATION_FAILED").one()
     assert transition.status_seq == task.status_seq
-    assert task_db.query(SddAiJob).count() == 0
+    assert task_db.query(AiJob).count() == 0
     assert task_db.query(ChatMessage).count() == 0
     events = [event.payload_json for event in task_db.query(TaskEventOutbox).order_by(TaskEventOutbox.id)]
     assert events[-2]["event_type"] == "task_status_changed"
@@ -850,12 +850,12 @@ async def test_preparation_failure_releases_slot_and_allows_resume(task_db, reco
 
 def test_session_changed_during_restart_does_not_execute_old_prompt(task_db):
     row = accepted(task_db)
-    task_db.get(SddTask, "t").session_revision += 1
+    task_db.get(Task, "t").session_revision += 1
     task_db.commit()
     assert service._load_preparation(task_db, row.id) is None
     task_db.commit()
     assert row.status == "FAILED"
-    assert task_db.get(SddTask, "t").status == TaskStatus.RUNNING
+    assert task_db.get(Task, "t").status == TaskStatus.RUNNING
 
 
 def test_lost_receipt_after_commit_cannot_mark_job_unsent(task_db):
@@ -907,9 +907,9 @@ async def test_slow_checkpoint_remains_visible_and_rejects_second_send(task_db, 
     assert failed.status == "FAILED" and failed.active_task_id is None
     assert failed.error_message == "消息准备失败，请重试"
     assert task_db.query(ChatMessage).count() == 0
-    assert task_db.query(SddAiJob).count() == 0
+    assert task_db.query(AiJob).count() == 0
     assert service._load_preparation(task_db, row.id) is None
-    assert task_db.get(SddTask, "t").status == TaskStatus.INTERRUPTED
+    assert task_db.get(Task, "t").status == TaskStatus.INTERRUPTED
 
 
 @pytest.mark.asyncio
@@ -952,7 +952,7 @@ async def test_real_turn_creation_commits_receipt_message_and_job_together(task_
     if fail_after_job_flush:
         with pytest.raises(RuntimeError, match="between job flush"):
             await task_session_service.create_task_chat_turn(**args)
-        assert task_db.query(ChatMessage).count() == task_db.query(SddAiJob).count() == 0
+        assert task_db.query(ChatMessage).count() == task_db.query(AiJob).count() == 0
         assert task_db.get(TaskChatSubmission, submission_id).status == "PREPARING"
         task_session_snapshot_service.cleanup_checkpoint.assert_awaited_once_with("/fake/checkpoint")
     else:
@@ -995,7 +995,7 @@ def test_every_state_change_queues_one_outbox_event(task_db):
 def test_terminal_receipt_rejects_further_transitions(task_db):
     row = accepted(task_db)
     execution(task_db, row)  # seeds EXECUTING directly, as the turn owner does
-    job = task_db.get(SddAiJob, "job")
+    job = task_db.get(AiJob, "job")
     job.status = AiJobStatus.SUCCESS
     task_db.commit()
     service._transition(task_db, row, "SUCCEEDED")
@@ -1079,7 +1079,7 @@ def test_convergence_finalizes_receipt_in_same_transaction(
 
     row = accepted(task_db)
     job = execution(task_db, row)
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     job.session_revision = task.session_revision
     status_machine.dispatch(task_db, task, status_machine.Trigger.BIND_EXECUTION, event_key="bind:job", job_id=job.id)
     task_db.commit()
@@ -1111,7 +1111,7 @@ def test_receipt_publication_failure_rolls_back_before_job_and_task_commit(task_
 
     row = accepted(task_db)
     job = execution(task_db, row)
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     job.session_revision = task.session_revision
     status_machine.dispatch(task_db, task, status_machine.Trigger.BIND_EXECUTION, event_key="bind:job", job_id=job.id)
     task_db.commit()
@@ -1154,7 +1154,7 @@ def test_reconciliation_rotates_failed_publication_out_of_the_next_page(task_db,
     execution(task_db, stuck, AiJobStatus.SUCCESS)
     now = datetime.utcnow()
     stuck.updated_at = now - timedelta(minutes=2)
-    next_task = SddTask(
+    next_task = Task(
         id="t-second",
         workspace_id="w",
         creator_id="u",
@@ -1197,7 +1197,7 @@ def test_reconciliation_rotates_failed_publication_out_of_the_next_page(task_db,
 def test_session_state_resolves_unconfirmed_key_beyond_any_window(task_db):
     row = accepted(task_db, "ancient-key")
     execution(task_db, row, AiJobStatus.FAILED)
-    task_db.get(SddTask, "t").session_generation = 9  # receipt is from an old generation
+    task_db.get(Task, "t").session_generation = 9  # receipt is from an old generation
     task_db.commit()
     state = service.build_session_state(task_db, "t", actor_id="u", client_message_ids=["ancient-key", "never-seen"])
     ids = {receipt["id"] for receipt in state["receipts"]}
@@ -1219,7 +1219,7 @@ def test_session_state_restores_failed_preparation_without_client_keys(task_db):
     assert state["messages"] == []
     assert service.build_session_state(task_db, "t", actor_id="another-user")["receipts"] == []
 
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.session_revision += 1
     task_db.commit()
     assert service.build_session_state(task_db, "t", actor_id="u")["receipts"] == [service.serialize(receipt)]
@@ -1263,10 +1263,10 @@ async def test_cancelled_snapshot_drains_worker_and_cleans_unpublished_checkpoin
 def test_failed_turn_cannot_leak_into_summary_through_provider_fork(task_db, monkeypatch):
     row = accepted(task_db)
     execution(task_db, row, AiJobStatus.FAILED)
-    task = task_db.get(SddTask, "t")
+    task = task_db.get(Task, "t")
     task.task_type, task.session_id = "DIAGNOSIS", "provider-with-failed-turn"
     task_db.add(
-        SddAiJob(
+        AiJob(
             id="summary",
             task_id="t",
             workspace_id="w",
@@ -1294,7 +1294,7 @@ def test_confirmation_reply_is_private_until_owning_turn_succeeds(task_db):
 
     message = persist_confirmation_reply(
         task_db,
-        task=task_db.get(SddTask, "t"),
+        task=task_db.get(Task, "t"),
         parent=parent,
         actor_user_id="u",
         content="private answer",
@@ -1368,7 +1368,7 @@ def test_http_acceptance_recovery_idempotency_and_access(task_db, monkeypatch):
             assert denied.json()["detail"]["code"] == "TASK_WRITE_FORBIDDEN"
         assert client.get(state_url).status_code == 200
         assert task_db.query(TaskChatSubmission).count() == 1
-    assert task_db.query(ChatMessage).count() == task_db.query(SddAiJob).count() == 0
+    assert task_db.query(ChatMessage).count() == task_db.query(AiJob).count() == 0
 
 
 @pytest.mark.asyncio
@@ -1386,4 +1386,4 @@ async def test_submission_service_rejects_readonly_actor_before_recovery_or_sche
     assert exc.value.code == "TASK_WRITE_FORBIDDEN"
     recover.assert_not_awaited()
     assert recovery_env == []
-    assert task_db.query(TaskChatSubmission).count() == task_db.query(SddAiJob).count() == 0
+    assert task_db.query(TaskChatSubmission).count() == task_db.query(AiJob).count() == 0

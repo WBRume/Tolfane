@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import github as skill_packages_github
@@ -140,7 +140,7 @@ class GithubImportFlowTest(unittest.TestCase):
             except (AttributeError, NotImplementedError, OSError):
                 self.skipTest("symlink is not supported in current test environment")
 
-            skill = SddSkill(
+            skill = Skill(
                 id="skill-1",
                 name="skill",
                 description=None,

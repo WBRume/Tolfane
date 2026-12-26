@@ -36,7 +36,7 @@ from app.agents.supervision import (
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
@@ -61,7 +61,7 @@ logger = get_logger(__name__, category="ai_session")
 def load_attempt_context_sync(job_id: str) -> AgentAttemptContext | None:
     db = SessionLocal()
     try:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id).first()
         if not job or not job.run_token or job.worker_boot_id != WORKER_BOOT_ID:
             return None
         kind = str(job.process_execution_kind or "").strip()
@@ -214,12 +214,12 @@ def persist_process_identity_sync(job_id: str, run_token: str, identity) -> bool
     db = SessionLocal()
     try:
         job = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.id == job_id,
-                SddAiJob.status == AiJobStatus.RUNNING,
-                SddAiJob.run_token == run_token,
-                SddAiJob.worker_boot_id == WORKER_BOOT_ID,
+                AiJob.id == job_id,
+                AiJob.status == AiJobStatus.RUNNING,
+                AiJob.run_token == run_token,
+                AiJob.worker_boot_id == WORKER_BOOT_ID,
             )
             # Serialize the process-start attach with cancellation/finalizer
             # updates.  The status/run-token predicates are the attempt CAS;
@@ -302,19 +302,19 @@ def begin_termination_sync(job_id: str, run_token: str, reason: str) -> bool:
     db = SessionLocal()
     try:
         affected = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.id == job_id,
-                SddAiJob.status == AiJobStatus.RUNNING,
-                SddAiJob.run_token == run_token,
-                SddAiJob.worker_boot_id == WORKER_BOOT_ID,
+                AiJob.id == job_id,
+                AiJob.status == AiJobStatus.RUNNING,
+                AiJob.run_token == run_token,
+                AiJob.worker_boot_id == WORKER_BOOT_ID,
             )
             .update(
                 {
-                    SddAiJob.status: AiJobStatus.TERMINATING,
-                    SddAiJob.termination_attempts: SddAiJob.termination_attempts + 1,
-                    SddAiJob.terminal_reason: reason,
-                    SddAiJob.failure_code: reason,
+                    AiJob.status: AiJobStatus.TERMINATING,
+                    AiJob.termination_attempts: AiJob.termination_attempts + 1,
+                    AiJob.terminal_reason: reason,
+                    AiJob.failure_code: reason,
                 },
                 synchronize_session=False,
             )
@@ -326,7 +326,7 @@ def begin_termination_sync(job_id: str, run_token: str, reason: str) -> bool:
 
 
 def termination_evidence_for_row(
-    row: SddAiJob | None,
+    row: AiJob | None,
     *,
     confirmed_dead: bool | None,
     failure_code: str | None,
@@ -421,7 +421,7 @@ def finish_termination_sync(
     if evidence is None:
         db = SessionLocal()
         try:
-            row = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+            row = db.query(AiJob).filter(AiJob.id == job_id).first()
         finally:
             db.close()
         evidence = termination_evidence_for_row(
@@ -483,7 +483,7 @@ def finalize_interruption_in_txn(
     reason: str,
 ) -> None:
     """Finalize the accepted stop using the same fences and proof as the reaper."""
-    job = db.get(SddAiJob, target.job_id)
+    job = db.get(AiJob, target.job_id)
     if job is None:
         return
     if isinstance(stop_result, TerminationResult):
@@ -530,11 +530,11 @@ def mark_task_chat_jobs_cancelled(
     candidate_ids = [
         str(row[0])
         for row in (
-            db.query(SddAiJob.id)
+            db.query(AiJob.id)
             .filter(
-                SddAiJob.workspace_id == workspace_id,
-                SddAiJob.task_id == task_id,
-                SddAiJob.channel == AiJobChannel.TASK_CHAT,
+                AiJob.workspace_id == workspace_id,
+                AiJob.task_id == task_id,
+                AiJob.channel == AiJobChannel.TASK_CHAT,
                 blocking_attempt_predicate(),
             )
             .all()
@@ -569,7 +569,7 @@ def cancel_job(
     *,
     workspace_id: str,
     job_id: str,
-) -> SddAiJob | None:
+) -> AiJob | None:
     """取消请求事务：唯一 termination request 入口。
 
     与 finalizer 共享同一 job 行锁，因此两种锁顺序只能得到：
@@ -587,10 +587,10 @@ def cancel_job(
         ),
     )
     if not result.changed:
-        job = db.query(SddAiJob).filter(SddAiJob.id == job_id, SddAiJob.workspace_id == workspace_id).first()
+        job = db.query(AiJob).filter(AiJob.id == job_id, AiJob.workspace_id == workspace_id).first()
         return job
     db.commit()
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id, SddAiJob.workspace_id == workspace_id).first()
+    job = db.query(AiJob).filter(AiJob.id == job_id, AiJob.workspace_id == workspace_id).first()
     if job is None:
         return None
     # commit 后才触发当前 runner 的 cancellation signal。

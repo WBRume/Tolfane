@@ -184,7 +184,7 @@ const router = useRouter()
         </div>
         <div class="node-grid-3">
           <div class="node-card card-ops">
-            <div class="card-title"><Cpu class="w-4 h-4 text-amber-600" /> 统一持久化作业队列 (sdd_ai_jobs)</div>
+            <div class="card-title"><Cpu class="w-4 h-4 text-amber-600" /> 统一持久化作业队列 (ai_jobs)</div>
             <div class="card-desc">统筹任务准备、API Mock、Skill 分析、联合修订、规程晋升与删除归档；支持版本快照与幂等重试</div>
           </div>
           <div class="node-card card-ops">

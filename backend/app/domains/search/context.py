@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.domains.search.service import authorized_scope
 from app.domains.search.sessions import sign, unsign
 from app.domains.task.models.chat import ChatMessage
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.conversation.history import serialize_history_messages
 from app.domains.task.services.history_window_service import history_keyset, history_order_columns, parse_order_key
 
@@ -21,7 +21,7 @@ def window(
     db: Session, user, ws, task_id, message_id=None, cursor=None, direction="before", before=15, after=15, limit=30
 ):
     authorized_scope(db, user, ws, task_id)
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == ws).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == ws).first()
     query = db.query(ChatMessage).filter(ChatMessage.task_id == task_id, ChatMessage.workspace_id == ws)
     columns = history_order_columns()
 

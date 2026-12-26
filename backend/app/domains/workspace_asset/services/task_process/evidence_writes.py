@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.domains.workspace_asset.models.workspace_asset import (
+    Evidence,
     EvidenceSourceType,
     EvidenceStatus,
     EvidenceType,
-    SddEvidence,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -66,7 +66,7 @@ def create_evidence(
     )
     status = normalize_enum(EvidenceStatus, payload.status, EvidenceStatus.UNCONFIRMED, "Evidence status")
     confirmed_at = datetime.utcnow() if payload.confirmed or status == EvidenceStatus.CONFIRMED else None
-    evidence = SddEvidence(
+    evidence = Evidence(
         workspace_id=workspace_id,
         task_id=task_id,
         requirement_id=payload.requirement_id,

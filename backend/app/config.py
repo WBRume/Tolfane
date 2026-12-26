@@ -183,7 +183,7 @@ class Settings(BaseSettings):
     DSH_BROWSER_COOKIE: str = ""
 
     # ── Claude CLI Bridge ──
-    SDD_CLI_MODE: str = "real"  # "mock" or "real"
+    AGENT_CLI_MODE: str = "real"  # "mock" or "real"
     CLAUDE_CLI_PATH: str = "claude"
     CLAUDE_CLI_TIMEOUT: int = 300  # legacy compatibility only
     AGENT_STARTUP_TIMEOUT_SECONDS: int = 60
@@ -403,7 +403,7 @@ class Settings(BaseSettings):
     REDIS_CONNECT_TIMEOUT_SECONDS: float = 3.0
 
     DISTRIBUTED_LOCK_BACKEND: str = "local"  # local | redis
-    DISTRIBUTED_LOCK_KEY_PREFIX: str = "sdd-native"
+    DISTRIBUTED_LOCK_KEY_PREFIX: str = "workspace"
     DISTRIBUTED_LOCK_DEFAULT_TTL_SECONDS: int = 60
     DISTRIBUTED_LOCK_BLOCKING_TIMEOUT_SECONDS: float = 5.0
     DISTRIBUTED_LOCK_SLEEP_SECONDS: float = 0.1

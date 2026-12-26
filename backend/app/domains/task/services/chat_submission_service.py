@@ -24,7 +24,7 @@ from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db, run_db_txn
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.store import (
     blocking_attempt_predicate,
     blocks_task_session,
@@ -34,7 +34,7 @@ from app.domains.ai.services.jobs.store import (
 )
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.services import agent_session_switch
 from app.domains.task.services import status_machine as sm
@@ -131,7 +131,7 @@ async def wake_event_publisher():
 def assert_no_preparing_submission(db, task_id, allowed_id=None, *, initialization_id=None):
     from app.domains.task.services.repository_updates.storage import require_available
 
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().first()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().first()
     try:
         require_available(task, initialization_id=initialization_id)
     except ValueError as exc:
@@ -149,7 +149,7 @@ def assert_no_preparing_submission(db, task_id, allowed_id=None, *, initializati
 
 
 def _existing_submission_sync(db, task_id, actor_id, client_id, content, metadata, *, allow_recovered_interrupt=False):
-    task = db.query(SddTask).filter(SddTask.id == task_id).with_for_update().one_or_none()
+    task = db.query(Task).filter(Task.id == task_id).with_for_update().one_or_none()
     if task is None:
         raise SubmissionError("Task not found", "TASK_NOT_FOUND", 404)
     require_chat_actor(db, task, actor_id)
@@ -198,7 +198,7 @@ def _accept_sync(
     )
     if previous is not None:
         return previous
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     from app.domains.task.services.repository_updates.storage import require_available
 
     try:
@@ -209,11 +209,11 @@ def _accept_sync(
         json.dumps([content, metadata], sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
     if (
-        db.query(SddAiJob.id)
+        db.query(AiJob.id)
         .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.status.in_([AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]),
+            AiJob.task_id == task_id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.status.in_([AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]),
         )
         .first()
     ):
@@ -367,7 +367,7 @@ def _load_preparation(db, submission_id):
     row = db.get(TaskChatSubmission, submission_id)
     if not row or row.status != "PREPARING":
         return None
-    task = db.get(SddTask, row.task_id)
+    task = db.get(Task, row.task_id)
     if (
         not task
         or task.baselined_at is not None
@@ -416,12 +416,12 @@ def _transition(db, row, target_status, *, error_message=None, message=None, job
     return row
 
 
-def bind_execution_in_txn(db, row: TaskChatSubmission, *, job: SddAiJob, message: dict) -> None:
+def bind_execution_in_txn(db, row: TaskChatSubmission, *, job: AiJob, message: dict) -> None:
     """Attach the created turn and publish its EXECUTING version in one write path."""
     _transition(db, row, "EXECUTING", message=message, job=serialize_job(job))
 
 
-def fail_preparation_in_txn(db, row: TaskChatSubmission | None, message: str, *, task: SddTask | None = None):
+def fail_preparation_in_txn(db, row: TaskChatSubmission | None, message: str, *, task: Task | None = None):
     """Release an unbound preparation under the task lock and record the failure."""
     if row is None or row.status != "PREPARING" or row.ai_job_id:
         return None
@@ -454,7 +454,7 @@ def _fail_sync(db, submission_id, message):
     task_id = db.query(TaskChatSubmission.task_id).filter_by(id=submission_id).scalar()
     if not task_id:
         return None
-    task = db.query(SddTask).filter_by(id=task_id).populate_existing().with_for_update().one_or_none()
+    task = db.query(Task).filter_by(id=task_id).populate_existing().with_for_update().one_or_none()
     row = db.query(TaskChatSubmission).filter_by(id=submission_id).populate_existing().with_for_update().one_or_none()
     return fail_preparation_in_txn(db, row, message, task=task)
 
@@ -556,7 +556,7 @@ def finalize_submission_in_txn(db, job, final_status):
     row = db.query(TaskChatSubmission).filter_by(ai_job_id=job.id).with_for_update().one_or_none() if job.id else None
     if row is None or row.status != "EXECUTING":
         return None
-    task = db.query(SddTask).filter_by(id=row.task_id).first()
+    task = db.query(Task).filter_by(id=row.task_id).first()
     _finish_submission(db, task, row, job, success=success)
     return row
 
@@ -606,7 +606,7 @@ def _reconcile_sync(db, task_id=None):
     pending = [
         row.id
         for row in db.query(TaskChatSubmission.id)
-        .join(SddTask, SddTask.id == TaskChatSubmission.task_id)
+        .join(Task, Task.id == TaskChatSubmission.task_id)
         .outerjoin(
             CollaborationState,
             and_(
@@ -620,10 +620,10 @@ def _reconcile_sync(db, task_id=None):
             scope,
             or_(
                 CollaborationState.task_id.is_(None),
-                SddTask.session_generation != TaskChatSubmission.session_generation,
-                SddTask.session_revision != TaskChatSubmission.session_revision,
-                SddTask.status.in_([TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.INTERRUPTED]),
-                SddTask.baselined_at.isnot(None),
+                Task.session_generation != TaskChatSubmission.session_generation,
+                Task.session_revision != TaskChatSubmission.session_revision,
+                Task.status.in_([TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.INTERRUPTED]),
+                Task.baselined_at.isnot(None),
                 and_(
                     CollaborationState.pending_submission_id == TaskChatSubmission.id,
                     or_(
@@ -645,12 +645,12 @@ def _reconcile_sync(db, task_id=None):
     # terminal receipts belonging to later tasks.
     rows = (
         db.query(TaskChatSubmission.task_id, TaskChatSubmission.id)
-        .outerjoin(SddAiJob, SddAiJob.id == TaskChatSubmission.ai_job_id)
+        .outerjoin(AiJob, AiJob.id == TaskChatSubmission.ai_job_id)
         .filter(
             scope,
             TaskChatSubmission.active_task_id.isnot(None),
             TaskChatSubmission.status == "EXECUTING",
-            or_(SddAiJob.id.is_(None), ~blocking_attempt_predicate()),
+            or_(AiJob.id.is_(None), ~blocking_attempt_predicate()),
         )
         .order_by(TaskChatSubmission.updated_at, TaskChatSubmission.task_id, TaskChatSubmission.id)
         .limit(_RECOVERY_PAGE_SIZE)
@@ -662,11 +662,7 @@ def _reconcile_sync(db, task_id=None):
             with db.begin_nested():
                 # Follow the same task-before-message lock order as acceptance.
                 task = (
-                    db.query(SddTask)
-                    .filter_by(id=candidate_task_id)
-                    .populate_existing()
-                    .with_for_update()
-                    .one_or_none()
+                    db.query(Task).filter_by(id=candidate_task_id).populate_existing().with_for_update().one_or_none()
                 )
                 row = (
                     db.query(TaskChatSubmission)
@@ -677,7 +673,7 @@ def _reconcile_sync(db, task_id=None):
                 )
                 if row is None or row.status != "EXECUTING":
                     continue
-                job = db.get(SddAiJob, row.ai_job_id) if row.ai_job_id else None
+                job = db.get(AiJob, row.ai_job_id) if row.ai_job_id else None
                 if job is not None and blocks_task_session(job):
                     continue
                 _recover_execution_status(db, task, row, job)
@@ -712,7 +708,7 @@ def build_session_state(db, task_id, *, actor_id, client_message_ids=None):
     conversation, and receipts addressed by the caller's unconfirmed keys.
     Preparation failures have no formal chat message to restore from history.
     """
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     if not task:
         return None
     receipts = {}
@@ -743,7 +739,7 @@ def build_session_state(db, task_id, *, actor_id, client_message_ids=None):
     messages = {}
     for row in receipts.values():
         if row.ai_job_id and row.ai_job_id not in jobs:
-            job = db.get(SddAiJob, row.ai_job_id)
+            job = db.get(AiJob, row.ai_job_id)
             if job:
                 jobs[job.id] = job
         if row.chat_message_id and row.chat_message_id not in messages:

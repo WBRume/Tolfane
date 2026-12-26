@@ -398,7 +398,7 @@ def archive_workspace_repository(
         shutil.move(abs_project_path, target_path)
         moved = True
 
-        metadata_path = os.path.join(target_path, ".sdd_workspace_archive.json")
+        metadata_path = os.path.join(target_path, ".workspace-archive.json")
         metadata = {
             "workspace_id": workspace_key,
             "git_repo_url": str(expected_git_repo_url or "").strip() or None,

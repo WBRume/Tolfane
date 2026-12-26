@@ -43,8 +43,8 @@ class CaseReviewAction(str, PyEnum):
     REJECT = "REJECT"  # 驳回打回
 
 
-class SddCase(Base):
-    __tablename__ = "sdd_cases"
+class Case(Base):
+    __tablename__ = "cases"
     __table_args__ = {"extend_existing": True}
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
@@ -52,7 +52,7 @@ class SddCase(Base):
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     source_task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="SET NULL"),
+        ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -88,27 +88,27 @@ class SddCase(Base):
 
     # Relationships
     creator = relationship("User", foreign_keys=[creator_id])
-    source_task = relationship("SddTask", foreign_keys=[source_task_id])
+    source_task = relationship("Task", foreign_keys=[source_task_id])
     workspace = relationship("Workspace", foreign_keys=[workspace_id])
     review_records = relationship(
-        "SddCaseReviewRecord",
+        "CaseReviewRecord",
         back_populates="case",
         cascade="all, delete-orphan",
-        order_by="SddCaseReviewRecord.created_at.asc()",
+        order_by="CaseReviewRecord.created_at.asc()",
     )
 
 
-class SddCaseReviewRecord(Base):
-    __tablename__ = "sdd_case_review_records"
+class CaseReviewRecord(Base):
+    __tablename__ = "case_review_records"
     __table_args__ = {"extend_existing": True}
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    case_id = Column(String(36), ForeignKey("sdd_cases.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_id = Column(String(36), ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     reviewer_id = Column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     action = Column(String(20), nullable=False)  # CaseReviewAction
     comment = Column(Text, nullable=True)  # 评审意见
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    case = relationship("SddCase", back_populates="review_records")
+    case = relationship("Case", back_populates="review_records")
     reviewer = relationship("User", foreign_keys=[reviewer_id])

@@ -6,9 +6,9 @@ let draining: Promise<void> | undefined
 let requested = false
 /** Only native clients claim local deliveries. No browser fetch or focus gate. */
 export function flushDesktopWebhooks(): Promise<void> {
-  if (!window.sddDesktop?.webhooks) return Promise.resolve()
+  if (!window.desktopApi?.webhooks) return Promise.resolve()
   if (draining) { requested = true; return draining }
-  const native = window.sddDesktop.webhooks
+  const native = window.desktopApi.webhooks
   const auth = useAuthStore()
   const userId = auth.user?.id
   const server = String(api.defaults?.baseURL || '')

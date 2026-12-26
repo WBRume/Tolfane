@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import declared_attr, foreign, relationship
 
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 
 
 def execution_field(name):
@@ -19,7 +19,7 @@ def execution_field(name):
 
     @field.expression
     def field(cls):
-        return select(getattr(SddAiJob, name)).where(SddAiJob.id == cls.id).scalar_subquery()
+        return select(getattr(AiJob, name)).where(AiJob.id == cls.id).scalar_subquery()
 
     return field
 
@@ -28,8 +28,8 @@ class JobExecutionProjection:
     @declared_attr
     def execution(cls):
         return relationship(
-            SddAiJob,
-            primaryjoin=lambda: foreign(cls.id) == SddAiJob.id,
+            AiJob,
+            primaryjoin=lambda: foreign(cls.id) == AiJob.id,
             lazy="selectin",
         )
 

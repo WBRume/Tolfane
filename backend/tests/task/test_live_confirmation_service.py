@@ -10,12 +10,12 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.agents.errors import AgentInteractionClosedError, AgentInteractionDeliveryUncertain
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service
 from app.domains.ai.services.jobs.executors import task_chat
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.confirmation_reply import TaskConfirmationReply
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.services import chat_submission_service, task_confirmation_service, task_session_turn_service
 from app.domains.task.services import live_confirmation_service as replies
@@ -93,7 +93,7 @@ async def test_post_acceptance_rollback_recovers_without_redelivering(db, monkey
         db.expire_all()
         assert db.query(TaskConfirmationReply).one().status == ("SENDING" if fault_point == "outcome" else "ACCEPTED")
         assert db.query(ChatMessage).filter_by(role="user").count() == 0
-        assert db.get(SddTask, question.task_id).status == TaskStatus.AWAITING_INPUT
+        assert db.get(Task, question.task_id).status == TaskStatus.AWAITING_INPUT
         db.rollback()
 
     await replies.recover()
@@ -105,7 +105,7 @@ async def test_post_acceptance_rollback_recovers_without_redelivering(db, monkey
     message = db.query(ChatMessage).filter_by(role="user").one()
     assert duplicate.message["id"] == message.id
     assert message.metadata_json["client_message_id"] == question.client_id
-    assert db.get(SddTask, question.task_id).status == TaskStatus.RUNNING
+    assert db.get(Task, question.task_id).status == TaskStatus.RUNNING
     assert db.query(TaskEventOutbox).filter(TaskEventOutbox.payload_json["id"].as_string() == message.id).count() == 1
     with pytest.raises(task_confirmation_service.ConfirmationClosedError, match="different answer"):
         await replies.submit(replace(question, value="altered"))
@@ -118,7 +118,7 @@ async def test_definitive_provider_rejection_leaves_question_open_for_another_tr
     assert (await replies.submit(question)).status == "failed"
     assert (await replies.submit(question)).status == "failed"
     assert db.query(ChatMessage).filter_by(role="user").count() == 0
-    assert db.get(SddTask, question.task_id).status == TaskStatus.AWAITING_INPUT
+    assert db.get(Task, question.task_id).status == TaskStatus.AWAITING_INPUT
     db.rollback()
     assert (await replies.submit(replace(question, client_id="reply-2"))).status == "accepted"
     assert provider.await_count == 2
@@ -249,7 +249,7 @@ def test_old_delivery_token_cannot_settle_a_new_attempt(db, question):
 @pytest.mark.asyncio
 async def test_reply_persisted_after_run_finishes_does_not_restart_task(db, monkeypatch, question):
     async def finish_before_ack(**kwargs):
-        job = db.get(SddAiJob, kwargs["job_id"])
+        job = db.get(AiJob, kwargs["job_id"])
         job.status = AiJobStatus.SUCCESS
         ai_job_convergence_service._converge_task_status_in_txn(db, job, job.status)
         db.commit()
@@ -258,5 +258,5 @@ async def test_reply_persisted_after_run_finishes_does_not_restart_task(db, monk
     monkeypatch.setattr(task_chat, "deliver_confirmation_response", finish_before_ack)
     result = await replies.submit(question)
     assert result.status == "accepted"
-    assert db.get(SddTask, question.task_id).status == TaskStatus.ROUND_COMPLETED
+    assert db.get(Task, question.task_id).status == TaskStatus.ROUND_COMPLETED
     assert db.query(ChatMessage).filter_by(role="user").one().id == result.message["id"]

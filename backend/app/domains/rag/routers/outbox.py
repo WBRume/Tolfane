@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, WorkspaceMember
-from app.domains.rag.models import SddRagOutbox, SddRagSyncQueue
+from app.domains.rag.models import RagOutbox, RagSyncQueue
 from app.domains.rag.schemas import (
     RagQueueCaseItem,
     RagQueueCasePageResponse,
@@ -78,7 +78,7 @@ def _resolve_accessible_workspace_ids(
 
 
 def _queue_item_from_row(
-    row: SddRagSyncQueue,
+    row: RagSyncQueue,
     *,
     case_count: int = 0,
     exported_count: int = 0,
@@ -96,7 +96,7 @@ def _queue_item_from_row(
     )
 
 
-def _case_item_from_row(row: SddRagOutbox) -> RagQueueCaseItem:
+def _case_item_from_row(row: RagOutbox) -> RagQueueCaseItem:
     return RagQueueCaseItem(
         id=row.id,
         doc_key=row.doc_key,
@@ -115,7 +115,7 @@ def _require_queue(
     db: Session,
     user: User,
     queue_id: str,
-) -> SddRagSyncQueue:
+) -> RagSyncQueue:
     workspace_ids = _accessible_workspace_ids(db, user)
     queue = outbox_service.get_queue(
         db,
@@ -266,10 +266,10 @@ def export_rag_queue_case_markdown(
     queue = _require_queue(db, current_user, queue_id)
     workspace_ids = _accessible_workspace_ids(db, current_user)
     row = (
-        db.query(SddRagOutbox)
+        db.query(RagOutbox)
         .filter(
-            SddRagOutbox.id == str(case_id or "").strip(),
-            SddRagOutbox.queue_id == queue.id,
+            RagOutbox.id == str(case_id or "").strip(),
+            RagOutbox.queue_id == queue.id,
         )
         .first()
     )
@@ -309,10 +309,10 @@ def confirm_rag_queue_case_export(
     queue = _require_queue(db, current_user, queue_id)
     workspace_ids = _accessible_workspace_ids(db, current_user)
     row = (
-        db.query(SddRagOutbox)
+        db.query(RagOutbox)
         .filter(
-            SddRagOutbox.id == str(case_id or "").strip(),
-            SddRagOutbox.queue_id == queue.id,
+            RagOutbox.id == str(case_id or "").strip(),
+            RagOutbox.queue_id == queue.id,
         )
         .first()
     )

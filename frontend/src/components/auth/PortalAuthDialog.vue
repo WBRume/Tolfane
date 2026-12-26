@@ -5,14 +5,14 @@ import { Loader2 } from '@/components/icons'
 import { useAuthStore } from '@/stores/auth'
 import api, { getApiServerUrl } from '@/utils/api'
 import { formatApiError } from '@/utils/error'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import OAuthProviderButtons from './OAuthProviderButtons.vue'
 import type { PortalAuthMode } from './portalAuthDialog'
 
 const mode = defineModel<PortalAuthMode | null>({ required: true })
 const { t } = useI18n()
 const authStore = useAuthStore()
-const desktop = getSddDesktop()
+const desktop = getDesktopApi()
 const dialogId = useId()
 const dialog = useTemplateRef<HTMLElement>('dialog')
 const isLoginMode = computed(() => mode.value === 'login')
@@ -24,7 +24,7 @@ const authForm = ref({
   password: '',
   displayName: ''
 })
-const LAST_LOGIN_EMAIL_KEY = 'sdd_last_login_email'
+const LAST_LOGIN_EMAIL_KEY = 'auth.lastEmail'
 
 watch(mode, (nextMode, previousMode) => {
   if (!nextMode) return

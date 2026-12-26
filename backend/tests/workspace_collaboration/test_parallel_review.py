@@ -6,9 +6,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.management.models.management import SddManagementRepository
-from app.domains.task.models.task import SddTask
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.management.models.management import ManagementRepository
+from app.domains.task.models.task import Task
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.workspace_collaboration import review, router
 from app.domains.workspace_collaboration.models import CollaborationSnapshot, CollaborationState
 from tests.workspace_collaboration.test_service import enabled, git
@@ -24,16 +24,16 @@ def pair(environment):
     file = root / "api/same.txt"
     file.write_bytes(b"first\nsecond\nthird\n")
     git(file.parent, "commit", "-am", "shared")
-    repo = db.get(SddTaskRepository, "api")
+    repo = db.get(TaskRepository, "api")
     repo.base_commit_sha = git(file.parent, "rev-parse", "HEAD")
     repo.repository_id = "shared"
-    db.add(SddManagementRepository(id="shared", name="Example", git_url=repo.repo_url))
+    db.add(ManagementRepository(id="shared", name="Example", git_url=repo.repo_url))
     peer_root = root.parent / "peer"
     shutil.copytree(file.parent, peer_root / "api")
-    peer = SddTask(id="peer", name="Peer", workspace_id="w", creator_id="u", project_path=str(peer_root))
+    peer = Task(id="peer", name="Peer", workspace_id="w", creator_id="u", project_path=str(peer_root))
     db.add(peer)
     db.add(
-        SddTaskRepository(
+        TaskRepository(
             id="peer-api",
             task_id=peer.id,
             repository_id=repo.repository_id,

@@ -27,7 +27,7 @@ export interface PinnedSearchItem {
   runtimeSummary?: string
 }
 
-const STORAGE_KEY = 'tf_pinned_search_floats'
+const STORAGE_KEY = 'search.pinnedFloats'
 
 function extractText(item: SearchItem): string {
   if (!item.snippet || !item.snippet.length) return ''

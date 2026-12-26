@@ -10,16 +10,16 @@ from typing import Any
 
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.asset.models.asset import AssetType, SddAsset
-from app.domains.task.models.task import SddPlanNode, SddTask
+from app.domains.asset.models.asset import Asset, AssetType
+from app.domains.task.models.task import PlanNode, Task
 from app.domains.workspace_asset.models.workspace_asset import (
     ClarificationStatus,
     DecisionStatus,
+    Evidence,
+    HumanDelta,
     HumanReviewOutcome,
-    SddEvidence,
-    SddHumanDelta,
-    SddRequirement,
-    SddTaskRequirement,
+    Requirement,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     SpecCoverageMatrixItem,
@@ -36,7 +36,7 @@ from app.domains.workspace_asset.services.common.primitives import (
 )
 
 
-def _evidence_registry_items(evidence_items: list[SddEvidence]) -> list[dict[str, Any]]:
+def _evidence_registry_items(evidence_items: list[Evidence]) -> list[dict[str, Any]]:
     from app.domains.workspace_asset.services.common.process_presenters import external_evidence_ref
 
     return [
@@ -53,7 +53,7 @@ def _evidence_registry_items(evidence_items: list[SddEvidence]) -> list[dict[str
     ]
 
 
-def _human_delta_dashboard_items(deltas: list[SddHumanDelta]) -> list[dict[str, Any]]:
+def _human_delta_dashboard_items(deltas: list[HumanDelta]) -> list[dict[str, Any]]:
     return [
         {
             "id": item.id,
@@ -70,13 +70,13 @@ def _human_delta_dashboard_items(deltas: list[SddHumanDelta]) -> list[dict[str, 
     ]
 
 
-def _task_assets(task: SddTask | None, asset_type: AssetType) -> list[SddAsset]:
+def _task_assets(task: Task | None, asset_type: AssetType) -> list[Asset]:
     if not task:
         return []
     return [item for item in (task.assets or []) if enum_value(item.asset_type) == asset_type.value]
 
 
-def _has_rejected_review(task: SddTask | None) -> bool:
+def _has_rejected_review(task: Task | None) -> bool:
     if not task:
         return False
     rejected_values = {"reject", "rejected", "request_changes", "changes_requested"}
@@ -94,11 +94,11 @@ def _has_rejected_review(task: SddTask | None) -> bool:
 
 def matrix_coverage_status(
     *,
-    task: SddTask | None,
-    specs: list[SddAsset],
-    plans: list[SddAsset],
-    plan_nodes: list[SddPlanNode],
-    evidence_items: list[SddEvidence],
+    task: Task | None,
+    specs: list[Asset],
+    plans: list[Asset],
+    plan_nodes: list[PlanNode],
+    evidence_items: list[Evidence],
 ) -> tuple[str, str]:
     if not task:
         return "missing", "Requirement is not linked to a Task yet."
@@ -129,8 +129,8 @@ def matrix_coverage_status(
 
 
 def _coverage_matrix_row(
-    requirement: SddRequirement,
-    link: SddTaskRequirement | None,
+    requirement: Requirement,
+    link: TaskRequirement | None,
 ) -> SpecCoverageMatrixItem:
     task = link.task if link else None
     specs = _task_assets(task, AssetType.SPEC)
@@ -184,7 +184,7 @@ def _coverage_matrix_row(
     )
 
 
-def _coverage_matrix_items(requirements: list[SddRequirement]) -> list[dict[str, Any]]:
+def _coverage_matrix_items(requirements: list[Requirement]) -> list[dict[str, Any]]:
     rows: list[SpecCoverageMatrixItem] = []
     for requirement in requirements:
         links = list(requirement.task_links or [])
@@ -197,51 +197,36 @@ def _coverage_matrix_items(requirements: list[SddRequirement]) -> list[dict[str,
 
 def get_traceability(db: Session, workspace_id: str) -> WorkspaceAssetsTraceabilityResponse:
     requirements = (
-        db.query(SddRequirement)
+        db.query(Requirement)
         .options(
-            selectinload(SddRequirement.evidence_items),
-            selectinload(SddRequirement.task_links).selectinload(SddTaskRequirement.task).selectinload(SddTask.assets),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.plan_nodes),
-            selectinload(SddRequirement.task_links).selectinload(SddTaskRequirement.task).selectinload(SddTask.ai_jobs),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.human_reviews),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.human_deltas),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.evidence_items),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.decisions),
-            selectinload(SddRequirement.task_links)
-            .selectinload(SddTaskRequirement.task)
-            .selectinload(SddTask.clarifications),
+            selectinload(Requirement.evidence_items),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.assets),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.plan_nodes),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.ai_jobs),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.human_reviews),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.human_deltas),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.evidence_items),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.decisions),
+            selectinload(Requirement.task_links).selectinload(TaskRequirement.task).selectinload(Task.clarifications),
         )
-        .filter(SddRequirement.workspace_id == workspace_id)
-        .order_by(SddRequirement.created_at.desc())
+        .filter(Requirement.workspace_id == workspace_id)
+        .order_by(Requirement.created_at.desc())
         .all()
     )
     links = (
-        db.query(SddTaskRequirement)
-        .filter(SddTaskRequirement.workspace_id == workspace_id)
-        .order_by(SddTaskRequirement.created_at.desc())
+        db.query(TaskRequirement)
+        .filter(TaskRequirement.workspace_id == workspace_id)
+        .order_by(TaskRequirement.created_at.desc())
         .all()
     )
     evidence_items = (
-        db.query(SddEvidence)
-        .filter(SddEvidence.workspace_id == workspace_id)
-        .order_by(SddEvidence.created_at.desc())
-        .all()
+        db.query(Evidence).filter(Evidence.workspace_id == workspace_id).order_by(Evidence.created_at.desc()).all()
     )
     deltas = (
-        db.query(SddHumanDelta)
-        .options(selectinload(SddHumanDelta.decisions))
-        .filter(SddHumanDelta.workspace_id == workspace_id)
-        .order_by(SddHumanDelta.created_at.desc())
+        db.query(HumanDelta)
+        .options(selectinload(HumanDelta.decisions))
+        .filter(HumanDelta.workspace_id == workspace_id)
+        .order_by(HumanDelta.created_at.desc())
         .all()
     )
 

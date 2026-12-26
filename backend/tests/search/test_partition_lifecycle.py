@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.feature_settings import feature_settings
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.search import cli, router, worker
 from app.domains.search.models import (
     SearchBackfillRun,
@@ -67,7 +67,7 @@ async def test_worker_verification_activation_and_capabilities_share_partition_i
 ):
     db = db_session
     task = _seed_task(db)
-    case = SddCase(
+    case = Case(
         id="case-1", workspace_id=task.workspace_id, creator_id=task.creator_id, title="连接池案例", status="APPROVED"
     )
     profile = SearchEmbeddingProfile(

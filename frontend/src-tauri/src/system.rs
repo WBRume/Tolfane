@@ -3,67 +3,6 @@ use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 static CONFIG: Mutex<()> = Mutex::new(());
-// Snapshot receipts, Git worktrees and indexes contain absolute paths. Keep
-// the resource home in place and pin the choice once, even after an upgrade.
-pub fn migrate(home: &Path) -> Result<PathBuf> {
-    const SOURCES: [&str; 3] = ["Tolfane", "com.sddnative.desktop", "TraceForge"];
-    fs::create_dir_all(home)?;
-    let marker = home.join(".native-layout-v1");
-    let parent = home.parent().context("Invalid config path")?;
-    if marker.exists() {
-        let prior = fs::read_to_string(marker)?;
-        if prior.is_empty() {
-            return Ok(home.into());
-        }
-        ensure!(
-            SOURCES.contains(&prior.as_str()),
-            "Invalid desktop resource location"
-        );
-        return child(parent, &prior);
-    }
-    let mut source = "";
-    for dir in SOURCES {
-        let old = parent.join(dir);
-        if old == home || !old.is_dir() {
-            continue;
-        }
-        let old = absolute(&old)?;
-        if source.is_empty()
-            && !home.join("local-resources").exists()
-            && !home.join("collaboration-client.json").exists()
-            && child(&old, "local-resources")?.is_dir()
-        {
-            source = dir;
-        }
-        for name in ["config.json", "workspace-layouts", "diagram-shortcut"] {
-            let src = child(&old, name)?;
-            let dest = child(home, name)?;
-            if !src.exists() || dest.exists() {
-                continue;
-            }
-            if src.is_file() {
-                if name == "config.json" {
-                    read(&src)?;
-                }
-                atomic(dest, fs::read(src)?)?;
-            } else if name == "workspace-layouts" {
-                let stage = tempfile::tempdir_in(home)?;
-                for file in walk(&src)? {
-                    if file.ends_with(".json") {
-                        atomic(child(stage.path(), &file)?, fs::read(child(&src, &file)?)?)?
-                    }
-                }
-                fs::rename(stage.path(), dest)?;
-            }
-        }
-    }
-    atomic(marker, source)?;
-    Ok(if source.is_empty() {
-        home.into()
-    } else {
-        parent.join(source)
-    })
-}
 fn key(p: &Value) -> Result<String> {
     let ws = s(&p["workspaceId"]).trim();
     let url = mapping_key(s(&p["remoteUrl"]).trim());

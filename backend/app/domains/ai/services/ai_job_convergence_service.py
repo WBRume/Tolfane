@@ -37,11 +37,11 @@ from app.agents.contract import (
 )
 from app.config import settings
 from app.core.logging import get_logger
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.constants import QUEUE_KEY_TASK_CHAT
 from app.domains.ai.services.jobs.fencing import task_session_matches_job
 from app.domains.ai.services.jobs.store import has_attempt_ownership, is_settled_job, merge_json, serialize_job
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import status_machine as sm
 
 logger = get_logger(__name__, category="ai_session")
@@ -525,11 +525,11 @@ class ConvergenceResult:
     is_final: bool = False
 
 
-def _has_local_ownership(job: SddAiJob) -> bool:
+def _has_local_ownership(job: AiJob) -> bool:
     return job.process_pid is not None or job.process_group_id is not None
 
 
-def _clear_ownership_fields(job: SddAiJob) -> None:
+def _clear_ownership_fields(job: AiJob) -> None:
     """仅当统一事务判定允许进入业务终态时调用。"""
     job.heartbeat_at = None
     job.lease_expires_at = None
@@ -542,7 +542,7 @@ def _clear_ownership_fields(job: SddAiJob) -> None:
     job.worker_boot_id = None
 
 
-def _job_row_execution_kind(job: SddAiJob, evidence: AttemptFinalizerEvidence) -> ExecutionKind:
+def _job_row_execution_kind(job: AiJob, evidence: AttemptFinalizerEvidence) -> ExecutionKind:
     kind = str(job.process_execution_kind or "").strip()
     if kind in EXECUTION_KINDS:
         return kind  # type: ignore[return-value]
@@ -551,13 +551,13 @@ def _job_row_execution_kind(job: SddAiJob, evidence: AttemptFinalizerEvidence) -
     return EXECUTION_KIND_LOCAL_PROCESS
 
 
-def persisted_stop_mode(job: SddAiJob) -> str | None:
+def persisted_stop_mode(job: AiJob) -> str | None:
     context = job.context_json if isinstance(job.context_json, dict) else {}
     mode = context.get("termination_mode")
     return mode if job.cancel_requested_at is not None and mode in ("INTERRUPT", "CANCEL") else None
 
 
-def _resolve_termination_outcome(job: SddAiJob, request: AttemptConvergenceRequest) -> AttemptConvergenceRequest:
+def _resolve_termination_outcome(job: AiJob, request: AttemptConvergenceRequest) -> AttemptConvergenceRequest:
     # A committed business result survives loss of the worker. Reaping still
     # proves cleanup before it can consume that result.
     if job.completion_json:
@@ -594,7 +594,7 @@ def _resolve_termination_outcome(job: SddAiJob, request: AttemptConvergenceReque
 
 
 def _derive_termination_business_status(
-    job: SddAiJob,
+    job: AiJob,
     request: AttemptConvergenceRequest,
 ) -> AiJobStatus:
     """TERMINATION/REAPER 意图下“死亡已证明”时的业务终态（渠道策略）。"""
@@ -637,8 +637,8 @@ def _derive_termination_business_status(
 
 def _apply_task_interrupt_in_txn(
     db: Session,
-    job: SddAiJob,
-    task: SddTask | None,
+    job: AiJob,
+    task: Task | None,
     request: AttemptConvergenceRequest,
     now: datetime,
 ) -> None:
@@ -674,7 +674,7 @@ def _apply_task_interrupt_in_txn(
     if request.evidence.failure_code:
         job.failure_code = request.evidence.failure_code
     if task:
-        task = db.query(SddTask).filter_by(id=task.id).populate_existing().with_for_update(key_share=True).one_or_none()
+        task = db.query(Task).filter_by(id=task.id).populate_existing().with_for_update(key_share=True).one_or_none()
     if task and task.status not in {TaskStatus.COMPLETED, TaskStatus.FAILED}:
         # 用户已显式关闭/失败的任务不能被引擎回调降级回 INTERRUPTED。
         transition = sm.execution_event(
@@ -712,7 +712,7 @@ def _apply_job_interrupt(job, request, reason, now):
 
 
 def _apply_final_progress(
-    job: SddAiJob,
+    job: AiJob,
     final_status: AiJobStatus,
     requested_progress: int | None,
 ) -> None:
@@ -730,7 +730,7 @@ def _apply_final_progress(
     job.progress = 100 if requested_progress is None else max(0, min(100, int(requested_progress)))
 
 
-def _requeue_in_txn(job: SddAiJob, request: AttemptConvergenceRequest, reason: str) -> None:
+def _requeue_in_txn(job: AiJob, request: AttemptConvergenceRequest, reason: str) -> None:
     from app.domains.ai.services.jobs.domain_jobs import workspace_cleanup_pending
 
     job.status = AiJobStatus.PENDING
@@ -748,7 +748,7 @@ def _requeue_in_txn(job: SddAiJob, request: AttemptConvergenceRequest, reason: s
 
 def _apply_business_status_in_txn(
     db: Session,
-    job: SddAiJob,
+    job: AiJob,
     request: AttemptConvergenceRequest,
     final_status: AiJobStatus,
     reason: str,
@@ -761,7 +761,7 @@ def _apply_business_status_in_txn(
         # Requirement preview 中断重试：回到队列而不是终态。
         _requeue_in_txn(job, request, reason)
     elif final_status == AiJobStatus.INTERRUPTED and request.mark_task_interrupted:
-        task = db.query(SddTask).filter(SddTask.id == job.task_id).first() if job.task_id else None
+        task = db.query(Task).filter(Task.id == job.task_id).first() if job.task_id else None
         _apply_task_interrupt_in_txn(db, job, task, request, now)
     elif final_status == AiJobStatus.INTERRUPTED:
         _apply_job_interrupt(job, request, reason, now)
@@ -807,7 +807,7 @@ def _apply_business_status_in_txn(
 
 
 def _converge_task_status_in_txn(
-    db: Session, job: SddAiJob, final_status: AiJobStatus, *, provider_session_id: str | None = None
+    db: Session, job: AiJob, final_status: AiJobStatus, *, provider_session_id: str | None = None
 ) -> None:
     if job.channel != AiJobChannel.TASK_CHAT or final_status not in {
         AiJobStatus.SUCCESS,
@@ -820,7 +820,7 @@ def _converge_task_status_in_txn(
         from app.domains.task.services.chat_steering_service import finalize_in_txn
 
         finalize_in_txn(db, job)
-    task = db.get(SddTask, job.task_id) if job.task_id else None
+    task = db.get(Task, job.task_id) if job.task_id else None
     if task:
         from app.domains.task.services.task_confirmation_service import round_finished_trigger
 
@@ -848,7 +848,7 @@ def _converge_task_status_in_txn(
             task.session_id = provider_session_id
 
 
-def _finalize_submission_in_txn(db: Session, job: SddAiJob, final_status: AiJobStatus) -> None:
+def _finalize_submission_in_txn(db: Session, job: AiJob, final_status: AiJobStatus) -> None:
     """Converge the owning submission in the same commit as the job's final status.
 
     Turns without a durable input receipt need no reconciliation. Undo
@@ -876,7 +876,7 @@ def _finalize_submission_in_txn(db: Session, job: SddAiJob, final_status: AiJobS
 
 
 def _apply_orphaned_in_txn(
-    job: SddAiJob,
+    job: AiJob,
     request: AttemptConvergenceRequest,
     *,
     default_failure_code: str,
@@ -925,7 +925,7 @@ def _apply_orphaned_in_txn(
 
 
 def _decide_final_status(
-    job: SddAiJob,
+    job: AiJob,
     request: AttemptConvergenceRequest,
     execution_kind: ExecutionKind,
 ) -> tuple[AiJobStatus, str]:
@@ -984,14 +984,14 @@ def _decide_final_status(
     return AiJobStatus.ORPHANED, evidence.failure_code or PROCESS_TREE_STILL_ALIVE
 
 
-def lock_job_in_txn(db: Session, query: Query) -> SddAiJob | None:
+def lock_job_in_txn(db: Session, query: Query) -> AiJob | None:
     """Lock task then job without blocking foreign-key inserts from context writers."""
     with db.no_autoflush:
-        owner = query.with_entities(SddAiJob.task_id, SddAiJob.channel).first()
+        owner = query.with_entities(AiJob.task_id, AiJob.channel).first()
         if owner is None:
             return None
         if owner.task_id and owner.channel == AiJobChannel.TASK_CHAT:
-            task = db.query(SddTask).filter_by(id=owner.task_id).with_for_update(key_share=True).first()
+            task = db.query(Task).filter_by(id=owner.task_id).with_for_update(key_share=True).first()
             if task is not None:
                 if task in db.dirty:
                     db.flush([task])
@@ -1001,7 +1001,7 @@ def lock_job_in_txn(db: Session, query: Query) -> SddAiJob | None:
 
 
 def _resolve_runner_exit_intent(
-    job: SddAiJob, request: AttemptConvergenceRequest, token: str
+    job: AiJob, request: AttemptConvergenceRequest, token: str
 ) -> AttemptConvergenceRequest:
     if request.intent != ConvergenceIntent.RUNNER_EXIT:
         return request
@@ -1026,7 +1026,7 @@ def _resolve_runner_exit_intent(
     return replace(request, intent=ConvergenceIntent.NORMAL_FINALIZE)
 
 
-def _matches_termination_reservation(job: SddAiJob, request: AttemptConvergenceRequest) -> bool:
+def _matches_termination_reservation(job: AiJob, request: AttemptConvergenceRequest) -> bool:
     if request.intent not in {ConvergenceIntent.TERMINATION_FINALIZE, ConvergenceIntent.REAPER_FINALIZE}:
         return True
     reap_pending = job.last_reap_attempt_at is not None and (
@@ -1055,7 +1055,7 @@ def converge_job_attempt_in_txn(
     transaction 中的调用方必须使用本函数，提交所有权归最外层事务。
     """
     now = datetime.utcnow()
-    job = lock_job_in_txn(db, db.query(SddAiJob).filter(SddAiJob.id == request.job_id))
+    job = lock_job_in_txn(db, db.query(AiJob).filter(AiJob.id == request.job_id))
     if job is None:
         return ConvergenceResult(job_id=request.job_id, status="", payload=None, changed=False)
 
@@ -1093,7 +1093,7 @@ def converge_job_attempt_in_txn(
         and job.channel == AiJobChannel.TASK_CHAT
         and job.task_id
         and (job.session_revision is not None or job.session_generation is not None)
-        and not task_session_matches_job(db.get(SddTask, job.task_id), job)
+        and not task_session_matches_job(db.get(Task, job.task_id), job)
     ):
         return _noop()
 
@@ -1171,7 +1171,7 @@ def converge_job_attempt_sync(
     if not result.changed:
         return result
     db.commit()
-    refreshed = db.query(SddAiJob).filter(SddAiJob.id == request.job_id).first()
+    refreshed = db.query(AiJob).filter(AiJob.id == request.job_id).first()
     if refreshed is not None:
         result.payload = serialize_job(refreshed)
     return result
@@ -1220,13 +1220,7 @@ class TerminationRequestResult:
 
 def _mark_task_interrupted(db, job, request, resolved_session_id, reason, now):
     if request.mark_task_interrupted and job.task_id:
-        task = (
-            db.query(SddTask)
-            .filter(SddTask.id == job.task_id)
-            .populate_existing()
-            .with_for_update(key_share=True)
-            .first()
-        )
+        task = db.query(Task).filter(Task.id == job.task_id).populate_existing().with_for_update(key_share=True).first()
         if task is not None and task.status not in {
             TaskStatus.COMPLETED,
             TaskStatus.FAILED,
@@ -1271,11 +1265,11 @@ def request_attempt_termination_in_txn(
     """
     now = datetime.utcnow()
     reason = str(request.reason or request.mode).strip() or request.mode
-    job_query = db.query(SddAiJob).filter(
-        SddAiJob.id == request.job_id,
-        SddAiJob.workspace_id == request.workspace_id if request.workspace_id else True,
-        SddAiJob.task_id == request.task_id if request.task_id else True,
-        SddAiJob.run_token == request.expected_run_token if request.expected_run_token else True,
+    job_query = db.query(AiJob).filter(
+        AiJob.id == request.job_id,
+        AiJob.workspace_id == request.workspace_id if request.workspace_id else True,
+        AiJob.task_id == request.task_id if request.task_id else True,
+        AiJob.run_token == request.expected_run_token if request.expected_run_token else True,
     )
     job = lock_job_in_txn(db, job_query)
     if job is None:

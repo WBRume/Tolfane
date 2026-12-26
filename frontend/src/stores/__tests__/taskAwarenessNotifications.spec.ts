@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.mocked(api.get).mockResolvedValue({ data: { items: [], count: 0, runs: [] } })
   vi.mocked(api.post).mockResolvedValue({ data: { items: [] } })
 })
-afterEach(() => { wrapper?.unmount(); delete window.sddDesktop; vi.unstubAllGlobals() })
+afterEach(() => { wrapper?.unmount(); delete window.desktopApi; vi.unstubAllGlobals() })
 async function setup() {
   const pinia = createPinia()
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -94,7 +94,7 @@ describe('root notification socket integration', () => {
     expect(awareness.runs).toEqual({}); expect(floats.items).toHaveLength(0)
   })
   it('desktop delivery nudges drain without a focus gate', async () => {
-    const send = vi.fn().mockResolvedValue({ ok: true }); window.sddDesktop = { webhooks: { send } } as any
+    const send = vi.fn().mockResolvedValue({ ok: true }); window.desktopApi = { webhooks: { send } } as any
     const { socket } = await setup()
     const item = { id: 'delivery', lease_token: 'token', url: 'http://127.0.0.1:9000/pet', event_id: 'e1', body: { event_type: 'AI_RUN_FINISHED' } }
     vi.mocked(api.post).mockResolvedValueOnce({ data: { items: [item] } }).mockResolvedValue({ data: { items: [] } })

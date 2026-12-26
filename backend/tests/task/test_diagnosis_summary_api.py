@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     provider_turn as ai_provider_turn,
 )
@@ -84,7 +84,7 @@ def test_trigger_diagnosis_summary_creates_job_and_polls_status(monkeypatch):
         assert job_id
 
         with _session(SessionLocal) as db:
-            job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+            job = db.query(AiJob).filter(AiJob.id == job_id).first()
             assert job is not None
             assert job.channel == AiJobChannel.TASK_CHAT
             assert job.queue_key == f"DIAGNOSIS_SUMMARY:{task_id}"
@@ -105,11 +105,11 @@ def test_trigger_diagnosis_summary_creates_job_and_polls_status(monkeypatch):
         assert datetime.fromisoformat(status_resp.json()["created_at"]).utcoffset() == timedelta(0)
 
         with _session(SessionLocal) as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             job.status = AiJobStatus.INTERRUPTED
             job.error_message = "Summary worker interrupted"
             job.version += 1
-            unrelated = SddAiJob(
+            unrelated = AiJob(
                 workspace_id=ws_id,
                 task_id=task_id,
                 channel=AiJobChannel.TASK_CHAT,
@@ -192,7 +192,7 @@ def test_diagnosis_summary_queue_reclaims_only_released_attempts(monkeypatch, su
             )
             task.status = TaskStatus.INTERRUPTED
             task.session_id = "source-session"
-            interrupted = SddAiJob(
+            interrupted = AiJob(
                 id="interrupted-chat-job",
                 workspace_id=workspace.id,
                 task_id=task.id,

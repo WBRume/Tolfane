@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap
+from app.domains.task.models.task_cli_bootstrap import TaskCliBootstrap
 from app.domains.task.services.task_workspace import specification as task_task_workspace_specification
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
 
@@ -19,7 +19,7 @@ def test_upload_task_spec_rejects_doc(tmp_path):
             with pytest.raises(ValueError, match=r"\.doc"):
                 task_task_workspace_specification.upload_task_spec(db, task.id, "spec.doc", b"legacy")
             # 不应留下任何文件/资产
-            assert not os.path.exists(os.path.join(tmp_path, ".sdd", "spec", "spec.doc"))
+            assert not os.path.exists(os.path.join(tmp_path, ".workspace-meta", "spec", "spec.doc"))
     finally:
         engine.dispose()
 
@@ -34,8 +34,8 @@ def test_upload_task_spec_rejects_pdf(tmp_path):
             with pytest.raises(ValueError, match=r"supported formats"):
                 task_task_workspace_specification.upload_task_spec(db, task.id, "spec.pdf", b"%PDF-1.4 fake")
             # 不应留下任何文件/资产，也不应创建基线
-            assert not os.path.exists(os.path.join(tmp_path, ".sdd", "spec", "spec.pdf"))
-            assert db.query(SddTaskCliBootstrap).filter_by(task_id=task.id).first() is None
+            assert not os.path.exists(os.path.join(tmp_path, ".workspace-meta", "spec", "spec.pdf"))
+            assert db.query(TaskCliBootstrap).filter_by(task_id=task.id).first() is None
     finally:
         engine.dispose()
 
@@ -43,7 +43,7 @@ def test_upload_task_spec_rejects_pdf(tmp_path):
 def test_failed_upload_preserves_previous_task_document(tmp_path, monkeypatch):
     from pathlib import Path
 
-    from app.domains.asset.models.asset import SddAssetVersion
+    from app.domains.asset.models.asset import AssetVersion
     from app.domains.asset.services import asset_discussion_service
 
     engine, SessionLocal = _build_db()
@@ -65,8 +65,8 @@ def test_failed_upload_preserves_previous_task_document(tmp_path, monkeypatch):
             db.rollback()
             assert task.spec_doc_path == path
             assert Path(path).read_bytes() == b"# Committed\n"
-            assert db.query(SddAssetVersion).count() == 1
-            assert list((tmp_path / ".sdd" / "assets").rglob("spec.md")) == [Path(path)]
+            assert db.query(AssetVersion).count() == 1
+            assert list((tmp_path / ".workspace-meta" / "assets").rglob("spec.md")) == [Path(path)]
     finally:
         engine.dispose()
 
@@ -74,10 +74,10 @@ def test_failed_upload_preserves_previous_task_document(tmp_path, monkeypatch):
 def test_serialize_asset_includes_source_ext():
     from datetime import datetime
 
-    from app.domains.asset.models.asset import AssetType, SddAsset
+    from app.domains.asset.models.asset import Asset, AssetType
     from app.domains.asset.services.document.serializer import serialize_asset
 
-    asset = SddAsset(
+    asset = Asset(
         id="a-1",
         task_id="t",
         workspace_id="ws",

@@ -63,9 +63,9 @@ def enqueue_scope(db, *, task_id=None, workspace_id=None):
 
 def allocate_chat_seq(db, task_id):
     from app.domains.task.models.chat import ChatMessage
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    task = db.query(SddTask).filter(SddTask.id == task_id).with_for_update().one()
+    task = db.query(Task).filter(Task.id == task_id).with_for_update().one()
     if task.next_chat_seq is None:
         maximum = (
             db.query(
@@ -93,12 +93,12 @@ def install_capture():
 
 def _register_capture():
     from app.domains.auth.models.user import Workspace
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
     from app.domains.diagnosis_playbook.models import PlaybookSpec
     from app.domains.task.models.chat import ChatMessage
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    for model, kind in ((SddTask, "task"), (ChatMessage, "message"), (SddCase, "case"), (PlaybookSpec, "playbook")):
+    for model, kind in ((Task, "task"), (ChatMessage, "message"), (Case, "case"), (PlaybookSpec, "playbook")):
 
         def changed(mapper, connection, target, kind=kind):
             mark_connection(connection, target, kind)

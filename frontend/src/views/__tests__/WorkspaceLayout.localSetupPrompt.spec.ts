@@ -10,7 +10,7 @@ import en from '@/locales/en.json'
 const env = vi.hoisted(() => ({ desktop: false }))
 vi.mock('@/utils/runtime', () => ({
   isDesktop: () => env.desktop,
-  getSddDesktop: () => null,
+  getDesktopApi: () => null,
 }))
 
 const workspace = {

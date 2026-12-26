@@ -39,8 +39,8 @@ import app.models.workspace_repository  # noqa: E402,F401
 from app.database import Base  # noqa: E402
 from app.domains.auth.models.user import User  # noqa: E402
 from app.domains.management.models.management import (  # noqa: E402
+    ManagementRepository,
     ProjectLifecycleStatus,
-    SddManagementRepository,
 )
 from app.domains.management.services import (  # noqa: E402
     product_service,
@@ -638,7 +638,7 @@ class TestRepoGroupService:
     def test_unassigned_repositories_not_exposed(self, db_session):
         db = db_session
         # Simulate legacy ungrouped data (no longer creatable through the service).
-        repo = SddManagementRepository(
+        repo = ManagementRepository(
             name="legacy-ungrouped",
             git_url="https://git.example.com/legacy-ungrouped.git",
             repo_type="OOTB",

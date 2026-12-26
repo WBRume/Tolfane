@@ -55,11 +55,11 @@ class AssetResolutionProposalStatus(str, PyEnum):
     DISCARDED = "discarded"
 
 
-class SddAsset(Base):
-    __tablename__ = "sdd_assets"
+class Asset(Base):
+    __tablename__ = "assets"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     asset_type = Column(Enum(AssetType), nullable=False)
@@ -68,7 +68,7 @@ class SddAsset(Base):
     content_json = Column(JSON, nullable=True)
     active_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", name="fk_asset_active_version", ondelete="SET NULL", use_alter=True),
+        ForeignKey("asset_versions.id", name="fk_asset_active_version", ondelete="SET NULL", use_alter=True),
         nullable=True,
         index=True,
     )
@@ -78,45 +78,45 @@ class SddAsset(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     # Relationships
-    task = relationship("SddTask", back_populates="assets")
+    task = relationship("Task", back_populates="assets")
     versions = relationship(
-        "SddAssetVersion",
+        "AssetVersion",
         back_populates="asset",
         cascade="all, delete-orphan",
-        foreign_keys="SddAssetVersion.asset_id",
+        foreign_keys="AssetVersion.asset_id",
     )
     active_version = relationship(
-        "SddAssetVersion",
+        "AssetVersion",
         foreign_keys=[active_version_id],
         post_update=True,
     )
     threads = relationship(
-        "SddAssetThread",
+        "AssetThread",
         back_populates="asset",
         cascade="all, delete-orphan",
     )
     ai_jobs = relationship(
-        "SddAiJob",
+        "AiJob",
         back_populates="asset",
         passive_deletes=True,
     )
 
 
-class SddAssetVersion(Base):
-    __tablename__ = "sdd_asset_versions"
-    __table_args__ = (UniqueConstraint("asset_id", "version_no", name="uq_sdd_asset_versions_asset_version"),)
+class AssetVersion(Base):
+    __tablename__ = "asset_versions"
+    __table_args__ = (UniqueConstraint("asset_id", "version_no", name="uq_asset_versions_asset_version"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     asset_id = Column(
         String(36),
-        ForeignKey("sdd_assets.id", ondelete="CASCADE"),
+        ForeignKey("assets.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     version_no = Column(Integer, nullable=False)
     base_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -131,53 +131,53 @@ class SddAssetVersion(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     asset = relationship(
-        "SddAsset",
+        "Asset",
         back_populates="versions",
         foreign_keys=[asset_id],
     )
     base_version = relationship(
-        "SddAssetVersion",
+        "AssetVersion",
         remote_side=[id],
         foreign_keys=[base_version_id],
     )
     creator = relationship("User")
     threads = relationship(
-        "SddAssetThread",
+        "AssetThread",
         back_populates="version",
-        foreign_keys="SddAssetThread.version_id",
+        foreign_keys="AssetThread.version_id",
     )
 
 
-class SddAssetDocumentDraft(Base):
-    __tablename__ = "sdd_asset_document_drafts"
+class AssetDocumentDraft(Base):
+    __tablename__ = "asset_document_drafts"
 
-    asset_id = Column(String(36), ForeignKey("sdd_assets.id", ondelete="CASCADE"), primary_key=True)
+    asset_id = Column(String(36), ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
     author_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    base_version_id = Column(String(36), ForeignKey("sdd_asset_versions.id", ondelete="CASCADE"), nullable=False)
+    base_version_id = Column(String(36), ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False)
     revision = Column(Integer, nullable=False)
     text = Column(Text, nullable=True)
     docx_edits = Column(JSON, nullable=False, default=dict)
 
 
-class SddAssetThread(Base):
-    __tablename__ = "sdd_asset_threads"
+class AssetThread(Base):
+    __tablename__ = "asset_threads"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     asset_id = Column(
         String(36),
-        ForeignKey("sdd_assets.id", ondelete="CASCADE"),
+        ForeignKey("assets.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="CASCADE"),
+        ForeignKey("asset_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="CASCADE"),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -201,7 +201,7 @@ class SddAssetThread(Base):
     resolved_at = Column(DateTime, nullable=True)
     resolved_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -211,50 +211,50 @@ class SddAssetThread(Base):
     cli_session_id = Column(String(120), nullable=True)
     close_hint_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="SET NULL"),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    asset = relationship("SddAsset", back_populates="threads")
-    version = relationship("SddAssetVersion", back_populates="threads", foreign_keys=[version_id])
-    task = relationship("SddTask")
+    asset = relationship("Asset", back_populates="threads")
+    version = relationship("AssetVersion", back_populates="threads", foreign_keys=[version_id])
+    task = relationship("Task")
     workspace = relationship("Workspace")
     creator = relationship("User", foreign_keys=[creator_id])
     resolver = relationship("User", foreign_keys=[resolved_by])
-    resolved_version = relationship("SddAssetVersion", foreign_keys=[resolved_version_id], post_update=True)
-    close_hint_version = relationship("SddAssetVersion", foreign_keys=[close_hint_version_id], post_update=True)
+    resolved_version = relationship("AssetVersion", foreign_keys=[resolved_version_id], post_update=True)
+    close_hint_version = relationship("AssetVersion", foreign_keys=[close_hint_version_id], post_update=True)
     messages = relationship(
-        "SddAssetThreadMessage",
+        "AssetThreadMessage",
         back_populates="thread",
         cascade="all, delete-orphan",
     )
     proposals = relationship(
-        "SddAssetResolutionProposal",
+        "AssetResolutionProposal",
         back_populates="thread",
         cascade="all, delete-orphan",
     )
     ai_jobs = relationship(
-        "SddAiJob",
+        "AiJob",
         back_populates="thread",
         passive_deletes=True,
     )
     anchor_mappings = relationship(
-        "SddAssetThreadAnchorMapping",
+        "AssetThreadAnchorMapping",
         back_populates="thread",
         cascade="all, delete-orphan",
     )
 
 
-class SddAssetThreadMessage(Base):
-    __tablename__ = "sdd_asset_thread_messages"
+class AssetThreadMessage(Base):
+    __tablename__ = "asset_thread_messages"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     thread_id = Column(
         String(36),
-        ForeignKey("sdd_asset_threads.id", ondelete="CASCADE"),
+        ForeignKey("asset_threads.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -268,23 +268,23 @@ class SddAssetThreadMessage(Base):
     metadata_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    thread = relationship("SddAssetThread", back_populates="messages")
+    thread = relationship("AssetThread", back_populates="messages")
     creator = relationship("User")
 
 
-class SddAssetResolutionProposal(Base):
-    __tablename__ = "sdd_asset_resolution_proposals"
+class AssetResolutionProposal(Base):
+    __tablename__ = "asset_resolution_proposals"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     thread_id = Column(
         String(36),
-        ForeignKey("sdd_asset_threads.id", ondelete="CASCADE"),
+        ForeignKey("asset_threads.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     base_version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="CASCADE"),
+        ForeignKey("asset_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -302,31 +302,31 @@ class SddAssetResolutionProposal(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    thread = relationship("SddAssetThread", back_populates="proposals")
-    base_version = relationship("SddAssetVersion", foreign_keys=[base_version_id])
+    thread = relationship("AssetThread", back_populates="proposals")
+    base_version = relationship("AssetVersion", foreign_keys=[base_version_id])
     creator = relationship("User")
 
 
-class SddAssetThreadAnchorMapping(Base):
-    __tablename__ = "sdd_asset_thread_anchor_mappings"
+class AssetThreadAnchorMapping(Base):
+    __tablename__ = "asset_thread_anchor_mappings"
     __table_args__ = (
         UniqueConstraint(
             "thread_id",
             "version_id",
-            name="uq_sdd_asset_thread_anchor_mapping_thread_version",
+            name="uq_asset_thread_anchor_mapping_thread_version",
         ),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     thread_id = Column(
         String(36),
-        ForeignKey("sdd_asset_threads.id", ondelete="CASCADE"),
+        ForeignKey("asset_threads.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     version_id = Column(
         String(36),
-        ForeignKey("sdd_asset_versions.id", ondelete="CASCADE"),
+        ForeignKey("asset_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -339,6 +339,6 @@ class SddAssetThreadAnchorMapping(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=True)
 
-    thread = relationship("SddAssetThread", back_populates="anchor_mappings")
-    version = relationship("SddAssetVersion", foreign_keys=[version_id])
+    thread = relationship("AssetThread", back_populates="anchor_mappings")
+    version = relationship("AssetVersion", foreign_keys=[version_id])
     creator = relationship("User")

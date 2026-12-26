@@ -206,7 +206,7 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
     { id: 'webhook_personal', icon: Link, label: 'settings.webhook.personal_title', description: 'settings.webhook.personal_desc' },
     { id: 'webhook_workspace', icon: Link, label: 'settings.webhook.workspace_title', description: 'settings.webhook.workspace_desc', disabled: myPermissionPayload.value?.role !== 'OWNER' },
   ].filter(section => section.id !== 'local_service' || isDesktop())
-    .filter(section => section.id !== 'shortcuts' || Boolean(window.sddDesktop?.diagram)))
+    .filter(section => section.id !== 'shortcuts' || Boolean(window.desktopApi?.diagram)))
 
   const settingsSections = computed(() => {
     if (!options.sectionIds?.length) return allSettingsSections.value
@@ -317,7 +317,7 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
   const changeLanguage = (lang: string) => {
     currentLang.value = lang
     locale.value = lang
-    localStorage.setItem('sdd_lang', lang)
+    localStorage.setItem('ui.language', lang)
   }
   
   const roleTag = (role: string) => {

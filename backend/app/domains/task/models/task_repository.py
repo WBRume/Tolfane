@@ -34,14 +34,14 @@ def _enum_values(enum_class: type[PyEnum]) -> list[str]:
     return [item.value for item in enum_class]
 
 
-class SddTaskRepository(Base):
-    __tablename__ = "sdd_task_repositories"
-    __table_args__ = (UniqueConstraint("task_id", "repository_id", name="uq_sdd_task_repositories_task_repo"),)
+class TaskRepository(Base):
+    __tablename__ = "task_repositories"
+    __table_args__ = (UniqueConstraint("task_id", "repository_id", name="uq_task_repositories_task_repo"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="CASCADE"),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -68,8 +68,8 @@ class SddTaskRepository(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="repo_bindings")
-    repository = relationship("SddManagementRepository")
+    task = relationship("Task", back_populates="repo_bindings")
+    repository = relationship("ManagementRepository")
 
 
-__all__ = ["TaskRepositoryState", "SddTaskRepository"]
+__all__ = ["TaskRepositoryState", "TaskRepository"]

@@ -6,10 +6,10 @@ from app.agents.errors import AgentCancelledError
 from app.domains.ai.models.ai_job import AiJobStatus
 from app.domains.ai.services.jobs import attempts, domain_jobs
 from app.domains.api_mock.models.api_mock import (
-    SddApiMockJob,
-    SddApiMockProject,
-    SddApiMockRule,
-    SddApiMockSourceVersion,
+    ApiMockJob,
+    ApiMockProject,
+    ApiMockRule,
+    ApiMockSourceVersion,
 )
 from app.domains.api_mock.services.api_mock import auto_mock_service, cli_sync_service, job_service
 from tests.ai.jobs.domain_job_test_utils import bound_domain_attempt
@@ -25,11 +25,11 @@ editor = editor_fixture
 def test_cancelled_worker_persists_terminal_state_without_partial_outputs(editor, db, monkeypatch, kind):
     client, _ = editor
     ep = endpoint(client)
-    project = db.get(SddApiMockProject, "p")
+    project = db.get(ApiMockProject, "p")
     monkeypatch.setattr(job_service, "_broadcast_job_state", lambda *_args, **_kwargs: None)
     job = job_service.create_job(db, project, creator_id="u", job_type="AUTO_GENERATE_MOCK_CASES")
     job_id = job.id
-    versions = db.query(SddApiMockSourceVersion).count()
+    versions = db.query(ApiMockSourceVersion).count()
     monkeypatch.setattr(job_service, "SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False))
     if kind != "provider_cancel":
         job_service.request_job_cancel(db, project.id, job_id)
@@ -67,12 +67,12 @@ def test_cancelled_worker_persists_terminal_state_without_partial_outputs(editor
         )
     try:
         db.expire_all()
-        stored = db.get(SddApiMockJob, job_id)
+        stored = db.get(ApiMockJob, job_id)
         assert stored.status == AiJobStatus.CANCELLED
         assert stored.finished_at is not None and stored.progress == 100
         assert stored.execution.cancel_requested_at is not None
         assert job_service.list_jobs(db, project.id, active_only=True) == []
-        assert db.query(SddApiMockRule).count() == 0
-        assert db.query(SddApiMockSourceVersion).count() == versions
+        assert db.query(ApiMockRule).count() == 0
+        assert db.query(ApiMockSourceVersion).count() == versions
     finally:
         job_service._clear_cancel_event(job_id)

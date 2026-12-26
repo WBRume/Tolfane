@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { applyProposalPatch } from '@/composables/local-agent/useLocalAgentApplyPatch'
 import type { AgentTask, ChangeProposal } from '@/types/agent'
-import type { SddDesktopApi } from '@/types/sddDesktop'
+import type { DesktopApi } from '@/types/desktop'
 
 vi.mock('@/services/agentApi', () => ({
   submitApplyResult: vi.fn().mockResolvedValue({ proposal_id: 'proposal-1', status: 'applied' }),
@@ -35,7 +35,7 @@ const proposal: ChangeProposal = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-const createDesktop = (overrides: Partial<SddDesktopApi['git']> = {}): SddDesktopApi => ({
+const createDesktop = (overrides: Partial<DesktopApi['git']> = {}): DesktopApi => ({
   platform: 'win32',
   git: {
     selectDirectory: vi.fn(),
@@ -51,9 +51,9 @@ const createDesktop = (overrides: Partial<SddDesktopApi['git']> = {}): SddDeskto
     getHeadSha: vi.fn().mockResolvedValue({ headSha: 'base-sha' }),
     ...overrides,
   },
-  process: {} as SddDesktopApi['process'],
-  config: {} as SddDesktopApi['config'],
-  system: {} as SddDesktopApi['system'],
+  process: {} as DesktopApi['process'],
+  config: {} as DesktopApi['config'],
+  system: {} as DesktopApi['system'],
   download: { save: vi.fn() },
 })
 

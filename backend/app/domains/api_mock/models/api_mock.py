@@ -58,13 +58,13 @@ class ApiMockJobStatus(str, PyEnum):
     FAILED = "FAILED"
 
 
-class SddApiMockProject(Base):
-    __tablename__ = "sdd_api_mock_projects"
+class ApiMockProject(Base):
+    __tablename__ = "api_mock_projects"
     __table_args__ = (UniqueConstraint("workspace_id", "task_id", name="uq_api_mock_project_workspace_task"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     proxy_enabled = Column(Boolean, nullable=False, default=False)
     proxy_base_url = Column(String(1000), nullable=True)
@@ -72,7 +72,7 @@ class SddApiMockProject(Base):
     active_source_version_id = Column(
         String(36),
         ForeignKey(
-            "sdd_api_mock_source_versions.id", name="fk_mock_active_source_version", ondelete="SET NULL", use_alter=True
+            "api_mock_source_versions.id", name="fk_mock_active_source_version", ondelete="SET NULL", use_alter=True
         ),
         nullable=True,
         index=True,
@@ -81,33 +81,33 @@ class SddApiMockProject(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     workspace = relationship("Workspace", back_populates="api_mock_projects")
-    task = relationship("SddTask", back_populates="api_mock_projects")
+    task = relationship("Task", back_populates="api_mock_projects")
     creator = relationship("User", back_populates="api_mock_projects")
     source_versions = relationship(
-        "SddApiMockSourceVersion",
+        "ApiMockSourceVersion",
         back_populates="project",
         cascade="all, delete-orphan",
-        foreign_keys="SddApiMockSourceVersion.project_id",
+        foreign_keys="ApiMockSourceVersion.project_id",
     )
     active_source_version = relationship(
-        "SddApiMockSourceVersion",
+        "ApiMockSourceVersion",
         foreign_keys=[active_source_version_id],
         post_update=True,
     )
-    endpoints = relationship("SddApiMockEndpoint", back_populates="project", cascade="all, delete-orphan")
-    entities = relationship("SddApiMockEntity", back_populates="project", cascade="all, delete-orphan")
-    rules = relationship("SddApiMockRule", back_populates="project", cascade="all, delete-orphan")
-    collab_events = relationship("SddApiMockCollabEvent", back_populates="project", cascade="all, delete-orphan")
-    jobs = relationship("SddApiMockJob", back_populates="project", cascade="all, delete-orphan")
+    endpoints = relationship("ApiMockEndpoint", back_populates="project", cascade="all, delete-orphan")
+    entities = relationship("ApiMockEntity", back_populates="project", cascade="all, delete-orphan")
+    rules = relationship("ApiMockRule", back_populates="project", cascade="all, delete-orphan")
+    collab_events = relationship("ApiMockCollabEvent", back_populates="project", cascade="all, delete-orphan")
+    jobs = relationship("ApiMockJob", back_populates="project", cascade="all, delete-orphan")
 
 
-class SddApiMockSourceVersion(Base):
-    __tablename__ = "sdd_api_mock_source_versions"
+class ApiMockSourceVersion(Base):
+    __tablename__ = "api_mock_source_versions"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -122,28 +122,28 @@ class SddApiMockSourceVersion(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     project = relationship(
-        "SddApiMockProject",
+        "ApiMockProject",
         back_populates="source_versions",
         foreign_keys=[project_id],
     )
     creator = relationship("User")
-    endpoints = relationship("SddApiMockEndpoint", back_populates="source_version")
-    entities = relationship("SddApiMockEntity", back_populates="source_version")
+    endpoints = relationship("ApiMockEndpoint", back_populates="source_version")
+    entities = relationship("ApiMockEntity", back_populates="source_version")
 
 
-class SddApiMockEndpoint(Base):
-    __tablename__ = "sdd_api_mock_endpoints"
+class ApiMockEndpoint(Base):
+    __tablename__ = "api_mock_endpoints"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     source_version_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_source_versions.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_source_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -156,30 +156,30 @@ class SddApiMockEndpoint(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    project = relationship("SddApiMockProject", back_populates="endpoints")
-    source_version = relationship("SddApiMockSourceVersion", back_populates="endpoints")
-    mock_cases = relationship("SddApiMockRule", back_populates="endpoint", cascade="all, delete-orphan")
+    project = relationship("ApiMockProject", back_populates="endpoints")
+    source_version = relationship("ApiMockSourceVersion", back_populates="endpoints")
+    mock_cases = relationship("ApiMockRule", back_populates="endpoint", cascade="all, delete-orphan")
 
 
-class SddApiMockEntity(Base):
-    __tablename__ = "sdd_api_mock_entities"
+class ApiMockEntity(Base):
+    __tablename__ = "api_mock_entities"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     source_version_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_source_versions.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_source_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     endpoint_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_endpoints.id", ondelete="SET NULL"),
+        ForeignKey("api_mock_endpoints.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -189,24 +189,24 @@ class SddApiMockEntity(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    project = relationship("SddApiMockProject", back_populates="entities")
-    source_version = relationship("SddApiMockSourceVersion", back_populates="entities")
-    endpoint = relationship("SddApiMockEndpoint")
+    project = relationship("ApiMockProject", back_populates="entities")
+    source_version = relationship("ApiMockSourceVersion", back_populates="entities")
+    endpoint = relationship("ApiMockEndpoint")
 
 
-class SddApiMockRule(Base):
-    __tablename__ = "sdd_api_mock_rules"
+class ApiMockRule(Base):
+    __tablename__ = "api_mock_rules"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     endpoint_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_endpoints.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_endpoints.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -230,24 +230,24 @@ class SddApiMockRule(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    project = relationship("SddApiMockProject", back_populates="rules")
-    endpoint = relationship("SddApiMockEndpoint", back_populates="mock_cases")
+    project = relationship("ApiMockProject", back_populates="rules")
+    endpoint = relationship("ApiMockEndpoint", back_populates="mock_cases")
     updater = relationship("User")
 
 
-class SddApiMockCollabEvent(Base):
-    __tablename__ = "sdd_api_mock_collab_events"
+class ApiMockCollabEvent(Base):
+    __tablename__ = "api_mock_collab_events"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     endpoint_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_endpoints.id", ondelete="SET NULL"),
+        ForeignKey("api_mock_endpoints.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -256,18 +256,18 @@ class SddApiMockCollabEvent(Base):
     payload_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    project = relationship("SddApiMockProject", back_populates="collab_events")
-    endpoint = relationship("SddApiMockEndpoint")
+    project = relationship("ApiMockProject", back_populates="collab_events")
+    endpoint = relationship("ApiMockEndpoint")
     user = relationship("User", back_populates="api_mock_collab_events")
 
 
-class SddApiMockJob(JobResultProjection, Base):
-    __tablename__ = "sdd_api_mock_jobs"
+class ApiMockJob(JobResultProjection, Base):
+    __tablename__ = "api_mock_jobs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     project_id = Column(
         String(36),
-        ForeignKey("sdd_api_mock_projects.id", ondelete="CASCADE"),
+        ForeignKey("api_mock_projects.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -275,5 +275,5 @@ class SddApiMockJob(JobResultProjection, Base):
     job_type = Column(String(64), nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    project = relationship("SddApiMockProject", back_populates="jobs")
+    project = relationship("ApiMockProject", back_populates="jobs")
     creator = relationship("User", back_populates="api_mock_jobs")

@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import AssetResolutionProposalStatus, AssetThreadStatus, SddAssetResolutionProposal
+from app.domains.asset.models.asset import AssetResolutionProposal, AssetResolutionProposalStatus, AssetThreadStatus
 from app.domains.asset.services import asset_discussion_service, asset_service
 from app.domains.asset.services.document import repository as document_repository
 from app.domains.asset.services.review import proposal_sources
@@ -126,10 +126,10 @@ def _load_asset_thread_action_context_sync(
     sources: tuple[str, ...] = ()
     if proposal_id:
         proposal = (
-            db.query(SddAssetResolutionProposal)
+            db.query(AssetResolutionProposal)
             .filter(
-                SddAssetResolutionProposal.id == proposal_id,
-                SddAssetResolutionProposal.thread_id == thread.id,
+                AssetResolutionProposal.id == proposal_id,
+                AssetResolutionProposal.thread_id == thread.id,
             )
             .first()
         )

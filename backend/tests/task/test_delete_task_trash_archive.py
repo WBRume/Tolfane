@@ -18,7 +18,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services.task_records import commands as task_task_records_commands
 from tests.workspace_asset.test_workspace_asset_boundary import _session
 
@@ -39,7 +39,7 @@ class DeleteTaskTrashArchiveTest(unittest.TestCase):
         with _session(self.SessionLocal) as db:
             user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
             workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id, project_path=self.workspace_root)
-            task = SddTask(
+            task = Task(
                 id=task_id,
                 workspace_id="ws-1",
                 creator_id=user.id,

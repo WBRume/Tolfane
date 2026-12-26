@@ -15,20 +15,20 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.domains.management.models.management import (
+    ManagementProduct,
+    ManagementProductRepo,
+    ManagementProductVersion,
+    ManagementProductVersionBaselineExclusion,
+    ManagementProductVersionRepo,
+    ManagementProject,
+    ManagementProjectProduct,
+    ManagementProjectRelease,
+    ManagementRepository,
     ProductStatus,
     ProductType,
     ProductVersionStatus,
     RepoRefType,
     RepositoryType,
-    SddManagementProduct,
-    SddManagementProductRepo,
-    SddManagementProductVersion,
-    SddManagementProductVersionBaselineExclusion,
-    SddManagementProductVersionRepo,
-    SddManagementProject,
-    SddManagementProjectProduct,
-    SddManagementProjectRelease,
-    SddManagementRepository,
 )
 from app.domains.management.services import git_ref_service
 
@@ -48,8 +48,8 @@ def _normalize_product_type(value: str) -> ProductType:
 
 
 def _ensure_repo_type_matches_product(
-    product: SddManagementProduct,
-    repository: SddManagementRepository,
+    product: ManagementProduct,
+    repository: ManagementRepository,
 ) -> None:
     if product.product_type == ProductType.OOTB and repository.repo_type != RepositoryType.OOTB:
         raise ProductServiceError(
@@ -79,7 +79,7 @@ def _normalize_ref_type(value: str) -> RepoRefType:
         raise ProductServiceError("ref_type must be BRANCH or TAG", status_code=400) from exc
 
 
-def _serialize_binding(binding: SddManagementProductVersionRepo) -> dict[str, object]:
+def _serialize_binding(binding: ManagementProductVersionRepo) -> dict[str, object]:
     repo = binding.repository
     return {
         "id": binding.id,
@@ -117,7 +117,7 @@ def _serialize_effective_binding(item: dict[str, object]) -> dict[str, object]:
 
 
 def resolve_effective_version_bindings(
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
 ) -> list[dict[str, object]]:
     """Resolve the live repository set of a product version.
 
@@ -143,7 +143,7 @@ def resolve_effective_version_bindings(
     return list(result.values())
 
 
-def _serialize_base_repo(binding: SddManagementProductRepo) -> dict[str, object]:
+def _serialize_base_repo(binding: ManagementProductRepo) -> dict[str, object]:
     repo = binding.repository
     return {
         "id": binding.id,
@@ -157,7 +157,7 @@ def _serialize_base_repo(binding: SddManagementProductRepo) -> dict[str, object]
     }
 
 
-def _serialize_custom_version_ref(version: SddManagementProductVersion) -> dict[str, object]:
+def _serialize_custom_version_ref(version: ManagementProductVersion) -> dict[str, object]:
     product = version.product
     return {
         "id": version.id,
@@ -169,7 +169,7 @@ def _serialize_custom_version_ref(version: SddManagementProductVersion) -> dict[
     }
 
 
-def _serialize_custom_product_ref(product: SddManagementProduct) -> dict[str, object]:
+def _serialize_custom_product_ref(product: ManagementProduct) -> dict[str, object]:
     latest = _latest_version(product)
     return {
         "id": product.id,
@@ -181,7 +181,7 @@ def _serialize_custom_product_ref(product: SddManagementProduct) -> dict[str, ob
 
 
 def serialize_version(
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     include_bindings: bool = False,
 ) -> dict[str, object]:
@@ -213,14 +213,14 @@ def serialize_version(
     return payload
 
 
-def _latest_version(product: SddManagementProduct) -> SddManagementProductVersion | None:
+def _latest_version(product: ManagementProduct) -> ManagementProductVersion | None:
     """Latest version of a product (by creation order)."""
     if not product.versions:
         return None
     return product.versions[-1]
 
 
-def serialize_product(product: SddManagementProduct, *, include_bindings: bool = False) -> dict[str, object]:
+def serialize_product(product: ManagementProduct, *, include_bindings: bool = False) -> dict[str, object]:
     latest = _latest_version(product)
     payload: dict[str, object] = {
         "id": product.id,
@@ -255,37 +255,37 @@ def list_products(
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[dict[str, object]], int]:
-    query = db.query(SddManagementProduct)
+    query = db.query(ManagementProduct)
     normalized_keyword = str(keyword or "").strip()
     if normalized_keyword:
         pattern = f"%{normalized_keyword}%"
         query = query.filter(
             or_(
-                SddManagementProduct.name.ilike(pattern),
-                SddManagementProduct.code.ilike(pattern),
-                SddManagementProduct.product_line.ilike(pattern),
+                ManagementProduct.name.ilike(pattern),
+                ManagementProduct.code.ilike(pattern),
+                ManagementProduct.product_line.ilike(pattern),
             )
         )
     if status:
-        query = query.filter(SddManagementProduct.status == _normalize_status(ProductStatus, status))
+        query = query.filter(ManagementProduct.status == _normalize_status(ProductStatus, status))
 
     total = query.count()
     options = [
-        joinedload(SddManagementProduct.versions),
-        joinedload(SddManagementProduct.base_repos).joinedload(SddManagementProductRepo.repository),
+        joinedload(ManagementProduct.versions),
+        joinedload(ManagementProduct.base_repos).joinedload(ManagementProductRepo.repository),
     ]
     if include_versions:
         options.extend(
             [
-                selectinload(SddManagementProduct.custom_products).selectinload(SddManagementProduct.versions),
-                joinedload(SddManagementProduct.versions)
-                .selectinload(SddManagementProductVersion.custom_versions)
-                .joinedload(SddManagementProductVersion.product),
+                selectinload(ManagementProduct.custom_products).selectinload(ManagementProduct.versions),
+                joinedload(ManagementProduct.versions)
+                .selectinload(ManagementProductVersion.custom_versions)
+                .joinedload(ManagementProductVersion.product),
             ]
         )
     products = (
         query.options(*options)
-        .order_by(SddManagementProduct.created_at.desc())
+        .order_by(ManagementProduct.created_at.desc())
         .offset((max(1, page) - 1) * page_size)
         .limit(page_size)
         .all()
@@ -293,29 +293,29 @@ def list_products(
     return [serialize_product(product, include_bindings=include_versions) for product in products], total
 
 
-def get_product(db: Session, product_id: str) -> SddManagementProduct | None:
+def get_product(db: Session, product_id: str) -> ManagementProduct | None:
     return (
-        db.query(SddManagementProduct)
+        db.query(ManagementProduct)
         .options(
-            joinedload(SddManagementProduct.baseline_product),
-            selectinload(SddManagementProduct.custom_products).selectinload(SddManagementProduct.versions),
-            joinedload(SddManagementProduct.versions)
-            .selectinload(SddManagementProductVersion.custom_versions)
-            .joinedload(SddManagementProductVersion.product),
-            joinedload(SddManagementProduct.base_repos).joinedload(SddManagementProductRepo.repository),
-            joinedload(SddManagementProduct.versions)
-            .joinedload(SddManagementProductVersion.repo_bindings)
-            .joinedload(SddManagementProductVersionRepo.repository),
-            joinedload(SddManagementProduct.versions)
-            .joinedload(SddManagementProductVersion.baseline_version)
-            .joinedload(SddManagementProductVersion.product),
+            joinedload(ManagementProduct.baseline_product),
+            selectinload(ManagementProduct.custom_products).selectinload(ManagementProduct.versions),
+            joinedload(ManagementProduct.versions)
+            .selectinload(ManagementProductVersion.custom_versions)
+            .joinedload(ManagementProductVersion.product),
+            joinedload(ManagementProduct.base_repos).joinedload(ManagementProductRepo.repository),
+            joinedload(ManagementProduct.versions)
+            .joinedload(ManagementProductVersion.repo_bindings)
+            .joinedload(ManagementProductVersionRepo.repository),
+            joinedload(ManagementProduct.versions)
+            .joinedload(ManagementProductVersion.baseline_version)
+            .joinedload(ManagementProductVersion.product),
         )
-        .filter(SddManagementProduct.id == product_id)
+        .filter(ManagementProduct.id == product_id)
         .first()
     )
 
 
-def serialize_product_detail(product: SddManagementProduct) -> dict[str, object]:
+def serialize_product_detail(product: ManagementProduct) -> dict[str, object]:
     return serialize_product(product, include_bindings=True)
 
 
@@ -323,19 +323,17 @@ def get_version(
     db: Session,
     product_id: str,
     version_id: str,
-) -> SddManagementProductVersion | None:
+) -> ManagementProductVersion | None:
     return (
-        db.query(SddManagementProductVersion)
+        db.query(ManagementProductVersion)
         .options(
-            joinedload(SddManagementProductVersion.repo_bindings).joinedload(
-                SddManagementProductVersionRepo.repository
-            ),
-            joinedload(SddManagementProductVersion.baseline_version).joinedload(SddManagementProductVersion.product),
-            selectinload(SddManagementProductVersion.custom_versions).joinedload(SddManagementProductVersion.product),
+            joinedload(ManagementProductVersion.repo_bindings).joinedload(ManagementProductVersionRepo.repository),
+            joinedload(ManagementProductVersion.baseline_version).joinedload(ManagementProductVersion.product),
+            selectinload(ManagementProductVersion.custom_versions).joinedload(ManagementProductVersion.product),
         )
         .filter(
-            SddManagementProductVersion.id == version_id,
-            SddManagementProductVersion.product_id == product_id,
+            ManagementProductVersion.id == version_id,
+            ManagementProductVersion.product_id == product_id,
         )
         .first()
     )
@@ -352,12 +350,12 @@ def create_product(
     product_type: str = "OOTB",
     baseline_product_id: str | None = None,
     creator_id: str | None = None,
-) -> SddManagementProduct:
+) -> ManagementProduct:
     normalized_name = str(name or "").strip()
     normalized_code = str(code or "").strip()
     if not normalized_name or not normalized_code:
         raise ProductServiceError("Product name and code are required", status_code=400)
-    existing = db.query(SddManagementProduct).filter(SddManagementProduct.code == normalized_code).first()
+    existing = db.query(ManagementProduct).filter(ManagementProduct.code == normalized_code).first()
     if existing:
         raise ProductServiceError("A product with this code already exists", status_code=409)
 
@@ -370,10 +368,10 @@ def create_product(
                 status_code=400,
             )
         baseline = (
-            db.query(SddManagementProduct)
+            db.query(ManagementProduct)
             .filter(
-                SddManagementProduct.id == baseline_product_id,
-                SddManagementProduct.product_type == ProductType.OOTB,
+                ManagementProduct.id == baseline_product_id,
+                ManagementProduct.product_type == ProductType.OOTB,
             )
             .first()
         )
@@ -385,7 +383,7 @@ def create_product(
 
     # A product starts without versions; versions are created through the
     # development/release process afterwards.
-    product = SddManagementProduct(
+    product = ManagementProduct(
         name=normalized_name,
         code=normalized_code,
         product_line=(str(product_line or "").strip() or None),
@@ -405,7 +403,7 @@ def create_product(
 
 def update_product(
     db: Session,
-    product: SddManagementProduct,
+    product: ManagementProduct,
     *,
     name: str | None = None,
     code: str | None = None,
@@ -414,14 +412,14 @@ def update_product(
     status: str | None = None,
     product_type: str | None = None,
     baseline_product_id: str | None = None,
-) -> SddManagementProduct:
+) -> ManagementProduct:
     if name is not None:
         product.name = str(name).strip() or product.name
     if code is not None:
         normalized_code = str(code).strip()
         existing = (
-            db.query(SddManagementProduct)
-            .filter(SddManagementProduct.code == normalized_code, SddManagementProduct.id != product.id)
+            db.query(ManagementProduct)
+            .filter(ManagementProduct.code == normalized_code, ManagementProduct.id != product.id)
             .first()
         )
         if existing:
@@ -443,10 +441,10 @@ def update_product(
                     status_code=400,
                 )
             baseline = (
-                db.query(SddManagementProduct)
+                db.query(ManagementProduct)
                 .filter(
-                    SddManagementProduct.id == new_baseline_id,
-                    SddManagementProduct.product_type == ProductType.OOTB,
+                    ManagementProduct.id == new_baseline_id,
+                    ManagementProduct.product_type == ProductType.OOTB,
                 )
                 .first()
             )
@@ -469,26 +467,26 @@ def update_product(
 
 def add_base_repo(
     db: Session,
-    product: SddManagementProduct,
+    product: ManagementProduct,
     *,
     repository_id: str,
     creator_id: str | None = None,
-) -> SddManagementProductRepo:
-    repository = db.query(SddManagementRepository).filter(SddManagementRepository.id == repository_id).first()
+) -> ManagementProductRepo:
+    repository = db.query(ManagementRepository).filter(ManagementRepository.id == repository_id).first()
     if not repository:
         raise ProductServiceError("Repository not found", status_code=404)
     _ensure_repo_type_matches_product(product, repository)
     existing = (
-        db.query(SddManagementProductRepo)
+        db.query(ManagementProductRepo)
         .filter(
-            SddManagementProductRepo.product_id == product.id,
-            SddManagementProductRepo.repository_id == repository.id,
+            ManagementProductRepo.product_id == product.id,
+            ManagementProductRepo.repository_id == repository.id,
         )
         .first()
     )
     if existing:
         raise ProductServiceError("This repository is already in the product base", status_code=409)
-    binding = SddManagementProductRepo(
+    binding = ManagementProductRepo(
         product_id=product.id,
         repository_id=repository.id,
         created_by=creator_id,
@@ -501,14 +499,14 @@ def add_base_repo(
 
 def remove_base_repo(
     db: Session,
-    product: SddManagementProduct,
+    product: ManagementProduct,
     repository_id: str,
 ) -> None:
     binding = (
-        db.query(SddManagementProductRepo)
+        db.query(ManagementProductRepo)
         .filter(
-            SddManagementProductRepo.product_id == product.id,
-            SddManagementProductRepo.repository_id == repository_id,
+            ManagementProductRepo.product_id == product.id,
+            ManagementProductRepo.repository_id == repository_id,
         )
         .first()
     )
@@ -520,30 +518,28 @@ def remove_base_repo(
 
 def _product_reference_lines(
     db: Session,
-    product: SddManagementProduct,
+    product: ManagementProduct,
 ) -> list[str]:
     """Return human-readable references to a product from projects/releases."""
     lines: list[str] = []
 
-    custom_products = (
-        db.query(SddManagementProduct).filter(SddManagementProduct.baseline_product_id == product.id).all()
-    )
+    custom_products = db.query(ManagementProduct).filter(ManagementProduct.baseline_product_id == product.id).all()
     for custom_product in custom_products:
         lines.append(f"custom product '{custom_product.name}'")
 
     project_links = (
-        db.query(SddManagementProjectProduct, SddManagementProject)
-        .join(SddManagementProject, SddManagementProject.id == SddManagementProjectProduct.project_id)
-        .filter(SddManagementProjectProduct.product_id == product.id)
+        db.query(ManagementProjectProduct, ManagementProject)
+        .join(ManagementProject, ManagementProject.id == ManagementProjectProduct.project_id)
+        .filter(ManagementProjectProduct.product_id == product.id)
         .all()
     )
     for _, project in project_links:
         lines.append(f"project '{project.name}'")
 
     release_refs = (
-        db.query(SddManagementProjectRelease, SddManagementProject)
-        .join(SddManagementProject, SddManagementProject.id == SddManagementProjectRelease.project_id)
-        .filter(SddManagementProjectRelease.product_id == product.id)
+        db.query(ManagementProjectRelease, ManagementProject)
+        .join(ManagementProject, ManagementProject.id == ManagementProjectRelease.project_id)
+        .filter(ManagementProjectRelease.product_id == product.id)
         .all()
     )
     for release, project in release_refs:
@@ -552,7 +548,7 @@ def _product_reference_lines(
     return lines
 
 
-def delete_product(db: Session, product: SddManagementProduct) -> None:
+def delete_product(db: Session, product: ManagementProduct) -> None:
     references = _product_reference_lines(db, product)
     if references:
         raise ProductServiceError(
@@ -571,7 +567,7 @@ def delete_product(db: Session, product: SddManagementProduct) -> None:
 
 def create_version(
     db: Session,
-    product: SddManagementProduct,
+    product: ManagementProduct,
     *,
     version_no: str,
     status: str = "ACTIVE",
@@ -583,7 +579,7 @@ def create_version(
     inherit_ref_type: str | None = None,
     inherit_ref_name: str | None = None,
     creator_id: str | None = None,
-) -> SddManagementProductVersion:
+) -> ManagementProductVersion:
     normalized_no = str(version_no or "").strip()
     if not normalized_no:
         raise ProductServiceError("version_no is required", status_code=400)
@@ -606,10 +602,10 @@ def create_version(
     baseline_version = None
     if baseline_product_version_id:
         baseline_version = (
-            db.query(SddManagementProductVersion)
+            db.query(ManagementProductVersion)
             .filter(
-                SddManagementProductVersion.id == baseline_product_version_id,
-                SddManagementProductVersion.product_id == product.baseline_product_id,
+                ManagementProductVersion.id == baseline_product_version_id,
+                ManagementProductVersion.product_id == product.baseline_product_id,
             )
             .first()
         )
@@ -619,10 +615,10 @@ def create_version(
                 status_code=404,
             )
     existing = (
-        db.query(SddManagementProductVersion)
+        db.query(ManagementProductVersion)
         .filter(
-            SddManagementProductVersion.product_id == product.id,
-            SddManagementProductVersion.version_no == normalized_no,
+            ManagementProductVersion.product_id == product.id,
+            ManagementProductVersion.version_no == normalized_no,
         )
         .first()
     )
@@ -632,17 +628,17 @@ def create_version(
     source = None
     if from_version_id:
         source = (
-            db.query(SddManagementProductVersion)
+            db.query(ManagementProductVersion)
             .filter(
-                SddManagementProductVersion.id == from_version_id,
-                SddManagementProductVersion.product_id == product.id,
+                ManagementProductVersion.id == from_version_id,
+                ManagementProductVersion.product_id == product.id,
             )
             .first()
         )
         if not source:
             raise ProductServiceError("Source version not found", status_code=404)
 
-    version = SddManagementProductVersion(
+    version = ManagementProductVersion(
         product_id=product.id,
         version_no=normalized_no,
         status=_normalize_status(ProductVersionStatus, status or "ACTIVE"),
@@ -658,7 +654,7 @@ def create_version(
         # Copy the source version's repository bindings (multi-way evolution).
         for binding in source.repo_bindings:
             db.add(
-                SddManagementProductVersionRepo(
+                ManagementProductVersionRepo(
                     product_version_id=version.id,
                     repository_id=binding.repository_id,
                     ref_type=binding.ref_type,
@@ -674,10 +670,10 @@ def create_version(
         base_ref_type = _normalize_ref_type(inherit_ref_type or "BRANCH")
         uniform_ref_name = str(inherit_ref_name or "").strip()
         base_repos = (
-            db.query(SddManagementProductRepo)
-            .options(joinedload(SddManagementProductRepo.repository))
-            .filter(SddManagementProductRepo.product_id == product.id)
-            .order_by(SddManagementProductRepo.created_at.asc())
+            db.query(ManagementProductRepo)
+            .options(joinedload(ManagementProductRepo.repository))
+            .filter(ManagementProductRepo.product_id == product.id)
+            .order_by(ManagementProductRepo.created_at.asc())
             .all()
         )
         for base_repo in base_repos:
@@ -687,7 +683,7 @@ def create_version(
             ref_name = uniform_ref_name or repository.default_branch or "main"
             git_ref_service.validate_ref_exists(repository.git_url, base_ref_type.value, ref_name)
             db.add(
-                SddManagementProductVersionRepo(
+                ManagementProductVersionRepo(
                     product_version_id=version.id,
                     repository_id=repository.id,
                     ref_type=base_ref_type,
@@ -703,23 +699,23 @@ def create_version(
 
 def update_version(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     version_no: str | None = None,
     status: str | None = None,
     release_date: datetime | None = None,
     description: str | None = None,
-) -> SddManagementProductVersion:
+) -> ManagementProductVersion:
     if version_no is not None:
         normalized_no = str(version_no).strip()
         if not normalized_no:
             raise ProductServiceError("version_no cannot be empty", status_code=400)
         existing = (
-            db.query(SddManagementProductVersion)
+            db.query(ManagementProductVersion)
             .filter(
-                SddManagementProductVersion.product_id == version.product_id,
-                SddManagementProductVersion.version_no == normalized_no,
-                SddManagementProductVersion.id != version.id,
+                ManagementProductVersion.product_id == version.product_id,
+                ManagementProductVersion.version_no == normalized_no,
+                ManagementProductVersion.id != version.id,
             )
             .first()
         )
@@ -737,7 +733,7 @@ def update_version(
     return version
 
 
-def delete_version(db: Session, version: SddManagementProductVersion) -> None:
+def delete_version(db: Session, version: ManagementProductVersion) -> None:
     if version.custom_versions:
         refs = "; ".join(f"custom version '{cv.version_no}'" for cv in version.custom_versions)
         raise ProductServiceError(
@@ -745,9 +741,9 @@ def delete_version(db: Session, version: SddManagementProductVersion) -> None:
             status_code=409,
         )
     project_links = (
-        db.query(SddManagementProjectProduct, SddManagementProject)
-        .join(SddManagementProject, SddManagementProject.id == SddManagementProjectProduct.project_id)
-        .filter(SddManagementProjectProduct.product_version_id == version.id)
+        db.query(ManagementProjectProduct, ManagementProject)
+        .join(ManagementProject, ManagementProject.id == ManagementProjectProduct.project_id)
+        .filter(ManagementProjectProduct.product_version_id == version.id)
         .all()
     )
     if project_links:
@@ -763,14 +759,14 @@ def delete_version(db: Session, version: SddManagementProductVersion) -> None:
 
 def bind_version_repo(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     repository_id: str,
     ref_type: str,
     ref_name: str,
     creator_id: str | None = None,
-) -> SddManagementProductVersionRepo:
-    repository = db.query(SddManagementRepository).filter(SddManagementRepository.id == repository_id).first()
+) -> ManagementProductVersionRepo:
+    repository = db.query(ManagementRepository).filter(ManagementRepository.id == repository_id).first()
     if not repository:
         raise ProductServiceError("Repository not found", status_code=404)
     if version.product:
@@ -788,10 +784,10 @@ def bind_version_repo(
                 baseline_binding = None
                 if version.baseline_product_version_id:
                     baseline_binding = (
-                        db.query(SddManagementProductVersionRepo)
+                        db.query(ManagementProductVersionRepo)
                         .filter(
-                            SddManagementProductVersionRepo.product_version_id == version.baseline_product_version_id,
-                            SddManagementProductVersionRepo.repository_id == repository.id,
+                            ManagementProductVersionRepo.product_version_id == version.baseline_product_version_id,
+                            ManagementProductVersionRepo.repository_id == repository.id,
                         )
                         .first()
                     )
@@ -819,17 +815,17 @@ def bind_version_repo(
     )
 
     existing = (
-        db.query(SddManagementProductVersionRepo)
+        db.query(ManagementProductVersionRepo)
         .filter(
-            SddManagementProductVersionRepo.product_version_id == version.id,
-            SddManagementProductVersionRepo.repository_id == repository.id,
+            ManagementProductVersionRepo.product_version_id == version.id,
+            ManagementProductVersionRepo.repository_id == repository.id,
         )
         .first()
     )
     if existing:
         raise ProductServiceError("This repository is already bound to the version", status_code=409)
 
-    binding = SddManagementProductVersionRepo(
+    binding = ManagementProductVersionRepo(
         product_version_id=version.id,
         repository_id=repository.id,
         ref_type=normalized_ref_type,
@@ -844,17 +840,17 @@ def bind_version_repo(
 
 def update_version_repo_ref(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     repository_id: str,
     ref_type: str,
     ref_name: str,
-) -> SddManagementProductVersionRepo:
+) -> ManagementProductVersionRepo:
     binding = (
-        db.query(SddManagementProductVersionRepo)
+        db.query(ManagementProductVersionRepo)
         .filter(
-            SddManagementProductVersionRepo.product_version_id == version.id,
-            SddManagementProductVersionRepo.repository_id == repository_id,
+            ManagementProductVersionRepo.product_version_id == version.id,
+            ManagementProductVersionRepo.repository_id == repository_id,
         )
         .first()
     )
@@ -867,8 +863,7 @@ def update_version_repo_ref(
         raise ProductServiceError("ref_name is required", status_code=400)
 
     repository = (
-        binding.repository
-        or db.query(SddManagementRepository).filter(SddManagementRepository.id == repository_id).first()
+        binding.repository or db.query(ManagementRepository).filter(ManagementRepository.id == repository_id).first()
     )
     if not repository:
         raise ProductServiceError("Repository not found", status_code=404)
@@ -888,12 +883,12 @@ def update_version_repo_ref(
 
 def update_version_repo_refs_batch(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     ref_type: str,
     ref_name: str,
     scope: str = "custom",
-) -> list[SddManagementProductVersionRepo]:
+) -> list[ManagementProductVersionRepo]:
     normalized_scope = str(scope or "custom").strip().lower()
     if normalized_scope not in {"custom", "baseline"}:
         raise ProductServiceError("scope must be 'custom' or 'baseline'", status_code=400)
@@ -913,9 +908,9 @@ def update_version_repo_refs_batch(
         bindings = list(baseline.repo_bindings or [])
     else:
         bindings = (
-            db.query(SddManagementProductVersionRepo)
-            .options(joinedload(SddManagementProductVersionRepo.repository))
-            .filter(SddManagementProductVersionRepo.product_version_id == version.id)
+            db.query(ManagementProductVersionRepo)
+            .options(joinedload(ManagementProductVersionRepo.repository))
+            .filter(ManagementProductVersionRepo.product_version_id == version.id)
             .all()
         )
 
@@ -925,7 +920,7 @@ def update_version_repo_refs_batch(
             status_code=400,
         )
 
-    touched: list[SddManagementProductVersionRepo] = []
+    touched: list[ManagementProductVersionRepo] = []
     for binding in bindings:
         repository = binding.repository
         if not repository:
@@ -947,24 +942,24 @@ def update_version_repo_refs_batch(
 
 def add_baseline_exclusion(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     *,
     repository_id: str,
     creator_id: str | None = None,
-) -> SddManagementProductVersionBaselineExclusion:
+) -> ManagementProductVersionBaselineExclusion:
     if not version.baseline_product_version_id:
         raise ProductServiceError(
             "Only custom versions with a baseline version can exclude repositories",
             status_code=400,
         )
-    repository = db.query(SddManagementRepository).filter(SddManagementRepository.id == repository_id).first()
+    repository = db.query(ManagementRepository).filter(ManagementRepository.id == repository_id).first()
     if not repository:
         raise ProductServiceError("Repository not found", status_code=404)
     baseline_binding = (
-        db.query(SddManagementProductVersionRepo)
+        db.query(ManagementProductVersionRepo)
         .filter(
-            SddManagementProductVersionRepo.product_version_id == version.baseline_product_version_id,
-            SddManagementProductVersionRepo.repository_id == repository.id,
+            ManagementProductVersionRepo.product_version_id == version.baseline_product_version_id,
+            ManagementProductVersionRepo.repository_id == repository.id,
         )
         .first()
     )
@@ -974,16 +969,16 @@ def add_baseline_exclusion(
             status_code=400,
         )
     existing = (
-        db.query(SddManagementProductVersionBaselineExclusion)
+        db.query(ManagementProductVersionBaselineExclusion)
         .filter(
-            SddManagementProductVersionBaselineExclusion.product_version_id == version.id,
-            SddManagementProductVersionBaselineExclusion.repository_id == repository.id,
+            ManagementProductVersionBaselineExclusion.product_version_id == version.id,
+            ManagementProductVersionBaselineExclusion.repository_id == repository.id,
         )
         .first()
     )
     if existing:
         raise ProductServiceError("Repository is already excluded", status_code=409)
-    exclusion = SddManagementProductVersionBaselineExclusion(
+    exclusion = ManagementProductVersionBaselineExclusion(
         product_version_id=version.id,
         repository_id=repository.id,
         created_by=creator_id,
@@ -996,14 +991,14 @@ def add_baseline_exclusion(
 
 def remove_baseline_exclusion(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     repository_id: str,
 ) -> None:
     exclusion = (
-        db.query(SddManagementProductVersionBaselineExclusion)
+        db.query(ManagementProductVersionBaselineExclusion)
         .filter(
-            SddManagementProductVersionBaselineExclusion.product_version_id == version.id,
-            SddManagementProductVersionBaselineExclusion.repository_id == repository_id,
+            ManagementProductVersionBaselineExclusion.product_version_id == version.id,
+            ManagementProductVersionBaselineExclusion.repository_id == repository_id,
         )
         .first()
     )
@@ -1015,14 +1010,14 @@ def remove_baseline_exclusion(
 
 def unbind_version_repo(
     db: Session,
-    version: SddManagementProductVersion,
+    version: ManagementProductVersion,
     repository_id: str,
 ) -> None:
     binding = (
-        db.query(SddManagementProductVersionRepo)
+        db.query(ManagementProductVersionRepo)
         .filter(
-            SddManagementProductVersionRepo.product_version_id == version.id,
-            SddManagementProductVersionRepo.repository_id == repository_id,
+            ManagementProductVersionRepo.product_version_id == version.id,
+            ManagementProductVersionRepo.repository_id == repository_id,
         )
         .first()
     )

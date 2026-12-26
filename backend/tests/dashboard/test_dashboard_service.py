@@ -11,9 +11,9 @@ if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
 from app.domains.auth.models.user import User, Workspace  # noqa: E402
-from app.domains.dashboard.models.metric import SddDashboardMetric  # noqa: E402
+from app.domains.dashboard.models.metric import DashboardMetric  # noqa: E402
 from app.domains.dashboard.services import dashboard_service  # noqa: E402
-from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus  # noqa: E402
 
 
 def _make_workspace(db: Session) -> Workspace:
@@ -32,8 +32,8 @@ def _add_task(
     *,
     retry_count: int = 0,
     created_at: datetime | None = None,
-) -> SddTask:
-    task = SddTask(
+) -> Task:
+    task = Task(
         id=task_id,
         workspace_id=workspace_id,
         creator_id="user-1",
@@ -72,25 +72,25 @@ def test_overview_ignores_historical_metrics_for_success_rate(db: Session):
     task = _add_task(db, workspace.id, "t-failed", TaskStatus.FAILED)
     db.add_all(
         [
-            SddDashboardMetric(
+            DashboardMetric(
                 task_id=task.id,
                 workspace_id=workspace.id,
                 metric_type="TASK_RESULT",
                 metric_value=1.0,
             ),
-            SddDashboardMetric(
+            DashboardMetric(
                 task_id=task.id,
                 workspace_id=workspace.id,
                 metric_type="COST",
                 metric_value=1.25,
             ),
-            SddDashboardMetric(
+            DashboardMetric(
                 task_id=task.id,
                 workspace_id=workspace.id,
                 metric_type="REQUIREMENT_DURATION",
                 metric_value=3.0,
             ),
-            SddDashboardMetric(
+            DashboardMetric(
                 task_id=task.id,
                 workspace_id=workspace.id,
                 metric_type="DURATION",
@@ -132,7 +132,7 @@ def test_retry_heatmap_returns_dense_seven_day_series(db: Session):
         created_at=now,
     )
     db.add(
-        SddDashboardMetric(
+        DashboardMetric(
             task_id=task.id,
             workspace_id=workspace.id,
             metric_type="TASK_RESULT",

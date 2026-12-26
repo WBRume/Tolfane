@@ -57,12 +57,12 @@ def configure(root: Path):
 
 
 def seed(root, config, factory):
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
     from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
 
     with factory() as db:
-        if db.get(SddAiJob, config["job_id"]):
+        if db.get(AiJob, config["job_id"]):
             return
         user = User(
             id=config["user_id"],
@@ -77,7 +77,7 @@ def seed(root, config, factory):
             project_path=str(root / "work"),
             agent_backend="opencode",
         )
-        task = SddTask(
+        task = Task(
             id=config["task_id"],
             workspace_id=workspace.id,
             creator_id=user.id,
@@ -97,7 +97,7 @@ def seed(root, config, factory):
             ]
         )
         db.add(
-            SddAiJob(
+            AiJob(
                 id=config["job_id"],
                 task_id=task.id,
                 workspace_id=workspace.id,
@@ -118,11 +118,11 @@ def seed(root, config, factory):
 
 
 def snapshot(factory, job_id):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.models.chat import ChatMessage
 
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         if not job:
             return None
         messages = db.query(ChatMessage).filter_by(task_id=job.task_id).all()

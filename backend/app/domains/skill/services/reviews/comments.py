@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session, joinedload
 
 from app.domains.auth.models.user import User
-from app.domains.skill.models.skill import SddSkill, SddSkillReviewComment, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension, SkillReviewComment
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
@@ -16,18 +16,18 @@ from app.domains.skill.services.reviews import anchors as skill_reviews_anchors
 def list_skill_review_comments(
     db: Session,
     workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
     *,
     version_id: str | None = None,
     file_path: str | None = None,
-) -> tuple[list[SddSkillReviewComment], str | None]:
-    query = db.query(SddSkillReviewComment).options(joinedload(SddSkillReviewComment.expert))
+) -> tuple[list[SkillReviewComment], str | None]:
+    query = db.query(SkillReviewComment).options(joinedload(SkillReviewComment.expert))
     if skill.dimension == SkillDimension.GLOBAL:
-        query = query.filter(SddSkillReviewComment.skill_id == skill.id)
+        query = query.filter(SkillReviewComment.skill_id == skill.id)
     else:
         query = query.filter(
-            SddSkillReviewComment.workspace_id == workspace_id,
-            SddSkillReviewComment.skill_id == skill.id,
+            SkillReviewComment.workspace_id == workspace_id,
+            SkillReviewComment.skill_id == skill.id,
         )
 
     target_version_id: str | None = version_id
@@ -35,19 +35,19 @@ def list_skill_review_comments(
         version = skill_packages_versions.get_skill_version(db, skill.id, target_version_id)
         if not version:
             raise ValueError("Version not found")
-        query = query.filter(SddSkillReviewComment.version_id == target_version_id)
+        query = query.filter(SkillReviewComment.version_id == target_version_id)
     else:
         latest = skill_packages_versions.get_latest_skill_version(db, skill.id)
         target_version_id = latest.id if latest else None
         if target_version_id:
-            query = query.filter(SddSkillReviewComment.version_id == target_version_id)
+            query = query.filter(SkillReviewComment.version_id == target_version_id)
 
     normalized_file_path = skill_catalog_policy._normalize_optional_text(file_path)
     if normalized_file_path:
         normalized_file_path = storage_service.normalize_relative_path(normalized_file_path)
-        query = query.filter(SddSkillReviewComment.file_path == normalized_file_path)
+        query = query.filter(SkillReviewComment.file_path == normalized_file_path)
 
-    comments = query.order_by(SddSkillReviewComment.created_at.asc()).all()
+    comments = query.order_by(SkillReviewComment.created_at.asc()).all()
     return comments, target_version_id
 
 
@@ -55,7 +55,7 @@ def create_skill_review_comment(
     db: Session,
     user: User,
     workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
     *,
     version_id: str | None,
     file_path: str,
@@ -67,7 +67,7 @@ def create_skill_review_comment(
     char_start: int | None = None,
     char_end: int | None = None,
     selected_text: str | None = None,
-) -> SddSkillReviewComment:
+) -> SkillReviewComment:
     if not skill_catalog_policy.can_review_skill(db, user, workspace_id, skill):
         raise PermissionError("Only workspace experts can comment on this skill")
     review_workspace_id = skill_catalog_policy._resolve_review_workspace_id(db, user, workspace_id, skill)
@@ -107,7 +107,7 @@ def create_skill_review_comment(
         char_end=char_end,
     )
 
-    comment = SddSkillReviewComment(
+    comment = SkillReviewComment(
         skill_id=skill.id,
         workspace_id=review_workspace_id,
         version_id=target_version.id,
@@ -132,13 +132,13 @@ def get_skill_review_comment(
     db: Session,
     skill_id: str,
     comment_id: str,
-) -> SddSkillReviewComment | None:
+) -> SkillReviewComment | None:
     return (
-        db.query(SddSkillReviewComment)
-        .options(joinedload(SddSkillReviewComment.expert))
+        db.query(SkillReviewComment)
+        .options(joinedload(SkillReviewComment.expert))
         .filter(
-            SddSkillReviewComment.id == comment_id,
-            SddSkillReviewComment.skill_id == skill_id,
+            SkillReviewComment.id == comment_id,
+            SkillReviewComment.skill_id == skill_id,
         )
         .first()
     )
@@ -147,8 +147,8 @@ def get_skill_review_comment(
 def delete_skill_review_comment(
     db: Session,
     user: User,
-    skill: SddSkill,
-    comment: SddSkillReviewComment,
+    skill: Skill,
+    comment: SkillReviewComment,
 ) -> None:
     if comment.expert_user_id != user.id and not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to delete this review comment")

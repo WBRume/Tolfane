@@ -22,7 +22,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function setCurrent(ws: any) {
     currentRequest++
     currentWorkspace.value = ws
-    localStorage.setItem('sdd_ws_id', ws.id)
+    localStorage.setItem('workspace.currentId', ws.id)
   }
 
   function setWorkspaceAvatar(id: string, avatar: SavedAvatar) {
@@ -31,7 +31,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (currentWorkspace.value?.id === id) Object.assign(currentWorkspace.value, avatar)
   }
   
-  async function restoreCurrent(wsId = localStorage.getItem('sdd_ws_id')) {
+  async function restoreCurrent(wsId = localStorage.getItem('workspace.currentId')) {
     if (wsId) {
       const request = ++currentRequest
       try {
@@ -40,7 +40,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       } catch (e) {
         if (request !== currentRequest) return
         currentWorkspace.value = null
-        if (localStorage.getItem('sdd_ws_id') === wsId) localStorage.removeItem('sdd_ws_id')
+        if (localStorage.getItem('workspace.currentId') === wsId) localStorage.removeItem('workspace.currentId')
       }
     }
   }

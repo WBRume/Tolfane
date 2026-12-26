@@ -96,7 +96,7 @@ class LoggingSystemTest(unittest.TestCase):
         except RuntimeError:
             get_logger("tests.app").exception("stack_trace_message")
 
-        app_log = self._read_file("app", "sdd_app.log")
+        app_log = self._read_file("app", "application.log")
         access_log = self._read_file("access", "access.log")
         task_log = self._read_file("tasks", "task_execution.log")
         ai_log = self._read_file("ai_sessions", "ai_sessions.log")
@@ -130,7 +130,7 @@ class LoggingSystemTest(unittest.TestCase):
                 await asyncio.create_task(_child())
 
         asyncio.run(_emit())
-        app_rows = self._read_json_lines("app", "sdd_app.log")
+        app_rows = self._read_json_lines("app", "application.log")
         target = None
         for row in app_rows:
             record = row.get("record", {})

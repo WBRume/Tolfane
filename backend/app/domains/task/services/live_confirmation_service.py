@@ -15,10 +15,10 @@ from sqlalchemy.orm import Session
 from app.agents.errors import AgentError, AgentInteractionDeliveryUncertain
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.confirmation_reply import TaskConfirmationReply
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import task_confirmation_service as questions
 from app.domains.task.services import task_event_publisher
 
@@ -72,8 +72,8 @@ class _Delivery:
     token: str | None
 
 
-def _lock_task(db: Session, task_id: str) -> SddTask | None:
-    return db.query(SddTask).filter_by(id=task_id).with_for_update().first()
+def _lock_task(db: Session, task_id: str) -> Task | None:
+    return db.query(Task).filter_by(id=task_id).with_for_update().first()
 
 
 def _reserve(db: Session, request: ReplyRequest) -> str | None:
@@ -126,7 +126,7 @@ def _reserve(db: Session, request: ReplyRequest) -> str | None:
     return receipt.id
 
 
-def _locked_receipt(db: Session, receipt_id: str) -> tuple[SddTask | None, TaskConfirmationReply | None]:
+def _locked_receipt(db: Session, receipt_id: str) -> tuple[Task | None, TaskConfirmationReply | None]:
     task_id = db.query(TaskConfirmationReply.task_id).filter_by(id=receipt_id).scalar()
     task = _lock_task(db, task_id) if task_id else None
     return task, db.get(TaskConfirmationReply, receipt_id) if task else None
@@ -154,7 +154,7 @@ def _due_delivery(db: Session, receipt_id: str, *, recovery: bool) -> _Delivery 
     now = datetime.utcnow()
     if receipt.status == "SENDING" and (not recovery or receipt.updated_at > now - _SENDING_RECHECK):
         return None
-    job = db.get(SddAiJob, receipt.job_id)
+    job = db.get(AiJob, receipt.job_id)
     if job is None or job.status in _FINISHED_JOBS or task.status_run_id != receipt.job_id:
         _fail_delivery(db, receipt, "The execution ended before the answer delivery could be confirmed.")
         return None
@@ -221,7 +221,7 @@ def _settle(db: Session, receipt_id: str) -> ReplyResult:
     )
     receipt.status = "DELIVERED"
     receipt.message_id = message.id
-    job = db.get(SddAiJob, receipt.job_id)
+    job = db.get(AiJob, receipt.job_id)
     questions.sync_waiting_status(db, task, job, event_key=f"confirmation-reply:{receipt.id}")
     payload = _message_payload(db, message)
     task_event_publisher.queue_chat_message(db, task.id, payload)
@@ -292,7 +292,7 @@ async def submit(request: ReplyRequest) -> ReplyResult | None:
 
 
 def snapshot_replies(
-    db: Session, task: SddTask, actor_id: str, keys: list[str]
+    db: Session, task: Task, actor_id: str, keys: list[str]
 ) -> tuple[list[dict], dict[str, ChatMessage]]:
     if not keys:
         return [], {}

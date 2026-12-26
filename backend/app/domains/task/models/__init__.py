@@ -5,7 +5,7 @@ Late imports register cross-domain tables into Base.metadata so that
 create_all / autogenerate always see the complete schema.
 """
 
-# Case center tables reference sdd_tasks; register them here so the metadata
+# Case center tables reference tasks; register them here so the metadata
 # is complete even when tests only import task models.
 from app.domains.case_center.models import case as _case_center_models  # noqa: F401
 

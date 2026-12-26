@@ -19,8 +19,8 @@ TEST_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if TEST_ROOT not in sys.path:
     sys.path.insert(0, TEST_ROOT)
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob  # noqa: E402
-from app.domains.case_center.models.case import SddCase  # noqa: E402
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus  # noqa: E402
+from app.domains.case_center.models.case import Case  # noqa: E402
 from app.domains.task.models.task import TaskStatus, TaskType  # noqa: E402
 from app.domains.task.services import (  # noqa: E402
     diagnosis_result_service,
@@ -130,7 +130,7 @@ def test_load_start_context_allows_pending_task(db_env):
 
 
 def _seed_blocking_chat_job(db, *, task_id, workspace_id="ws-init"):
-    job = SddAiJob(
+    job = AiJob(
         id=f"job-{task_id}",
         task_id=task_id,
         workspace_id=workspace_id,
@@ -196,7 +196,7 @@ def test_apply_initialize_bumps_generation_and_builds_prompt(db_env):
 def _make_diagnosis_task(db, task, *, status="CONFIRMED"):
     task.task_type = TaskType.DIAGNOSIS
     db.commit()
-    result = diagnosis_result_service.SddDiagnosisResult(
+    result = diagnosis_result_service.DiagnosisResult(
         task_id=task.id,
         workspace_id=task.workspace_id,
         created_by_id="user-1",
@@ -224,7 +224,7 @@ def test_prepare_summary_rejects_adopted_case(db_env):
         _user, ws, task = _seed_workspace(db, workspace_id="ws-adopt", task_id="task-adopt")
         _make_diagnosis_task(db, task)
         db.add(
-            SddCase(
+            Case(
                 id="case-1",
                 workspace_id=ws.id,
                 source_task_id=task.id,

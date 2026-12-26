@@ -6,8 +6,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
-from app.domains.case_center.models.case import SddCase
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook import promotion, router
 from app.domains.diagnosis_playbook.contracts import PlaybookError
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
@@ -76,7 +76,7 @@ async def test_promotion_notification_distinguishes_publication_from_progress(mo
 
 def test_list_batch_endpoint_is_durable_idempotent_and_enqueues_cli(db, monkeypatch):
     user, workspace, _, first = seed_case(db)
-    second = SddCase(workspace_id=workspace.id, creator_id=user.id, title="第二案例", status="APPROVED")
+    second = Case(workspace_id=workspace.id, creator_id=user.id, title="第二案例", status="APPROVED")
     db.add(second)
     db.commit()
     from app.domains.ai.services.jobs import publishing
@@ -194,7 +194,7 @@ def test_runner_calls_workspace_cli_with_snapshot_and_records_model_output(db, m
 
     async def publish(identity):
         db.expire_all()
-        current = db.query(SddAiJob).filter_by(id=identity).one()
+        current = db.query(AiJob).filter_by(id=identity).one()
         published.append((current.status, current.progress, db.query(PlaybookSpec).count()))
 
     monkeypatch.setattr(publishing, "publish_job_state", publish)

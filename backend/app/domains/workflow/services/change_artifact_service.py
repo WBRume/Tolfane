@@ -9,9 +9,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
 from app.domains.asset.services.document import versioning as document_versioning
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 def _decode_excerpt(raw: bytes, *, limit: int = 12000) -> str:
@@ -34,7 +34,7 @@ def _decode_excerpt(raw: bytes, *, limit: int = 12000) -> str:
 
 def create_patch_asset(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     proposal_no: int,
@@ -42,7 +42,7 @@ def create_patch_asset(
     patch_text: str,
     metadata: dict[str, Any] | None = None,
     repo_slug: str | None = None,
-) -> tuple[SddAsset, SddAssetVersion]:
+) -> tuple[Asset, AssetVersion]:
     suffix = f"-{repo_slug}" if repo_slug else ""
     file_name = f"change-proposal-{proposal_no}-patch-set-{patch_set_no}{suffix}.patch"
     raw = str(patch_text or "").encode("utf-8")
@@ -72,14 +72,14 @@ def create_patch_asset(
 
 def create_verification_log_asset(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     run_id: str,
     file_name: str,
     file_content: bytes,
     metadata: dict[str, Any] | None = None,
-) -> tuple[SddAsset, SddAssetVersion, str]:
+) -> tuple[Asset, AssetVersion, str]:
     excerpt = _decode_excerpt(file_content)
     safe_name = file_name or f"verification-run-{run_id}.log"
     asset, version = document_versioning.create_task_asset_version_from_bytes(
@@ -106,14 +106,14 @@ def create_verification_log_asset(
 
 def create_conflict_report_asset(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     creator_id: str,
     report_id: str,
     file_name: str,
     file_content: bytes,
     metadata: dict[str, Any] | None = None,
-) -> tuple[SddAsset, SddAssetVersion, str]:
+) -> tuple[Asset, AssetVersion, str]:
     excerpt = _decode_excerpt(file_content)
     safe_name = file_name or f"conflict-report-{report_id}.log"
     asset, version = document_versioning.create_task_asset_version_from_bytes(

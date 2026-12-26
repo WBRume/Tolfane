@@ -6,14 +6,15 @@ from datetime import datetime
 from uuid import uuid4
 
 from app.core.offload import run_file_job
-from app.domains.ai.models.ai_job import SddAiJob
+from app.core.workspace_paths import METADATA_DIRS
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import publishing
 from app.domains.ai.services.jobs.store import has_blocking_chat_job, serialize_job
 from app.domains.local_resource import service as resources
 from app.domains.local_resource.client import ResourceClient
 from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessionOperationStatus
-from app.domains.task.models.task import SddTask
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task import Task
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.task.services import task_session_control_service as control
 from app.domains.task.services import task_session_service as turns
 from app.domains.task.services.task_attempt_recovery_service import recover_task_attempts
@@ -22,12 +23,17 @@ from app.domains.workspace_collaboration.models import CollaborationState
 from . import collaboration as local_collaboration
 from . import state, worktree
 
-PROTECTED = [".sdd/assets", ".sdd/spec", ".agents/skills", ".claude/skills", ".dsh/skills"]
+PROTECTED = [
+    *(f"{root}/{name}" for root in METADATA_DIRS for name in ("assets", "spec")),
+    ".agents/skills",
+    ".claude/skills",
+    ".dsh/skills",
+]
 logger = logging.getLogger(__name__)
 
 
 def _load(db, ws_id, task_id, operation_id):
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).first()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).first()
     if not task:
         raise control.TaskSessionControlError("Task not found", status_code=404)
     operation = state.current(task)
@@ -44,7 +50,7 @@ def _load(db, ws_id, task_id, operation_id):
 def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
     from app.workspace_host import client as workspace_host
 
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one()
     control._ensure_task_not_baselined(task)
     if has_blocking_chat_job(db, task_id):
         raise state.InitializationError("旧任务执行尚未清理完成，请稍后重试初始化。")
@@ -54,7 +60,7 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
         .first()
     ):
         raise state.InitializationError("请先完成尚未结束的会话恢复，再初始化。")
-    rows = db.query(SddTaskRepository).filter_by(task_id=task_id).order_by(SddTaskRepository.id).all()
+    rows = db.query(TaskRepository).filter_by(task_id=task_id).order_by(TaskRepository.id).all()
     if any(str(getattr(row.state, "value", row.state)) != "READY" for row in rows):
         raise state.InitializationError("请先完成任务仓库准备。")
     if any(row.rel_path == "." for row in rows):
@@ -120,7 +126,7 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
 
 
 def _start_generation(db, ws_id, task_id, operation):
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().one()
     current = state.current(task)
     if current.get("id") != operation["id"]:
         raise state.InitializationError("初始化操作已变化。")
@@ -146,7 +152,7 @@ async def initialize(
     if not operation:
         await run(
             lambda session: local_collaboration.require_driver(
-                session, session.get(SddTask, task_id), actor_user_id, collaboration
+                session, session.get(Task, task_id), actor_user_id, collaboration
             )
         )
         await _stop_previous(run, ws_id, task_id, actor_user_id, db)
@@ -156,7 +162,7 @@ async def initialize(
     if operation["actor_id"] != actor_user_id:
         raise state.InitializationError("请由发起初始化的成员继续该操作。")
     if operation["state"] == "COMPLETED":
-        job = await run(lambda session: serialize_job(session.get(SddAiJob, operation["job_id"])))
+        job = await run(lambda session: serialize_job(session.get(AiJob, operation["job_id"])))
         await publishing.enqueue_task_chat_job(operation["job_id"])
         return {"msg": "Task initialized", "operation_id": operation["id"], "job": job}
     identifier = operation["id"]
@@ -215,7 +221,7 @@ async def initialize(
             raise
         raise state.InitializationError("初始化中断或失败；请点击初始化继续。") from exc
     await publishing.enqueue_task_chat_job(created.job_id)
-    job = await run(lambda session: serialize_job(session.get(SddAiJob, created.job_id)))
+    job = await run(lambda session: serialize_job(session.get(AiJob, created.job_id)))
     return {"msg": "Task initialized", "operation_id": identifier, "job": job}
 
 

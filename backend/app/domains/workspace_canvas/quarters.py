@@ -5,15 +5,15 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, tuple_
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
+from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, Asset
 from app.domains.auth.models.user import Workspace
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.workspace_asset.models.requirement_document import RequirementDocumentLink
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    SddTaskRequirement,
+    Requirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_canvas import relations, root_tree, sources
@@ -89,12 +89,12 @@ def _bundle(kind, identifier, count, exact=True, **details):
 
 
 def _requirement_ids(db: Session, workspace_id: str, dates: DateRange):
-    req = SddRequirement
+    req = Requirement
     return in_range(db.query(req.id).filter(req.workspace_id == workspace_id), req.created_at, dates)
 
 
 def _task_links(db: Session, workspace_id: str, requirement_id: SourceId, relation_type: str):
-    link = SddTaskRequirement
+    link = TaskRequirement
     return db.query(link.task_id).filter(
         link.workspace_id == workspace_id,
         link.requirement_id == requirement_id,
@@ -107,7 +107,7 @@ def _requirement_content(db: Session, workspace_id: str, kinds, requirement_ids:
     groups: list[CanvasBranch] = []
     if not requirement_ids:
         return refs, groups
-    req = SddRequirement
+    req = Requirement
     for parent, predecessor in db.query(req.parent_requirement_id, req.predecessor_id).filter(
         req.workspace_id == workspace_id, req.id.in_(requirement_ids)
     ):
@@ -124,7 +124,7 @@ def _requirement_content(db: Session, workspace_id: str, kinds, requirement_ids:
                 if inline and exact and count <= 3 and len(refs) + count <= REQUIREMENT_LIMIT + 12:
                     refs.extend(
                         sources.reference_for("task", row.task_id)
-                        for row in query.order_by(SddTaskRequirement.task_id).limit(3)
+                        for row in query.order_by(TaskRequirement.task_id).limit(3)
                     )
                 else:
                     groups.append(
@@ -137,10 +137,10 @@ def _requirement_content(db: Session, workspace_id: str, kinds, requirement_ids:
                             relation_type=relation_type,
                         )
                     )
-    link = SddRequirementDocumentLink
+    link = RequirementDocumentLink
     for document_id, asset_id, task_id in (
-        db.query(link.document_id, link.task_asset_id, SddAsset.task_id)
-        .outerjoin(SddAsset, SddAsset.id == link.task_asset_id)
+        db.query(link.document_id, link.task_asset_id, Asset.task_id)
+        .outerjoin(Asset, Asset.id == link.task_asset_id)
         .filter(link.requirement_id.in_(requirement_ids))
         .order_by(link.requirement_id, link.id)
         .limit(12)
@@ -155,7 +155,7 @@ def _requirement_content(db: Session, workspace_id: str, kinds, requirement_ids:
 
 
 def _task_markers(db: Session, workspace_id: str, task_id, dates: DateRange):
-    link, req = SddTaskRequirement, SddRequirement
+    link, req = TaskRequirement, Requirement
     links = db.query(link.id).filter(link.workspace_id == workspace_id, link.task_id == task_id)
     start, end = dates.utc_bounds
     cross = links.join(req, req.id == link.requirement_id).filter(
@@ -165,7 +165,7 @@ def _task_markers(db: Session, workspace_id: str, task_id, dates: DateRange):
 
 
 def _tasks_in_period(db: Session, workspace_id: str, dates: DateRange):
-    task = SddTask
+    task = Task
     return in_range(db.query(task.id).filter(task.workspace_id == workspace_id), task.created_at, dates)
 
 
@@ -173,7 +173,7 @@ def _task_neighbors(db: Session, workspace_id: str, kinds, task_ids: list[str], 
     if not task_ids:
         return []
     result: list[SourceReference] = []
-    link, req = SddTaskRequirement, SddRequirement
+    link, req = TaskRequirement, Requirement
     if "requirement" in kinds:
         query = db.query(link.requirement_id).filter(link.workspace_id == workspace_id, link.task_id.in_(task_ids))
         if cross:
@@ -188,21 +188,21 @@ def _task_neighbors(db: Session, workspace_id: str, kinds, task_ids: list[str], 
     if "document" in kinds:
         result.extend(
             sources.reference_for("document", row.id)
-            for row in db.query(SddAsset.id)
+            for row in db.query(Asset.id)
             .filter(
-                SddAsset.workspace_id == workspace_id,
-                SddAsset.task_id.in_(task_ids),
-                SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES),
+                Asset.workspace_id == workspace_id,
+                Asset.task_id.in_(task_ids),
+                Asset.asset_type.in_(DOCUMENT_ASSET_TYPES),
             )
-            .order_by(SddAsset.task_id, SddAsset.id)
+            .order_by(Asset.task_id, Asset.id)
             .limit(8)
         )
     if "case" in kinds:
         cases = [
             row.id
-            for row in db.query(SddCase.id)
-            .filter(SddCase.workspace_id == workspace_id, SddCase.source_task_id.in_(task_ids))
-            .order_by(SddCase.source_task_id, SddCase.id)
+            for row in db.query(Case.id)
+            .filter(Case.workspace_id == workspace_id, Case.source_task_id.in_(task_ids))
+            .order_by(Case.source_task_id, Case.id)
             .limit(8)
         ]
         result.extend(sources.reference_for("case", identifier) for identifier in cases)
@@ -240,7 +240,7 @@ def read_quarter(
 
 
 def _task_filter(query, params: CanvasBranchQuery):
-    task = SddTask
+    task = Task
     if params.task_type:
         query = query.filter(task.task_type == params.task_type)
     if params.status:
@@ -256,7 +256,7 @@ def _task_filter(query, params: CanvasBranchQuery):
 
 
 def _period_task_page(db, workspace_id, dates, quarter_dates, params):
-    task = SddTask
+    task = Task
     base = _tasks_in_period(db, workspace_id, dates)
     raw = _date_page(base, task, "task", params.cursor, SCAN_LIMIT + 1)
     if not raw:
@@ -279,7 +279,7 @@ def _period_task_page(db, workspace_id, dates, quarter_dates, params):
 
 
 def _linked_task_page(db, workspace_id, dates, quarter_dates, params):
-    req = SddRequirement
+    req = Requirement
     anchor = in_range(
         db.query(req.id).filter(req.workspace_id == workspace_id, req.id == params.requirement_id),
         req.created_at,
@@ -287,7 +287,7 @@ def _linked_task_page(db, workspace_id, dates, quarter_dates, params):
     ).first()
     if not anchor:
         raise HTTPException(404, "Canvas requirement not found in this quarter")
-    task, link = SddTask, SddTaskRequirement
+    task, link = Task, TaskRequirement
     base = _task_links(db, workspace_id, params.requirement_id, params.relation_type)
     if params.cursor:
         if len(params.cursor) > 36:
@@ -334,25 +334,25 @@ def _knowledge_neighbors(db, workspace_id, kinds, refs):
     neighbors = []
     if "task" in kinds:
         for (identifier,) in (
-            db.query(SddAsset.task_id)
-            .filter(SddAsset.workspace_id == workspace_id, SddAsset.id.in_(by_kind["document"]))
+            db.query(Asset.task_id)
+            .filter(Asset.workspace_id == workspace_id, Asset.id.in_(by_kind["document"]))
             .distinct()
             .limit(12)
         ):
             neighbors.append(sources.reference_for("task", identifier))
         for (identifier,) in (
-            db.query(SddCase.source_task_id)
+            db.query(Case.source_task_id)
             .filter(
-                SddCase.workspace_id == workspace_id,
-                SddCase.id.in_(by_kind["case"]),
-                SddCase.source_task_id.is_not(None),
+                Case.workspace_id == workspace_id,
+                Case.id.in_(by_kind["case"]),
+                Case.source_task_id.is_not(None),
             )
             .distinct()
             .limit(12)
         ):
             neighbors.append(sources.reference_for("task", identifier))
     if "requirement" in kinds:
-        link = SddRequirementDocumentLink
+        link = RequirementDocumentLink
         for (identifier,) in (
             db.query(link.requirement_id)
             .filter(
@@ -398,7 +398,7 @@ def read_branch(db: Session, workspace_id: str, kinds, calendar: FiscalCalendar,
     if params.kind == "requirements":
         rows = _date_page(
             _requirement_ids(db, workspace_id, dates),
-            SddRequirement,
+            Requirement,
             "requirement",
             params.cursor,
             REQUIREMENT_LIMIT + 1,

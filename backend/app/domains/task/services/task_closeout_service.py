@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.domains.ai.services.jobs.store import has_blocking_chat_job
-from app.domains.dashboard.models.metric import SddDashboardMetric
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.dashboard.models.metric import DashboardMetric
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.task.schemas.task_closeout import (
     TASK_CLOSEOUT_VALUES,
     CloseoutEvidenceAttachment,
@@ -24,9 +24,9 @@ from app.domains.task.schemas.task_closeout import (
 from app.domains.task.services import status_machine as sm
 from app.domains.workspace_asset.models.evidence_attachment import TaskEvidenceAttachment
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
-    SddRequirement,
-    SddTaskRequirement,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     EvidenceCreateRequest,
@@ -56,7 +56,7 @@ def _short(value: str | None, limit: int = 500) -> str | None:
     return cleaned[:limit] if cleaned else None
 
 
-def _validate_closeout_values(task: SddTask, payload: CompleteTaskCloseoutRequest | FailTaskCloseoutRequest) -> None:
+def _validate_closeout_values(task: Task, payload: CompleteTaskCloseoutRequest | FailTaskCloseoutRequest) -> None:
     task_type = TaskType(task.task_type or TaskType.DEVELOPMENT)
     allowed = TASK_CLOSEOUT_VALUES[task_type]
     fields = (
@@ -67,8 +67,8 @@ def _validate_closeout_values(task: SddTask, payload: CompleteTaskCloseoutReques
             raise TaskCloseoutError(f"{field} is not valid for {task_type.value} tasks.", status_code=422)
 
 
-def _get_open_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=workspace_id).with_for_update().first()
+def _get_open_task(db: Session, workspace_id: str, task_id: str) -> Task:
+    task = db.query(Task).filter_by(id=task_id, workspace_id=workspace_id).with_for_update().first()
     if not task:
         raise TaskCloseoutError("Task not found", status_code=404)
     if task.baselined_at is not None:
@@ -80,7 +80,7 @@ def _get_open_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
     return task
 
 
-def _prepare_closeout(db: Session, task: SddTask, actor_id: str, lease_epoch: int | None) -> None:
+def _prepare_closeout(db: Session, task: Task, actor_id: str, lease_epoch: int | None) -> None:
     from app.domains.local_resource.service import require_operation
     from app.engine.session.registry import list_task_engines
 
@@ -211,7 +211,7 @@ def _failure_evidence_payloads(
 
 def _pending_attachments(
     db: Session,
-    task: SddTask,
+    task: Task,
     actor_id: str,
     references: list[CloseoutEvidenceAttachment],
 ) -> list[TaskEvidenceAttachment]:
@@ -226,7 +226,7 @@ def _pending_attachments(
 
 def _write_closeout_evidence(
     db: Session,
-    task: SddTask,
+    task: Task,
     actor_id: str,
     payloads: list[EvidenceCreateRequest],
     attachments: list[TaskEvidenceAttachment],
@@ -245,7 +245,7 @@ def _write_closeout_evidence(
 
 def _finalize_task(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     trigger: sm.Trigger,
     actor_id: str,
@@ -265,7 +265,7 @@ def _finalize_task(
     task.interrupted_by_id = None
     task.interrupted_at = None
     task.dashboard_metrics.append(
-        SddDashboardMetric(
+        DashboardMetric(
             workspace_id=task.workspace_id,
             metric_type="TASK_RESULT",
             metric_value=metric_value,
@@ -286,7 +286,7 @@ def _replay_closeout(
     content: dict,
     previous: dict,
 ) -> TaskCloseoutResponse:
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=workspace_id).one()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=workspace_id).one()
     sm.dispatch(
         db, task, trigger, event_key=f"closeout:{trigger.value}", actor_id=actor_id, reason=message, content=content
     )
@@ -321,18 +321,16 @@ def complete_task_closeout(
     evidence_payloads = _complete_evidence_payloads(payload, task_type, attachments)
 
     if payload.requirement_id:
-        requirement = db.query(SddRequirement).filter_by(id=payload.requirement_id, workspace_id=workspace_id).first()
+        requirement = db.query(Requirement).filter_by(id=payload.requirement_id, workspace_id=workspace_id).first()
         if not requirement:
             raise TaskCloseoutError("Requirement not found in this workspace", status_code=404)
-        if db.query(SddRequirement.id).filter_by(parent_requirement_id=requirement.id).first():
+        if db.query(Requirement.id).filter_by(parent_requirement_id=requirement.id).first():
             raise TaskCloseoutError("Parent Requirement has children; select a child Requirement", status_code=409)
-        existing_link = (
-            db.query(SddTaskRequirement.id).filter_by(task_id=task_id, requirement_id=requirement.id).first()
-        )
+        existing_link = db.query(TaskRequirement.id).filter_by(task_id=task_id, requirement_id=requirement.id).first()
         if not existing_link:
             requirement.updated_at = datetime.now(timezone.utc)
             db.add(
-                SddTaskRequirement(
+                TaskRequirement(
                     workspace_id=workspace_id,
                     task_id=task_id,
                     requirement_id=requirement.id,

@@ -75,7 +75,7 @@ def test_independent_verdict_must_quote_every_file(monkeypatch):
 
 def test_submission_success_does_not_mean_all_author_outputs_are_installed(monkeypatch):
     from app.domains.task.models.chat_submission import TaskChatSubmission
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     tasks = {k: SimpleNamespace(id=k, baselined_at=None) for k in "ab"}
     ctx = {k: {"running": k == "b", "job": k, "revision": k, "cancelled": False, "document": FILE} for k in tasks}
@@ -87,7 +87,7 @@ def test_submission_success_does_not_mean_all_author_outputs_are_installed(monke
     def get(cls, k):
         if cls is TaskChatSubmission:
             return SimpleNamespace(status="SUCCEEDED", ai_job_id=k)
-        if cls is SddTask:
+        if cls is Task:
             return tasks[k]
         return None
 

@@ -5,12 +5,12 @@ from __future__ import annotations
 from sqlalchemy.orm import Session, selectinload
 
 from app.domains.asset.models.asset import AssetType
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.workspace_asset import (
+    Clarification,
     ClarificationBlockingLevel,
-    SddClarification,
-    SddClarificationThread,
-    SddHumanReview,
+    ClarificationThread,
+    HumanReview,
     TaskFinalStatus,
 )
 from app.domains.workspace_asset.schemas.task_final_workflow import (
@@ -31,23 +31,23 @@ from app.domains.workspace_asset.services.task_final_workflow import baseline_se
 from app.domains.workspace_asset.services.tasks.summary_query import task_summary_from_counts
 
 
-def _load_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
+def _load_task(db: Session, workspace_id: str, task_id: str) -> Task:
     task = (
-        db.query(SddTask)
+        db.query(Task)
         .options(
-            selectinload(SddTask.requirement_links),
-            selectinload(SddTask.assets),
-            selectinload(SddTask.ai_outputs),
-            selectinload(SddTask.human_reviews).selectinload(SddHumanReview.comments),
-            selectinload(SddTask.human_reviews).selectinload(SddHumanReview.clarification_links),
-            selectinload(SddTask.clarifications).selectinload(SddClarification.threads),
-            selectinload(SddTask.evidence_items),
-            selectinload(SddTask.human_deltas),
-            selectinload(SddTask.decisions),
-            selectinload(SddTask.final_summary),
-            selectinload(SddTask.baselines),
+            selectinload(Task.requirement_links),
+            selectinload(Task.assets),
+            selectinload(Task.ai_outputs),
+            selectinload(Task.human_reviews).selectinload(HumanReview.comments),
+            selectinload(Task.human_reviews).selectinload(HumanReview.clarification_links),
+            selectinload(Task.clarifications).selectinload(Clarification.threads),
+            selectinload(Task.evidence_items),
+            selectinload(Task.human_deltas),
+            selectinload(Task.decisions),
+            selectinload(Task.final_summary),
+            selectinload(Task.baselines),
         )
-        .filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id)
+        .filter(Task.workspace_id == workspace_id, Task.id == task_id)
         .first()
     )
     if not task:
@@ -55,7 +55,7 @@ def _load_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
     return task
 
 
-def _thread_response(thread: SddClarificationThread) -> ClarificationThreadResponse:
+def _thread_response(thread: ClarificationThread) -> ClarificationThreadResponse:
     return ClarificationThreadResponse(
         id=thread.id,
         workspace_id=thread.workspace_id,
@@ -69,7 +69,7 @@ def _thread_response(thread: SddClarificationThread) -> ClarificationThreadRespo
     )
 
 
-def _workflow_reviews(task: SddTask) -> list[SddHumanReview]:
+def _workflow_reviews(task: Task) -> list[HumanReview]:
     return [item for item in (task.human_reviews or []) if item.review_type == review_service.EXPERT_REVIEW_TYPE]
 
 
@@ -92,7 +92,7 @@ def _target(
     )
 
 
-def _review_targets(task: SddTask) -> dict[str, list[FinalWorkflowReviewTarget]]:
+def _review_targets(task: Task) -> dict[str, list[FinalWorkflowReviewTarget]]:
     targets: dict[str, list[FinalWorkflowReviewTarget]] = {
         "SPEC": [],
         "PLAN": [],
@@ -191,7 +191,7 @@ def _review_targets(task: SddTask) -> dict[str, list[FinalWorkflowReviewTarget]]
     return targets
 
 
-def _workflow_step_status(task: SddTask) -> list[TaskFinalWorkflowStep]:
+def _workflow_step_status(task: Task) -> list[TaskFinalWorkflowStep]:
     reviews = _workflow_reviews(task)
     clarifications = list(task.clarifications or [])
     unresolved_blocking_count = sum(
@@ -248,7 +248,7 @@ def _workflow_step_status(task: SddTask) -> list[TaskFinalWorkflowStep]:
     ]
 
 
-def _actions(task: SddTask, checklist_blocked: bool) -> list[FinalWorkflowAction]:
+def _actions(task: Task, checklist_blocked: bool) -> list[FinalWorkflowAction]:
     readonly = task.baselined_at is not None
     if readonly:
         return []

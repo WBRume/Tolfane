@@ -32,14 +32,14 @@ from app.core.distributed_lock import (
 from app.core.logging import bind_task_context, get_logger
 from app.core.offload import run_db, run_file_job
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.jobs.constants import queue_key_for_task_baseline
-from app.domains.asset.models.asset import SddAssetThread, SddAssetVersion
+from app.domains.asset.models.asset import AssetThread, AssetVersion
 from app.domains.skill.services.runtime import materialization as skill_runtime_materialization
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.models.task_cli_bootstrap import (
-    SddTaskCliBootstrap,
+    TaskCliBootstrap,
     TaskCliBootstrapStatus,
 )
 from app.domains.task.services.bootstrap_state import (
@@ -206,7 +206,7 @@ def _update_bootstrap_state_sync(
 ) -> dict[str, Any] | None:
     db = SessionLocal()
     try:
-        record = db.query(SddTaskCliBootstrap).filter(SddTaskCliBootstrap.task_id == task_id).first()
+        record = db.query(TaskCliBootstrap).filter(TaskCliBootstrap.task_id == task_id).first()
         if not record:
             return None
         if expected_input_revision is not None and str(record.spec_version_id or "missing") != str(
@@ -259,11 +259,11 @@ def upsert_bootstrap_for_upload(
     spec_version_id: str,
     refresh_mode: str = "FULL",
     refresh_context_json: dict[str, Any] | None = None,
-) -> SddTaskCliBootstrap:
-    record = db.query(SddTaskCliBootstrap).filter(SddTaskCliBootstrap.task_id == task_id).first()
+) -> TaskCliBootstrap:
+    record = db.query(TaskCliBootstrap).filter(TaskCliBootstrap.task_id == task_id).first()
     # baseline 直接在任务目录执行（spec/仓库内容都在那里），会话上下文天然落在
     # 任务目录的 agent store，评审线程 fork 无需跨目录搬运。
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     baseline_dir = (
         str(task.project_path or "").strip()
         if task is not None and str(task.project_path or "").strip()
@@ -296,7 +296,7 @@ def upsert_bootstrap_for_upload(
         record.refresh_context_json = refresh_context_json if isinstance(refresh_context_json, dict) else None
         record.agent_backend = agent_backend
     else:
-        record = SddTaskCliBootstrap(
+        record = TaskCliBootstrap(
             workspace_id=workspace_id,
             task_id=task_id,
             spec_asset_id=spec_asset_id,
@@ -396,18 +396,18 @@ def _get_thread_workspace_lock(thread_id: str) -> asyncio.Lock:
     return lock
 
 
-def _delta_source_session(db: Session, task_id: str, version: SddAssetVersion | None) -> str:
+def _delta_source_session(db: Session, task_id: str, version: AssetVersion | None) -> str:
     """Use the successful baseline for the exact parent revision of this delta."""
     if version is None or not version.base_version_id:
         return ""
     result = (
-        db.query(SddAiJob.result_json)
+        db.query(AiJob.result_json)
         .filter(
-            SddAiJob.queue_key == queue_key_for_task_baseline(task_id),
-            SddAiJob.status == AiJobStatus.SUCCESS,
-            SddAiJob.context_json["input_revision"].as_string() == version.base_version_id,
+            AiJob.queue_key == queue_key_for_task_baseline(task_id),
+            AiJob.status == AiJobStatus.SUCCESS,
+            AiJob.context_json["input_revision"].as_string() == version.base_version_id,
         )
-        .order_by(SddAiJob.finished_at.desc(), SddAiJob.id.desc())
+        .order_by(AiJob.finished_at.desc(), AiJob.id.desc())
         .first()
     )
     return str((result[0] or {}).get("baseline_session_id") or "").strip() if result else ""
@@ -416,15 +416,15 @@ def _delta_source_session(db: Session, task_id: str, version: SddAssetVersion | 
 def _load_bootstrap_run_context_sync(task_id: str) -> dict[str, Any] | None:
     db = SessionLocal()
     try:
-        record = db.query(SddTaskCliBootstrap).filter(SddTaskCliBootstrap.task_id == task_id).first()
+        record = db.query(TaskCliBootstrap).filter(TaskCliBootstrap.task_id == task_id).first()
         if not record:
             return None
-        task = db.query(SddTask).filter(SddTask.id == task_id).first()
+        task = db.query(Task).filter(Task.id == task_id).first()
         if not task:
             raise ValueError("Task not found for bootstrap")
         version = None
         if record.spec_version_id:
-            version = db.query(SddAssetVersion).filter(SddAssetVersion.id == record.spec_version_id).first()
+            version = db.query(AssetVersion).filter(AssetVersion.id == record.spec_version_id).first()
         agent_backend = normalize_backend_name(record.agent_backend) or resolve_workspace_backend(
             db, record.workspace_id
         )
@@ -981,8 +981,8 @@ async def run_bootstrap_for_job(
     return payload
 
 
-def get_bootstrap_record(db: Session, task_id: str) -> SddTaskCliBootstrap | None:
-    return db.query(SddTaskCliBootstrap).filter(SddTaskCliBootstrap.task_id == task_id).first()
+def get_bootstrap_record(db: Session, task_id: str) -> TaskCliBootstrap | None:
+    return db.query(TaskCliBootstrap).filter(TaskCliBootstrap.task_id == task_id).first()
 
 
 def get_bootstrap_snapshot(db: Session, *, workspace_id: str, task_id: str) -> dict[str, Any] | None:
@@ -994,7 +994,7 @@ def get_bootstrap_snapshot(db: Session, *, workspace_id: str, task_id: str) -> d
     return _serialize_bootstrap(record)
 
 
-def _raise_not_ready(record: SddTaskCliBootstrap | None) -> None:
+def _raise_not_ready(record: TaskCliBootstrap | None) -> None:
     if not record:
         raise BootstrapNotReadyError("Specification baseline is not initialized yet")
     status = _status_text(_bootstrap_resource_status(record))
@@ -1007,7 +1007,7 @@ def _raise_not_ready(record: SddTaskCliBootstrap | None) -> None:
     raise BootstrapNotReadyError(f"Specification baseline is not ready (status={status})")
 
 
-def ensure_bootstrap_ready(db: Session, *, workspace_id: str, task_id: str) -> SddTaskCliBootstrap:
+def ensure_bootstrap_ready(db: Session, *, workspace_id: str, task_id: str) -> TaskCliBootstrap:
     record = get_bootstrap_record(db, task_id)
     if not record or record.workspace_id != workspace_id:
         raise BootstrapNotReadyError("Specification baseline is not initialized yet")
@@ -1020,7 +1020,7 @@ def ensure_bootstrap_ready_or_start(
     *,
     workspace_id: str,
     task_id: str,
-) -> SddTaskCliBootstrap:
+) -> TaskCliBootstrap:
     """评审 AI 入口 gate; it never starts a baseline as a side effect."""
     record = get_bootstrap_record(db, task_id)
     if not record or record.workspace_id != workspace_id:
@@ -1061,13 +1061,13 @@ def invalidate_bootstrap(
     task_id: str,
     spec_version_id: str | None = None,
     reason: str | None = None,
-) -> SddTaskCliBootstrap | None:
+) -> TaskCliBootstrap | None:
     """Invalidate an existing baseline within the caller's transaction."""
     record = (
-        db.query(SddTaskCliBootstrap)
+        db.query(TaskCliBootstrap)
         .filter(
-            SddTaskCliBootstrap.task_id == task_id,
-            SddTaskCliBootstrap.workspace_id == workspace_id,
+            TaskCliBootstrap.task_id == task_id,
+            TaskCliBootstrap.workspace_id == workspace_id,
         )
         .first()
     )
@@ -1127,7 +1127,7 @@ def request_bootstrap_run(
     *,
     workspace_id: str,
     task_id: str,
-) -> SddTaskCliBootstrap:
+) -> TaskCliBootstrap:
     """手动触发基线构建：重置为 PENDING 并返回记录（调度由调用方完成）。
 
     - RUNNING：幂等返回当前记录（不重置进度）
@@ -1150,15 +1150,15 @@ def request_bootstrap_run(
     return record
 
 
-def _load_thread_with_task(db: Session, thread_id: str) -> SddAssetThread | None:
+def _load_thread_with_task(db: Session, thread_id: str) -> AssetThread | None:
     return (
-        db.query(SddAssetThread)
+        db.query(AssetThread)
         .options(
-            joinedload(SddAssetThread.task),
-            joinedload(SddAssetThread.version),
-            joinedload(SddAssetThread.asset),
+            joinedload(AssetThread.task),
+            joinedload(AssetThread.version),
+            joinedload(AssetThread.asset),
         )
-        .filter(SddAssetThread.id == thread_id)
+        .filter(AssetThread.id == thread_id)
         .first()
     )
 
@@ -1226,7 +1226,7 @@ def _load_thread_fork_inputs(
     thread_id: str,
     *,
     require_ready: bool = True,
-) -> tuple[SddAssetThread, SddTaskCliBootstrap]:
+) -> tuple[AssetThread, TaskCliBootstrap]:
     """在校验线程与 baseline 后返回 (thread, bootstrap record)。"""
     thread = _load_thread_with_task(db, thread_id)
     if not thread:
@@ -1246,7 +1246,7 @@ def record_thread_session_id(thread_id: str, session_id: str | None) -> None:
         return
     db = SessionLocal()
     try:
-        thread = db.query(SddAssetThread).filter(SddAssetThread.id == thread_id).first()
+        thread = db.query(AssetThread).filter(AssetThread.id == thread_id).first()
         if thread and not str(thread.cli_session_id or "").strip():
             thread.cli_session_id = sid
             db.commit()
@@ -1372,15 +1372,15 @@ def schedule_prepare_thread_workspace(thread_id: str) -> None:
 
 def get_latest_thread_session_id(db: Session, thread_id: str) -> str | None:
     row = (
-        db.query(SddAiJob.session_id)
+        db.query(AiJob.session_id)
         .filter(
-            SddAiJob.thread_id == thread_id,
-            SddAiJob.channel == AiJobChannel.ASSET_THREAD,
-            SddAiJob.status == AiJobStatus.SUCCESS,
-            SddAiJob.session_id.isnot(None),
-            SddAiJob.context_json["source_thread_ids"].as_string().is_(None),
+            AiJob.thread_id == thread_id,
+            AiJob.channel == AiJobChannel.ASSET_THREAD,
+            AiJob.status == AiJobStatus.SUCCESS,
+            AiJob.session_id.isnot(None),
+            AiJob.context_json["source_thread_ids"].as_string().is_(None),
         )
-        .order_by(SddAiJob.created_at.desc())
+        .order_by(AiJob.created_at.desc())
         .first()
     )
     if not row:

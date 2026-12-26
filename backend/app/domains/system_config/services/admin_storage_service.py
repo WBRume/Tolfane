@@ -18,9 +18,9 @@ from app.core.redis_client import get_redis_client
 from app.core.storage_stats import SCAN_INTERVAL_SECONDS, UsageCache, scan_directory, volume_capacity
 from app.core.timestamps import utc_isoformat
 from app.domains.auth.models.user import Workspace
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 from app.workspace_host import client, maintenance
 from app.workspace_host.repository import repo_key
 
@@ -101,9 +101,9 @@ def _node_stats(refresh_usage: bool) -> dict:
 def _task_counts(db) -> dict:
     counts: Counter[str] = Counter({"total": 0, "server": 0, "local": 0, "running": 0})
     statuses: Counter[str] = Counter()
-    rows = db.query(SddTask.execution_location, SddTask.status, func.count(SddTask.id)).group_by(
-        SddTask.execution_location,
-        SddTask.status,
+    rows = db.query(Task.execution_location, Task.status, func.count(Task.id)).group_by(
+        Task.execution_location,
+        Task.status,
     )
     for location, status, count in rows:
         counts["total"] += count
@@ -121,9 +121,9 @@ def _enrich_tasks(db, node: dict) -> None:
     details = {}
     for offset in range(0, len(ids), 500):
         rows = (
-            db.query(SddTask.id, SddTask.name, SddTask.status, SddTask.updated_at, SddTask.workspace_id, Workspace.name)
-            .join(Workspace, Workspace.id == SddTask.workspace_id)
-            .filter(SddTask.id.in_(ids[offset : offset + 500]))
+            db.query(Task.id, Task.name, Task.status, Task.updated_at, Task.workspace_id, Workspace.name)
+            .join(Workspace, Workspace.id == Task.workspace_id)
+            .filter(Task.id.in_(ids[offset : offset + 500]))
         )
         details.update(
             {
@@ -152,10 +152,10 @@ def _enrich_repositories(db, node: dict) -> None:
     )
     legacy = db.query(Workspace.git_repo_url).filter(*bound_here, Workspace.git_repo_url.isnot(None))
     current = (
-        db.query(SddWorkspaceRepository.repo_url)
+        db.query(WorkspaceRepository.repo_url)
         .join(
             Workspace,
-            Workspace.id == SddWorkspaceRepository.workspace_id,
+            Workspace.id == WorkspaceRepository.workspace_id,
         )
         .filter(*bound_here)
     )

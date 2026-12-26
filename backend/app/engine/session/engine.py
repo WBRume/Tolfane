@@ -40,7 +40,7 @@ from app.config import settings
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
 from app.core.offload import run_db, run_git_job
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.skill.services import skill_runtime_trace_service
 from app.domains.task.models.log import LogType
 from app.domains.task.models.session_turn import TaskSessionTurn, TaskSessionTurnStatus
@@ -92,7 +92,7 @@ class TaskAgentEngine:
     """
     任务 Agent 引擎：
     - 每个任务对应一个引擎实例
-    - 引擎调度 agent backend，所有 SDD 流程由 agent backend 接管
+    - 引擎调度 agent backend，任务流程由 agent backend 接管
     - 解析统一事件流，批量持久化并推送到前端 WebSocket
     """
 
@@ -539,7 +539,7 @@ class TaskAgentEngine:
         if not gate or not gate.job_id or not turn_id:
             return
         with SessionLocal.begin() as db:
-            job = lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=gate.job_id))
+            job = lock_job_in_txn(db, db.query(AiJob).filter_by(id=gate.job_id))
             if not job or job.session_turn_id != turn_id or not gate.fence_sync(db):
                 return
             turn = (

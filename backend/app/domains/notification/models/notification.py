@@ -12,8 +12,8 @@ from app.database import Base
 from app.domains.auth.models.user import generate_uuid
 
 
-class SddUserNotification(Base):
-    __tablename__ = "sdd_user_notifications"
+class UserNotification(Base):
+    __tablename__ = "user_notifications"
     __table_args__ = (
         Index("ix_notifications_recipient_created", "recipient_user_id", "created_at", "id"),
         Index("ix_notifications_recipient_unread", "recipient_user_id", "read_at", "created_at", "id"),

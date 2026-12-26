@@ -207,7 +207,7 @@ describe('guided task creation', () => {
     const getRepoMapping = vi.fn(async ({ remoteUrl }: { remoteUrl: string }) => ({
       localPath: remoteUrl === repos[0]!.repo_url ? 'G:/web' : '  ',
     }))
-    vi.stubGlobal('sddDesktop', { config: { getRepoMapping } })
+    vi.stubGlobal('desktopApi', { config: { getRepoMapping } })
     await open()
     useAuthStore().setUser({ id: 'developer', email: 'developer@example.com', display_name: 'Developer' })
     await fillContent()

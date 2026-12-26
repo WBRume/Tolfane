@@ -217,7 +217,7 @@ export function useWorkspaceCanvas(workspaceId: string, getQuarter: () => string
   onMounted(() => {
     connect()
     initialLoadTimer = setTimeout(() => { if (!snapshot.value && !reading) void refresh() }, 2000)
-    window.addEventListener('sdd-server-changed', connect)
+    window.addEventListener('api:server-changed', connect)
   })
   watch(getQuarter, quarter => {
     if (quarter && quarter !== snapshot.value?.quarter?.id) {
@@ -236,7 +236,7 @@ export function useWorkspaceCanvas(workspaceId: string, getQuarter: () => string
     clearTimeout(initialLoadTimer)
     clearTimeout(refreshTimer)
     closeSocket()
-    window.removeEventListener('sdd-server-changed', connect)
+    window.removeEventListener('api:server-changed', connect)
   })
 
   return { snapshot, loading, saving, syncError, saveError, canRetry, planFiles, readingPlans, onlineViewers,

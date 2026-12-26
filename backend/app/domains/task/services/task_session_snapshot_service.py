@@ -677,7 +677,7 @@ def _fork_dsh_session_sync(session_id: str, target_cwd: str) -> str | None:
         # A task may have a session id before its first provider event.  In
         # that case there is no persisted DSH session to fork.
         return None
-    new_id = f"session-tf-revert-{uuid.uuid4().hex}"
+    new_id = f"session-revert-{uuid.uuid4().hex}"
     try:
         session_files.fork_session_log(
             _dsh_root(),

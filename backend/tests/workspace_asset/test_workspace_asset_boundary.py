@@ -10,8 +10,8 @@ from sqlalchemy.pool import StaticPool
 import app.domains.api_mock.models.api_mock
 import app.domains.task.models.test_result  # noqa: F401
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
-from app.domains.asset.models.asset import AssetType, SddAsset
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
+from app.domains.asset.models.asset import Asset, AssetType
 from app.domains.auth.models.user import (
     User,
     Workspace,
@@ -19,32 +19,32 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.task.models.task import (
+    PlanNode,
     PlanNodeStatus,
-    SddPlanNode,
-    SddTask,
+    Task,
     TaskStatus,
 )
 from app.domains.workspace_asset.models.workspace_asset import (
+    AiOutput,
     AiOutputType,
+    Clarification,
     ClarificationStatus,
+    Decision,
     DecisionStatus,
+    Evidence,
     EvidenceSourceType,
     EvidenceStatus,
     EvidenceType,
+    HumanDelta,
     HumanDeltaStatus,
+    HumanReview,
     HumanReviewStatus,
+    KnowledgeAsset,
     KnowledgeAssetStatus,
     KnowledgeAssetType,
+    Requirement,
     RequirementStatus,
-    SddAiOutput,
-    SddClarification,
-    SddDecision,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddKnowledgeAsset,
-    SddRequirement,
-    SddTaskRequirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.routers import workspace_asset as workspace_asset_router
@@ -85,7 +85,7 @@ def _seed_workspace(db, workspace_id="ws-1", task_id="task-1"):
         permissions_json="[]",
         is_expert=True,
     )
-    task = SddTask(
+    task = Task(
         id=task_id,
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -102,14 +102,14 @@ def _seed_workspace(db, workspace_id="ws-1", task_id="task-1"):
 def test_workspace_asset_models_express_minimum_domain_boundaries():
     engine, SessionLocal = _build_db()
     try:
-        assert "sdd_requirements" in Base.metadata.tables
-        assert "sdd_evidence" in Base.metadata.tables
-        assert "sdd_knowledge_assets" in Base.metadata.tables
-        assert "sdd_traceability" not in Base.metadata.tables
+        assert "requirements" in Base.metadata.tables
+        assert "evidence" in Base.metadata.tables
+        assert "knowledge_assets" in Base.metadata.tables
+        assert "traceability" not in Base.metadata.tables
 
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_workspace(db)
-            requirement = SddRequirement(
+            requirement = Requirement(
                 id="req-1",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -118,7 +118,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 source_kind="manual",
                 source_ref="REQ-1",
             )
-            link = SddTaskRequirement(
+            link = TaskRequirement(
                 id="link-1",
                 workspace_id=workspace.id,
                 requirement_id=requirement.id,
@@ -126,7 +126,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 relation_type=TaskRequirementRelationType.COVERS,
                 created_by_id=user.id,
             )
-            spec_asset = SddAsset(
+            spec_asset = Asset(
                 id="spec-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -139,7 +139,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                     "acceptance_criteria": ["Reject invalid payment state."],
                 },
             )
-            plan_asset = SddAsset(
+            plan_asset = Asset(
                 id="plan-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -152,7 +152,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                     "verification_methods": ["Run payment-state tests."],
                 },
             )
-            ai_job = SddAiJob(
+            ai_job = AiJob(
                 id="job-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -164,7 +164,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 result_json={"output_summary": "Proposed checkout validation patch."},
                 creator_id=user.id,
             )
-            ai_output = SddAiOutput(
+            ai_output = AiOutput(
                 id="output-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -172,7 +172,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 output_type=AiOutputType.PATCH,
                 title="AI patch proposal",
             )
-            review = SddHumanReview(
+            review = HumanReview(
                 id="review-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -180,7 +180,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 status=HumanReviewStatus.RESOLVED,
                 title="Manual review",
             )
-            delta = SddHumanDelta(
+            delta = HumanDelta(
                 id="delta-1",
                 workspace_id=workspace.id,
                 task_id=task.id,
@@ -189,7 +189,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 change_category="manual_adjustment",
                 change_reason="Manual final adjustment",
             )
-            evidence = SddEvidence(
+            evidence = Evidence(
                 id="evidence-1",
                 workspace_id=workspace.id,
                 requirement_id=requirement.id,
@@ -203,7 +203,7 @@ def test_workspace_asset_models_express_minimum_domain_boundaries():
                 source_ref="abc123",
                 title="Commit abc123",
             )
-            knowledge = SddKnowledgeAsset(
+            knowledge = KnowledgeAsset(
                 id="knowledge-1",
                 workspace_id=workspace.id,
                 promoted_by_id=user.id,
@@ -300,42 +300,42 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
             user, workspace, _task = _seed_workspace(db, workspace_id="ws-matrix", task_id="task-human-delta")
 
             requirements = [
-                SddRequirement(
+                Requirement(
                     id="req-missing",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
                     title="Requirement without task",
                     status=RequirementStatus.ACTIVE,
                 ),
-                SddRequirement(
+                Requirement(
                     id="req-spec",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
                     title="Requirement with spec",
                     status=RequirementStatus.ACTIVE,
                 ),
-                SddRequirement(
+                Requirement(
                     id="req-evidence-missing",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
                     title="Requirement waiting evidence",
                     status=RequirementStatus.ACTIVE,
                 ),
-                SddRequirement(
+                Requirement(
                     id="req-clarification",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
                     title="Requirement needing clarification",
                     status=RequirementStatus.ACTIVE,
                 ),
-                SddRequirement(
+                Requirement(
                     id="req-rejected",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
                     title="Requirement rejected by decision",
                     status=RequirementStatus.ACTIVE,
                 ),
-                SddRequirement(
+                Requirement(
                     id="req-verified",
                     workspace_id=workspace.id,
                     created_by_id=user.id,
@@ -344,7 +344,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                 ),
             ]
             tasks = [
-                SddTask(
+                Task(
                     id="task-spec",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -352,7 +352,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     project_path="G:/repo",
                     status=TaskStatus.RUNNING,
                 ),
-                SddTask(
+                Task(
                     id="task-evidence-missing",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -360,7 +360,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     project_path="G:/repo",
                     status=TaskStatus.RUNNING,
                 ),
-                SddTask(
+                Task(
                     id="task-clarification",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -368,7 +368,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     project_path="G:/repo",
                     status=TaskStatus.RUNNING,
                 ),
-                SddTask(
+                Task(
                     id="task-rejected",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -376,7 +376,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     project_path="G:/repo",
                     status=TaskStatus.RUNNING,
                 ),
-                SddTask(
+                Task(
                     id="task-verified",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -386,7 +386,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                 ),
             ]
             links = [
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-human-delta",
                     workspace_id=workspace.id,
                     requirement_id="req-spec",
@@ -394,7 +394,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     relation_type=TaskRequirementRelationType.COVERS,
                     created_by_id=user.id,
                 ),
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-spec",
                     workspace_id=workspace.id,
                     requirement_id="req-spec",
@@ -402,7 +402,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     relation_type=TaskRequirementRelationType.COVERS,
                     created_by_id=user.id,
                 ),
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-evidence-missing",
                     workspace_id=workspace.id,
                     requirement_id="req-evidence-missing",
@@ -410,7 +410,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     relation_type=TaskRequirementRelationType.COVERS,
                     created_by_id=user.id,
                 ),
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-clarification",
                     workspace_id=workspace.id,
                     requirement_id="req-clarification",
@@ -418,7 +418,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     relation_type=TaskRequirementRelationType.COVERS,
                     created_by_id=user.id,
                 ),
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-rejected",
                     workspace_id=workspace.id,
                     requirement_id="req-rejected",
@@ -426,7 +426,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     relation_type=TaskRequirementRelationType.COVERS,
                     created_by_id=user.id,
                 ),
-                SddTaskRequirement(
+                TaskRequirement(
                     id="link-verified",
                     workspace_id=workspace.id,
                     requirement_id="req-verified",
@@ -435,7 +435,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                     created_by_id=user.id,
                 ),
             ]
-            spec_asset = SddAsset(
+            spec_asset = Asset(
                 id="matrix-spec-asset",
                 workspace_id=workspace.id,
                 task_id="task-spec",
@@ -443,7 +443,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                 asset_type=AssetType.SPEC,
                 name="Spec asset",
             )
-            plan_asset = SddAsset(
+            plan_asset = Asset(
                 id="matrix-plan-asset",
                 workspace_id=workspace.id,
                 task_id="task-evidence-missing",
@@ -451,28 +451,28 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                 asset_type=AssetType.PLAN,
                 name="Plan asset",
             )
-            delta = SddHumanDelta(
+            delta = HumanDelta(
                 id="matrix-delta",
                 workspace_id=workspace.id,
                 task_id="task-human-delta",
                 created_by_id=user.id,
                 status=HumanDeltaStatus.READY,
             )
-            clarification = SddClarification(
+            clarification = Clarification(
                 id="matrix-clarification",
                 workspace_id=workspace.id,
                 task_id="task-clarification",
                 status=ClarificationStatus.OPEN,
                 question="Which payment states are valid?",
             )
-            decision = SddDecision(
+            decision = Decision(
                 id="matrix-decision",
                 workspace_id=workspace.id,
                 task_id="task-rejected",
                 status=DecisionStatus.REJECTED,
                 title="Reject current approach",
             )
-            ordinary_evidence = SddEvidence(
+            ordinary_evidence = Evidence(
                 id="matrix-ordinary-evidence",
                 workspace_id=workspace.id,
                 requirement_id="req-rejected",
@@ -481,7 +481,7 @@ def test_spec_coverage_matrix_derives_conservative_statuses():
                 source_type=EvidenceSourceType.COMMIT,
                 source_uri="https://example.com/commit/rejected",
             )
-            human_confirmation = SddEvidence(
+            human_confirmation = Evidence(
                 id="matrix-human-confirmation",
                 workspace_id=workspace.id,
                 requirement_id="req-verified",
@@ -532,7 +532,7 @@ def test_workspace_asset_read_only_api_returns_real_empty_boundaries():
     try:
         with _session(SessionLocal) as db:
             user, workspace, _task = _seed_workspace(db, workspace_id="ws-empty", task_id="task-empty")
-            db.query(SddTask).filter(SddTask.id == "task-empty").delete()
+            db.query(Task).filter(Task.id == "task-empty").delete()
             db.commit()
 
         client = TestClient(_build_app(SessionLocal, user))
@@ -569,7 +569,7 @@ def test_workspace_asset_tasks_pagination_and_filtering():
         with _session(SessionLocal) as db:
             user, workspace, _task = _seed_workspace(db, workspace_id="ws-tasks", task_id="task-1")
             tasks = [
-                SddTask(
+                Task(
                     id=f"task-multi-{i}",
                     workspace_id=workspace.id,
                     creator_id=user.id,
@@ -606,7 +606,7 @@ def _seed_stats_fixtures(db, workspace, user):
     """task-a: 2 需求 + 未确认证据（缺证据）；task-b: 1 需求 + 已确认证据；
     task-c / seed 任务：无需求关联（不应计入 evidence_missing）。"""
     tasks = [
-        SddTask(
+        Task(
             id=f"task-{k}",
             workspace_id=workspace.id,
             creator_id=user.id,
@@ -621,7 +621,7 @@ def _seed_stats_fixtures(db, workspace, user):
 
     db.add_all(
         [
-            SddRequirement(
+            Requirement(
                 id=f"req-{i}",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -635,7 +635,7 @@ def _seed_stats_fixtures(db, workspace, user):
     )
     db.add_all(
         [
-            SddTaskRequirement(
+            TaskRequirement(
                 id="link-a1",
                 workspace_id=workspace.id,
                 requirement_id="req-0",
@@ -643,7 +643,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 relation_type=TaskRequirementRelationType.COVERS,
                 created_by_id=user.id,
             ),
-            SddTaskRequirement(
+            TaskRequirement(
                 id="link-a2",
                 workspace_id=workspace.id,
                 requirement_id="req-1",
@@ -651,7 +651,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 relation_type=TaskRequirementRelationType.COVERS,
                 created_by_id=user.id,
             ),
-            SddTaskRequirement(
+            TaskRequirement(
                 id="link-b1",
                 workspace_id=workspace.id,
                 requirement_id="req-2",
@@ -663,7 +663,7 @@ def _seed_stats_fixtures(db, workspace, user):
     )
     db.add_all(
         [
-            SddEvidence(
+            Evidence(
                 id="ev-a",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -671,7 +671,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 evidence_type=EvidenceType.CODE,
                 source_type=EvidenceSourceType.OTHER,
             ),
-            SddEvidence(
+            Evidence(
                 id="ev-b",
                 workspace_id=workspace.id,
                 task_id="task-b",
@@ -683,7 +683,7 @@ def _seed_stats_fixtures(db, workspace, user):
     )
     db.add_all(
         [
-            SddAsset(
+            Asset(
                 id="spec-a1",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -691,7 +691,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 asset_type=AssetType.SPEC,
                 name="spec1",
             ),
-            SddAsset(
+            Asset(
                 id="spec-a2",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -699,7 +699,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 asset_type=AssetType.SPEC,
                 name="spec2",
             ),
-            SddAsset(
+            Asset(
                 id="plan-a1",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -707,7 +707,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 asset_type=AssetType.PLAN,
                 name="plan1",
             ),
-            SddPlanNode(
+            PlanNode(
                 id="pn-a1",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -715,7 +715,7 @@ def _seed_stats_fixtures(db, workspace, user):
                 title="node1",
                 status=PlanNodeStatus.PENDING,
             ),
-            SddPlanNode(
+            PlanNode(
                 id="pn-a2",
                 workspace_id=workspace.id,
                 task_id="task-a",
@@ -748,7 +748,7 @@ def test_workspace_asset_tasks_stats_evidence_missing_uses_sql():
             # 批量 GROUP BY 与逐任务 count 的单任务路径结果一致
             assert by_id["task-a"].spec_count == 2
             assert by_id["task-a"].plan_count == 3
-            fallback = task_summary(db, db.query(SddTask).filter(SddTask.id == "task-a").one())
+            fallback = task_summary(db, db.query(Task).filter(Task.id == "task-a").one())
             assert fallback.spec_count == by_id["task-a"].spec_count
             assert fallback.plan_count == by_id["task-a"].plan_count
     finally:

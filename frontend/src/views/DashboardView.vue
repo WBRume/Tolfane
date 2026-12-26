@@ -31,8 +31,8 @@ const dioramaAccess = computed(() => {
     : null
 })
 const onServerChanged = () => { server.value = getApiServerUrl() }
-window.addEventListener('sdd-server-changed', onServerChanged)
-onScopeDispose(() => window.removeEventListener('sdd-server-changed', onServerChanged))
+window.addEventListener('api:server-changed', onServerChanged)
+onScopeDispose(() => window.removeEventListener('api:server-changed', onServerChanged))
 
 const emptyOverview = {
   total_tasks: 0,

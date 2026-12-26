@@ -115,24 +115,24 @@ def finish(db, model, job, status="done", error=None):
 
 def current_document(db, key):
     from app.domains.auth.models.user import Workspace
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
     from app.domains.task.models.chat import ChatMessage
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     kind, source_id = key.split(":", 1)
     from app.domains.diagnosis_playbook.models import PlaybookSpec
 
-    model = {"message": ChatMessage, "task": SddTask, "case": SddCase, "playbook": PlaybookSpec}[kind]
+    model = {"message": ChatMessage, "task": Task, "case": Case, "playbook": PlaybookSpec}[kind]
     # Existing source row lock serializes first state creation with ordinary source writes.
     if kind == "message":
         parent = db.query(ChatMessage.task_id).filter(ChatMessage.id == source_id).first()
         if parent:
-            db.query(SddTask.id).filter(SddTask.id == parent[0]).with_for_update().first()
+            db.query(Task.id).filter(Task.id == parent[0]).with_for_update().first()
     source = db.query(model).filter(model.id == source_id).with_for_update().first()
     if source is not None and (
         db.query(Workspace.id).filter(Workspace.id == source.workspace_id).first() is None
         or kind == "message"
-        and db.query(SddTask.id).filter(SddTask.id == source.task_id).first() is None
+        and db.query(Task.id).filter(Task.id == source.task_id).first() is None
     ):
         source = None
     state = db.query(SearchDocumentState).filter(SearchDocumentState.entity_key == key).with_for_update().first()

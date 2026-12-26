@@ -25,7 +25,7 @@ from app.agents.domain_tools.runtime import DomainToolLookup
 from app.core.distributed_lock import lock_task
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
 from app.core.offload import run_db_txn, run_file_job
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services.jobs import provider_turn, state
 from app.domains.ai.services.jobs.constants import (
@@ -61,9 +61,9 @@ from app.domains.ai.services.jobs.store import (
     job_kind_from_job,
 )
 from app.domains.asset.models.asset import (
+    AssetResolutionProposal,
+    AssetThread,
     AssetThreadMessageRole,
-    SddAssetResolutionProposal,
-    SddAssetThread,
 )
 from app.domains.asset.schemas.revision import DocxRegionsReply, DocxRevisionRequest, TextSourceRewrite
 from app.domains.asset.services import asset_discussion_service, asset_resolution_service
@@ -103,12 +103,12 @@ def _prepare_asset_thread_context_sync(
     只做读取与轻量状态推进，返回纯数据；CLI 前后的其余 DB 段各自独立事务。
     """
     job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .options(
-            joinedload(SddAiJob.thread).joinedload(SddAssetThread.task),
-            joinedload(SddAiJob.thread).joinedload(SddAssetThread.asset),
+            joinedload(AiJob.thread).joinedload(AssetThread.task),
+            joinedload(AiJob.thread).joinedload(AssetThread.asset),
         )
-        .filter(SddAiJob.id == job_id)
+        .filter(AiJob.id == job_id)
         .first()
     )
     if not job or job.channel != AiJobChannel.ASSET_THREAD:
@@ -259,10 +259,10 @@ def _build_rewrite_run(db, base, thread, task, run_state):
         raise ValueError("proposal_id is required for rewrite job")
 
     proposal = (
-        db.query(SddAssetResolutionProposal)
+        db.query(AssetResolutionProposal)
         .filter(
-            SddAssetResolutionProposal.id == proposal_id,
-            SddAssetResolutionProposal.thread_id == thread.id,
+            AssetResolutionProposal.id == proposal_id,
+            AssetResolutionProposal.thread_id == thread.id,
         )
         .first()
     )
@@ -490,7 +490,7 @@ def _persist_asset_rewrite_sync(
             lock_asset(db, thread.asset)
             if thread.asset.active_version_id != base["context_version_id"]:
                 raise ValueError("The published document changed while generating the revision")
-        proposal = db.query(SddAssetResolutionProposal).filter_by(id=proposal_id, thread_id=thread.id).first()
+        proposal = db.query(AssetResolutionProposal).filter_by(id=proposal_id, thread_id=thread.id).first()
         if not proposal:
             raise ValueError("Resolution proposal not found after rewrite")
         sources = proposal_sources.source_ids(proposal.proposed_patch_json)
@@ -599,7 +599,7 @@ def _persist_asset_failure_message_sync(
     error_text: str,
     run_token: str | None = None,
 ) -> dict[str, Any] | None:
-    failed_job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    failed_job = db.query(AiJob).filter(AiJob.id == job_id).first()
     if not failed_job or not failed_job.thread_id:
         return None
     if not attempt_is_current_sync(db, job_id=job_id, run_token=run_token):

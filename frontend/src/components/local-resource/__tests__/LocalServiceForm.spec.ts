@@ -8,7 +8,7 @@ import api from '@/utils/api'
 import { readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
 import { useLocalServiceConnectionsStore } from '@/stores/localServiceConnections'
 import { useLocalAgentStore } from '@/stores/localAgent'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 
 const desktopMock = vi.hoisted(() => ({
   platform: 'win32',
@@ -39,7 +39,7 @@ const desktopMock = vi.hoisted(() => ({
 
 vi.mock('@/utils/runtime', () => ({
   isDesktop: () => true,
-  getSddDesktop: vi.fn(() => desktopMock),
+  getDesktopApi: vi.fn(() => desktopMock),
 }))
 
 vi.mock('@/utils/api', () => ({
@@ -57,7 +57,7 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    vi.mocked(getSddDesktop).mockReturnValue(desktopMock as any)
+    vi.mocked(getDesktopApi).mockReturnValue(desktopMock as any)
     vi.spyOn(ElMessage, 'success').mockReturnValue({ close: vi.fn() })
     vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '新建本地服务', action: 'confirm' } as any)
     localStorage.clear()
@@ -136,7 +136,7 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
   })
 
   it('shows a desktop-only notice in browsers without loading or saving local resources', async () => {
-    vi.mocked(getSddDesktop).mockReturnValue(null)
+    vi.mocked(getDesktopApi).mockReturnValue(null)
     const wrapper = mount(LocalServiceForm, { props: { workspaceId: 'ws-123' } })
     await flushPromises()
     expect(wrapper.text()).toContain('请使用 Tolfane 客户端')

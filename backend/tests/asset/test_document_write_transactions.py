@@ -11,13 +11,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.domains.asset.models.asset import SddAsset, SddAssetResolutionProposal, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetResolutionProposal, AssetVersion
 from app.domains.asset.schemas.asset import AssetManualEditBlockRequest, AssetResolutionApplyRequest
 from app.domains.asset.services import asset_discussion_service, asset_resolution_service
 from app.domains.asset.services.document import repository, storage, transactions, versioning
 from app.domains.asset.services.review import manual_edit, resolutions
 from app.domains.asset.services.review.errors import ReviewError
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.workspace_host.layout import segment
 from tests.postgres_support import temporary_postgres_schema
 from tests.workspace_asset.test_workspace_asset_boundary import _seed_workspace
@@ -75,12 +75,12 @@ def _install_sqlite_write_locks(monkeypatch):
 
     def sqlite_lock_asset(db, asset):
         with db.no_autoflush:
-            db.execute(update(SddAsset).where(SddAsset.id == asset.id).values(id=SddAsset.id))
+            db.execute(update(Asset).where(Asset.id == asset.id).values(id=Asset.id))
         lock_asset(db, asset)
 
     def sqlite_lock_task(db, task):
         with db.no_autoflush:
-            db.execute(update(SddTask).where(SddTask.id == task.id).values(id=SddTask.id))
+            db.execute(update(Task).where(Task.id == task.id).values(id=Task.id))
         lock_task(db, task)
 
     monkeypatch.setattr(transactions, "lock_asset", sqlite_lock_asset)
@@ -89,14 +89,14 @@ def _install_sqlite_write_locks(monkeypatch):
 
 def _edit(db, ids, text="# Edited\n"):
     _task_id, asset_id, base_id, user_id = ids
-    asset = db.get(SddAsset, asset_id)
+    asset = db.get(Asset, asset_id)
     return versioning.create_asset_version_from_normalized_content(
         db, asset, creator_id=user_id, normalized_markdown=text, base_version_id=base_id
     )
 
 
 def _assert_original(db, ids):
-    original = db.get(SddAssetVersion, ids[2])
+    original = db.get(AssetVersion, ids[2])
     assert Path(original.original_path).read_bytes() == SPEC
     return original
 
@@ -110,7 +110,7 @@ def test_uncommitted_original_is_removed_without_touching_history(document_db, e
         path = Path(version.original_path)
         assert path.is_file()
         if end == "commit_failure":
-            db.add(SddAssetVersion(asset_id=ids[1], version_no=2, created_by=ids[3]))
+            db.add(AssetVersion(asset_id=ids[1], version_no=2, created_by=ids[3]))
             with pytest.raises(IntegrityError):
                 db.commit()
             # A failed flush rolls back the DB before the explicit Session rollback.
@@ -124,8 +124,8 @@ def test_uncommitted_original_is_removed_without_touching_history(document_db, e
         assert not path.parent.exists()
         with factory() as check:
             _assert_original(check, ids)
-            assert check.get(SddAsset, ids[1]).active_version_id == ids[2]
-            assert check.query(SddAssetVersion).count() == 1
+            assert check.get(Asset, ids[1]).active_version_id == ids[2]
+            assert check.query(AssetVersion).count() == 1
     finally:
         db.close()
 
@@ -137,7 +137,7 @@ def test_committed_original_survives_session_reuse_and_close(document_db):
         path = Path(version.original_path)
         assert path.parent.name == version.id
         db.commit()
-        db.get(SddAsset, ids[1])
+        db.get(Asset, ids[1])
         db.rollback()
     assert path.read_text() == "# Edited\n"
 
@@ -147,7 +147,7 @@ def test_savepoint_commit_keeps_file_owned_by_outer_transaction(document_db, com
     factory, ids = document_db
     with factory() as db:
         # Ensure an outer DB transaction also on sqlite3's legacy SAVEPOINT handling.
-        transactions.lock_asset(db, db.get(SddAsset, ids[1]))
+        transactions.lock_asset(db, db.get(Asset, ids[1]))
         with db.begin_nested():
             version = _edit(db, ids)
             path = Path(version.original_path)
@@ -158,7 +158,7 @@ def test_savepoint_commit_keeps_file_owned_by_outer_transaction(document_db, com
             db.rollback()
         assert path.exists() == commit_outer
         with factory() as check:
-            assert check.query(SddAssetVersion).count() == (2 if commit_outer else 1)
+            assert check.query(AssetVersion).count() == (2 if commit_outer else 1)
 
 
 def test_savepoint_rollback_removes_only_its_files(document_db):
@@ -193,8 +193,8 @@ def test_duplicate_version_number_cannot_overwrite_committed_original(document_d
 def test_exclusive_file_creation_preserves_existing_bytes(document_db):
     factory, ids = document_db
     with factory() as db:
-        task = db.get(SddTask, ids[0])
-        asset = db.get(SddAsset, ids[1])
+        task = db.get(Task, ids[0])
+        asset = db.get(Asset, ids[1])
         with pytest.raises(FileExistsError):
             storage.write_original_file(task, asset, ids[2], "spec.md", b"must not overwrite")
         _assert_original(db, ids)
@@ -227,7 +227,7 @@ def test_partial_original_is_removed_when_file_write_fails(document_db, monkeypa
 def test_stale_session_is_rechecked_before_writing(document_db, explicit_base):
     factory, ids = document_db
     with factory() as stale, factory() as writer:
-        asset = stale.get(SddAsset, ids[1])
+        asset = stale.get(Asset, ids[1])
         version = _edit(writer, ids)
         writer.commit()
         kwargs = {"base_version_id": ids[2]} if explicit_base else {}
@@ -236,20 +236,20 @@ def test_stale_session_is_rechecked_before_writing(document_db, explicit_base):
                 stale, asset, creator_id=ids[3], normalized_markdown="# Stale\n", **kwargs
             )
         stale.rollback()
-        assert stale.get(SddAsset, ids[1]).active_version_id == version.id
-        assert stale.query(SddAssetVersion).count() == 2
+        assert stale.get(Asset, ids[1]).active_version_id == version.id
+        assert stale.query(AssetVersion).count() == 2
 
 
 @pytest.mark.parametrize("operation", ["manual", "proposal"])
 def test_upload_wins_against_edit_prepared_from_stale_session(document_db, operation):
     factory, ids = document_db
     with factory() as db:
-        asset = db.get(SddAsset, ids[1])
-        original = db.get(SddAssetVersion, ids[2])
+        asset = db.get(Asset, ids[1])
+        original = db.get(AssetVersion, ids[2])
         thread = asset_discussion_service.create_thread(
             db, asset=asset, version=original, creator_id=ids[3], block_id="blk-2", body="Clarify"
         )
-        proposal = SddAssetResolutionProposal(thread_id=thread.id, base_version_id=original.id, creator_id=ids[3])
+        proposal = AssetResolutionProposal(thread_id=thread.id, base_version_id=original.id, creator_id=ids[3])
         db.add(proposal)
         db.commit()
         proposal_id, thread_id = proposal.id, thread.id
@@ -258,8 +258,8 @@ def test_upload_wins_against_edit_prepared_from_stale_session(document_db, opera
 
     def stale_edit():
         with factory() as db:
-            asset = db.get(SddAsset, ids[1])
-            proposal = db.get(SddAssetResolutionProposal, proposal_id)
+            asset = db.get(Asset, ids[1])
+            proposal = db.get(AssetResolutionProposal, proposal_id)
             thread = asset_discussion_service.get_thread(db, asset_id=asset.id, thread_id=thread_id)
             ready.set()
             assert start.wait(10)
@@ -288,7 +288,7 @@ def test_upload_wins_against_edit_prepared_from_stale_session(document_db, opera
         try:
             assert ready.wait(10)
             with factory() as writer:
-                task = writer.get(SddTask, ids[0])
+                task = writer.get(Task, ids[0])
                 _asset, winner = versioning.create_asset_version_from_upload(
                     writer, task, creator_id=ids[3], file_name="spec.md", file_content=b"# Upload\n\nWinner.\n"
                 )
@@ -301,10 +301,10 @@ def test_upload_wins_against_edit_prepared_from_stale_session(document_db, opera
         finally:
             start.set()
     with factory() as db:
-        assert db.get(SddAsset, ids[1]).active_version_id == winner.id
-        assert db.query(SddAssetVersion).count() == 2
+        assert db.get(Asset, ids[1]).active_version_id == winner.id
+        assert db.query(AssetVersion).count() == 2
         assert Path(winner.original_path).read_bytes() == b"# Upload\n\nWinner.\n"
-        assert db.get(SddAssetResolutionProposal, proposal_id).status.value == "draft"
+        assert db.get(AssetResolutionProposal, proposal_id).status.value == "draft"
         _assert_original(db, ids)
 
 
@@ -312,8 +312,8 @@ def test_simultaneous_first_uploads_reuse_one_asset(document_db):
     factory, ids = document_db
     with factory() as db:
         # Use a task without an existing document to exercise the creation lock.
-        task = db.get(SddTask, ids[0])
-        new_task = SddTask(
+        task = db.get(Task, ids[0])
+        new_task = Task(
             workspace_id=task.workspace_id,
             creator_id=ids[3],
             name="New document",
@@ -326,7 +326,7 @@ def test_simultaneous_first_uploads_reuse_one_asset(document_db):
 
     def upload(content):
         with factory() as db:
-            task = db.get(SddTask, task_id)
+            task = db.get(Task, task_id)
             barrier.wait(timeout=10)
             asset, version = versioning.create_asset_version_from_upload(
                 db, task, creator_id=ids[3], file_name="spec.md", file_content=content
@@ -350,7 +350,7 @@ def test_upload_waits_for_edit_and_then_uses_latest_version(document_db):
 
     def upload():
         with factory() as db:
-            task = db.get(SddTask, ids[0])
+            task = db.get(Task, ids[0])
             started.set()
             _asset, version = versioning.create_asset_version_from_upload(
                 db, task, creator_id=ids[3], file_name="spec.md", file_content=b"# Later upload\n"
@@ -359,7 +359,7 @@ def test_upload_waits_for_edit_and_then_uses_latest_version(document_db):
             return version
 
     with factory() as writer, ThreadPoolExecutor(max_workers=1) as pool:
-        asset = writer.get(SddAsset, ids[1])
+        asset = writer.get(Asset, ids[1])
         edited, _threads = manual_edit.manual_edit_block(
             writer, asset=asset, block_id="blk-2", new_text="Edited", actor_user_id=ids[3]
         )
@@ -382,13 +382,13 @@ def test_upload_waits_for_edit_and_then_uses_latest_version(document_db):
 def test_write_conflict_maps_to_review_http_conflict(document_db, monkeypatch, operation):
     factory, ids = document_db
     with factory() as db:
-        asset = db.get(SddAsset, ids[1])
+        asset = db.get(Asset, ids[1])
         workspace_id = asset.workspace_id
-        original = db.get(SddAssetVersion, ids[2])
+        original = db.get(AssetVersion, ids[2])
         thread = asset_discussion_service.create_thread(
             db, asset=asset, version=original, creator_id=ids[3], block_id="blk-2", body="Clarify"
         )
-        proposal = SddAssetResolutionProposal(thread_id=thread.id, base_version_id=original.id, creator_id=ids[3])
+        proposal = AssetResolutionProposal(thread_id=thread.id, base_version_id=original.id, creator_id=ids[3])
         db.add(proposal)
         db.commit()
 

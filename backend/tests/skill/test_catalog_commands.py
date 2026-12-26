@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.catalog.commands import update_skill_metadata
 from app.domains.skill.services.packages import storage as storage_service
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
@@ -12,7 +12,7 @@ from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed
 
 def seed_skill(db, storage_root):
     user, _workspace, _task = _seed_workspace(db)
-    skill = SddSkill(
+    skill = Skill(
         id="catalog-skill",
         name="Before",
         dimension=SkillDimension.GLOBAL,
@@ -101,6 +101,6 @@ def test_successful_rename_moves_package_and_persists_new_owner_path(tmp_path, m
             assert not directory.exists()
             assert Path(storage_service.package_abs_path(skill), "SKILL.md").is_file()
             db.expire_all()
-            assert db.get(SddSkill, "catalog-skill").name == "After"
+            assert db.get(Skill, "catalog-skill").name == "After"
     finally:
         engine.dispose()

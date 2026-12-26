@@ -137,7 +137,7 @@ def test_undo_invalidates_affected_evidence_and_downstream_confirmations(db):
 
 
 def test_active_agent_blocks_stage_changes_and_changed_claim_loses_approval(db):
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 
     task, user = setup(db)
     report(db, task)
@@ -153,7 +153,7 @@ def test_active_agent_blocks_stage_changes_and_changed_claim_loses_approval(db):
     changed[0]["verdict"] = "UNTESTED"
     value = report(db, task, hypotheses=changed)
     assert value["hypotheses"][0]["state"] == "PROPOSED"
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=task.workspace_id,
         task_id=task.id,
         channel=AiJobChannel.TASK_CHAT,

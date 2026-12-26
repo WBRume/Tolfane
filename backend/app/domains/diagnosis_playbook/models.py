@@ -25,7 +25,7 @@ class PlaybookRun(Base):
     __table_args__ = (UniqueConstraint("task_id", "idempotency_key", name="uq_playbook_attach_key"),)
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     spec_id = Column(String(36), ForeignKey("playbook_specs.id"), nullable=False)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     idempotency_key = Column(String(120), nullable=False)
@@ -46,7 +46,7 @@ class PlaybookRun(Base):
 
 class TaskPlaybookBinding(Base):
     __tablename__ = "task_playbook_bindings"
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     active_run_id = Column(String(36), ForeignKey("playbook_runs.id"), nullable=True)
 
 
@@ -55,7 +55,7 @@ class CasePlaybookLink(Base):
 
     __tablename__ = "case_playbook_links"
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    case_id = Column(String(36), ForeignKey("sdd_cases.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_id = Column(String(36), ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True)
     spec_id = Column(String(36), ForeignKey("playbook_specs.id"), nullable=True)
     # Historical provenance survives deletion of the execution that produced it.
     source_run_id = Column(

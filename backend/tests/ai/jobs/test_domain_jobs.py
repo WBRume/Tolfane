@@ -14,17 +14,17 @@ from sqlalchemy.orm import sessionmaker
 from app.agents import bind_agent_attempt, current_agent_attempt, reset_agent_attempt
 from app.agents.errors import AgentCancelledError
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services import queue_service
 from app.domains.ai.services.jobs import attempts, domain_jobs, queue_runner, reaper, registry, store
 from app.domains.ai.services.jobs.executors import domain_job
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError
-from app.domains.api_mock.models.api_mock import SddApiMockJob, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockJob, ApiMockProject
 from app.domains.api_mock.services import api_mock_service
 from app.domains.api_mock.services.api_mock import job_service
-from app.domains.skill.models.skill import SddSkillAnalysis, SkillAnalysisRefKind
+from app.domains.skill.models.skill import SkillAnalysis, SkillAnalysisRefKind
 from app.domains.skill.services import skill_analysis_service
-from app.domains.workflow.models.provision_job import ProvisionJobStatus, ProvisionJobType, SddProvisionJob
+from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobStatus, ProvisionJobType
 from app.domains.workflow.services import provision_job_service as provision
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 
@@ -67,7 +67,7 @@ def create_provision(factory, *, task_id="task"):
 
 def create_mock(factory, *, inputs=None):
     with factory() as db:
-        project = SddApiMockProject(
+        project = ApiMockProject(
             id="project",
             workspace_id="workspace",
             task_id="task",
@@ -87,7 +87,7 @@ def create_mock(factory, *, inputs=None):
 
 def claim(factory, job_id):
     with factory() as db:
-        queue = db.get(SddAiJob, job_id).queue_key
+        queue = db.get(AiJob, job_id).queue_key
     assert store.take_next_pending_job_id_sync(queue) == job_id
     assert store.take_next_pending_job_id_sync(queue) is None
     return queue, attempts.load_attempt_context_sync(job_id)
@@ -98,8 +98,8 @@ def test_retired_api_mock_jobs_stay_queued_and_hidden(execution_db):
     job_id = create_mock(factory)
     provision_id = create_provision(factory)
     with factory() as db:
-        job = db.get(SddAiJob, job_id)
-        assert store.list_pending_queue_keys_sync() == [db.get(SddAiJob, provision_id).queue_key]
+        job = db.get(AiJob, job_id)
+        assert store.list_pending_queue_keys_sync() == [db.get(AiJob, provision_id).queue_key]
         assert store.take_next_pending_job_id_sync(job.queue_key) is None
         assert queue_service.list_queue_jobs(db, user_id="user", source="api_mock")[1] == 0
         with pytest.raises(ValueError, match="Unsupported queue source"):
@@ -133,15 +133,15 @@ def test_skill_creation_and_retry_commit_execution_receipts(execution_db, monkey
         ids = [analysis.id, retry.id]
     with factory() as db:
         for job_id in ids:
-            assert db.get(SddSkillAnalysis, job_id) is not None
-            assert db.get(SddAiJob, job_id).context_json["job_kind"] == "SKILL_ANALYSIS"
+            assert db.get(SkillAnalysis, job_id) is not None
+            assert db.get(AiJob, job_id).context_json["job_kind"] == "SKILL_ANALYSIS"
     assert len(store.list_pending_queue_keys_sync()) == 1
 
 
 def test_receipt_rolls_back_with_business_row(execution_db):
     factory, _ = execution_db
     with factory() as db:
-        row = SddProvisionJob(id="rolled-back", job_type=ProvisionJobType.CREATE_TASK, creator_id="user")
+        row = ProvisionJob(id="rolled-back", job_type=ProvisionJobType.CREATE_TASK, creator_id="user")
         job_id = row.id
         row.execution = domain_jobs.enqueue(
             db,
@@ -156,8 +156,8 @@ def test_receipt_rolls_back_with_business_row(execution_db):
         db.flush()
         db.rollback()
     with factory() as db:
-        assert db.get(SddProvisionJob, job_id) is None
-        assert db.get(SddAiJob, job_id) is None
+        assert db.get(ProvisionJob, job_id) is None
+        assert db.get(AiJob, job_id) is None
 
 
 @pytest.mark.usefixtures("legacy_api_mock_queue")
@@ -174,7 +174,7 @@ def test_dispatch_after_restart_uses_persisted_import_inputs(execution_db, monke
         assert {key: params[key] for key in inputs} == inputs
         calls.append(received_id)
         with domain_jobs.business_session(factory) as db:
-            row = db.get(SddApiMockJob, job_id)
+            row = db.get(ApiMockJob, job_id)
             job_service._set_job_success(db, "project", row, {"endpoints_imported": 1}, "Imported")
 
     monkeypatch.setattr(api_mock_service, "run_import_job_background", run)
@@ -182,8 +182,8 @@ def test_dispatch_after_restart_uses_persisted_import_inputs(execution_db, monke
     asyncio.run(queue_runner.run_queue(queue))
     assert calls == [job_id]
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.SUCCESS
-        assert db.get(SddApiMockJob, job_id).result_json == {"endpoints_imported": 1}
+        assert db.get(AiJob, job_id).status == AiJobStatus.SUCCESS
+        assert db.get(ApiMockJob, job_id).result_json == {"endpoints_imported": 1}
 
 
 @pytest.mark.usefixtures("legacy_api_mock_queue")
@@ -195,7 +195,7 @@ def test_cancel_from_another_process_is_observed_without_local_event(execution_d
     script = """
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
-    db.execute('UPDATE sdd_ai_jobs SET cancel_requested_at = ? WHERE id = ?',
+    db.execute('UPDATE ai_jobs SET cancel_requested_at = ? WHERE id = ?',
                ('2026-11-09 00:00:00', sys.argv[2]))
 """
     subprocess.run([sys.executable, "-c", script, str(path), job_id], check=True, timeout=10)
@@ -204,29 +204,29 @@ with sqlite3.connect(sys.argv[1]) as db:
     try:
         assert domain_jobs.should_cancel()
         with domain_jobs.business_session(factory) as db:
-            row = db.get(SddApiMockJob, job_id)
+            row = db.get(ApiMockJob, job_id)
             with pytest.raises(AgentCancelledError):
                 job_service._set_job_success(db, "project", row, {"created_count": 9}, "Too late")
             db.rollback()
     finally:
         reset_agent_attempt(token)
     with factory() as db:
-        assert db.get(SddApiMockJob, job_id).status == AiJobStatus.RUNNING
-        assert db.get(SddAiJob, job_id).cancel_requested_at is not None
+        assert db.get(ApiMockJob, job_id).status == AiJobStatus.RUNNING
+        assert db.get(AiJob, job_id).cancel_requested_at is not None
 
 
 def test_cancel_queued_provision_runs_cleanup_before_terminal_receipt(execution_db, monkeypatch):
     factory, _ = execution_db
     job_id = create_provision(factory)
     with factory() as db:
-        assert provision.request_cancel(db, db.get(SddProvisionJob, job_id))
-        queue = db.get(SddAiJob, job_id).queue_key
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.PENDING
+        assert provision.request_cancel(db, db.get(ProvisionJob, job_id))
+        queue = db.get(AiJob, job_id).queue_key
+        assert db.get(AiJob, job_id).status == AiJobStatus.PENDING
     cleanups = []
 
     async def cleanup(**kwargs):
         with factory() as db:
-            assert db.get(SddAiJob, job_id).status == AiJobStatus.RUNNING
+            assert db.get(AiJob, job_id).status == AiJobStatus.RUNNING
         cleanups.append(kwargs["task_id"])
 
     monkeypatch.setattr(provision, "_workspace_uses_git", lambda _: False)
@@ -234,8 +234,8 @@ def test_cancel_queued_provision_runs_cleanup_before_terminal_receipt(execution_
     asyncio.run(queue_runner.run_queue(queue))
     assert cleanups == ["task"]
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.CANCELLED
-        row = db.get(SddProvisionJob, job_id)
+        assert db.get(AiJob, job_id).status == AiJobStatus.CANCELLED
+        row = db.get(ProvisionJob, job_id)
         assert row.status == AiJobStatus.CANCELLED
         assert row.stage == "CANCELLED"
 
@@ -246,7 +246,7 @@ def test_stale_attempt_cannot_commit_business_changes(execution_db, change):
     job_id = create_provision(factory)
     _, attempt = claim(factory, job_id)
     with factory() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         if change == "token":
             receipt.run_token = "replacement-attempt"
         elif change == "expired_lease":
@@ -261,7 +261,7 @@ def test_stale_attempt_cannot_commit_business_changes(execution_db, change):
     finally:
         reset_agent_attempt(token)
     with factory() as db:
-        assert db.get(SddAiJob, job_id).completion_json is None
+        assert db.get(AiJob, job_id).completion_json is None
 
 
 def test_other_process_with_valid_lease_is_not_reclaimed(execution_db):
@@ -269,7 +269,7 @@ def test_other_process_with_valid_lease_is_not_reclaimed(execution_db):
     job_id = create_provision(factory)
     claim(factory, job_id)
     with factory() as db:
-        db.get(SddAiJob, job_id).worker_boot_id = "another-live-process"
+        db.get(AiJob, job_id).worker_boot_id = "another-live-process"
         db.commit()
     assert reaper.list_reclaimable_jobs_sync() == []
 
@@ -281,12 +281,12 @@ def test_reaper_rechecks_eligibility_after_scan(execution_db, deferral):
     _, attempt = claim(factory, job_id)
     now = datetime.utcnow()
     with factory.begin() as db:
-        job = db.get(SddAiJob, job_id)
+        job = db.get(AiJob, job_id)
         job.lease_expires_at = now - timedelta(seconds=1)
     assert [candidate.job_id for candidate in reaper.list_reclaimable_jobs_sync()] == [job_id]
     with factory() as db:
         value = True if deferral == "manual_intervention_required" else now + timedelta(seconds=60)
-        setattr(db.get(SddAiJob, job_id), deferral, value)
+        setattr(db.get(AiJob, job_id), deferral, value)
         db.commit()
     assert reaper.list_reclaimable_jobs_sync() == []
     assert reaper.adopt_reclaimable_job_sync(job_id, attempt.run_token, "reaper-token", "LEASE_EXPIRED") is None
@@ -298,7 +298,7 @@ def test_recovery_requeues_or_finishes_business_state(execution_db, monkeypatch,
     job_id = create_provision(factory)
     queue, old_attempt = claim(factory, job_id)
     with factory() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         receipt.lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
         if exhausted:
             receipt.attempt_count = receipt.max_attempts
@@ -310,10 +310,10 @@ def test_recovery_requeues_or_finishes_business_state(execution_db, monkeypatch,
     monkeypatch.setattr(reaper, "stop_attempt_processes", stop)
     assert asyncio.run(reaper.reap_stale_jobs()) == 1
     with factory() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         assert receipt.run_token is None
         assert receipt.status == (AiJobStatus.FAILED if exhausted else AiJobStatus.PENDING)
-        assert db.get(SddProvisionJob, job_id).status.value == receipt.status.value
+        assert db.get(ProvisionJob, job_id).status.value == receipt.status.value
     if not exhausted:
         assert store.take_next_pending_job_id_sync(queue) == job_id
         assert attempts.load_attempt_context_sync(job_id).run_token != old_attempt.run_token
@@ -349,15 +349,15 @@ def test_cancellation_during_worker_start_converges_receipt(execution_db, monkey
     factory, _ = execution_db
     job_id = create_mock(factory)
     with factory() as db:
-        row = db.get(SddApiMockJob, job_id)
+        row = db.get(ApiMockJob, job_id)
         db.commit()
         job_service.request_job_cancel(db, "project", job_id)
-        queue = db.get(SddAiJob, job_id).queue_key
-    monkeypatch.setattr(api_mock_service, "ensure_project", lambda db, *_: db.get(SddApiMockProject, "project"))
+        queue = db.get(AiJob, job_id).queue_key
+    monkeypatch.setattr(api_mock_service, "ensure_project", lambda db, *_: db.get(ApiMockProject, "project"))
     asyncio.run(queue_runner.run_queue(queue))
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.CANCELLED
-        row = db.get(SddApiMockJob, job_id)
+        assert db.get(AiJob, job_id).status == AiJobStatus.CANCELLED
+        row = db.get(ApiMockJob, job_id)
         assert row.status == AiJobStatus.CANCELLED
         assert row.execution.cancel_requested_at is not None
 
@@ -370,7 +370,7 @@ def test_cancel_after_business_commit_preserves_success(execution_db):
     token = bind_agent_attempt(attempt)
     try:
         with domain_jobs.business_session(factory) as db:
-            row = db.get(SddApiMockJob, job_id)
+            row = db.get(ApiMockJob, job_id)
             job_service._set_job_success(db, "project", row, {"endpoints_imported": 2}, "Imported")
     finally:
         reset_agent_attempt(token)
@@ -378,7 +378,7 @@ def test_cancel_after_business_commit_preserves_success(execution_db):
         row = job_service.request_job_cancel(db, "project", job_id)
         assert row.status == AiJobStatus.RUNNING
         assert row.execution.completion_json["outcome"] == "SUCCESS"
-        assert db.get(SddAiJob, job_id).cancel_requested_at is None
+        assert db.get(AiJob, job_id).cancel_requested_at is None
         assert row.result_json == {"endpoints_imported": 2}
 
 
@@ -401,20 +401,20 @@ def test_worker_shutdown_preserves_domain_job_for_recovery(execution_db):
             ),
         )
         db.commit()
-        assert db.get(SddAiJob, job_id).cancel_requested_at is None
+        assert db.get(AiJob, job_id).cancel_requested_at is None
     attempts.finish_termination_sync(
         job_id, attempt.run_token, confirmed_dead=True, reason="WORKER_SHUTDOWN", failure_code="WORKER_SHUTDOWN"
     )
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.PENDING
-        assert db.get(SddProvisionJob, job_id).status == ProvisionJobStatus.PENDING
+        assert db.get(AiJob, job_id).status == AiJobStatus.PENDING
+        assert db.get(ProvisionJob, job_id).status == ProvisionJobStatus.PENDING
 
 
 def test_provision_dispatch_preserves_application_loop(execution_db, monkeypatch):
     factory, _ = execution_db
     job_id = create_provision(factory)
     with factory() as db:
-        queue = db.get(SddAiJob, job_id).queue_key
+        queue = db.get(AiJob, job_id).queue_key
 
     async def run():
         expected = asyncio.get_running_loop()
@@ -428,14 +428,14 @@ def test_provision_dispatch_preserves_application_loop(execution_db, monkeypatch
 
     asyncio.run(run())
     with factory() as db:
-        assert db.get(SddAiJob, job_id).status == AiJobStatus.SUCCESS
+        assert db.get(AiJob, job_id).status == AiJobStatus.SUCCESS
 
 
 def test_auto_mock_target_and_execution_input_commit_together(execution_db):
     factory, _ = execution_db
     create_mock(factory)
     with factory() as db:
-        project = db.get(SddApiMockProject, "project")
+        project = db.get(ApiMockProject, "project")
         job_id = job_service.create_job(
             db,
             project,
@@ -444,5 +444,5 @@ def test_auto_mock_target_and_execution_input_commit_together(execution_db):
             execution_input={"endpoint_id": "endpoint"},
         ).id
     with factory() as db:
-        assert db.get(SddApiMockJob, job_id).result_json["target_endpoint_id"] == "endpoint"
-        assert db.get(SddAiJob, job_id).context_json["inputs"]["endpoint_id"] == "endpoint"
+        assert db.get(ApiMockJob, job_id).result_json["target_endpoint_id"] == "endpoint"
+        assert db.get(AiJob, job_id).context_json["inputs"]["endpoint_id"] == "endpoint"

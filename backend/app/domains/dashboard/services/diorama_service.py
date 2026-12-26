@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy import func, or_, select, union_all
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember
 from app.domains.dashboard.schemas.diorama import (
     DashboardDioramaResponse,
@@ -41,16 +41,16 @@ from app.domains.dashboard.services.diorama_repository import (
 )
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask
-from app.domains.task.models.task_repository import SddTaskRepository
+from app.domains.task.models.task import Task
+from app.domains.task.models.task_repository import TaskRepository
 from app.domains.task.services.task_activity import active_task_chat_turn, task_chat_job_scope
 from app.domains.workflow.models.task_change import (
-    SddTaskChangeProposal,
-    SddTaskChangeProposalFile,
-    SddTaskChangeProposalRepo,
+    TaskChangeProposal,
+    TaskChangeProposalFile,
+    TaskChangeProposalRepo,
 )
-from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.workspace.models.workspace_repository import WorkspaceRepository
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 from app.workspace_host import client as workspace_host
 
 _REPO_COLORS = ("#0284c7", "#0ea5e9", "#6366f1", "#0d9488", "#2563eb", "#0891b2")
@@ -79,9 +79,9 @@ class _RepoDescriptor:
 
 @dataclass(frozen=True)
 class _RecentTask:
-    task: SddTask
+    task: Task
     last_activity_at: datetime
-    proposal: SddTaskChangeProposal | None
+    proposal: TaskChangeProposal | None
 
 
 def _build_module_items(
@@ -205,9 +205,9 @@ def _pack_module_files(
 
 def _discover_workspace_repos(db: Session, workspace: Workspace) -> tuple[list[_RepoDescriptor], bool]:
     rows = (
-        db.query(SddWorkspaceRepository)
-        .filter(SddWorkspaceRepository.workspace_id == workspace.id)
-        .order_by(SddWorkspaceRepository.created_at, SddWorkspaceRepository.id)
+        db.query(WorkspaceRepository)
+        .filter(WorkspaceRepository.workspace_id == workspace.id)
+        .order_by(WorkspaceRepository.created_at, WorkspaceRepository.id)
         .all()
     )
     if rows:
@@ -285,7 +285,7 @@ def _load_workspace_members(db: Session, workspace_id: str) -> list[DioramaMembe
 
 
 def _resolve_repo_id_for_binding(
-    binding: SddTaskRepository | SddTaskChangeProposalRepo,
+    binding: TaskRepository | TaskChangeProposalRepo,
     repositories_by_id: dict[str, str],
     repo_lookup: dict[tuple[str, str], str | None],
     default_repo_id: str | None,
@@ -315,33 +315,33 @@ def _load_recent_workspace_tasks(
 ) -> list[_RecentTask]:
     chat_activity = (
         select(ChatMessage.task_id, func.max(ChatMessage.created_at).label("occurred_at"))
-        .join(SddTask, SddTask.id == ChatMessage.task_id)
+        .join(Task, Task.id == ChatMessage.task_id)
         .outerjoin(TaskSessionTurn, TaskSessionTurn.id == ChatMessage.session_turn_id)
         .where(
             ChatMessage.workspace_id == workspace_id,
-            SddTask.workspace_id == workspace_id,
+            Task.workspace_id == workspace_id,
             ChatMessage.role.in_((MessageRole.USER, MessageRole.ASSISTANT)),
             ChatMessage.message_type != MessageType.INIT_REASON,
             ChatMessage.created_at.between(since, as_of),
             func.coalesce(ChatMessage.session_generation, TaskSessionTurn.session_generation, 0)
-            == SddTask.session_generation,
+            == Task.session_generation,
             or_(ChatMessage.session_turn_id.is_(None), active_task_chat_turn()),
         )
         .group_by(ChatMessage.task_id)
     )
-    job_activity_at = func.coalesce(SddAiJob.finished_at, SddAiJob.started_at)
+    job_activity_at = func.coalesce(AiJob.finished_at, AiJob.started_at)
     job_activity = (
-        select(SddAiJob.task_id, func.max(job_activity_at).label("occurred_at"))
-        .join(SddTask, SddTask.id == SddAiJob.task_id)
-        .outerjoin(TaskSessionTurn, TaskSessionTurn.id == SddAiJob.session_turn_id)
+        select(AiJob.task_id, func.max(job_activity_at).label("occurred_at"))
+        .join(Task, Task.id == AiJob.task_id)
+        .outerjoin(TaskSessionTurn, TaskSessionTurn.id == AiJob.session_turn_id)
         .where(
             *task_chat_job_scope(workspace_id, include_legacy_history=True),
-            SddAiJob.started_at.is_not(None),
-            SddAiJob.status != AiJobStatus.REVERTED,
-            or_(SddAiJob.session_turn_id.is_(None), active_task_chat_turn()),
+            AiJob.started_at.is_not(None),
+            AiJob.status != AiJobStatus.REVERTED,
+            or_(AiJob.session_turn_id.is_(None), active_task_chat_turn()),
             job_activity_at.between(since, as_of),
         )
-        .group_by(SddAiJob.task_id)
+        .group_by(AiJob.task_id)
     )
     activity = union_all(chat_activity, job_activity).subquery()
     latest = (
@@ -350,33 +350,31 @@ def _load_recent_workspace_tasks(
         .subquery()
     )
     tasks = (
-        db.query(SddTask, latest.c.last_activity_at)
-        .join(latest, latest.c.task_id == SddTask.id)
+        db.query(Task, latest.c.last_activity_at)
+        .join(latest, latest.c.task_id == Task.id)
         .options(
             load_only(
-                SddTask.id,
-                SddTask.name,
-                SddTask.description,
-                SddTask.status,
-                SddTask.interrupt_kind,
-                SddTask.task_type,
-                SddTask.creator_id,
-                SddTask.updated_at,
-                SddTask.created_at,
+                Task.id,
+                Task.name,
+                Task.description,
+                Task.status,
+                Task.interrupt_kind,
+                Task.task_type,
+                Task.creator_id,
+                Task.updated_at,
+                Task.created_at,
             ),
-            joinedload(SddTask.creator).load_only(User.display_name),
-            selectinload(SddTask.repo_bindings).load_only(
-                SddTaskRepository.repository_id,
-                SddTaskRepository.repo_url,
-                SddTaskRepository.repo_slug,
-                SddTaskRepository.repo_name,
+            joinedload(Task.creator).load_only(User.display_name),
+            selectinload(Task.repo_bindings).load_only(
+                TaskRepository.repository_id,
+                TaskRepository.repo_url,
+                TaskRepository.repo_slug,
+                TaskRepository.repo_name,
             ),
-            selectinload(SddTask.requirement_links)
-            .joinedload(SddTaskRequirement.requirement)
-            .load_only(SddRequirement.title),
+            selectinload(Task.requirement_links).joinedload(TaskRequirement.requirement).load_only(Requirement.title),
         )
-        .filter(SddTask.workspace_id == workspace_id)
-        .order_by(latest.c.last_activity_at.desc(), SddTask.id)
+        .filter(Task.workspace_id == workspace_id)
+        .order_by(latest.c.last_activity_at.desc(), Task.id)
         .limit(_MAX_DASHBOARD_TASKS)
         .all()
     )
@@ -385,32 +383,32 @@ def _load_recent_workspace_tasks(
 
     task_ids = [task.id for task, _ in tasks]
     latest_patch_sets = (
-        db.query(SddTaskChangeProposal.task_id, func.max(SddTaskChangeProposal.patch_set_no).label("patch_set_no"))
-        .filter(SddTaskChangeProposal.task_id.in_(task_ids))
-        .group_by(SddTaskChangeProposal.task_id)
+        db.query(TaskChangeProposal.task_id, func.max(TaskChangeProposal.patch_set_no).label("patch_set_no"))
+        .filter(TaskChangeProposal.task_id.in_(task_ids))
+        .group_by(TaskChangeProposal.task_id)
         .subquery()
     )
     proposals = (
-        db.query(SddTaskChangeProposal)
+        db.query(TaskChangeProposal)
         .join(
             latest_patch_sets,
-            (SddTaskChangeProposal.task_id == latest_patch_sets.c.task_id)
-            & (SddTaskChangeProposal.patch_set_no == latest_patch_sets.c.patch_set_no),
+            (TaskChangeProposal.task_id == latest_patch_sets.c.task_id)
+            & (TaskChangeProposal.patch_set_no == latest_patch_sets.c.patch_set_no),
         )
         .options(
-            load_only(SddTaskChangeProposal.task_id),
-            selectinload(SddTaskChangeProposal.files).load_only(
-                SddTaskChangeProposalFile.proposal_repo_id,
-                SddTaskChangeProposalFile.repository_id,
-                SddTaskChangeProposalFile.file_path,
-                SddTaskChangeProposalFile.insertions,
-                SddTaskChangeProposalFile.deletions,
+            load_only(TaskChangeProposal.task_id),
+            selectinload(TaskChangeProposal.files).load_only(
+                TaskChangeProposalFile.proposal_repo_id,
+                TaskChangeProposalFile.repository_id,
+                TaskChangeProposalFile.file_path,
+                TaskChangeProposalFile.insertions,
+                TaskChangeProposalFile.deletions,
             ),
-            selectinload(SddTaskChangeProposal.repo_patches).load_only(
-                SddTaskChangeProposalRepo.repository_id,
-                SddTaskChangeProposalRepo.repo_url,
-                SddTaskChangeProposalRepo.repo_slug,
-                SddTaskChangeProposalRepo.repo_name,
+            selectinload(TaskChangeProposal.repo_patches).load_only(
+                TaskChangeProposalRepo.repository_id,
+                TaskChangeProposalRepo.repo_url,
+                TaskChangeProposalRepo.repo_slug,
+                TaskChangeProposalRepo.repo_name,
             ),
         )
         .all()

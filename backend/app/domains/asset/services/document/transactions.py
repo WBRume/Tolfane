@@ -5,9 +5,9 @@ from __future__ import annotations
 from sqlalchemy import event
 from sqlalchemy.orm import Session, SessionTransaction
 
-from app.domains.asset.models.asset import SddAsset
+from app.domains.asset.models.asset import Asset
 from app.domains.asset.services.document import storage
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 _FILES_KEY = "document_original_files"
 
@@ -18,18 +18,18 @@ class DocumentVersionConflict(ValueError):
     status_code = 409
 
 
-def lock_asset(db: Session, asset: SddAsset) -> None:
+def lock_asset(db: Session, asset: Asset) -> None:
     """Refresh the asset under a write lock held until the caller ends its transaction."""
     with db.no_autoflush:
-        locked = db.query(SddAsset).filter(SddAsset.id == asset.id).populate_existing().with_for_update().first()
+        locked = db.query(Asset).filter(Asset.id == asset.id).populate_existing().with_for_update().first()
     if locked is None:
         raise ValueError(f"Asset not found: {asset.id}")
 
 
-def lock_task_for_document_write(db: Session, task: SddTask) -> None:
+def lock_task_for_document_write(db: Session, task: Task) -> None:
     """Lock the parent before assets, for first uploads and transactional task spec pointers."""
     with db.no_autoflush:
-        db.query(SddTask.id).filter(SddTask.id == task.id).with_for_update().one()
+        db.query(Task.id).filter(Task.id == task.id).with_for_update().one()
 
 
 def track_original_file(db: Session, path: str) -> None:

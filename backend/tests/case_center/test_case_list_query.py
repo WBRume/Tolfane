@@ -4,12 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.domains.auth.models.user import User, Workspace
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
 from app.domains.management.models.management import (
-    SddManagementProduct,
-    SddManagementProject,
-    SddManagementProjectProduct,
+    ManagementProduct,
+    ManagementProject,
+    ManagementProjectProduct,
 )
 from tests.case_center.test_diagnosis_case_center import _build_app
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
@@ -28,7 +28,7 @@ def case_list_client():
                 ("d", "Delta", "P1", datetime(2026, 10, 3)),
             ]:
                 db.add(
-                    SddCase(
+                    Case(
                         id=f"case-{key}",
                         workspace_id=workspace.id,
                         creator_id=user.id,
@@ -49,7 +49,7 @@ def case_list_client():
                 [
                     outsider,
                     hidden,
-                    SddCase(
+                    Case(
                         id="case-hidden",
                         workspace_id="hidden",
                         creator_id="outsider",
@@ -132,20 +132,18 @@ def test_combined_filters_and_inclusive_dates(case_list_client, endpoint):
 def test_product_filters_match_the_displayed_project_fallback(case_list_client):
     client, sessions = case_list_client
     with _session(sessions) as db:
-        project = SddManagementProject(id="project", name="Project", code="PROJECT")
-        product = SddManagementProduct(id="product", name="Fallback product", code="FALLBACK", version_no="4.2")
-        other = SddManagementProduct(id="other", name="Other product", code="OTHER", version_no="9.0")
+        project = ManagementProject(id="project", name="Project", code="PROJECT")
+        product = ManagementProduct(id="product", name="Fallback product", code="FALLBACK", version_no="4.2")
+        other = ManagementProduct(id="other", name="Other product", code="OTHER", version_no="9.0")
         db.add_all([project, product, other])
         db.add_all(
             [
-                SddManagementProjectProduct(
-                    project_id="project", product_id="product", created_at=datetime(2026, 1, 1)
-                ),
-                SddManagementProjectProduct(project_id="project", product_id="other", created_at=datetime(2026, 1, 2)),
+                ManagementProjectProduct(project_id="project", product_id="product", created_at=datetime(2026, 1, 1)),
+                ManagementProjectProduct(project_id="project", product_id="other", created_at=datetime(2026, 1, 2)),
             ]
         )
         db.get(Workspace, "ws-1").project_id = "project"
-        inherited = db.get(SddCase, "case-c")
+        inherited = db.get(Case, "case-c")
         inherited.product_name = None
         inherited.product_version = " "
         db.commit()

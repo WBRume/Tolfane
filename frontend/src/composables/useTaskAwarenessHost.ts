@@ -19,7 +19,7 @@ export function useTaskAwarenessHost() {
   const events: [EventTarget, string, EventListener][] = [
     [window, 'focus', updateView], [window, 'blur', updateView], [document, 'visibilitychange', updateView],
     [window, 'task-run-initiated', initiated], [window, 'task-run-rejected', rejected],
-    [window, 'sdd-server-changed', restore],
+    [window, 'api:server-changed', restore],
     [window, 'task-job-observed', jobObserved],
   ]
   for (const [target, name, listener] of events) target.addEventListener(name, listener)

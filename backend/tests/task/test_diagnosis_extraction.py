@@ -16,7 +16,7 @@ if TEST_ROOT not in sys.path:
     sys.path.insert(0, TEST_ROOT)
 
 from app.domains.task.models.chat import ChatMessage, MessageRole, MessageType  # noqa: E402
-from app.domains.task.models.diagnosis import SddDiagnosisResult  # noqa: E402
+from app.domains.task.models.diagnosis import DiagnosisResult  # noqa: E402
 from app.domains.task.models.task import TaskType  # noqa: E402
 from app.domains.task.schemas.diagnosis import DiagnosisResultPayload  # noqa: E402
 from app.domains.task.services import diagnosis_result_service  # noqa: E402
@@ -44,8 +44,8 @@ def test_prompt_suffix_declares_diagnosis_contract():
             assert "[问题定位任务]" in suffix
             assert "现象: 接口偶发超时" in suffix
             assert "优先级: P1" in suffix
-            # 辅助文档目录指引：告知 agent 上传的日志/文档可能在 .sdd/diagnosis/ 下
-            assert ".sdd/diagnosis" in suffix
+            # 辅助文档目录指引：告知 agent 上传的日志/文档可能在 .workspace-meta/diagnosis/ 下
+            assert ".workspace-meta/diagnosis" in suffix
             assert "辅助文档" in suffix
             assert "日志" in suffix
             # 任务性质与定位优先约束
@@ -232,7 +232,7 @@ def test_upsert_from_ai_skips_confirmed_result():
         with _session(SessionLocal) as db:
             user, _, task = _seed_diagnosis_task(db)
             db.add(
-                SddDiagnosisResult(
+                DiagnosisResult(
                     task_id=task.id,
                     workspace_id=task.workspace_id,
                     created_by_id=user.id,
@@ -247,7 +247,7 @@ def test_upsert_from_ai_skips_confirmed_result():
                 db, task=task, payload=payload, actor_user_id=user.id
             )
             assert result is None
-            saved = db.query(SddDiagnosisResult).filter(SddDiagnosisResult.task_id == task.id).first()
+            saved = db.query(DiagnosisResult).filter(DiagnosisResult.task_id == task.id).first()
             assert saved.root_cause == "已确认根因"
             assert saved.summary is None
     finally:
@@ -266,6 +266,6 @@ def test_upsert_from_ai_skips_development_task():
                 db, task=task, payload=payload, actor_user_id=user.id
             )
             assert result is None
-            assert db.query(SddDiagnosisResult).filter(SddDiagnosisResult.task_id == task.id).count() == 0
+            assert db.query(DiagnosisResult).filter(DiagnosisResult.task_id == task.id).count() == 0
     finally:
         engine.dispose()

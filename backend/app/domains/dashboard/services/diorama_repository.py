@@ -194,7 +194,7 @@ def read_git_revision(repo_dir: Path, ref: str = "HEAD") -> GitRevision | None:
 
 
 def _redis_prefix() -> str:
-    prefix = str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "sdd-native").strip() or "sdd-native"
+    prefix = str(settings.DISTRIBUTED_LOCK_KEY_PREFIX or "workspace").strip() or "workspace"
     return f"{prefix}:dashboard:diorama:v1"
 
 

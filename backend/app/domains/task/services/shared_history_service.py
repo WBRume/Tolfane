@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.server_paths import redact_server_paths
 from app.domains.task.models.chat import ChatMessage, MessageType
 from app.domains.task.models.session_share import TaskSessionShare
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.session_share_service import ShareError
 
 PAGE_SIZE_DEFAULT = 50
@@ -122,7 +122,7 @@ def load_shared_history(
     db: Session,
     *,
     share: TaskSessionShare,
-    task: SddTask,
+    task: Task,
     cursor: str | None,
     page_size: int,
 ) -> dict[str, Any]:

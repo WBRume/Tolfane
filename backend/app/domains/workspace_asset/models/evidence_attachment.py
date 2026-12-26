@@ -11,9 +11,9 @@ class TaskEvidenceAttachment(Base):
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     uploader_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    evidence_id = Column(String(36), ForeignKey("sdd_evidence.id", ondelete="CASCADE"), nullable=True, index=True)
+    evidence_id = Column(String(36), ForeignKey("evidence.id", ondelete="CASCADE"), nullable=True, index=True)
     filename = Column(String(255), nullable=False)
     content_type = Column(String(255), nullable=False)
     size = Column(BigInteger, nullable=False)

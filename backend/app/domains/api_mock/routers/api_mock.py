@@ -28,10 +28,10 @@ from app.database import SessionLocal
 from app.dependencies import get_current_user, get_db
 from app.domains.api_mock.models.api_mock import (
     ApiMockCollabEventType,
+    ApiMockEndpoint,
+    ApiMockProject,
+    ApiMockRule,
     ApiMockRuleMode,
-    SddApiMockEndpoint,
-    SddApiMockProject,
-    SddApiMockRule,
 )
 from app.domains.api_mock.schemas.api_mock import (
     ApiMockActivateSourceRequest,
@@ -684,7 +684,7 @@ def list_mock_cases(
     db: Session = Depends(get_db),
 ):
     _require_view_permission(db, ws_id, current_user)
-    endpoint = db.query(SddApiMockEndpoint).filter(SddApiMockEndpoint.id == endpoint_id).first()
+    endpoint = db.query(ApiMockEndpoint).filter(ApiMockEndpoint.id == endpoint_id).first()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     project = _get_project_by_id_or_404(db, ws_id, endpoint.project_id)
@@ -760,7 +760,7 @@ def create_mock_case(
     db: Session = Depends(get_db),
 ):
     _require_manage_permission(db, ws_id, current_user)
-    endpoint = db.query(SddApiMockEndpoint).filter(SddApiMockEndpoint.id == endpoint_id).first()
+    endpoint = db.query(ApiMockEndpoint).filter(ApiMockEndpoint.id == endpoint_id).first()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     project = _get_project_by_id_or_404(db, ws_id, endpoint.project_id)
@@ -802,7 +802,7 @@ def update_mock_case(
     db: Session = Depends(get_db),
 ):
     _require_manage_permission(db, ws_id, current_user)
-    mock_case = db.query(SddApiMockRule).filter(SddApiMockRule.id == mock_case_id).first()
+    mock_case = db.query(ApiMockRule).filter(ApiMockRule.id == mock_case_id).first()
     if not mock_case:
         raise HTTPException(status_code=404, detail="Mock case not found")
     project = _get_project_by_id_or_404(db, ws_id, mock_case.project_id)
@@ -844,7 +844,7 @@ def delete_mock_case(
     db: Session = Depends(get_db),
 ):
     _require_manage_permission(db, ws_id, current_user)
-    mock_case = db.query(SddApiMockRule).filter(SddApiMockRule.id == mock_case_id).first()
+    mock_case = db.query(ApiMockRule).filter(ApiMockRule.id == mock_case_id).first()
     if not mock_case:
         raise HTTPException(status_code=404, detail="Mock case not found")
     project = _get_project_by_id_or_404(db, ws_id, mock_case.project_id)
@@ -1054,7 +1054,7 @@ async def api_mock_websocket_endpoint(websocket: WebSocket, project_id: str):
 
     ws_context = await _authenticate_resource_ws(
         websocket,
-        resource_model=SddApiMockProject,
+        resource_model=ApiMockProject,
         resource_id=project_id,
     )
     if not ws_context:

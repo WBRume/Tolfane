@@ -1,1 +1,1 @@
-from app.domains.task.models.task import SddPlanNode, SddTask, SddTaskFollower  # noqa: F401
+from app.domains.task.models.task import PlanNode, Task, TaskFollower  # noqa: F401

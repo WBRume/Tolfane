@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import api from '@/utils/api'
 import { loadLocalRepoMapping, onRepoPreferencesChanged, readRepoPreferences } from '@/composables/localRepoPreferences'
 import { useAuthStore } from '@/stores/auth'
-import { getSddDesktop } from '@/utils/runtime'
+import { getDesktopApi } from '@/utils/runtime'
 import type { WorkspaceRepo } from '../types'
 import { workspaceRepoBindingId } from '../lib/repoTree'
 
@@ -46,7 +46,7 @@ export function useWorkspaceRepos(getWsId: () => string) {
   const isSelected = (repoId: string): boolean => selectedIds.value.includes(repoId)
   const selectedRepos = computed(() => repos.value.filter(repo => isSelected(workspaceRepoBindingId(repo))))
   const localRepoMappingsReady = shallowRef<boolean | null>(false)
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   if (desktop) {
     const auth = useAuthStore()
     let request = 0

@@ -8,15 +8,15 @@ from app.domains.ai.services.jobs import (
 )
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
+    RequirementAuditLog,
+    RequirementImportBatch,
     RequirementImportBatchStatus,
+    RequirementImportItem,
     RequirementImportItemStatus,
     RequirementStatus,
-    SddRequirement,
-    SddRequirementAuditLog,
-    SddRequirementImportBatch,
-    SddRequirementImportItem,
-    SddTaskRequirement,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.services.requirements.preview import job_service as preview_job_service
 from app.domains.workspace_asset.services.requirements.preview import runner as preview_runner
@@ -145,9 +145,7 @@ def test_requirement_create_edit_and_audit_history_are_real_records():
         assert RequirementAuditAction.STATUS_CHANGED.value in {item["action"] for item in updated.json()["audit_logs"]}
 
         with _session(SessionLocal) as db:
-            logs = (
-                db.query(SddRequirementAuditLog).filter(SddRequirementAuditLog.requirement_id == requirement_id).all()
-            )
+            logs = db.query(RequirementAuditLog).filter(RequirementAuditLog.requirement_id == requirement_id).all()
             assert {log.action for log in logs} == {
                 RequirementAuditAction.CREATED,
                 RequirementAuditAction.STATUS_CHANGED,
@@ -192,7 +190,7 @@ def test_requirement_import_preview_requires_confirm_before_creating_requirement
         assert reloaded.json() == batch
 
         with _session(SessionLocal) as db:
-            assert db.query(SddRequirement).filter(SddRequirement.workspace_id == workspace.id).count() == 0
+            assert db.query(Requirement).filter(Requirement.workspace_id == workspace.id).count() == 0
 
         confirm = client.post(
             f"/api/workspaces/ws-import/workspace-assets/requirements/imports/{batch['id']}/confirm",
@@ -211,7 +209,7 @@ def test_requirement_import_preview_requires_confirm_before_creating_requirement
         assert confirm.status_code == 200
         assert confirm.json()["confirmed_count"] == 1
         with _session(SessionLocal) as db:
-            requirement = db.query(SddRequirement).filter(SddRequirement.workspace_id == workspace.id).one()
+            requirement = db.query(Requirement).filter(Requirement.workspace_id == workspace.id).one()
             assert requirement.title == "Payment validation"
             assert requirement.status == RequirementStatus.READY
             assert requirement.acceptance_criteria_json == ["Reject invalid payment state"]
@@ -297,7 +295,7 @@ def test_requirement_direct_import_creates_single_requirement_without_preview(tm
         assert response.json()["requirement"]["body"].count("#") == 2
         assert response.json()["requirement"]["task_prompt"] == response.json()["requirement"]["body"]
         with _session(SessionLocal) as db:
-            requirements = db.query(SddRequirement).filter(SddRequirement.workspace_id == workspace.id).all()
+            requirements = db.query(Requirement).filter(Requirement.workspace_id == workspace.id).all()
             assert len(requirements) == 1
             assert requirements[0].source_metadata_json["created_from"] == "direct_import"
     finally:
@@ -334,7 +332,7 @@ def test_direct_import_prompt_location_and_edits_preserve_document_metadata():
         cleared = client.patch(f"{base}/{requirement['id']}", json={"task_prompt": None})
         assert cleared.json()["requirement"]["task_prompt"] is None
         with _session(sessions) as db:
-            assert db.query(SddRequirement).count() == 1
+            assert db.query(Requirement).count() == 1
     finally:
         engine.dispose()
 
@@ -344,7 +342,7 @@ def test_requirement_list_supports_hierarchy_query_sort_and_detail_children():
     try:
         with _session(SessionLocal) as db:
             user, workspace, _task = _seed_workspace(db, workspace_id="ws-hierarchy", task_id="task-hierarchy")
-            parent = SddRequirement(
+            parent = Requirement(
                 id="req-parent",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -355,7 +353,7 @@ def test_requirement_list_supports_hierarchy_query_sort_and_detail_children():
                 source_kind="document",
                 source_ref="PRD-77",
             )
-            child = SddRequirement(
+            child = Requirement(
                 id="req-child",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -404,14 +402,14 @@ def test_parent_requirement_with_children_rejects_new_task_links_but_child_can_l
     try:
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_workspace(db, workspace_id="ws-child-link", task_id="task-child-link")
-            parent = SddRequirement(
+            parent = Requirement(
                 id="req-parent-link",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
                 title="Parent with children",
                 status=RequirementStatus.READY,
             )
-            child = SddRequirement(
+            child = Requirement(
                 id="req-child-link",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -436,7 +434,7 @@ def test_parent_requirement_with_children_rejects_new_task_links_but_child_can_l
         assert child_link.status_code == 200
         assert child_link.json()["linked_tasks"][0]["task_id"] == task.id
         with _session(SessionLocal) as db:
-            links = db.query(SddTaskRequirement).filter(SddTaskRequirement.workspace_id == workspace.id).all()
+            links = db.query(TaskRequirement).filter(TaskRequirement.workspace_id == workspace.id).all()
             assert len(links) == 1
             assert links[0].requirement_id == "req-child-link"
     finally:
@@ -481,9 +479,9 @@ def test_requirement_import_preview_multiple_items_creates_parent_with_children(
 
         with _session(SessionLocal) as db:
             requirements = (
-                db.query(SddRequirement)
-                .filter(SddRequirement.workspace_id == workspace.id)
-                .order_by(SddRequirement.title.asc())
+                db.query(Requirement)
+                .filter(Requirement.workspace_id == workspace.id)
+                .order_by(Requirement.title.asc())
                 .all()
             )
             parents = [item for item in requirements if not item.parent_requirement_id]
@@ -502,7 +500,7 @@ def test_requirement_task_link_unlink_and_duplicate_conflict_write_audit():
     try:
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_workspace(db, workspace_id="ws-link", task_id="task-link")
-            requirement = SddRequirement(
+            requirement = Requirement(
                 id="req-link",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -536,9 +534,9 @@ def test_requirement_task_link_unlink_and_duplicate_conflict_write_audit():
         with _session(SessionLocal) as db:
             actions = [
                 log.action
-                for log in db.query(SddRequirementAuditLog)
-                .filter(SddRequirementAuditLog.requirement_id == "req-link")
-                .order_by(SddRequirementAuditLog.created_at.asc())
+                for log in db.query(RequirementAuditLog)
+                .filter(RequirementAuditLog.requirement_id == "req-link")
+                .order_by(RequirementAuditLog.created_at.asc())
                 .all()
             ]
             assert RequirementAuditAction.LINKED_TASK in actions
@@ -555,7 +553,7 @@ def test_requirement_split_preview_and_confirm_create_child_requirements(monkeyp
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_workspace(db, workspace_id="ws-split", task_id="task-split")
             _use_project_path(db, workspace, task, tmp_path)
-            requirement = SddRequirement(
+            requirement = Requirement(
                 id="req-parent",
                 workspace_id=workspace.id,
                 created_by_id=user.id,
@@ -596,9 +594,9 @@ def test_requirement_split_preview_and_confirm_create_child_requirements(monkeyp
 
         with _session(SessionLocal) as db:
             children = (
-                db.query(SddRequirement)
-                .filter(SddRequirement.parent_requirement_id == "req-parent")
-                .order_by(SddRequirement.title.asc())
+                db.query(Requirement)
+                .filter(Requirement.parent_requirement_id == "req-parent")
+                .order_by(Requirement.title.asc())
                 .all()
             )
             assert [child.title for child in children] == ["Render receipt", "Validate payment state"]
@@ -635,7 +633,7 @@ def test_manage_requirements_permission_is_required_for_writes():
 
 
 def _seed_split_draft_batch(db, workspace_id: str, batch_id: str, item_id: str, item_title: str = "AI title"):
-    batch = SddRequirementImportBatch(
+    batch = RequirementImportBatch(
         id=batch_id,
         workspace_id=workspace_id,
         source_kind="split",
@@ -645,7 +643,7 @@ def _seed_split_draft_batch(db, workspace_id: str, batch_id: str, item_id: str, 
     )
     db.add(batch)
     db.add(
-        SddRequirementImportItem(
+        RequirementImportItem(
             id=item_id,
             workspace_id=workspace_id,
             batch_id=batch_id,
@@ -666,7 +664,7 @@ def test_requirement_split_draft_save_find_and_clear_lifecycle():
         with _session(SessionLocal) as db:
             user, workspace, _task = _seed_workspace(db, workspace_id="ws-draft", task_id="task-draft")
             db.add(
-                SddRequirement(
+                Requirement(
                     id="req-draft",
                     workspace_id=workspace.id,
                     created_by_id=user.id,

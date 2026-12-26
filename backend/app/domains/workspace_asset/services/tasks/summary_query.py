@@ -10,19 +10,19 @@ from __future__ import annotations
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.asset.models.asset import AssetType, SddAsset
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.asset.models.asset import Asset, AssetType
 from app.domains.auth.models.user import User
-from app.domains.task.models.task import SddPlanNode, SddTask
+from app.domains.task.models.task import PlanNode, Task
 from app.domains.workspace_asset.models.workspace_asset import (
+    Clarification,
+    Decision,
+    Evidence,
     EvidenceSourceType,
     EvidenceStatus,
-    SddClarification,
-    SddDecision,
-    SddEvidence,
-    SddHumanDelta,
-    SddHumanReview,
-    SddTaskRequirement,
+    HumanDelta,
+    HumanReview,
+    TaskRequirement,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     TaskDetailSummaryResponse,
@@ -44,11 +44,11 @@ def _coverage_status_from_db(db: Session, workspace_id: str, task_id: str, requi
 
     # Check if there are any confirmed evidence items
     confirmed_count = (
-        db.query(func.count(SddEvidence.id))
+        db.query(func.count(Evidence.id))
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.status == EvidenceStatus.CONFIRMED,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.status == EvidenceStatus.CONFIRMED,
         )
         .scalar()
         or 0
@@ -58,14 +58,14 @@ def _coverage_status_from_db(db: Session, workspace_id: str, task_id: str, requi
 
     # Check if there is a confirmed HUMAN_CONFIRMATION evidence
     human_confirmation_count = (
-        db.query(func.count(SddEvidence.id))
+        db.query(func.count(Evidence.id))
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.status == EvidenceStatus.CONFIRMED,
-            SddEvidence.source_type == EvidenceSourceType.HUMAN_CONFIRMATION,
-            SddEvidence.confirmed_by_id.isnot(None),
-            SddEvidence.confirmed_at.isnot(None),
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.status == EvidenceStatus.CONFIRMED,
+            Evidence.source_type == EvidenceSourceType.HUMAN_CONFIRMATION,
+            Evidence.confirmed_by_id.isnot(None),
+            Evidence.confirmed_at.isnot(None),
         )
         .scalar()
         or 0
@@ -76,21 +76,21 @@ def _coverage_status_from_db(db: Session, workspace_id: str, task_id: str, requi
     return "verified"
 
 
-def task_summary_from_counts(db: Session, task: SddTask) -> TaskSummary:
+def task_summary_from_counts(db: Session, task: Task) -> TaskSummary:
     """Build TaskSummary using COUNT queries instead of loading collections."""
     ws_id = task.workspace_id
     task_id = task.id
 
-    requirement_count = count_rows(db, SddTaskRequirement, ws_id, task_id=task_id)
-    spec_count = count_rows(db, SddAsset, ws_id, task_id=task_id, asset_type=AssetType.SPEC)
-    plan_asset_count = count_rows(db, SddAsset, ws_id, task_id=task_id, asset_type=AssetType.PLAN)
-    plan_node_count = count_rows(db, SddPlanNode, ws_id, task_id=task_id)
-    ai_run_count = count_rows(db, SddAiJob, ws_id, task_id=task_id)
-    human_review_count = count_rows(db, SddHumanReview, ws_id, task_id=task_id)
-    human_delta_count = count_rows(db, SddHumanDelta, ws_id, task_id=task_id)
-    evidence_count = count_rows(db, SddEvidence, ws_id, task_id=task_id)
-    decision_count = count_rows(db, SddDecision, ws_id, task_id=task_id)
-    clarification_count = count_rows(db, SddClarification, ws_id, task_id=task_id)
+    requirement_count = count_rows(db, TaskRequirement, ws_id, task_id=task_id)
+    spec_count = count_rows(db, Asset, ws_id, task_id=task_id, asset_type=AssetType.SPEC)
+    plan_asset_count = count_rows(db, Asset, ws_id, task_id=task_id, asset_type=AssetType.PLAN)
+    plan_node_count = count_rows(db, PlanNode, ws_id, task_id=task_id)
+    ai_run_count = count_rows(db, AiJob, ws_id, task_id=task_id)
+    human_review_count = count_rows(db, HumanReview, ws_id, task_id=task_id)
+    human_delta_count = count_rows(db, HumanDelta, ws_id, task_id=task_id)
+    evidence_count = count_rows(db, Evidence, ws_id, task_id=task_id)
+    decision_count = count_rows(db, Decision, ws_id, task_id=task_id)
+    clarification_count = count_rows(db, Clarification, ws_id, task_id=task_id)
 
     coverage_status = _coverage_status_from_db(db, ws_id, task_id, requirement_count)
 
@@ -137,16 +137,16 @@ def get_task_detail_summary(
     """
     Lightweight task detail summary for initial page load.
 
-    Only loads SddTask + requirement_links. All other counts use COUNT queries.
+    Only loads Task + requirement_links. All other counts use COUNT queries.
     Does NOT load human_reviews, human_deltas, evidence, decisions,
     clarifications, final_summary, process_audit_logs, change_proposals, etc.
     """
     task = (
-        db.query(SddTask)
+        db.query(Task)
         .options(
-            selectinload(SddTask.requirement_links).selectinload(SddTaskRequirement.requirement),
+            selectinload(Task.requirement_links).selectinload(TaskRequirement.requirement),
         )
-        .filter(SddTask.workspace_id == workspace_id, SddTask.id == task_id)
+        .filter(Task.workspace_id == workspace_id, Task.id == task_id)
         .first()
     )
     if not task:

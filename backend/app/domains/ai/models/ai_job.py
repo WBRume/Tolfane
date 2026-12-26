@@ -45,15 +45,15 @@ class AiJobStatus(str, PyEnum):
     REVERTED = "REVERTED"
 
 
-class SddAiJob(Base):
-    __tablename__ = "sdd_ai_jobs"
+class AiJob(Base):
+    __tablename__ = "ai_jobs"
     __table_args__ = (
-        Index("ix_sdd_ai_jobs_listing", "queue_source", "workspace_id", "status", "state_changed_at", "id"),
-        Index("ix_sdd_ai_jobs_reclaim", "status", "lease_expires_at"),
-        Index("ix_sdd_ai_jobs_queue_claim", "queue_key", "status", "created_at", "id"),
-        Index("ix_sdd_ai_jobs_worker_active", "worker_id", "worker_boot_id", "status"),
+        Index("ix_ai_jobs_listing", "queue_source", "workspace_id", "status", "state_changed_at", "id"),
+        Index("ix_ai_jobs_reclaim", "status", "lease_expires_at"),
+        Index("ix_ai_jobs_queue_claim", "queue_key", "status", "created_at", "id"),
+        Index("ix_ai_jobs_worker_active", "worker_id", "worker_boot_id", "status"),
         Index(
-            "ix_sdd_ai_jobs_workspace_channel_activity",
+            "ix_ai_jobs_workspace_channel_activity",
             "workspace_id",
             "channel",
             text("(coalesce(finished_at, started_at))"),
@@ -85,19 +85,19 @@ class SddAiJob(Base):
     )
     task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="SET NULL"),
+        ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     asset_id = Column(
         String(36),
-        ForeignKey("sdd_assets.id", ondelete="SET NULL"),
+        ForeignKey("assets.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     thread_id = Column(
         String(36),
-        ForeignKey("sdd_asset_threads.id", ondelete="SET NULL"),
+        ForeignKey("asset_threads.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -126,7 +126,7 @@ class SddAiJob(Base):
     agent_backend = Column(String(40), nullable=True)
     session_turn_id = Column(
         String(36),
-        ForeignKey("sdd_task_session_turns.id", name="fk_ai_job_session_turn", ondelete="SET NULL", use_alter=True),
+        ForeignKey("task_session_turns.id", name="fk_ai_job_session_turn", ondelete="SET NULL", use_alter=True),
         nullable=True,
         index=True,
     )
@@ -190,14 +190,14 @@ class SddAiJob(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     workspace = relationship("Workspace")
-    task = relationship("SddTask", back_populates="ai_jobs")
-    asset = relationship("SddAsset", back_populates="ai_jobs")
-    thread = relationship("SddAssetThread", back_populates="ai_jobs")
+    task = relationship("Task", back_populates="ai_jobs")
+    asset = relationship("Asset", back_populates="ai_jobs")
+    thread = relationship("AssetThread", back_populates="ai_jobs")
     creator = relationship("User", back_populates="ai_jobs", foreign_keys=[creator_id])
     interrupted_by = relationship("User", foreign_keys=[interrupted_by_id])
     session_turn = relationship("TaskSessionTurn", foreign_keys=[session_turn_id])
-    outputs = relationship("SddAiOutput", back_populates="ai_job", cascade="all, delete-orphan")
-    evidence_items = relationship("SddEvidence", back_populates="ai_job")
+    outputs = relationship("AiOutput", back_populates="ai_job", cascade="all, delete-orphan")
+    evidence_items = relationship("Evidence", back_populates="ai_job")
 
     @property
     def interrupt_kind(self) -> Literal["MANUAL", "ABNORMAL"] | None:

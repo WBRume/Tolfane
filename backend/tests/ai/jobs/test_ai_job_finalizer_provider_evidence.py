@@ -41,7 +41,7 @@ from app.agents.contract import (
 )
 from app.agents.errors import AgentExecutionDetached
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
@@ -58,7 +58,7 @@ from app.domains.ai.services.jobs.executors import (
     task_chat as ai_task_chat,
 )
 from app.domains.task.models.session_turn import TaskSessionTurn
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.engine.session import engine as engine_module
 
 REMOTE = EXECUTION_KIND_REMOTE_SESSION
@@ -95,7 +95,7 @@ def _decide(evidence, *, intent=ConvergenceIntent.NORMAL_FINALIZE, requested=Non
         evidence=evidence,
         intent=intent,
     )
-    return convergence._decide_final_status(SimpleNamespace(), request, REMOTE)
+    return convergence._decide_final_status(SimpleNamespace(queue_source="task_chat"), request, REMOTE)
 
 
 def _capture_finalizer_call(engine, *, full=False):
@@ -355,7 +355,7 @@ def _session_factory():
 
 
 def _owned_job(db, *, token="run-1", status=AiJobStatus.RUNNING):
-    job = SddAiJob(
+    job = AiJob(
         id="job-1",
         workspace_id="ws-1",
         channel=AiJobChannel.TASK_CHAT,
@@ -401,7 +401,7 @@ def test_late_provider_ids_cannot_replace_the_current_turn_metadata(monkeypatch,
         job.session_revision = 0
         db.add_all(
             [
-                SddTask(
+                Task(
                     id="task-1",
                     workspace_id="ws-1",
                     name="chat",
@@ -432,8 +432,8 @@ def test_late_provider_ids_cannot_replace_the_current_turn_metadata(monkeypatch,
         turn = db.get(TaskSessionTurn, "turn-1")
         assert turn.provider_session_id == "remote-1"
         assert turn.provider_message_ids_json["provider_user_message_id"] == "current-input"
-        job = db.get(SddAiJob, "job-1")
-        task = db.get(SddTask, "task-1")
+        job = db.get(AiJob, "job-1")
+        task = db.get(Task, "task-1")
         model, field, value = {
             "token": (job, "run_token", "new-token"),
             "boot": (job, "worker_boot_id", "new-boot"),
@@ -483,7 +483,7 @@ def test_orphaned_convergence_keeps_ownership_in_db():
     result = convergence.converge_job_attempt_in_txn(db, request)
     db.commit()
     assert result.changed is True
-    row = db.query(SddAiJob).filter(SddAiJob.id == "job-1").first()
+    row = db.query(AiJob).filter(AiJob.id == "job-1").first()
     assert row.status == AiJobStatus.ORPHANED
     # ORPHANED：ownership 必须完整保留。
     assert row.process_pid == 5151
@@ -522,7 +522,7 @@ def test_provider_outcome_convergence_clears_ownership_in_db():
     result = convergence.converge_job_attempt_in_txn(db, request)
     db.commit()
     assert result.changed is True
-    row = db.query(SddAiJob).filter(SddAiJob.id == "job-1").first()
+    row = db.query(AiJob).filter(AiJob.id == "job-1").first()
     assert row.status == AiJobStatus.SUCCESS
     assert row.process_pid is None and row.process_group_id is None
     db.close()
@@ -536,7 +536,7 @@ def test_task_chat_finalizer_restores_provider_session_if_start_callback_failed(
         job.session_id = persisted_session
         job.session_generation, job.session_revision = 1, 2
         db.add(
-            SddTask(
+            Task(
                 id=job.task_id,
                 name="Chat",
                 workspace_id=job.workspace_id,
@@ -562,7 +562,7 @@ def test_task_chat_finalizer_restores_provider_session_if_start_callback_failed(
         )
         db.commit()
         assert payload["status"] == "SUCCESS"
-        task = db.get(SddTask, job.task_id)
+        task = db.get(Task, job.task_id)
         assert task.status == TaskStatus.ROUND_COMPLETED
         assert task.session_id == job.session_id == "remote-1"
 
@@ -594,7 +594,7 @@ def test_finalizer_db_segment_is_fenced_by_run_token():
         run_token="old-token",
         evidence=evidence,
     )
-    row = db.query(SddAiJob).filter(SddAiJob.id == "job-1").first()
+    row = db.query(AiJob).filter(AiJob.id == "job-1").first()
     assert row.status == AiJobStatus.RUNNING
     db.close()
 
@@ -626,7 +626,7 @@ def test_persisted_unknown_evidence_keeps_orphaned_at_decision_layer():
             intent=ConvergenceIntent.NORMAL_FINALIZE,
         )
         status, _ = convergence._decide_final_status(
-            db.query(SddAiJob).filter(SddAiJob.id == "job-1").first(),
+            db.query(AiJob).filter(AiJob.id == "job-1").first(),
             request,
             EXECUTION_KIND_LOCAL_PROCESS,
         )

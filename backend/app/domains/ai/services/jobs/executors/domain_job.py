@@ -4,13 +4,13 @@ import asyncio
 
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs import state
 
 
 def load(job_id):
     with SessionLocal() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         return dict(receipt.context_json or {}), (receipt.completion_json or {}).get("outcome")
 
 

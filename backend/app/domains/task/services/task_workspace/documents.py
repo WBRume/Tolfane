@@ -4,24 +4,24 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.plan_doc_baseline import document_changed, load_baseline
 from app.domains.task.services.plan_doc_paths import normalize_plan_doc_roots
 from app.domains.task.services.task_doc_scan import TASK_DOC_EXTENSIONS
 from app.workspace_host import client as workspace_host
 
 
-def _roots(task: SddTask) -> list[str]:
+def _roots(task: Task) -> list[str]:
     return normalize_plan_doc_roots(list(task.workspace.plan_doc_roots or []))
 
 
-def _project_root(task: SddTask) -> Path:
+def _project_root(task: Task) -> Path:
     if not task.project_path:
         raise ValueError("Task project path is missing")
     return Path(task.project_path).resolve()
 
 
-def _directories(task: SddTask) -> list[Path]:
+def _directories(task: Task) -> list[Path]:
     project = _project_root(task)
     directories = []
     for relative in _roots(task):
@@ -49,7 +49,7 @@ def _entry(project: Path, file_path: Path) -> dict:
     }
 
 
-def _local_operation(task: SddTask, action: str, *, timeout: float | None = None, **kwargs) -> dict:
+def _local_operation(task: Task, action: str, *, timeout: float | None = None, **kwargs) -> dict:
     from app.domains.local_resource.service import task_operation
     from app.domains.local_resource.snapshots import decode
 
@@ -64,7 +64,7 @@ def _local_operation(task: SddTask, action: str, *, timeout: float | None = None
     return task_operation(task.id, "documents", payload, **options)
 
 
-def _host_operation(task: SddTask, action: str, **kwargs) -> dict:
+def _host_operation(task: Task, action: str, **kwargs) -> dict:
     return workspace_host.task_call(
         task,
         "task.documents",
@@ -75,7 +75,7 @@ def _host_operation(task: SddTask, action: str, **kwargs) -> dict:
     )
 
 
-def list_plan_docs(task: SddTask, *, local_timeout: float | None = None) -> dict:
+def list_plan_docs(task: Task, *, local_timeout: float | None = None) -> dict:
     from app.domains.local_resource.service import is_local
 
     roots = _roots(task)
@@ -126,7 +126,7 @@ def list_plan_docs(task: SddTask, *, local_timeout: float | None = None) -> dict
     return payload
 
 
-def _resolve_path(task: SddTask, section: str, name: str | None, path: str | None) -> Path:
+def _resolve_path(task: Task, section: str, name: str | None, path: str | None) -> Path:
     if section not in {"plans", "specs"}:
         raise ValueError("Invalid document section")
     relative = str(path or name or "").strip().replace("\\", "/")
@@ -143,7 +143,7 @@ def _resolve_path(task: SddTask, section: str, name: str | None, path: str | Non
 
 
 def read_plan_doc(
-    task: SddTask, section: str, name: str | None = None, path: str | None = None, *, local_timeout: float | None = None
+    task: Task, section: str, name: str | None = None, path: str | None = None, *, local_timeout: float | None = None
 ) -> dict:
     from app.domains.local_resource.service import is_local
 
@@ -159,7 +159,7 @@ def read_plan_doc(
     }
 
 
-def save_plan_doc(task: SddTask, section: str, content: str, name: str | None = None, path: str | None = None) -> dict:
+def save_plan_doc(task: Task, section: str, content: str, name: str | None = None, path: str | None = None) -> dict:
     from app.domains.local_resource.service import is_local
 
     if is_local(task):

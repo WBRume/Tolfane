@@ -1,8 +1,8 @@
 """
 Human Delta comparison engine.
 
-Compares AI-generated patches (from SddTaskChangeProposal) against final
-human patches (from SddEvidence COMMIT/MR) to produce a diff that represents
+Compares AI-generated patches (from TaskChangeProposal) against final
+human patches (from Evidence COMMIT/MR) to produce a diff that represents
 the human modification delta.
 """
 
@@ -17,21 +17,21 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
 from app.domains.asset.services.document import versioning as document_versioning
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workflow.models.task_change import (
     ChangeProposalStatus,
-    SddTaskChangeProposal,
+    TaskChangeProposal,
 )
 from app.domains.workspace_asset.models.workspace_asset import (
+    DeltaRegion,
     DeltaRegionSource,
     DeltaRegionType,
+    Evidence,
     EvidenceSourceType,
+    HumanDelta,
     HumanDeltaStatus,
-    SddDeltaRegion,
-    SddEvidence,
-    SddHumanDelta,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -102,7 +102,7 @@ def _read_file_text(path: str, limit: int = 500_000) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _proposal_summary(proposal: SddTaskChangeProposal) -> ChangeProposalSummary:
+def _proposal_summary(proposal: TaskChangeProposal) -> ChangeProposalSummary:
     return ChangeProposalSummary(
         id=proposal.id,
         proposal_no=proposal.proposal_no,
@@ -114,7 +114,7 @@ def _proposal_summary(proposal: SddTaskChangeProposal) -> ChangeProposalSummary:
     )
 
 
-def _evidence_summary(evidence: SddEvidence) -> EvidenceSummary:
+def _evidence_summary(evidence: Evidence) -> EvidenceSummary:
     return EvidenceSummary(
         id=evidence.id,
         source_type=evidence.source_type.value if hasattr(evidence.source_type, "value") else str(evidence.source_type),
@@ -137,11 +137,11 @@ def suggest_deltas(
     """Find unpaired (ChangeProposal, Evidence) combinations for comparison."""
     # Find proposals that have a patch (any non-draft/non-rejected status)
     proposals = (
-        db.query(SddTaskChangeProposal)
+        db.query(TaskChangeProposal)
         .filter(
-            SddTaskChangeProposal.workspace_id == workspace_id,
-            SddTaskChangeProposal.task_id == task_id,
-            SddTaskChangeProposal.status.in_(
+            TaskChangeProposal.workspace_id == workspace_id,
+            TaskChangeProposal.task_id == task_id,
+            TaskChangeProposal.status.in_(
                 [
                     ChangeProposalStatus.GENERATED,
                     ChangeProposalStatus.DOWNLOADED,
@@ -151,17 +151,17 @@ def suggest_deltas(
                 ]
             ),
         )
-        .order_by(SddTaskChangeProposal.patch_set_no.desc())
+        .order_by(TaskChangeProposal.patch_set_no.desc())
         .all()
     )
 
     # Find evidence that could represent a final patch
     evidence_list = (
-        db.query(SddEvidence)
+        db.query(Evidence)
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.source_type.in_(
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.source_type.in_(
                 [
                     EvidenceSourceType.COMMIT,
                     EvidenceSourceType.MR,
@@ -178,10 +178,10 @@ def suggest_deltas(
 
     # Find existing delta pairs
     existing_pairs = set(
-        db.query(SddHumanDelta.proposal_id, SddHumanDelta.final_evidence_id)
+        db.query(HumanDelta.proposal_id, HumanDelta.final_evidence_id)
         .filter(
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
         )
         .all()
     )
@@ -223,19 +223,19 @@ def create_delta(
 
     # Verify not duplicate
     existing = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
-            SddHumanDelta.proposal_id == proposal_id,
-            SddHumanDelta.final_evidence_id == final_evidence_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
+            HumanDelta.proposal_id == proposal_id,
+            HumanDelta.final_evidence_id == final_evidence_id,
         )
         .first()
     )
     if existing:
         raise HumanDeltaError("Delta already exists for this proposal + evidence pair")
 
-    delta = SddHumanDelta(
+    delta = HumanDelta(
         workspace_id=workspace_id,
         task_id=task_id,
         created_by_id=actor_id,
@@ -342,7 +342,7 @@ def compare_patches(
     _delete_old_regions(db, delta.id)
     region_data_list = _compute_delta_regions(file_diffs)
     for region_data in region_data_list:
-        region = SddDeltaRegion(
+        region = DeltaRegion(
             workspace_id=workspace_id,
             delta_id=delta.id,
             **region_data,
@@ -367,20 +367,20 @@ def compare_patches(
 # ---------------------------------------------------------------------------
 
 
-def _get_task_or_error(db: Session, workspace_id: str, task_id: str) -> SddTask:
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+def _get_task_or_error(db: Session, workspace_id: str, task_id: str) -> Task:
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if not task:
         raise HumanDeltaError("Task not found", status_code=404)
     return task
 
 
-def _get_proposal_or_error(db: Session, workspace_id: str, task_id: str, proposal_id: str) -> SddTaskChangeProposal:
+def _get_proposal_or_error(db: Session, workspace_id: str, task_id: str, proposal_id: str) -> TaskChangeProposal:
     proposal = (
-        db.query(SddTaskChangeProposal)
+        db.query(TaskChangeProposal)
         .filter(
-            SddTaskChangeProposal.id == proposal_id,
-            SddTaskChangeProposal.workspace_id == workspace_id,
-            SddTaskChangeProposal.task_id == task_id,
+            TaskChangeProposal.id == proposal_id,
+            TaskChangeProposal.workspace_id == workspace_id,
+            TaskChangeProposal.task_id == task_id,
         )
         .first()
     )
@@ -389,13 +389,13 @@ def _get_proposal_or_error(db: Session, workspace_id: str, task_id: str, proposa
     return proposal
 
 
-def _get_evidence_or_error(db: Session, workspace_id: str, task_id: str, evidence_id: str) -> SddEvidence:
+def _get_evidence_or_error(db: Session, workspace_id: str, task_id: str, evidence_id: str) -> Evidence:
     evidence = (
-        db.query(SddEvidence)
+        db.query(Evidence)
         .filter(
-            SddEvidence.id == evidence_id,
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
+            Evidence.id == evidence_id,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
         )
         .first()
     )
@@ -404,13 +404,13 @@ def _get_evidence_or_error(db: Session, workspace_id: str, task_id: str, evidenc
     return evidence
 
 
-def _get_delta_or_error(db: Session, workspace_id: str, task_id: str, delta_id: str) -> SddHumanDelta:
+def _get_delta_or_error(db: Session, workspace_id: str, task_id: str, delta_id: str) -> HumanDelta:
     delta = (
-        db.query(SddHumanDelta)
+        db.query(HumanDelta)
         .filter(
-            SddHumanDelta.id == delta_id,
-            SddHumanDelta.workspace_id == workspace_id,
-            SddHumanDelta.task_id == task_id,
+            HumanDelta.id == delta_id,
+            HumanDelta.workspace_id == workspace_id,
+            HumanDelta.task_id == task_id,
         )
         .first()
     )
@@ -419,12 +419,12 @@ def _get_delta_or_error(db: Session, workspace_id: str, task_id: str, delta_id: 
     return delta
 
 
-def _read_ai_patch(db: Session, proposal: SddTaskChangeProposal) -> str:
+def _read_ai_patch(db: Session, proposal: TaskChangeProposal) -> str:
     """Read the AI patch text from the proposal's patch asset."""
     version_id = str(proposal.patch_asset_version_id or "").strip()
     if not version_id:
         raise HumanDeltaError("Proposal has no patch_asset_version_id")
-    version = db.query(SddAssetVersion).filter(SddAssetVersion.id == version_id).first()
+    version = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
     if not version:
         raise HumanDeltaError(f"Patch asset version not found (version_id={version_id})")
 
@@ -447,7 +447,7 @@ def _read_ai_patch(db: Session, proposal: SddTaskChangeProposal) -> str:
         return md
 
     # 3. Fallback to asset.content_text (denormalized)
-    asset = db.query(SddAsset).filter(SddAsset.id == version.asset_id).first()
+    asset = db.query(Asset).filter(Asset.id == version.asset_id).first()
     if asset:
         ct = str(asset.content_text or "").strip()
         if ct:
@@ -567,9 +567,9 @@ def _ensure_commits_local(repo_path: str, sha_list: list[str]) -> None:
 
 
 def _get_final_patch(
-    task: SddTask,
-    proposal: SddTaskChangeProposal,
-    evidence: SddEvidence,
+    task: Task,
+    proposal: TaskChangeProposal,
+    evidence: Evidence,
     *,
     repo_path: str | None = None,
     source_ref: str | None = None,
@@ -990,7 +990,7 @@ def _count_diff_stats(structured_diffs: list[dict[str, Any]]) -> dict[str, int]:
 
 def _delete_old_regions(db: Session, delta_id: str) -> None:
     """Delete existing DeltaRegion records for a delta (before re-creating)."""
-    db.query(SddDeltaRegion).filter(SddDeltaRegion.delta_id == delta_id).delete(synchronize_session=False)
+    db.query(DeltaRegion).filter(DeltaRegion.delta_id == delta_id).delete(synchronize_session=False)
 
 
 def _compute_delta_regions(
@@ -1185,12 +1185,12 @@ def _source_to_region_source(source: str) -> DeltaRegionSource:
 
 def _store_diff_asset(
     db: Session,
-    task: SddTask,
+    task: Task,
     actor_id: str | None,
-    delta: SddHumanDelta,
+    delta: HumanDelta,
     diff_text: str,
     file_diffs: list[dict[str, Any]] | None = None,
-) -> SddAsset:
+) -> Asset:
     """Store the comparison diff as an asset."""
     raw = diff_text.encode("utf-8")
     content_json: dict[str, Any] = {
@@ -1218,7 +1218,7 @@ def _store_diff_asset(
     return asset
 
 
-def _delta_snapshot(delta: SddHumanDelta) -> dict:
+def _delta_snapshot(delta: HumanDelta) -> dict:
     return {
         "id": delta.id,
         "status": delta.status.value if hasattr(delta.status, "value") else delta.status,
@@ -1242,9 +1242,9 @@ def _add_audit(
     before: dict | None = None,
     after: dict | None = None,
 ) -> None:
-    from app.domains.workspace_asset.models.workspace_asset import SddTaskProcessAuditLog
+    from app.domains.workspace_asset.models.workspace_asset import TaskProcessAuditLog
 
-    log = SddTaskProcessAuditLog(
+    log = TaskProcessAuditLog(
         workspace_id=workspace_id,
         task_id=task_id,
         actor_id=actor_id,

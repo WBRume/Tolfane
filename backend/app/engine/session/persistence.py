@@ -21,8 +21,8 @@ from app.config import settings
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.task.models.log import LogType, SddExecutionLog
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.log import ExecutionLog, LogType
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import context_token_service
 from app.engine.session.gate import SessionGate
 from app.protocols.messages import terminal_record
@@ -262,7 +262,7 @@ class ExecutionLogBatcher(BatchFlusher):
             current_entries = [entry for entry in entries if entry.gate is None or gate_current[entry.gate]]
             if not current_entries:
                 return
-            table = SddExecutionLog.__table__
+            table = ExecutionLog.__table__
             insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgres_insert
             statement = insert(table).on_conflict_do_nothing(index_elements=[table.c.id])
             db.execute(
@@ -475,13 +475,13 @@ async def emit_status_event(owner, trigger, *, event_key: str, reason: str | Non
 
 
 def _emit_status_event_sync(owner, trigger, event_key, reason):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.services import status_machine as sm
 
     with SessionLocal() as db:
-        task = db.query(SddTask).filter_by(id=owner.task_id).with_for_update(key_share=True).first()
+        task = db.query(Task).filter_by(id=owner.task_id).with_for_update(key_share=True).first()
         job = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter_by(id=owner.current_job_id, task_id=owner.task_id)
             .with_for_update(key_share=True)
             .first()
@@ -510,14 +510,14 @@ def update_task_metrics(owner, cost: float | None, duration: int | None, status:
 
 
 def _update_task_metrics_sync(owner, cost: float | None, duration: int | None, status: str | None = None):
-    from app.domains.dashboard.models.metric import SddDashboardMetric
+    from app.domains.dashboard.models.metric import DashboardMetric
 
     db = SessionLocal()
     try:
         gate = owner.gate
         if gate is not None and not gate.fence_sync(db):
             return
-        task = db.query(SddTask).filter(SddTask.id == owner.task_id).first()
+        task = db.query(Task).filter(Task.id == owner.task_id).first()
         if not task:
             return
 
@@ -529,19 +529,19 @@ def _update_task_metrics_sync(owner, cost: float | None, duration: int | None, s
             task.total_cost_usd += cost
             # 记录成本指标
             task.dashboard_metrics.append(
-                SddDashboardMetric(workspace_id=owner.ws_id, metric_type="COST", metric_value=cost)
+                DashboardMetric(workspace_id=owner.ws_id, metric_type="COST", metric_value=cost)
             )
         if duration:
             task.total_duration_ms += duration
             # 记录耗时指标
             task.dashboard_metrics.append(
-                SddDashboardMetric(workspace_id=owner.ws_id, metric_type="DURATION", metric_value=duration)
+                DashboardMetric(workspace_id=owner.ws_id, metric_type="DURATION", metric_value=duration)
             )
 
         if status:
             # 记录状态变更指标 (用于即使删了 Task 也保留统计)
             task.dashboard_metrics.append(
-                SddDashboardMetric(
+                DashboardMetric(
                     workspace_id=owner.ws_id, metric_type="TASK_RESULT", metric_value=1.0 if status == "DONE" else 0.0
                 )
             )

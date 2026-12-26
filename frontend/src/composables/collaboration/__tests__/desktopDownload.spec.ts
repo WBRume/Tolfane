@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { downloadTaskExport } from '../useTaskFileExport'
 
 const save = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/runtime', () => ({ getSddDesktop: () => ({ download: { save } }) }))
+vi.mock('@/utils/runtime', () => ({ getDesktopApi: () => ({ download: { save } }) }))
 vi.mock('@/services/collaborationApi', () => ({ collaborationApi: vi.fn() }))
 
 it('uses the native binary dialog and never falls back after cancel or failure', async () => {

@@ -12,11 +12,11 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.domains.api_mock.models.api_mock import (
+    ApiMockEndpoint,
+    ApiMockEntity,
+    ApiMockProject,
     ApiMockSourceType,
-    SddApiMockEndpoint,
-    SddApiMockEntity,
-    SddApiMockProject,
-    SddApiMockSourceVersion,
+    ApiMockSourceVersion,
 )
 
 from .mock_case_service import clone_mock_cases_from_source
@@ -26,8 +26,8 @@ from .path_matcher import _normalize_path
 logger = get_logger(__name__, category="api_mock")
 
 
-def lock_project_source(db: Session, project: SddApiMockProject, source_id: str | None = None) -> SddApiMockProject:
-    locked = db.query(SddApiMockProject).filter_by(id=project.id).populate_existing().with_for_update().one()
+def lock_project_source(db: Session, project: ApiMockProject, source_id: str | None = None) -> ApiMockProject:
+    locked = db.query(ApiMockProject).filter_by(id=project.id).populate_existing().with_for_update().one()
     if source_id is not None and locked.active_source_version_id != source_id:
         raise ValueError("Source has been updated by another user; reload the active version")
     return locked
@@ -37,12 +37,12 @@ def _endpoint_key(method: str, path: str) -> tuple[str, str]:
     return method.upper(), _normalize_path(path)
 
 
-def build_endpoint_lookup(endpoints: list[SddApiMockEndpoint]) -> dict[tuple[str, str], SddApiMockEndpoint]:
+def build_endpoint_lookup(endpoints: list[ApiMockEndpoint]) -> dict[tuple[str, str], ApiMockEndpoint]:
     return {_endpoint_key(endpoint.method, endpoint.path): endpoint for endpoint in endpoints}
 
 
 def _write_source_document(project, raw_content, normalized_oas):
-    primary_target_dir = os.path.join(project.task.project_path, ".sdd", "api_mock", "versions")
+    primary_target_dir = os.path.join(project.task.project_path, ".workspace-meta", "api_mock", "versions")
 
     try:
         os.makedirs(primary_target_dir, exist_ok=True)
@@ -79,7 +79,7 @@ def _write_source_document(project, raw_content, normalized_oas):
 
 def persist_source_version(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     source_type: ApiMockSourceType,
     source_name: str | None,
@@ -91,7 +91,7 @@ def persist_source_version(
     case_endpoint_overrides: dict[str, tuple[str, str]] | None = None,
     entity_endpoint_overrides: dict[str, tuple[str, str] | None] | None = None,
     commit: bool = True,
-) -> SddApiMockSourceVersion:
+) -> ApiMockSourceVersion:
     project = lock_project_source(db, project, clone_from_source_id)
     endpoints_payload, entities_payload = extract_endpoints_and_entities(normalized_oas)
     logger.info(
@@ -100,7 +100,7 @@ def persist_source_version(
 
     version_id, file_path = _write_source_document(project, raw_content, normalized_oas)
 
-    source_version = SddApiMockSourceVersion(
+    source_version = ApiMockSourceVersion(
         id=version_id,
         project_id=project.id,
         source_type=source_type,
@@ -123,7 +123,7 @@ def persist_source_version(
 
     new_db_endpoints = []
     for endpoint in endpoints_payload:
-        db_ep = SddApiMockEndpoint(
+        db_ep = ApiMockEndpoint(
             project_id=project.id,
             source_version_id=source_version.id,
             method=endpoint["method"],
@@ -140,10 +140,10 @@ def persist_source_version(
     entity_endpoint_map: dict[str, str] = {}
     if clone_from_source_id:
         previous_endpoints = (
-            db.query(SddApiMockEndpoint)
+            db.query(ApiMockEndpoint)
             .filter(
-                SddApiMockEndpoint.project_id == project.id,
-                SddApiMockEndpoint.source_version_id == clone_from_source_id,
+                ApiMockEndpoint.project_id == project.id,
+                ApiMockEndpoint.source_version_id == clone_from_source_id,
             )
             .all()
         )
@@ -161,10 +161,10 @@ def persist_source_version(
                 endpoint_id_map[parent_ep.id] = target_id.id
 
         previous_entities = (
-            db.query(SddApiMockEntity)
+            db.query(ApiMockEntity)
             .filter(
-                SddApiMockEntity.project_id == project.id,
-                SddApiMockEntity.source_version_id == clone_from_source_id,
+                ApiMockEntity.project_id == project.id,
+                ApiMockEntity.source_version_id == clone_from_source_id,
             )
             .all()
         )
@@ -181,7 +181,7 @@ def persist_source_version(
                 raise ValueError("Entity endpoint is not present in the new source")
             endpoint_id = target.id if target else None
         db.add(
-            SddApiMockEntity(
+            ApiMockEntity(
                 project_id=project.id,
                 source_version_id=source_version.id,
                 endpoint_id=endpoint_id,
@@ -205,9 +205,9 @@ def persist_source_version(
 
     if activate:
         (
-            db.query(SddApiMockSourceVersion)
-            .filter(SddApiMockSourceVersion.project_id == project.id)
-            .update({SddApiMockSourceVersion.is_active: False})
+            db.query(ApiMockSourceVersion)
+            .filter(ApiMockSourceVersion.project_id == project.id)
+            .update({ApiMockSourceVersion.is_active: False})
         )
         source_version.is_active = True
         project.active_source_version_id = source_version.id
@@ -220,36 +220,34 @@ def persist_source_version(
     return source_version
 
 
-def get_source_version(
-    db: Session, project: SddApiMockProject, source_version_id: str
-) -> SddApiMockSourceVersion | None:
+def get_source_version(db: Session, project: ApiMockProject, source_version_id: str) -> ApiMockSourceVersion | None:
     return (
-        db.query(SddApiMockSourceVersion)
+        db.query(ApiMockSourceVersion)
         .filter(
-            SddApiMockSourceVersion.project_id == project.id,
-            SddApiMockSourceVersion.id == source_version_id,
+            ApiMockSourceVersion.project_id == project.id,
+            ApiMockSourceVersion.id == source_version_id,
         )
         .first()
     )
 
 
-def get_active_source_version(db: Session, project: SddApiMockProject) -> SddApiMockSourceVersion | None:
+def get_active_source_version(db: Session, project: ApiMockProject) -> ApiMockSourceVersion | None:
     active_source_id = project.active_source_version_id
     if not active_source_id:
         return None
     return get_source_version(db, project, active_source_id)
 
 
-def list_source_versions(db: Session, project: SddApiMockProject) -> list[SddApiMockSourceVersion]:
+def list_source_versions(db: Session, project: ApiMockProject) -> list[ApiMockSourceVersion]:
     return (
-        db.query(SddApiMockSourceVersion)
-        .filter(SddApiMockSourceVersion.project_id == project.id)
-        .order_by(SddApiMockSourceVersion.created_at.desc())
+        db.query(ApiMockSourceVersion)
+        .filter(ApiMockSourceVersion.project_id == project.id)
+        .order_by(ApiMockSourceVersion.created_at.desc())
         .all()
     )
 
 
-def get_active_document(db: Session, project: SddApiMockProject) -> SddApiMockSourceVersion:
+def get_active_document(db: Session, project: ApiMockProject) -> ApiMockSourceVersion:
     source = get_active_source_version(db, project)
     if not source:
         raise ValueError("No active source version")
@@ -258,11 +256,11 @@ def get_active_document(db: Session, project: SddApiMockProject) -> SddApiMockSo
 
 def save_active_document(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     raw_content: str,
     creator_id: str,
-) -> SddApiMockSourceVersion:
+) -> ApiMockSourceVersion:
     current_source = get_active_document(db, project)
     normalized_oas = normalize_oas_from_text(raw_content)
     serialized = serialize_document_content(raw_content, normalized_oas)
@@ -280,13 +278,13 @@ def save_active_document(
     )
 
 
-def activate_source_version(db: Session, project: SddApiMockProject, source_version_id: str) -> SddApiMockSourceVersion:
+def activate_source_version(db: Session, project: ApiMockProject, source_version_id: str) -> ApiMockSourceVersion:
     project = lock_project_source(db, project)
     source = (
-        db.query(SddApiMockSourceVersion)
+        db.query(ApiMockSourceVersion)
         .filter(
-            SddApiMockSourceVersion.project_id == project.id,
-            SddApiMockSourceVersion.id == source_version_id,
+            ApiMockSourceVersion.project_id == project.id,
+            ApiMockSourceVersion.id == source_version_id,
         )
         .first()
     )
@@ -294,9 +292,9 @@ def activate_source_version(db: Session, project: SddApiMockProject, source_vers
         raise ValueError("Source version not found")
 
     (
-        db.query(SddApiMockSourceVersion)
-        .filter(SddApiMockSourceVersion.project_id == project.id)
-        .update({SddApiMockSourceVersion.is_active: False})
+        db.query(ApiMockSourceVersion)
+        .filter(ApiMockSourceVersion.project_id == project.id)
+        .update({ApiMockSourceVersion.is_active: False})
     )
     source.is_active = True
     project.active_source_version_id = source.id
@@ -305,11 +303,11 @@ def activate_source_version(db: Session, project: SddApiMockProject, source_vers
     return source
 
 
-def resolve_active_source_id(project: SddApiMockProject, source_version_id: str | None = None) -> str | None:
+def resolve_active_source_id(project: ApiMockProject, source_version_id: str | None = None) -> str | None:
     return source_version_id or project.active_source_version_id
 
 
-def load_oas_from_source(source: SddApiMockSourceVersion | None) -> dict[str, Any]:
+def load_oas_from_source(source: ApiMockSourceVersion | None) -> dict[str, Any]:
     if not source:
         return {"openapi": "3.0.3", "paths": {}}
     if getattr(source, "normalized_oas_json", None):

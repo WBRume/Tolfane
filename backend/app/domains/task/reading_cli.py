@@ -17,7 +17,7 @@ import sys
 
 from app import domains as _domains
 from app.database import SessionLocal
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import reading_backfill_service
 
 # 全量模型注册（与生产 app 全量加载等价）：User 等跨域 relationship
@@ -48,7 +48,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
             task_ids = reading_backfill_service.iter_task_ids(session)
             ready_or_skipped = 0
             for task_id in task_ids:
-                task_row = session.query(SddTask.reading_ready).filter_by(id=task_id).first()
+                task_row = session.query(Task.reading_ready).filter_by(id=task_id).first()
                 if task_row is not None and task_row[0]:
                     ready_or_skipped += 1
                     continue

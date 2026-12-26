@@ -36,7 +36,7 @@ let version = 0
 onScopeDispose(() => { version++ })
 
 const path = computed(() => props.scope === 'workspace' ? `/workspaces/${props.workspaceId}/task-webhook` : '/users/me/task-webhook')
-const hasDesktopNative = computed(() => Boolean(window.sddDesktop?.webhooks))
+const hasDesktopNative = computed(() => Boolean(window.desktopApi?.webhooks))
 
 const loadWorkspaces = async () => {
   if (props.scope !== 'personal') return
@@ -155,7 +155,7 @@ const act = async (test = false) => {
       if (revision === version) ElMessage.success(t('settings.webhook.saved_success'))
     } else {
       const { data } = await api.post(`${current}/test`, requestPayload())
-      const result = data.request ? await window.sddDesktop?.webhooks?.send(data.request) : data
+      const result = data.request ? await window.desktopApi?.webhooks?.send(data.request) : data
       if (revision !== version) return
       if (result?.ok) {
         ElMessage.success(t('settings.webhook.test_success'))

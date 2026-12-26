@@ -13,16 +13,16 @@ import app.domains.workflow.models.provision_job
 import app.domains.workflow.models.task_change
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.database import Base
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import (
     publishing as ai_publishing,
 )
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-from app.domains.notification.models.notification import SddUserNotification
+from app.domains.notification.models.notification import UserNotification
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.pre_input import PreInputStatus
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.services import chat_submission_service, pre_input_service, task_session_service
 
@@ -58,7 +58,7 @@ def _seed(db, *, task_status=TaskStatus.RUNNING):
     expert = User(id="u-expert", email="expert@example.com", hashed_password="x", display_name="Expert")
     outsider = User(id="u-out", email="out@example.com", hashed_password="x", display_name="Outsider")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=owner.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=owner.id,
@@ -207,7 +207,7 @@ def test_create_dispatches_mention_notifications(db_session):
     _seed(db)
     _create(mentioned_user_ids=["u-member", "u-expert"])
 
-    notifications = db.query(SddUserNotification).all()
+    notifications = db.query(UserNotification).all()
     recipients = {n.recipient_user_id for n in notifications}
     assert recipients == {"u-member", "u-expert"}
 
@@ -352,7 +352,7 @@ def test_mark_done_participates_without_edit(db_session):
 def test_auto_submit_when_all_mentioned_participated(db_session):
     db = db_session
     _seed(db)
-    task = db.query(SddTask).filter(SddTask.id == "task-1").one()
+    task = db.query(Task).filter(Task.id == "task-1").one()
 
     created = _create(mentioned_user_ids=["u-member", "u-expert"])
     pre_input_id = created["pre_input_id"]
@@ -384,7 +384,7 @@ def test_auto_submit_when_all_mentioned_participated(db_session):
 def test_submit_cas_prevents_double_submission(db_session):
     db = db_session
     _seed(db)
-    db.query(SddTask).filter(SddTask.id == "task-1").one()
+    db.query(Task).filter(Task.id == "task-1").one()
 
     created = _create(mentioned_user_ids=[])
     pre_input_id = created["pre_input_id"]
@@ -410,7 +410,7 @@ def test_submit_cas_prevents_double_submission(db_session):
 def test_submit_content_and_segment_metadata(db_session):
     db = db_session
     _seed(db)
-    task = db.query(SddTask).filter(SddTask.id == "task-1").one()
+    task = db.query(Task).filter(Task.id == "task-1").one()
 
     created = _create(mentioned_user_ids=[], edit_permission="ALL")
     pre_input_id = created["pre_input_id"]
@@ -480,7 +480,7 @@ async def test_recover_pre_input_after_acceptance_before_scheduling(db_session, 
     assert receipt.content == text
     assert pre_input.status == PreInputStatus.SUBMITTED
     assert pre_input.submitted_message_id is None
-    assert db.query(ChatMessage).count() == db.query(SddAiJob).count() == 0
+    assert db.query(ChatMessage).count() == db.query(AiJob).count() == 0
     assert await pre_input_service.submit_pre_input(**submit) is None
 
     scheduled = []
@@ -491,7 +491,7 @@ async def test_recover_pre_input_after_acceptance_before_scheduling(db_session, 
     await chat_submission_service._run(receipt.id)
     db.expire_all()
     message = db.query(ChatMessage).one()
-    job = db.query(SddAiJob).one()
+    job = db.query(AiJob).one()
     assert pre_input.submitted_message_id == receipt.chat_message_id == message.id
     assert receipt.ai_job_id == job.id
     assert message.content == text

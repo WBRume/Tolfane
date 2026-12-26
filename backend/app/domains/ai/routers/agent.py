@@ -18,8 +18,8 @@ from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task, make_resource_busy_error
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User
-from app.domains.task.models.task import SddTask
-from app.domains.workflow.models.task_change import SddTaskChangeProposal
+from app.domains.task.models.task import Task
+from app.domains.workflow.models.task_change import TaskChangeProposal
 from app.domains.workflow.schemas.change_proposal import (
     AgentTaskListResponse,
     AgentTaskResponse,
@@ -55,16 +55,16 @@ def _verify_workspace_access(db: Session, workspace_id: str, user: User) -> None
         raise HTTPException(status_code=403, detail="No access to this workspace")
 
 
-def _get_agent_task_or_error(db: Session, task_id: str, user: User) -> SddTask:
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+def _get_agent_task_or_error(db: Session, task_id: str, user: User) -> Task:
+    task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     _verify_workspace_access(db, task.workspace_id, user)
     return task
 
 
-def _get_agent_proposal_or_error(db: Session, proposal_id: str, user: User) -> SddTaskChangeProposal:
-    proposal = db.query(SddTaskChangeProposal).filter(SddTaskChangeProposal.id == proposal_id).first()
+def _get_agent_proposal_or_error(db: Session, proposal_id: str, user: User) -> TaskChangeProposal:
+    proposal = db.query(TaskChangeProposal).filter(TaskChangeProposal.id == proposal_id).first()
     if not proposal:
         raise HTTPException(status_code=404, detail="Change proposal not found")
     _verify_workspace_access(db, proposal.workspace_id, user)

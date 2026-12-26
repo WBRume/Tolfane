@@ -6,14 +6,14 @@ from datetime import datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel
 from app.domains.task.models.task import TaskStatus
 from app.domains.workspace_asset.models.workspace_asset import (
-    RequirementStatus as Status,
+    Requirement,
+    TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    TaskRequirementRelationType,
+    RequirementStatus as Status,
 )
 
 OPEN_STATUSES = {Status.DRAFT, Status.WAITING_SOURCE, Status.READY, Status.ACTIVE, Status.IN_PROGRESS, Status.REJECTED}
@@ -21,7 +21,7 @@ READY_STATUSES = {Status.READY, Status.ACTIVE}
 OUTPUT_STATUSES = {TaskStatus.ROUND_COMPLETED, TaskStatus.COMPLETED}
 
 
-def implementation_links(requirement: SddRequirement):
+def implementation_links(requirement: Requirement):
     return [
         link
         for link in requirement.task_links
@@ -34,19 +34,19 @@ def activity_times(db: Session, workspace_id: str, task_ids: Iterable[str]) -> d
     if not ids:
         return {}
     return dict(
-        db.query(SddAiJob.task_id, func.max(SddAiJob.started_at))
+        db.query(AiJob.task_id, func.max(AiJob.started_at))
         .filter(
-            SddAiJob.workspace_id == workspace_id,
-            SddAiJob.task_id.in_(ids),
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.started_at.isnot(None),
+            AiJob.workspace_id == workspace_id,
+            AiJob.task_id.in_(ids),
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.started_at.isnot(None),
         )
-        .group_by(SddAiJob.task_id)
+        .group_by(AiJob.task_id)
         .all()
     )
 
 
-def work_started(requirement: SddRequirement, starts: dict[str, datetime]) -> bool:
+def work_started(requirement: Requirement, starts: dict[str, datetime]) -> bool:
     return requirement.status in {
         Status.IN_PROGRESS,
         Status.REJECTED,
@@ -57,7 +57,7 @@ def work_started(requirement: SddRequirement, starts: dict[str, datetime]) -> bo
     )
 
 
-def clarification_reason(requirement: SddRequirement) -> str | None:
+def clarification_reason(requirement: Requirement) -> str | None:
     prerequisite = requirement.predecessor
     if prerequisite and prerequisite.status != Status.VERIFIED:
         return "predecessor"
@@ -70,7 +70,7 @@ def clarification_reason(requirement: SddRequirement) -> str | None:
     return None
 
 
-def matches_work_scope(requirement: SddRequirement, starts: dict[str, datetime], scope: str, actor_id: str) -> bool:
+def matches_work_scope(requirement: Requirement, starts: dict[str, datetime], scope: str, actor_id: str) -> bool:
     if requirement.child_requirements or requirement.status not in OPEN_STATUSES or work_started(requirement, starts):
         return False
     if scope == "mine":
@@ -79,7 +79,7 @@ def matches_work_scope(requirement: SddRequirement, starts: dict[str, datetime],
     return reason is not None if scope == "clarify" else reason is None and not requirement.owner_id
 
 
-def acceptance_event(requirement: SddRequirement, actions: set[str]):
+def acceptance_event(requirement: Requirement, actions: set[str]):
     return max(
         (row for row in requirement.audit_logs if _event_metadata(row).get("acceptance_action") in actions),
         key=lambda row: (row.created_at, row.id),
@@ -91,7 +91,7 @@ def _event_metadata(row) -> dict:
     return row.source_metadata_json if isinstance(row.source_metadata_json, dict) else {}
 
 
-def _last_return(requirement: SddRequirement):
+def _last_return(requirement: Requirement):
     return max(
         (
             row
@@ -104,12 +104,12 @@ def _last_return(requirement: SddRequirement):
     )
 
 
-def check_cycle(requirement: SddRequirement) -> tuple[str, datetime | None]:
+def check_cycle(requirement: Requirement) -> tuple[str, datetime | None]:
     returned = _last_return(requirement)
     return (returned.id, returned.created_at) if returned else ("initial", None)
 
 
-def check_receipt(requirement: SddRequirement, cycle: str):
+def check_receipt(requirement: Requirement, cycle: str):
     return max(
         (row for row in requirement.audit_logs if _event_metadata(row).get("checked_cycle") == cycle),
         key=lambda row: (row.created_at, row.id),
@@ -118,7 +118,7 @@ def check_receipt(requirement: SddRequirement, cycle: str):
 
 
 def result_check_state(
-    requirement: SddRequirement, starts: dict[str, datetime], active_tasks: set[str] | None = None
+    requirement: Requirement, starts: dict[str, datetime], active_tasks: set[str] | None = None
 ) -> str | None:
     """One result check per leaf and business cycle, irrespective of producer attempts."""
     if (
@@ -146,7 +146,7 @@ def result_check_state(
     return "producing"
 
 
-def result_check_blocks_acceptance(requirement: SddRequirement, starts: dict[str, datetime]) -> bool:
+def result_check_blocks_acceptance(requirement: Requirement, starts: dict[str, datetime]) -> bool:
     if not requirement.result_check_required or requirement.child_requirements:
         return False
     returned = _last_return(requirement)

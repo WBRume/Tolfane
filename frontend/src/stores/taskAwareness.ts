@@ -38,7 +38,7 @@ export const useTaskAwarenessStore = defineStore('taskAwareness', () => {
   const nativeSet = (flash: boolean) => {
     if (flash) attentionActive = true
     const hitlCount = [...nativeUnread].filter(id => runs.value[id]?.event.event_type === 'AI_HITL_SUSPENDED').length
-    void window.sddDesktop?.attention?.set({ flash: attentionActive && !focused, hitlCount }).catch(() => {})
+    void window.desktopApi?.attention?.set({ flash: attentionActive && !focused, hitlCount }).catch(() => {})
   }
   const reconcile = () => {
     clearTimeout(timer)

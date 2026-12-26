@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_module
 from app.domains.auth.models.user import WorkspaceMember, WorkspaceRole
-from app.domains.task.models.pre_input import SddTaskPreInput
+from app.domains.task.models.pre_input import TaskPreInput
 from tests.task.test_pre_input_ws_flow import _complete_initial_sync, _receive_business
 from tests.task.test_pre_input_ws_flow import ws_env as websocket_environment
 
@@ -42,4 +42,4 @@ def test_viewer_cannot_write_through_task_socket(ws_env, action, payload):
             assert denied["type"] == ("chat_message_ack" if action == "chat_message" else "pre_input_error")
             assert "No permission" in denied["payload"]["message"]
     ws_env.expire_all()
-    assert ws_env.query(SddTaskPreInput).one().main_text == "original"
+    assert ws_env.query(TaskPreInput).one().main_text == "original"

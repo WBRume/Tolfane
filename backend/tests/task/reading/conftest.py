@@ -34,7 +34,7 @@ for _name in [n for _, n, _ in pkgutil.iter_modules(_domains.__path__)]:
 from app.config import settings  # noqa: E402
 from app.database import Base  # noqa: E402
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember  # noqa: E402
-from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus  # noqa: E402
 
 
 @pytest.fixture()
@@ -66,7 +66,7 @@ def seeded_db(db, monkeypatch):
     db.commit()
     for user in (user_a, user_b):
         db.add(WorkspaceMember(id=f"m-{user.id}", workspace_id=ws.id, user_id=user.id))
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=ws.id,
         creator_id=user_a.id,

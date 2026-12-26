@@ -7,9 +7,9 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.domains.workspace_asset.models.workspace_asset import (
+    Clarification,
     ClarificationBlockingLevel,
     ClarificationStatus,
-    SddClarification,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -50,11 +50,11 @@ def update_clarification(
     payload: ClarificationUpdateRequest,
 ) -> None:
     clarification = (
-        db.query(SddClarification)
+        db.query(Clarification)
         .filter(
-            SddClarification.workspace_id == workspace_id,
-            SddClarification.task_id == task_id,
-            SddClarification.id == clarification_id,
+            Clarification.workspace_id == workspace_id,
+            Clarification.task_id == task_id,
+            Clarification.id == clarification_id,
         )
         .first()
     )

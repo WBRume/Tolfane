@@ -9,9 +9,9 @@ from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.workspace_asset.models.evidence_attachment import TaskEvidenceAttachment
-from app.domains.workspace_asset.models.workspace_asset import SddEvidence
+from app.domains.workspace_asset.models.workspace_asset import Evidence
 from app.domains.workspace_asset.schemas.workspace_asset import EvidenceAttachmentResponse
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
 from app.domains.workspace_asset.services.common.process_presenters import evidence_attachment_response
@@ -25,7 +25,7 @@ def attachment_path(attachment: TaskEvidenceAttachment) -> Path:
     return path
 
 
-def upload(db: Session, task: SddTask, actor_id: str, file: UploadFile) -> EvidenceAttachmentResponse:
+def upload(db: Session, task: Task, actor_id: str, file: UploadFile) -> EvidenceAttachmentResponse:
     """Store the bytes and commit the pending attachment for this task."""
     filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
     if (
@@ -89,11 +89,11 @@ def get_for_evidence(
     """Look up the exact association, independent of editable evidence source metadata."""
     return (
         db.query(TaskEvidenceAttachment)
-        .join(SddEvidence, TaskEvidenceAttachment.evidence_id == SddEvidence.id)
+        .join(Evidence, TaskEvidenceAttachment.evidence_id == Evidence.id)
         .filter(
-            SddEvidence.workspace_id == workspace_id,
-            SddEvidence.task_id == task_id,
-            SddEvidence.id == evidence_id,
+            Evidence.workspace_id == workspace_id,
+            Evidence.task_id == task_id,
+            Evidence.id == evidence_id,
             TaskEvidenceAttachment.workspace_id == workspace_id,
             TaskEvidenceAttachment.task_id == task_id,
             TaskEvidenceAttachment.id == attachment_id,

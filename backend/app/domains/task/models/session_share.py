@@ -42,7 +42,7 @@ class TaskShareSuggestionStatus(str, PyEnum):
 
 
 class TaskSessionShare(Base):
-    __tablename__ = "sdd_task_session_shares"
+    __tablename__ = "task_session_shares"
     __table_args__ = (
         Index("ix_task_session_shares_task_creator_created", "task_id", "creator_id", "created_at"),
         Index("ix_task_session_shares_expires", "expires_at"),
@@ -73,7 +73,7 @@ class TaskSessionShare(Base):
 
 
 class TaskShareAccess(Base):
-    __tablename__ = "sdd_task_share_accesses"
+    __tablename__ = "task_share_accesses"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     share_id = Column(String(36), nullable=False, index=True)
@@ -86,7 +86,7 @@ class TaskShareAccess(Base):
 
 
 class TaskShareSuggestion(Base):
-    __tablename__ = "sdd_task_share_suggestions"
+    __tablename__ = "task_share_suggestions"
     __table_args__ = (
         # 访客网络重试幂等：同一分享 + 访客 + 幂等键只生成一条
         UniqueConstraint("share_id", "visitor_id", "client_submission_id", name="uq_task_share_suggestion_idem"),

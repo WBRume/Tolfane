@@ -37,7 +37,7 @@ class _EnvHomeMixin:
     """把 CLAUDE/DSH 的家目录隔离到临时目录，避免污染真实 ~/.claude / ~/.dsh。"""
 
     def setUp(self) -> None:
-        self._home = tempfile.TemporaryDirectory(prefix="tf-fork-test-home-")
+        self._home = tempfile.TemporaryDirectory(prefix="workspace-fork-test-home-")
         self._old_claude = os.environ.get("CLAUDE_CONFIG_DIR")
         self._old_dsh = os.environ.get("DSH_HOME")
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self._home.name, "claude")
@@ -360,6 +360,8 @@ class OpenCodeForkTest(unittest.IsolatedAsyncioTestCase):
             path = request.url.path
             if path == "/api/session/base-1/fork":
                 return Response(200, json={"data": {"id": "fork-9"}})
+            if path == "/api/session/fork-9/inbox":
+                return Response(200, json={"data": []})
             if path == "/api/session/fork-9/move":
                 return Response(200, json={})
             if path == "/api/session/fork-9":
@@ -418,6 +420,8 @@ class OpenCodeForkTest(unittest.IsolatedAsyncioTestCase):
             path = request.url.path
             if path == "/api/session/base-1/fork":
                 return Response(200, json={"data": {"id": "fork-v2"}})
+            if path == "/api/session/fork-v2/inbox":
+                return Response(200, json={"data": []})
             if path == "/api/session/fork-v2/move":
                 return Response(200, json={"data": {}})
             if path == "/api/session/fork-v2":
@@ -474,7 +478,7 @@ class DshServerAdapterTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(adapter, "_rpc", requests):
             await adapter.steer("message-id", "Change the next step")
             await adapter._publish_session_event(
-                {"type": "user/message", "data": {"source": {"rpcId": "tf-steer-message-id"}}}, text_events, sink
+                {"type": "user/message", "data": {"source": {"rpcId": "agent-steer-message-id"}}}, text_events, sink
             )
             await adapter._publish_session_event({"type": "turn/end"}, text_events, sink)
             with self.assertRaises(AgentSteeringClosedError):
@@ -483,7 +487,7 @@ class DshServerAdapterTest(unittest.IsolatedAsyncioTestCase):
         requests.assert_awaited_with(
             "session.prompt",
             {
-                "requestId": "tf-steer-message-id",
+                "requestId": "agent-steer-message-id",
                 "sessionId": "session-id",
                 "mode": "steer",
                 "content": [{"type": "text", "text": "Change the next step"}],

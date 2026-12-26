@@ -7,8 +7,8 @@ import pytest
 
 from app.config import settings
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState
 from app.domains.task.services.repository_updates import git, service, storage
 
 
@@ -32,7 +32,7 @@ def env(db, tmp_path, monkeypatch, update_repository_templates):
     db.add(Workspace(id=workspace, name="Two repos", owner_id=user))
     root = tmp_path / "task"
     root.mkdir()
-    task = SddTask(
+    task = Task(
         id=task_id,
         workspace_id=workspace,
         creator_id=user,
@@ -53,7 +53,7 @@ def env(db, tmp_path, monkeypatch, update_repository_templates):
         shutil.copytree(seed_checkout, root / name)
         git.git(root / name, "remote", "set-url", "origin", str(remote))
         db.add(
-            SddTaskRepository(
+            TaskRepository(
                 id=str(uuid4()),
                 task_id=task.id,
                 repo_url=str(remote),
@@ -305,7 +305,7 @@ def test_new_remote_file_does_not_overwrite_ignored_cloud_file(env):
 def test_agent_adaptation_applies_automatically_only_with_upfront_consent(env, auto_apply):
     from pathlib import Path
 
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
     from app.domains.task.services.repository_updates import adaptation
 
     db, task, root, remotes, actor = env
@@ -331,7 +331,7 @@ def test_agent_adaptation_applies_automatically_only_with_upfront_consent(env, a
         _assert_no_writer(db, task.id)
     with pytest.raises(git.UpdateError, match="任务代码正在更新"):
         storage.require_available(task)
-    job = db.get(SddAiJob, plan["job_id"])
+    job = db.get(AiJob, plan["job_id"])
     from app.domains.ai.models.ai_job import AiJobChannel
     from app.domains.task.models.chat import ChatMessage
     from app.domains.task.models.task_event_outbox import TaskEventOutbox
@@ -384,7 +384,7 @@ def test_agent_adaptation_applies_automatically_only_with_upfront_consent(env, a
 def test_automatic_adaptation_keeps_failed_results_out_of_task_code(env, monkeypatch, failure):
     from pathlib import Path
 
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
     from app.domains.task.services.repository_updates import adaptation
 
     db, task, root, remotes, actor = env
@@ -393,7 +393,7 @@ def test_automatic_adaptation_keeps_failed_results_out_of_task_code(env, monkeyp
     commit(remotes["api"])
     plan = prepare(env)
     plan = adaptation.create(db, task, actor, plan["id"], plan["version"], "自动适配", auto_apply=True)
-    job = db.get(SddAiJob, plan["job_id"])
+    job = db.get(AiJob, plan["job_id"])
     candidate = Path(job.context_json["candidate_root"])
     write(candidate / "api", "shared.txt", "adapted feature\n")
     job.status = AiJobStatus.SUCCESS
@@ -425,7 +425,7 @@ def test_automatic_adaptation_keeps_failed_results_out_of_task_code(env, monkeyp
 
 
 def test_summary_recovers_automatic_application_and_returns_current_baselines(env):
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
     from app.domains.task.services.repository_updates import adaptation
 
     db, task, root, remotes, actor = env
@@ -433,7 +433,7 @@ def test_summary_recovers_automatic_application_and_returns_current_baselines(en
     commit(remotes["api"])
     plan = prepare(env)
     plan = adaptation.create(db, task, actor, plan["id"], plan["version"], "适配", auto_apply=True)
-    db.get(SddAiJob, plan["job_id"]).status = AiJobStatus.SUCCESS
+    db.get(AiJob, plan["job_id"]).status = AiJobStatus.SUCCESS
     db.commit()
     result = service.summary(db, task)
     assert result["plan"]["state"] == "APPLIED"
@@ -488,7 +488,7 @@ def test_discard_publishes_to_other_reviewers_and_preserves_original(env):
 
 
 def test_adaptation_refuses_missing_or_changed_original_session(env):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.models.chat import ChatMessage
     from app.domains.task.services.repository_updates import adaptation
 
@@ -498,7 +498,7 @@ def test_adaptation_refuses_missing_or_changed_original_session(env):
     db.commit()
     with pytest.raises(git.UpdateError, match="没有可继续"):
         adaptation.create(db, task, actor, plan["id"], plan["version"], "继续原需求")
-    assert db.query(SddAiJob).filter_by(task_id=task.id).count() == 0
+    assert db.query(AiJob).filter_by(task_id=task.id).count() == 0
     assert db.query(ChatMessage).filter_by(task_id=task.id).count() == 0
     task.session_id = "original"
     plan = adaptation.create(db, task, actor, plan["id"], plan["version"], "继续原需求")
@@ -513,7 +513,7 @@ def test_adaptation_refuses_missing_or_changed_original_session(env):
 async def test_adaptation_publishes_normal_task_chat_lifecycle(env, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.ai.services.jobs import publishing
     from app.domains.ai.services.jobs.store import serialize_job
     from app.domains.task.services.repository_updates import adaptation
@@ -524,7 +524,7 @@ async def test_adaptation_publishes_normal_task_chat_lifecycle(env, monkeypatch)
     db.commit()
     send = AsyncMock()
     monkeypatch.setattr(publishing.task_ws_manager, "send_message_to_room", send)
-    await publishing.broadcast_job_payload(serialize_job(db.get(SddAiJob, plan["job_id"])))
+    await publishing.broadcast_job_payload(serialize_job(db.get(AiJob, plan["job_id"])))
     assert [call.args[1].type for call in send.await_args_list] == ["task_repository_update", "chat_job_update"]
     assert send.await_args_list[-1].args[1].payload["job"]["session_id"] == "existing-task-session"
 
@@ -534,7 +534,7 @@ def test_adaptation_candidate_directory_keeps_operation_ownership(tmp_path, monk
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.services.repository_updates import adaptation
 
     monkeypatch.setattr(settings, "TASK_SESSION_SNAPSHOT_ROOT", str(tmp_path / "snapshots"))
@@ -555,7 +555,7 @@ def test_adaptation_candidate_directory_keeps_operation_ownership(tmp_path, monk
         context_json={"operation_id": operation_id, "candidate_root": str(candidate)},
     )
     db = Mock()
-    db.get.side_effect = lambda model, _: job if model is SddAiJob else task
+    db.get.side_effect = lambda model, _: job if model is AiJob else task
     monkeypatch.setattr("app.domains.ai.services.jobs.fencing.attempt_is_current_sync", lambda *a, **k: True)
     monkeypatch.setattr(storage, "load", lambda *a: {"id": operation_id, "state": "ADAPTING", "job_id": job_id})
     monkeypatch.setattr(service, "idle", Mock())

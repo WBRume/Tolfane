@@ -1,4 +1,4 @@
-"""任务资产文件存储：.sdd/assets 版本目录、原文件落盘与 CLI 工作区副本。"""
+"""任务资产文件存储：.workspace-meta/assets 版本目录、原文件落盘与 CLI 工作区副本。"""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.logging import get_logger
-from app.domains.asset.models.asset import SddAsset
-from app.domains.task.models.task import SddTask
+from app.domains.asset.models.asset import Asset
+from app.domains.task.models.task import Task
 from app.workspace_host import asset_files, binary
 from app.workspace_host import client as workspace_host
 from app.workspace_host.layout import segment
@@ -43,7 +43,7 @@ def normalize_filename(file_name: str | None, fallback_ext: str = ".md") -> str:
     return sanitized.lstrip("._") or f"document{fallback_ext}"
 
 
-def task_assets_root(task: SddTask) -> str:
+def task_assets_root(task: Task) -> str:
     from app.domains.local_resource.service import is_local
 
     if is_local(task):
@@ -56,12 +56,12 @@ def task_assets_root(task: SddTask) -> str:
     raw_project_path = str(task.project_path or "").strip()
     if not raw_project_path:
         raise ValueError("Task project path is missing")
-    root = os.path.abspath(os.path.join(raw_project_path, ".sdd", "assets"))
+    root = os.path.abspath(os.path.join(raw_project_path, ".workspace-meta", "assets"))
     os.makedirs(root, exist_ok=True)
     return root
 
 
-def version_dir(task: SddTask, asset: SddAsset, version_id: str) -> str:
+def version_dir(task: Task, asset: Asset, version_id: str) -> str:
     path = os.path.join(
         task_assets_root(task),
         asset.id,
@@ -72,8 +72,8 @@ def version_dir(task: SddTask, asset: SddAsset, version_id: str) -> str:
 
 
 def write_original_file(
-    task: SddTask,
-    asset: SddAsset,
+    task: Task,
+    asset: Asset,
     version_id: str,
     file_name: str,
     file_content: bytes,
@@ -135,12 +135,12 @@ def remove_original_file(path: str) -> None:
         pass  # Keep any directory that is no longer empty.
 
 
-def write_cli_workspace_copy(task: SddTask, file_name: str, file_content: bytes) -> str:
-    """将文件副本写入任务 CLI 工作区 .sdd/diagnosis/，供 AI 会话直接读取。"""
+def write_cli_workspace_copy(task: Task, file_name: str, file_content: bytes) -> str:
+    """将文件副本写入任务 CLI 工作区 .workspace-meta/diagnosis/，供 AI 会话直接读取。"""
     from app.domains.local_resource.service import is_local, materialize_file
 
     if is_local(task):
-        return materialize_file(task, ".sdd/diagnosis/" + normalize_filename(file_name), file_content)
+        return materialize_file(task, ".workspace-meta/diagnosis/" + normalize_filename(file_name), file_content)
     if profile := workspace_host.task_profile(task):
         name = _managed_filename(file_name)
         payload = io.BytesIO(file_content)
@@ -149,7 +149,7 @@ def write_cli_workspace_copy(task: SddTask, file_name: str, file_content: bytes)
         workspace_host.require_profile(profile)
         return asset_files.cli_copy(workspace_host.local_host(), task.id, name, payload)["path"]
     base_dir = str(getattr(task, "project_path", "") or "").strip() or os.getcwd()
-    cli_dir = os.path.abspath(os.path.join(base_dir, ".sdd", "diagnosis"))
+    cli_dir = os.path.abspath(os.path.join(base_dir, ".workspace-meta", "diagnosis"))
     os.makedirs(cli_dir, exist_ok=True)
     cli_path = os.path.join(cli_dir, file_name)
     with open(cli_path, "wb") as f:

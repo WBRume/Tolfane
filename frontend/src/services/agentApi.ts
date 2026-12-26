@@ -86,7 +86,7 @@ export const submitApplyResult = async (payload: {
     status: payload.status,
     base_commit_sha: payload.baseCommitSha,
     local_head_sha: payload.localHeadSha || undefined,
-    agent_id: 'sdd-desktop',
+    agent_id: 'desktop-client',
     message: payload.message || undefined,
   })
   return res.data as { proposal_id: string; status: string }
@@ -107,7 +107,7 @@ export const createVerificationRun = async (payload: {
 }): Promise<VerificationRun> => {
   const res = await api.post(`/agent/tasks/${payload.taskId}/verification-runs`, {
     proposal_id: payload.proposalId,
-    agent_id: 'sdd-desktop',
+    agent_id: 'desktop-client',
     machine_name: 'local-desktop',
     os_name: payload.osName || undefined,
     command: payload.command,
@@ -148,7 +148,7 @@ export const createConflictReport = async (payload: {
 }): Promise<ConflictReport> => {
   const form = new FormData()
   form.append('proposal_id', payload.proposalId)
-  form.append('agent_id', 'sdd-desktop')
+  form.append('agent_id', 'desktop-client')
   form.append('machine_name', 'local-desktop')
   form.append('base_commit_sha', payload.baseCommitSha)
   if (payload.localHeadSha) {

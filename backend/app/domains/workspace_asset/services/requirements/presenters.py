@@ -12,13 +12,13 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
+    RequirementAuditLog,
+    RequirementImportBatch,
+    RequirementImportItem,
     RequirementStatus,
-    SddRequirement,
-    SddRequirementAuditLog,
-    SddRequirementImportBatch,
-    SddRequirementImportItem,
-    SddTaskRequirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
@@ -49,7 +49,7 @@ from app.domains.workspace_asset.services.requirements.delivery import (
 )
 
 
-def requirement_snapshot(requirement: SddRequirement) -> dict[str, Any]:
+def requirement_snapshot(requirement: Requirement) -> dict[str, Any]:
     return {
         "id": requirement.id,
         "title": requirement.title,
@@ -84,8 +84,8 @@ def add_requirement_audit(
     after: dict[str, Any] | None = None,
     reason: str | None = None,
     source_metadata: dict[str, Any] | None = None,
-) -> SddRequirementAuditLog:
-    log = SddRequirementAuditLog(
+) -> RequirementAuditLog:
+    log = RequirementAuditLog(
         workspace_id=workspace_id,
         requirement_id=requirement_id,
         import_batch_id=import_batch_id,
@@ -101,7 +101,7 @@ def add_requirement_audit(
     return log
 
 
-def requirement_audit_response(log: SddRequirementAuditLog) -> RequirementAuditLogResponse:
+def requirement_audit_response(log: RequirementAuditLog) -> RequirementAuditLogResponse:
     return RequirementAuditLogResponse(
         id=log.id,
         workspace_id=log.workspace_id,
@@ -123,18 +123,18 @@ def requirement_audit_response(log: SddRequirementAuditLog) -> RequirementAuditL
 # ---------------------------------------------------------------------------
 
 
-def requirement_family(requirement: SddRequirement) -> list[SddRequirement]:
+def requirement_family(requirement: Requirement) -> list[Requirement]:
     members = [requirement]
     if not requirement.parent_requirement_id:
         members.extend(list(requirement.child_requirements or []))
     return members
 
 
-def requirement_task_links(requirement: SddRequirement) -> list[SddTaskRequirement]:
+def requirement_task_links(requirement: Requirement) -> list[TaskRequirement]:
     return [link for member in requirement_family(requirement) for link in (member.task_links or [])]
 
 
-def implementation_tasks(requirement: SddRequirement) -> dict[str, SddTaskRequirement]:
+def implementation_tasks(requirement: Requirement) -> dict[str, TaskRequirement]:
     return {
         link.task_id: link
         for link in requirement_task_links(requirement)
@@ -142,7 +142,7 @@ def implementation_tasks(requirement: SddRequirement) -> dict[str, SddTaskRequir
     }
 
 
-def requirement_task_progress(requirement: SddRequirement) -> RequirementTaskProgress:
+def requirement_task_progress(requirement: Requirement) -> RequirementTaskProgress:
     tasks = implementation_tasks(requirement)
     counts: dict[str, int] = {}
     for link in tasks.values():
@@ -159,7 +159,7 @@ def requirement_task_progress(requirement: SddRequirement) -> RequirementTaskPro
     )
 
 
-def requirement_acceptance_blocker(requirement: SddRequirement, progress: RequirementTaskProgress) -> str | None:
+def requirement_acceptance_blocker(requirement: Requirement, progress: RequirementTaskProgress) -> str | None:
     children = requirement.child_requirements or []
     if children and any(child.status != RequirementStatus.VERIFIED for child in children):
         return "children_pending"
@@ -170,7 +170,7 @@ def requirement_acceptance_blocker(requirement: SddRequirement, progress: Requir
     return None
 
 
-def requirement_coverage_summary(requirement: SddRequirement) -> RequirementCoverageSummary:
+def requirement_coverage_summary(requirement: Requirement) -> RequirementCoverageSummary:
     task_links = requirement_task_links(requirement)
     tasks = [link.task for link in task_links if link.task]
     evidence_items = dedupe_by_id(
@@ -200,7 +200,7 @@ def requirement_coverage_summary(requirement: SddRequirement) -> RequirementCove
     )
 
 
-def requirement_linked_task(link: SddTaskRequirement) -> RequirementLinkedTaskResponse:
+def requirement_linked_task(link: TaskRequirement) -> RequirementLinkedTaskResponse:
     task = link.task
     requirement_count = len(task.requirement_links or []) if task else 0
     evidence_items = list(task.evidence_items or []) if task else []
@@ -220,7 +220,7 @@ def requirement_linked_task(link: SddTaskRequirement) -> RequirementLinkedTaskRe
     )
 
 
-def task_requirement_link(link: SddTaskRequirement) -> TaskRequirementLinkResponse:
+def task_requirement_link(link: TaskRequirement) -> TaskRequirementLinkResponse:
     return TaskRequirementLinkResponse(
         id=link.id,
         requirement_id=link.requirement_id,
@@ -232,7 +232,7 @@ def task_requirement_link(link: SddTaskRequirement) -> TaskRequirementLinkRespon
 
 
 def requirement_summary(
-    requirement: SddRequirement,
+    requirement: Requirement,
     *,
     include_linked_tasks: bool = False,
     include_children: bool = False,
@@ -303,7 +303,7 @@ def requirement_summary(
 # ---------------------------------------------------------------------------
 
 
-def import_item_response(item: SddRequirementImportItem) -> RequirementImportPreviewItem:
+def import_item_response(item: RequirementImportItem) -> RequirementImportPreviewItem:
     metadata = item.source_metadata_json if isinstance(item.source_metadata_json, dict) else None
     return RequirementImportPreviewItem(
         id=item.id,
@@ -320,7 +320,7 @@ def import_item_response(item: SddRequirementImportItem) -> RequirementImportPre
     )
 
 
-def _split_draft_payload(batch: SddRequirementImportBatch) -> RequirementSplitDraftPayload | None:
+def _split_draft_payload(batch: RequirementImportBatch) -> RequirementSplitDraftPayload | None:
     """批次行上的未提交草稿 → 响应结构；历史脏数据解析失败时静默降级为无草稿。"""
     if not isinstance(batch.draft_json, dict):
         return None
@@ -330,7 +330,7 @@ def _split_draft_payload(batch: SddRequirementImportBatch) -> RequirementSplitDr
         return None
 
 
-def import_batch_response(batch: SddRequirementImportBatch) -> RequirementImportBatchResponse:
+def import_batch_response(batch: RequirementImportBatch) -> RequirementImportBatchResponse:
     items = sorted(batch.items or [], key=lambda item: item.order_index)
     return RequirementImportBatchResponse(
         id=batch.id,

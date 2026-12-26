@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
     AttemptFinalizerEvidence,
@@ -39,8 +39,8 @@ from app.domains.ai.services.jobs import (
     registry as ai_registry,
 )
 from app.domains.ai.services.jobs import store as ai_store
-from app.domains.task.models.context_token import ContextTokenCategory, SddContextTokenSnapshot
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.context_token import ContextTokenCategory, ContextTokenSnapshot
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import chat_steering_service as steering
 from app.domains.task.services import context_token_service as context
 from app.domains.task.services import status_machine as sm
@@ -60,7 +60,7 @@ def postgres_factory():
 
 def _seed_running_job(db, *, token="run-1"):
     _seed_workspace(db)
-    job = SddAiJob(
+    job = AiJob(
         id=f"postgres-job-{uuid.uuid4().hex[:8]}",
         workspace_id="ws-1",
         task_id="task-1",
@@ -116,7 +116,7 @@ def test_pending_stop_wins_against_claim(postgres_factory):
         job.run_token = job.worker_boot_id = job.process_pid = job.process_group_id = None
         db.commit()
     with factory() as stopper, patched_ai_job_db(factory):
-        task = stopper.query(SddTask).filter_by(id="task-1").with_for_update().one()
+        task = stopper.query(Task).filter_by(id="task-1").with_for_update().one()
         thread, result, _ = _run_in_thread(lambda: ai_store.take_next_pending_job_id_sync("TASK_CHAT:task-1"))
         time.sleep(0.1)
         assert thread.is_alive()
@@ -125,8 +125,8 @@ def test_pending_stop_wins_against_claim(postgres_factory):
         assert not thread.is_alive()
         assert result == {"value": None}
     with factory() as db:
-        assert db.get(SddTask, "task-1").status == TaskStatus.INTERRUPTED
-        job = db.get(SddAiJob, job_id)
+        assert db.get(Task, "task-1").status == TaskStatus.INTERRUPTED
+        job = db.get(AiJob, job_id)
         assert job.status == AiJobStatus.CANCELLED
         assert job.cancel_requested_at is not None and job.attempt_count == 0
 
@@ -134,19 +134,19 @@ def test_pending_stop_wins_against_claim(postgres_factory):
 def test_job_lock_preserves_pending_task_reading_watermark(postgres_factory):
     with postgres_factory() as db:
         job = _seed_running_job(db)
-        task = db.query(SddTask).filter_by(id="task-1").with_for_update().one()
+        task = db.query(Task).filter_by(id="task-1").with_for_update().one()
         task.reading_change_seq += 1
-        assert lock_job_in_txn(db, db.query(SddAiJob).filter_by(id=job.id)) is job
+        assert lock_job_in_txn(db, db.query(AiJob).filter_by(id=job.id)) is job
         db.commit()
     with postgres_factory() as db:
-        assert db.get(SddTask, "task-1").reading_change_seq == 1
+        assert db.get(Task, "task-1").reading_change_seq == 1
 
 
 def assert_state_locks_allow_context_foreign_keys(factory, job_id, snapshot_id):
     def insert_segment():
         with factory() as db:
             db.execute(text("SET LOCAL lock_timeout = '2s'"))
-            snapshot = db.get(SddContextTokenSnapshot, snapshot_id)
+            snapshot = db.get(ContextTokenSnapshot, snapshot_id)
             return context.record_segment(
                 db,
                 snapshot=snapshot,
@@ -156,7 +156,7 @@ def assert_state_locks_allow_context_foreign_keys(factory, job_id, snapshot_id):
             ).id
 
     with factory.begin() as owner:
-        assert lock_job_in_txn(owner, owner.query(SddAiJob).filter_by(id=job_id))
+        assert lock_job_in_txn(owner, owner.query(AiJob).filter_by(id=job_id))
         thread, result, _ = _run_in_thread(insert_segment)
         thread.join(timeout=5)
         assert not thread.is_alive()
@@ -172,13 +172,13 @@ def assert_thinking_locks_task_before_job(factory, task_id, job_id, snapshot_id)
             db.execute(text("SET LOCAL lock_timeout = '5s'"))
             worker_pids.append(db.execute(text("SELECT pg_backend_pid()")).scalar_one())
             connecting.set()
-            snapshot = db.get(SddContextTokenSnapshot, snapshot_id)
+            snapshot = db.get(ContextTokenSnapshot, snapshot_id)
             context._upsert_job_thinking(db, snapshot, "thinking must wait for the task")
         return True
 
     with factory.begin() as owner:
         owner.execute(text("SET LOCAL lock_timeout = '3s'"))
-        owner.query(SddTask).filter_by(id=task_id).with_for_update().one()
+        owner.query(Task).filter_by(id=task_id).with_for_update().one()
         thread, result, _ = _run_in_thread(insert_thinking)
         assert connecting.wait(timeout=3)
         wait_query = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:worker_pid))")
@@ -186,7 +186,7 @@ def assert_thinking_locks_task_before_job(factory, task_id, job_id, snapshot_id)
         while not owner.execute(wait_query, {"worker_pid": worker_pids[0]}).scalar_one():
             assert time.monotonic() < deadline, result
             time.sleep(0.025)
-        assert lock_job_in_txn(owner, owner.query(SddAiJob).filter_by(id=job_id))
+        assert lock_job_in_txn(owner, owner.query(AiJob).filter_by(id=job_id))
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert result == {"value": True}
@@ -212,7 +212,7 @@ def test_steering_waits_for_task_before_locking_job(postgres_factory):
     factory = postgres_factory
     with factory() as db:
         job = _seed_running_job(db)
-        task = db.get(SddTask, "task-1")
+        task = db.get(Task, "task-1")
         task.status_run_id = job.id
         job.session_generation, job.session_revision = task.session_generation, task.session_revision
         job.session_id = "native-session"
@@ -239,7 +239,7 @@ def test_steering_waits_for_task_before_locking_job(postgres_factory):
             return "accepted"
 
     with factory.begin() as db:
-        db.query(SddTask).filter_by(id="task-1").with_for_update().one()
+        db.query(Task).filter_by(id="task-1").with_for_update().one()
         thread, submission, _ = _run_in_thread(submit)
         time.sleep(0.1)
         assert thread.is_alive()
@@ -266,7 +266,7 @@ def test_finalizer_serializes_with_task_transitions(postgres_factory, concurrent
     with factory() as db:
         job = _seed_running_job(db)
         job_id = job.id
-        task = db.get(SddTask, "task-1")
+        task = db.get(Task, "task-1")
         task.status = TaskStatus.AWAITING_INPUT if concurrent_command == "answer" else TaskStatus.RUNNING
         task.status_run_id = job.id
         job.session_generation = task.session_generation
@@ -290,7 +290,7 @@ def test_finalizer_serializes_with_task_transitions(postgres_factory, concurrent
             return result.changed
 
     with factory() as actor:
-        task = actor.query(SddTask).filter_by(id="task-1").with_for_update().one()
+        task = actor.query(Task).filter_by(id="task-1").with_for_update().one()
         thread, result, _ = _run_in_thread(finish)
         time.sleep(0.2)
         assert thread.is_alive()
@@ -312,8 +312,8 @@ def test_finalizer_serializes_with_task_transitions(postgres_factory, concurrent
         assert not thread.is_alive()
         assert result == {"value": concurrent_command == "answer"}
     with factory() as db:
-        task = db.get(SddTask, "task-1")
-        job = db.get(SddAiJob, job_id)
+        task = db.get(Task, "task-1")
+        job = db.get(AiJob, job_id)
         if concurrent_command == "answer":
             assert task.status == TaskStatus.ROUND_COMPLETED and job.status == AiJobStatus.SUCCESS
         else:
@@ -328,7 +328,7 @@ def test_finalizer_locks_row_cancel_waits_then_idempotent(postgres_factory):
     seed_db.close()
 
     session_a = factory()
-    locked = session_a.query(SddAiJob).filter(SddAiJob.id == job_id).with_for_update().first()
+    locked = session_a.query(AiJob).filter(AiJob.id == job_id).with_for_update().first()
     assert locked.status == AiJobStatus.RUNNING
 
     def _cancel():
@@ -368,7 +368,7 @@ def test_finalizer_locks_row_cancel_waits_then_idempotent(postgres_factory):
 
     verify = factory()
     try:
-        saved = verify.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        saved = verify.query(AiJob).filter(AiJob.id == job_id).first()
         assert saved.status == AiJobStatus.SUCCESS
         assert saved.run_token is None
     finally:
@@ -429,7 +429,7 @@ def test_cancel_locks_row_finalizer_fences_then_terminates(postgres_factory):
 
     verify = factory()
     try:
-        saved = verify.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        saved = verify.query(AiJob).filter(AiJob.id == job_id).first()
         assert saved.status == AiJobStatus.CANCELLED
         assert saved.run_token is None
         assert saved.process_pid is None
@@ -446,7 +446,7 @@ def test_late_progress_after_cancel_affects_zero_rows(postgres_factory):
 
     # Session A 先普通读取（旧快照）。
     session_a = factory()
-    stale = session_a.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    stale = session_a.query(AiJob).filter(AiJob.id == job_id).first()
     assert stale.status == AiJobStatus.RUNNING
 
     def _cancel():
@@ -473,7 +473,7 @@ def test_late_progress_after_cancel_affects_zero_rows(postgres_factory):
     session_a.close()
     verify = factory()
     try:
-        saved = verify.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        saved = verify.query(AiJob).filter(AiJob.id == job_id).first()
         assert saved.status == AiJobStatus.TERMINATING
         assert saved.progress != 77
         assert saved.message != "late progress"
@@ -499,7 +499,7 @@ def test_stale_token_cannot_write_new_attempt(postgres_factory):
 
     verify = factory()
     try:
-        saved = verify.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        saved = verify.query(AiJob).filter(AiJob.id == job_id).first()
         assert saved.progress != 55
         assert saved.status == AiJobStatus.RUNNING
     finally:

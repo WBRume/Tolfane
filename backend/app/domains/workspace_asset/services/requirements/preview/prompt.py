@@ -28,7 +28,7 @@ def build_requirement_preview_prompt(
     file_name: str | None,
 ) -> str:
     return (
-        "你是 SDD-Native Workspace Assets 的 Requirements 拆分助手。\n"
+        "你是 工作区资产 的 Requirements 拆分助手。\n"
         "目标：把输入需求整理成可追踪 Requirement 预览项，并为后续创建 Task 生成提示词。\n\n"
         "硬性边界：\n"
         "1. 调用 submit_requirements 工具提交需求草案。\n"

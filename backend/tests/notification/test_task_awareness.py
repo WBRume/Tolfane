@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.auth.models.user import User, WorkspaceMember, WorkspaceRole
 from app.domains.notification.models.task_awareness import TaskAwarenessEvent, TaskWebhookDelivery, TaskWebhookEndpoint
 from app.domains.notification.routers import task_awareness as routes
@@ -36,7 +36,7 @@ def seeded():
 
 
 def start(db, user, workspace, task, *, seconds=30, creator_id=None):
-    job = SddAiJob(
+    job = AiJob(
         id="j1",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -127,7 +127,7 @@ def reply(db, task, user, prompt_id, interaction, *, id="r1"):
 
 def test_reads_and_historical_errors_never_create_events(seeded):
     db, _, user, workspace, task = seeded
-    job = SddAiJob(
+    job = AiJob(
         id="old",
         workspace_id=workspace.id,
         task_id=task.id,
@@ -140,7 +140,7 @@ def test_reads_and_historical_errors_never_create_events(seeded):
     )
     db.add(job)
     db.commit()
-    db.get(SddAiJob, job.id)
+    db.get(AiJob, job.id)
     db.get(type(task), task.id)
     db.commit()
     job.message = "Progress replay"
@@ -207,7 +207,7 @@ def test_transition_is_transactional_and_repeated_progress_is_inert(seeded):
     db.flush()
     assert latest(db, "AI_RUN_FINISHED") is not None
     db.rollback()
-    assert db.get(SddAiJob, job.id).status == AiJobStatus.RUNNING
+    assert db.get(AiJob, job.id).status == AiJobStatus.RUNNING
     assert db.query(TaskAwarenessEvent).count() == 1
 
 
@@ -699,7 +699,7 @@ async def test_worker_network_failure_never_changes_successful_ai_job(seeded, mo
     monkeypatch.setattr(worker.notification_ws_manager, "send_message_to_user", push)
     await worker.relay_once()
     db.expire_all()
-    assert db.get(SddAiJob, job.id).status == AiJobStatus.SUCCESS
+    assert db.get(AiJob, job.id).status == AiJobStatus.SUCCESS
     assert db.query(TaskWebhookDelivery).one().status == "PENDING"
     assert latest(db, "AI_RUN_FINISHED").published_at is not None
 

@@ -19,7 +19,7 @@ def temporary_postgres_schema() -> Iterator[Engine]:
     if url.get_backend_name() != "postgresql":
         raise ValueError("TEST_POSTGRES_URL must point to PostgreSQL")
     url = url.set(drivername="postgresql+psycopg")
-    schema = f"tf_test_{uuid4().hex}"
+    schema = f"workspace_test_{uuid4().hex}"
     admin = create_engine(url, connect_args={"connect_timeout": 5})
     try:
         with admin.begin() as conn:

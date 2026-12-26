@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_db_txn_with_bind
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptTerminationRequest,
@@ -40,7 +40,7 @@ from app.domains.ai.services.jobs.store import (
     serialize_job,
 )
 from app.domains.skill.services.runtime import configuration as skill_runtime_configuration
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import context_token_service, task_event_publisher
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services.chat_images import CHAT_IMAGES_KEY
@@ -79,54 +79,52 @@ def _require_local_actor(db: Session, task_id: str, actor_id: str) -> None:
     from app.domains.local_resource.service import require_operation
 
     try:
-        require_operation(db, db.get(SddTask, task_id), actor_id)
+        require_operation(db, db.get(Task, task_id), actor_id)
     except ResourceError as exc:
         raise TaskSessionControlError(str(exc), status_code=exc.status_code) from exc
 
 
-def _current_task_job(db: Session, task: SddTask) -> SddAiJob | None:
+def _current_task_job(db: Session, task: Task) -> AiJob | None:
     if not task.status_run_id:
         return None
-    return db.query(SddAiJob).filter_by(id=task.status_run_id, task_id=task.id, channel=AiJobChannel.TASK_CHAT).first()
+    return db.query(AiJob).filter_by(id=task.status_run_id, task_id=task.id, channel=AiJobChannel.TASK_CHAT).first()
 
 
-def _find_latest_interrupted_job(db: Session, task: SddTask) -> SddAiJob | None:
+def _find_latest_interrupted_job(db: Session, task: Task) -> AiJob | None:
     return (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.task_id == task.id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.status == AiJobStatus.INTERRUPTED,
-            SddAiJob.session_generation == task.session_generation,
-            SddAiJob.context_json["superseded_by_resume_job_id"].as_string().is_(None),
+            AiJob.task_id == task.id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.status == AiJobStatus.INTERRUPTED,
+            AiJob.session_generation == task.session_generation,
+            AiJob.context_json["superseded_by_resume_job_id"].as_string().is_(None),
         )
-        .order_by(SddAiJob.interrupted_at.desc().nulls_last(), SddAiJob.created_at.desc(), SddAiJob.id.desc())
+        .order_by(AiJob.interrupted_at.desc().nulls_last(), AiJob.created_at.desc(), AiJob.id.desc())
         .first()
     )
 
 
-def find_resume_source_job(db: Session, task: SddTask) -> SddAiJob | None:
+def find_resume_source_job(db: Session, task: Task) -> AiJob | None:
     # A queued stop or a finished turn-mode question can be the source of a
     # resume. Its current revision takes precedence over historical pauses.
     job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.task_id == task.id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.session_generation == task.session_generation,
-            SddAiJob.session_revision == task.session_revision,
-            SddAiJob.status.in_(
-                [AiJobStatus.INTERRUPTED, AiJobStatus.SUCCESS, AiJobStatus.CANCELLED, AiJobStatus.FAILED]
-            ),
+            AiJob.task_id == task.id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.session_generation == task.session_generation,
+            AiJob.session_revision == task.session_revision,
+            AiJob.status.in_([AiJobStatus.INTERRUPTED, AiJobStatus.SUCCESS, AiJobStatus.CANCELLED, AiJobStatus.FAILED]),
         )
-        .order_by(SddAiJob.created_at.desc(), SddAiJob.id.desc())
+        .order_by(AiJob.created_at.desc(), AiJob.id.desc())
         .first()
     )
     return job or _find_latest_interrupted_job(db, task)
 
 
 def _remote_attempt_starting(db: Session, task_id: str) -> bool:
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     job = _current_task_job(db, task) if task else None
     return bool(
         job
@@ -144,7 +142,7 @@ async def _wait_for_remote_attempt_start(run_txn, task_id: str) -> None:
         await asyncio.sleep(0.05)
 
 
-def _task_payload(task: SddTask, job_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def _task_payload(task: Task, job_payload: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         **sm.snapshot(task),
         "session_id": task.session_id,
@@ -156,10 +154,10 @@ def _task_payload(task: SddTask, job_payload: dict[str, Any] | None = None) -> d
 
 
 def _load_interrupt_state_sync(db: Session, *, task_id: str, job_id: str | None) -> dict[str, Any]:
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise TaskSessionControlError("Task not found", status_code=404)
-    job = db.get(SddAiJob, job_id) if job_id else None
+    job = db.get(AiJob, job_id) if job_id else None
     job_payload = serialize_job(job) if job else None
     return _task_payload(task, job_payload)
 
@@ -173,9 +171,7 @@ def _interrupt_preparing_submission(db: Session, task_id: str, message: str) -> 
     return chat_submission_service.serialize(failed) if failed else None
 
 
-def _interrupt_sequence_after_binding(
-    db: Session, task: SddTask, job: SddAiJob | None, sequence: int | None
-) -> int | None:
+def _interrupt_sequence_after_binding(db: Session, task: Task, job: AiJob | None, sequence: int | None) -> int | None:
     if job is None or sequence is None or task.status_seq != sequence + 1:
         return sequence
     submission_id = (job.context_json or {}).get("submission_id")
@@ -204,7 +200,7 @@ def _accept_interrupt_command(
     workspace_id: str | None = None,
     user_requested: bool = False,
 ) -> tuple[dict[str, Any], TerminationRequestResult | None]:
-    task_query = db.query(SddTask).filter_by(id=task_id)
+    task_query = db.query(Task).filter_by(id=task_id)
     if workspace_id is not None:
         task_query = task_query.filter_by(workspace_id=workspace_id)
     task = task_query.populate_existing().with_for_update().one_or_none()
@@ -289,7 +285,7 @@ def _engine_owns_stop(engine: TaskAgentEngine, target: TerminationRequestResult)
 async def interrupt_task(
     db: Session,
     *,
-    task: SddTask | None = None,
+    task: Task | None = None,
     task_id: str | None = None,
     workspace_id: str | None = None,
     actor_user_id: str,
@@ -398,7 +394,7 @@ def _prepare_interrupted_resume(
         if existing_receipt:
             return {"duplicate_payload": existing_receipt}
 
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if task is None:
         raise TaskSessionControlError("Task not found", status_code=404)
     if task.status != TaskStatus.INTERRUPTED:
@@ -517,7 +513,7 @@ def _bind_txn_runner(db: Session, db_bind: Any) -> Callable[[Callable[[Session],
     return run
 
 
-def _ensure_task_not_baselined(task: SddTask) -> None:
+def _ensure_task_not_baselined(task: Task) -> None:
     if task.baselined_at is not None:
         raise TaskSessionControlError(BASELINED_LOCKED_MSG, status_code=403)
     if task.status in {TaskStatus.COMPLETED, TaskStatus.FAILED}:
@@ -536,7 +532,7 @@ def _assert_no_preparing_submission(db: Session, task_id: str) -> None:
         raise TaskSessionControlError(str(exc), status_code=409) from exc
 
 
-def build_session_prompt(task: SddTask, requested_prompt: str | None) -> dict[str, str]:
+def build_session_prompt(task: Task, requested_prompt: str | None) -> dict[str, str]:
     """组装会话首条 prompt（start 与 initialize 共用）。
 
     会话窗口只展示用户输入部分（``user_display``）；规格文件指引与诊断
@@ -679,7 +675,7 @@ def _replay_start(db, task_id, command_id, actor_id, reason):
     key = f"start:{command_id}"
     result = sm.receipt(db, task_id, key)
     if result:
-        sm.dispatch(db, db.get(SddTask, task_id), sm.Trigger.START, event_key=key, actor_id=actor_id, reason=reason)
+        sm.dispatch(db, db.get(Task, task_id), sm.Trigger.START, event_key=key, actor_id=actor_id, reason=reason)
     return result
 
 
@@ -687,7 +683,7 @@ def _finish_start_side_effects(db: Session, job_id: str) -> None:
     from app.domains.task.models.chat import ChatMessage
     from app.domains.task.services.conversation.notifications import notify_followers
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job:
         return
     message_id = (job.context_json or {}).get("chat_message_id")
@@ -874,7 +870,7 @@ def apply_initialize_sync(
 
 
 def _serialize_job_by_id_sync(db: Session, job_id: str) -> dict[str, Any] | None:
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     return serialize_job(job) if job else None
 
 

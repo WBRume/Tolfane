@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import IdeOpenButton from '@/components/collaboration/IdeOpenButton.vue'
 
 const config = vi.hoisted(() => ({ getConfig: vi.fn(), setConfig: vi.fn() }))
-vi.mock('@/utils/runtime', () => ({ getSddDesktop: () => ({ config }) }))
+vi.mock('@/utils/runtime', () => ({ getDesktopApi: () => ({ config }) }))
 let wrapper: VueWrapper
 beforeEach(() => {
   config.getConfig.mockResolvedValue({ ide: { editor: 'idea', executable: 'G:/IDE/idea64.exe' } })

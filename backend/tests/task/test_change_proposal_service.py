@@ -30,13 +30,13 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.task.models.task import (
-    SddTask,
+    Task,
     TaskStatus,
 )
 from app.domains.workflow.services import change_proposal_service
 
 # Register every mapped model so Base.metadata.create_all and mapper
-# configuration see the complete schema (User/SddTask reference models from
+# configuration see the complete schema (User/Task reference models from
 # many domains via string relationships).
 
 
@@ -104,7 +104,7 @@ def _seed_db(db, repo_path: str):
         permissions_json="[]",
         is_expert=True,
     )
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,

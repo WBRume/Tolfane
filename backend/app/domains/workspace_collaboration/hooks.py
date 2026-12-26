@@ -7,8 +7,8 @@ from contextlib import asynccontextmanager
 
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_file_job
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
-from app.domains.task.models.task import SddTask
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
+from app.domains.task.models.task import Task
 
 logger = get_logger(__name__, category="task_execution")
 STOPPED_STATUSES = {AiJobStatus.SUCCESS, AiJobStatus.FAILED, AiJobStatus.CANCELLED, AiJobStatus.INTERRUPTED}
@@ -48,7 +48,7 @@ def advance_session(db, task, submission_id: str | None) -> None:
 def authorize_job(db, job) -> None:
     from app.domains.workspace_collaboration import service
 
-    task = db.get(SddTask, job.task_id)
+    task = db.get(Task, job.task_id)
     context = dict(job.context_json or {})
     # Caller-controlled metadata never authorizes the file input.
     context.pop("collaboration", None)
@@ -61,10 +61,10 @@ def authorize_job(db, job) -> None:
 def _validate_job(db, job_id: str, run_token: str | None):
     from app.domains.workspace_collaboration import service
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or not job.task_id:
         return None
-    task = db.get(SddTask, job.task_id)
+    task = db.get(Task, job.task_id)
     if not (job.context_json or {}).get("collaboration"):
         service.start_cloud(db, task, job, run_token)
     manifest = service.validate_execution(db, task, job.id, expected_run_token=run_token)
@@ -79,20 +79,20 @@ def _validate_job(db, job_id: str, run_token: str | None):
 def _stage_progress(db, job_id: str, run_token: str | None):
     from app.domains.workspace_collaboration import service
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or job.status not in {AiJobStatus.RUNNING, AiJobStatus.WAITING_HITL}:
         return None
-    return service.stage_progress(db, db.get(SddTask, job.task_id), job.id, expected_run_token=run_token)
+    return service.stage_progress(db, db.get(Task, job.task_id), job.id, expected_run_token=run_token)
 
 
 def _publish_progress(db, job_id: str, run_token: str | None, staged, captured):
     from app.domains.workspace_collaboration import service
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or job.status not in {AiJobStatus.RUNNING, AiJobStatus.WAITING_HITL}:
         return None
     return service.publish_progress(
-        db, db.get(SddTask, job.task_id), job.id, staged, captured, expected_run_token=run_token
+        db, db.get(Task, job.task_id), job.id, staged, captured, expected_run_token=run_token
     )
 
 
@@ -162,12 +162,12 @@ def _settle_job(db, job_id: str) -> None:
     from app.domains.workspace_collaboration import documents, joint, service
     from app.domains.workspace_collaboration.models import CollaborationState
 
-    job = db.get(SddAiJob, job_id)
+    job = db.get(AiJob, job_id)
     if not job or job.channel != AiJobChannel.TASK_CHAT or not job.task_id:
         return
     if job.status not in {*STOPPED_STATUSES, AiJobStatus.ORPHANED}:
         return
-    task = db.get(SddTask, job.task_id)
+    task = db.get(Task, job.task_id)
     current = joint.context(task) or {}
     if current.get("document") and current["job"] == job.id:
         if job.status in STOPPED_STATUSES:
@@ -207,7 +207,7 @@ async def settle_job(job_id: str) -> None:
             logger.exception("Collaboration final delivery requires recovery: job_id={}", job_id)
 
             def mark_failed(db):
-                job = db.get(SddAiJob, job_id)
+                job = db.get(AiJob, job_id)
                 if job and job.task_id:
                     service.mark_recovery(
                         db, job.task_id, "最终代码快照未完成，请重新核对后继续", expected_run_id=job_id
@@ -231,11 +231,11 @@ async def recover_deliveries() -> None:
     def pending(db):
         return documents.pending(db) + [
             row[0]
-            for row in db.query(SddAiJob.id)
-            .join(CollaborationState, CollaborationState.run_id == SddAiJob.id)
+            for row in db.query(AiJob.id)
+            .join(CollaborationState, CollaborationState.run_id == AiJob.id)
             .filter(
                 CollaborationState.sync_phase.in_(["RUNNING", "WAITING_HITL", "STOPPING"]),
-                SddAiJob.status.in_([*STOPPED_STATUSES, AiJobStatus.ORPHANED]),
+                AiJob.status.in_([*STOPPED_STATUSES, AiJobStatus.ORPHANED]),
             )
             .limit(50)
             .all()
@@ -265,7 +265,7 @@ async def finish_restore(task_id: str, operation_id: str, run_txn) -> None:
     from app.domains.workspace_collaboration import service
 
     try:
-        await run_txn(lambda db: service.finish_restore(db, db.get(SddTask, task_id), operation_id))
+        await run_txn(lambda db: service.finish_restore(db, db.get(Task, task_id), operation_id))
     except Exception:
         logger.exception("Restored server code still requires local delivery: task_id={}", task_id)
         await run_txn(

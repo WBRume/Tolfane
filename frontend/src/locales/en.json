@@ -4971,7 +4971,7 @@
     "workspace_root_effect_scope": "New workspaces use server-assigned paths.",
     "workspace_root_enabled": "Workspace root configured",
     "workspace_root_disabled": "Workspace root not configured",
-    "workspace_root_placeholder": "e.g. D:\\sdd (leave empty to use the env default)",
+    "workspace_root_placeholder": "e.g. D:\\workspaces (leave empty to use the env default)",
     "workspace_root_invalid": "Enter an absolute path; filesystem root directories are not allowed",
     "save": "Save",
     "saving": "Saving...",

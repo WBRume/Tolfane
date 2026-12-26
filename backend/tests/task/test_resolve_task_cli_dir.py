@@ -10,9 +10,9 @@ import app.domains.workflow.models.task_change
 import app.domains.workspace_asset.models.workspace_asset  # noqa: F401
 from app.database import Base
 from app.domains.auth.models.user import User, Workspace
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.models.task_repository import (
-    SddTaskRepository,
+    TaskRepository,
     TaskRepositoryState,
 )
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
@@ -27,7 +27,7 @@ def _build_session():
 def _seed_multi_repo_task(db):
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id, project_path="G:/tmp")
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -40,7 +40,7 @@ def _seed_multi_repo_task(db):
 
     for index, (repo_id, slug) in enumerate([("repo-1", "repo-a"), ("repo-2", "repo-b"), ("repo-3", "repo-c")]):
         db.add(
-            SddTaskRepository(
+            TaskRepository(
                 id=f"binding-{index + 1}",
                 task_id=task.id,
                 repository_id=repo_id,
@@ -60,7 +60,7 @@ def _seed_multi_repo_task(db):
 def _seed_single_repo_task(db):
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-2",
         workspace_id=workspace.id,
         creator_id=user.id,
@@ -111,7 +111,7 @@ def test_resolve_task_cli_dir_falls_back_to_dot_when_project_path_empty():
     db = SessionLocal()
     user = User(id="user-1", email="user@example.com", hashed_password="x", display_name="User")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-3",
         workspace_id=workspace.id,
         creator_id=user.id,

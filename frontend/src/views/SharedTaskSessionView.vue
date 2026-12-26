@@ -195,7 +195,7 @@ const connectShareWs = (shareId: string) => {
   if (shareWs && shareWs.readyState === WebSocket.OPEN) return
   const { origin } = window.location
   const wsProtocol = origin.startsWith('https:') ? 'wss:' : 'ws:'
-  const accessToken = sessionStorage.getItem('sdd.share.access_token') || ''
+  const accessToken = sessionStorage.getItem('share.access_token') || ''
   if (!accessToken) return
   const url = `${wsProtocol}//${origin.replace(/^https?:/, '')}/ws/public/session-shares/${shareId}?access=${encodeURIComponent(accessToken)}`
   try {

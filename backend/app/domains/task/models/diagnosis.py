@@ -29,14 +29,12 @@ class DiagnosisResultStatus(str, PyEnum):
     CONFIRMED = "CONFIRMED"  # 已确认采纳：已生成案例草稿
 
 
-class SddDiagnosisResult(Base):
-    __tablename__ = "sdd_diagnosis_results"
+class DiagnosisResult(Base):
+    __tablename__ = "diagnosis_results"
     __table_args__ = {"extend_existing": True}
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(
-        String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
-    )
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     created_by_id = Column(String(36), ForeignKey("users.id"), nullable=False)
 
@@ -71,6 +69,6 @@ class SddDiagnosisResult(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", back_populates="diagnosis_result", uselist=False)
+    task = relationship("Task", back_populates="diagnosis_result", uselist=False)
     created_by = relationship("User", foreign_keys=[created_by_id])
     source_chat_message = relationship("ChatMessage", foreign_keys=[source_chat_message_id])

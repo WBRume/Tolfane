@@ -14,7 +14,7 @@ from app.core import workspace_output
 from app.database import Base
 from app.dependencies import get_db
 from app.domains.ai.routers import queue
-from app.domains.api_mock.models.api_mock import SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockProject
 from app.domains.api_mock.routers import api_mock
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.auth.routers import admin_users, auth
@@ -22,13 +22,13 @@ from app.domains.auth.services.auth_service import create_access_token
 from app.domains.notification.ws.notification_manager import notification_ws_manager
 from app.domains.system_config.routers import system_config
 from app.domains.system_config.services import system_config_service as configs
-from app.domains.task.models.log import LogType, SddExecutionLog
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.log import ExecutionLog, LogType
+from app.domains.task.models.task import Task
 from app.domains.task.routers.task import crud
 from app.domains.workflow.models.provision_job import ProvisionJobType
 from app.domains.workflow.routers import provision
 from app.domains.workflow.services import provision_job_service as jobs
-from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 from app.domains.workspace.routers import workspace
 from app.engine.session import frontend as engine_frontend
 
@@ -160,7 +160,7 @@ async def test_job_preview_uses_task_path_visibility(db, monkeypatch, is_admin, 
     workspace_row = Workspace(name="Workspace", owner_id=actor.id)
     db.add(workspace_row)
     db.flush()
-    task = SddTask(workspace_id=workspace_row.id, creator_id=actor.id, name="Task", execution_location=location)
+    task = Task(workspace_id=workspace_row.id, creator_id=actor.id, name="Task", execution_location=location)
     db.add(task)
     db.commit()
     monkeypatch.setattr(engine_frontend, "SessionLocal", sessionmaker(bind=db.bind))
@@ -191,7 +191,7 @@ def test_server_paths_are_private_and_local_task_paths_remain_visible(db, tmp_pa
         [WorkspaceMember(workspace_id=ws.id, user_id=user.id, role=WorkspaceRole.OWNER) for user in (admin, member)]
     )
     db.add(
-        SddWorkspaceRepository(
+        WorkspaceRepository(
             workspace_id=ws.id,
             repo_name="Source",
             branch_name="main",
@@ -201,7 +201,7 @@ def test_server_paths_are_private_and_local_task_paths_remain_visible(db, tmp_pa
             error_message=f"Could not read '{root}/workspace/source'",
         )
     )
-    server_task = SddTask(
+    server_task = Task(
         workspace_id=ws.id,
         creator_id=member.id,
         name="Server task",
@@ -210,7 +210,7 @@ def test_server_paths_are_private_and_local_task_paths_remain_visible(db, tmp_pa
         git_repo_url="https://example.test/source.git",
         task_meta_json={"workspace_host": {"data_root": root}},
     )
-    local_task = SddTask(
+    local_task = Task(
         workspace_id=ws.id,
         creator_id=member.id,
         name="Local task",
@@ -221,7 +221,7 @@ def test_server_paths_are_private_and_local_task_paths_remain_visible(db, tmp_pa
     db.flush()
     mock_path = f"{root}/temporary-mock"
     db.add(
-        SddApiMockProject(
+        ApiMockProject(
             workspace_id=ws.id,
             task_id=server_task.id,
             creator_id=member.id,
@@ -229,7 +229,7 @@ def test_server_paths_are_private_and_local_task_paths_remain_visible(db, tmp_pa
         )
     )
     db.add(
-        SddExecutionLog(
+        ExecutionLog(
             workspace_id=ws.id,
             task_id=server_task.id,
             creator_id=member.id,

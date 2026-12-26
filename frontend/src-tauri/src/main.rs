@@ -12,6 +12,7 @@ mod git;
 mod layout;
 mod network;
 mod process;
+mod profile_migration;
 mod resources;
 mod speech;
 mod system;
@@ -235,7 +236,13 @@ fn main() {
                 }
                 None => {
                     let home = dunce::simplified(&app.path().app_config_dir()?).to_owned();
-                    let resources = system::migrate(&home)?;
+                    let resources = profile_migration::migrate(&home)?;
+                    #[cfg(windows)]
+                    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+                        profile_migration::webview(dunce::simplified(
+                            &app.path().app_local_data_dir()?,
+                        ))?;
+                    }
                     (home, resources)
                 }
             };

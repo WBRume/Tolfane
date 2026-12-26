@@ -18,7 +18,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from app.domains.asset.models.asset import (
-    SddAssetVersion,
+    AssetVersion,
 )
 from app.domains.asset.services import (
     asset_discussion_service,
@@ -461,7 +461,7 @@ def test_manual_edit_preserves_original_docx_parts_and_paragraph_styles(tmp_path
                 )
             assert error.value.status_code == 422
             assert asset.active_version_id == version.id
-            assert db.query(SddAssetVersion).filter_by(asset_id=asset.id).count() == 2
+            assert db.query(AssetVersion).filter_by(asset_id=asset.id).count() == 2
     finally:
         engine.dispose()
 
@@ -475,7 +475,7 @@ def test_manual_edit_table_block_rejected(tmp_path):
             asset, _v1 = _seed_spec(db, task, tmp_path, markdown=markdown)
 
             # markdown_to_blocks 不产 table 块；直接注入一个 table 块模拟 docx 解析产物
-            version_obj = db.query(SddAssetVersion).first()
+            version_obj = db.query(AssetVersion).first()
             blocks = list(version_obj.blocks_json or [])
             blocks.append({"id": "blk-table", "type": "table", "text": "", "order": len(blocks) + 1, "table": {}})
             version_obj.blocks_json = blocks

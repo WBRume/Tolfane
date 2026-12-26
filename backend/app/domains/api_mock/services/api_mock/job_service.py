@@ -16,7 +16,7 @@ from app.core.logging import get_logger
 from app.database import SessionLocal
 from app.domains.ai.services.jobs import domain_jobs
 from app.domains.ai.services.jobs.constants import ACTIVE_STATUSES
-from app.domains.api_mock.models.api_mock import SddApiMockJob, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockJob, ApiMockProject
 from app.domains.api_mock.schemas.api_mock import ApiMockJobResponse, ApiMockJobResult
 from app.domains.api_mock.ws.api_mock_manager import api_mock_ws_manager
 
@@ -35,17 +35,17 @@ _JOB_CANCEL_LOCK = threading.Lock()
 
 def create_job(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     creator_id: str,
     job_type: str,
     message: str | None = None,
     execution_input: dict[str, Any] | None = None,
     retry_of_job_id: str | None = None,
-) -> SddApiMockJob:
+) -> ApiMockJob:
     target = (execution_input or {}).get("endpoint_id")
     result = {"job_kind": AUTO_MOCK_JOB_TYPE, "target_endpoint_id": target} if target else {}
-    job = SddApiMockJob(
+    job = ApiMockJob(
         project_id=project.id,
         creator_id=creator_id,
         job_type=job_type,
@@ -79,12 +79,12 @@ def create_job(
     return job
 
 
-def get_job(db: Session, project_id: str, job_id: str) -> SddApiMockJob | None:
+def get_job(db: Session, project_id: str, job_id: str) -> ApiMockJob | None:
     return (
-        db.query(SddApiMockJob)
+        db.query(ApiMockJob)
         .filter(
-            SddApiMockJob.project_id == project_id,
-            SddApiMockJob.id == job_id,
+            ApiMockJob.project_id == project_id,
+            ApiMockJob.id == job_id,
         )
         .first()
     )
@@ -97,23 +97,23 @@ def list_jobs(
     job_type: str | None = None,
     active_only: bool = False,
     limit: int = 50,
-) -> list[SddApiMockJob]:
-    query = db.query(SddApiMockJob).filter(SddApiMockJob.project_id == project_id)
+) -> list[ApiMockJob]:
+    query = db.query(ApiMockJob).filter(ApiMockJob.project_id == project_id)
     if job_type:
-        query = query.filter(SddApiMockJob.job_type == job_type)
+        query = query.filter(ApiMockJob.job_type == job_type)
     if active_only:
-        query = query.filter(SddApiMockJob.status.in_(list(ACTIVE_STATUSES)))
+        query = query.filter(ApiMockJob.status.in_(list(ACTIVE_STATUSES)))
     safe_limit = max(1, min(int(limit), 200))
-    return query.order_by(SddApiMockJob.created_at.desc()).limit(safe_limit).all()
+    return query.order_by(ApiMockJob.created_at.desc()).limit(safe_limit).all()
 
 
-def _is_job_active(job: SddApiMockJob | None) -> bool:
+def _is_job_active(job: ApiMockJob | None) -> bool:
     if not job:
         return False
     return job.status in ACTIVE_STATUSES
 
 
-def _job_target_endpoint_id(job: SddApiMockJob) -> str | None:
+def _job_target_endpoint_id(job: ApiMockJob) -> str | None:
     payload = _job_result_payload(job)
     endpoint_id = str(payload.get("target_endpoint_id") or "").strip()
     return endpoint_id or None
@@ -124,15 +124,15 @@ def get_active_auto_mock_job(
     project_id: str,
     *,
     endpoint_id: str | None = None,
-) -> SddApiMockJob | None:
+) -> ApiMockJob | None:
     candidates = (
-        db.query(SddApiMockJob)
+        db.query(ApiMockJob)
         .filter(
-            SddApiMockJob.project_id == project_id,
-            SddApiMockJob.job_type == AUTO_MOCK_JOB_TYPE,
-            SddApiMockJob.status.in_(list(ACTIVE_STATUSES)),
+            ApiMockJob.project_id == project_id,
+            ApiMockJob.job_type == AUTO_MOCK_JOB_TYPE,
+            ApiMockJob.status.in_(list(ACTIVE_STATUSES)),
         )
-        .order_by(SddApiMockJob.created_at.desc())
+        .order_by(ApiMockJob.created_at.desc())
         .all()
     )
     if not candidates:
@@ -149,7 +149,7 @@ def build_auto_mock_locked_detail(
     *,
     code: str,
     message: str,
-    job: SddApiMockJob | None = None,
+    job: ApiMockJob | None = None,
     endpoint_id: str | None = None,
 ) -> dict[str, Any]:
     meta: dict[str, Any] = {}
@@ -167,10 +167,10 @@ def build_auto_mock_locked_detail(
 def set_auto_mock_job_target(
     db: Session,
     project_id: str,
-    job: SddApiMockJob,
+    job: ApiMockJob,
     *,
     endpoint_id: str,
-) -> SddApiMockJob:
+) -> ApiMockJob:
     payload = _job_result_payload(job)
     payload["job_kind"] = AUTO_MOCK_JOB_TYPE
     payload["target_endpoint_id"] = endpoint_id
@@ -185,17 +185,17 @@ def set_auto_mock_job_target(
     return job
 
 
-def _job_result_payload(job: SddApiMockJob) -> dict[str, Any]:
+def _job_result_payload(job: ApiMockJob) -> dict[str, Any]:
     if isinstance(job.result_json, dict):
         return ApiMockJobResult.model_validate(job.result_json).model_dump(exclude_unset=True)
     return {}
 
 
-def _serialize_job(job: SddApiMockJob) -> dict[str, Any]:
+def _serialize_job(job: ApiMockJob) -> dict[str, Any]:
     return ApiMockJobResponse.model_validate(job).model_dump(mode="json", exclude_unset=True)
 
 
-def _broadcast_job_state(project_id: str, job: SddApiMockJob, *, done: bool = False) -> None:
+def _broadcast_job_state(project_id: str, job: ApiMockJob, *, done: bool = False) -> None:
     payload = {
         "type": "job_done" if done else "job_update",
         "project_id": project_id,
@@ -224,7 +224,7 @@ def _broadcast_job_state(project_id: str, job: SddApiMockJob, *, done: bool = Fa
         retain_background_task(loop.create_task(api_mock_ws_manager.broadcast_job_state(project_id, payload)))
 
 
-def _commit_job_state(db: Session, project_id: str, job: SddApiMockJob, *, done: bool = False) -> None:
+def _commit_job_state(db: Session, project_id: str, job: ApiMockJob, *, done: bool = False) -> None:
     db.commit()
     db.refresh(job)
     _broadcast_job_state(project_id, job, done=done)
@@ -244,10 +244,10 @@ def _is_cancel_requested(job_id: str) -> bool:
         event = _JOB_CANCEL_EVENTS.get(job_id)
         if event and event.is_set():
             return True
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
 
     with SessionLocal() as db:
-        row = db.get(SddAiJob, job_id)
+        row = db.get(AiJob, job_id)
         return bool(row and row.cancel_requested_at)
 
 
@@ -256,7 +256,7 @@ def _clear_cancel_event(job_id: str) -> None:
         _JOB_CANCEL_EVENTS.pop(job_id, None)
 
 
-def _raise_if_cancel_requested(db: Session, project_id: str, job: SddApiMockJob, job_id: str) -> None:
+def _raise_if_cancel_requested(db: Session, project_id: str, job: ApiMockJob, job_id: str) -> None:
     domain_jobs.check_ownership(db)
     if _is_cancel_requested(job_id):
         db.rollback()
@@ -264,7 +264,7 @@ def _raise_if_cancel_requested(db: Session, project_id: str, job: SddApiMockJob,
         raise JobCancelledError("Job cancelled by user")
 
 
-def request_job_cancel(db: Session, project_id: str, job_id: str) -> SddApiMockJob:
+def request_job_cancel(db: Session, project_id: str, job_id: str) -> ApiMockJob:
     job = get_job(db, project_id, job_id)
     if not job:
         raise ValueError("Job not found")
@@ -274,12 +274,12 @@ def request_job_cancel(db: Session, project_id: str, job_id: str) -> SddApiMockJ
     return job
 
 
-def _set_job_running(db: Session, project_id: str, job: SddApiMockJob, message: str) -> None:
+def _set_job_running(db: Session, project_id: str, job: ApiMockJob, message: str) -> None:
     domain_jobs.report(db, job.id, progress=1, message=message)
     _commit_job_state(db, project_id, job)
 
 
-def _set_job_progress(db: Session, project_id: str, job: SddApiMockJob, progress: int, message: str) -> None:
+def _set_job_progress(db: Session, project_id: str, job: ApiMockJob, progress: int, message: str) -> None:
     domain_jobs.report(db, job.id, progress=progress, message=message)
     _commit_job_state(db, project_id, job)
 
@@ -287,7 +287,7 @@ def _set_job_progress(db: Session, project_id: str, job: SddApiMockJob, progress
 def _set_job_success(
     db: Session,
     project_id: str,
-    job: SddApiMockJob,
+    job: ApiMockJob,
     result: dict[str, Any],
     message: str,
     *,
@@ -308,14 +308,14 @@ def _set_job_success(
     _commit_job_state(db, project_id, job)
 
 
-def _set_job_failed(db: Session, project_id: str, job: SddApiMockJob, message: str) -> None:
+def _set_job_failed(db: Session, project_id: str, job: ApiMockJob, message: str) -> None:
     logger.warning(f"API Mock job {job.id} failed: {message}")
     db.info["domain_allow_cancel"] = True
     domain_jobs.report(db, job.id, status="FAILED", message=message, error_message=message)
     _commit_job_state(db, project_id, job)
 
 
-def _set_job_cancelled(db: Session, project_id: str, job: SddApiMockJob, message: str) -> None:
+def _set_job_cancelled(db: Session, project_id: str, job: ApiMockJob, message: str) -> None:
     """Finalize cancellation only after the worker has stopped its provider work."""
     db.info["domain_allow_cancel"] = True
     domain_jobs.report(db, job.id, status="CANCELLED", progress=100, message=message)

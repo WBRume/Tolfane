@@ -8,16 +8,16 @@ The caller holds the task operation lock and commits facts with that journal.
 from datetime import datetime
 from uuid import uuid4
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.schemas.job_result import JobCompletion
 
 
 def report_initialization(db, task, operation):
     job_id = operation["id"]
-    job = db.query(SddAiJob).filter_by(id=job_id).with_for_update().first()
+    job = db.query(AiJob).filter_by(id=job_id).with_for_update().first()
     now = datetime.utcnow()
     if job is None:
-        job = SddAiJob(
+        job = AiJob(
             id=job_id,
             workspace_id=task.workspace_id,
             task_id=task.id,

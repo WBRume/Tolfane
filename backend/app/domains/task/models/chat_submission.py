@@ -7,7 +7,7 @@ from app.domains.auth.models.user import generate_uuid
 
 
 class TaskChatSubmission(Base):
-    __tablename__ = "sdd_task_chat_submissions"
+    __tablename__ = "task_chat_submissions"
     __table_args__ = (
         UniqueConstraint("task_id", "creator_id", "client_message_id", name="uq_chat_submission_client"),
         # NULL releases the slot; the unique constraint permits multiple NULL slots.
@@ -15,7 +15,7 @@ class TaskChatSubmission(Base):
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     client_message_id = Column(String(128), nullable=False)
@@ -27,7 +27,7 @@ class TaskChatSubmission(Base):
     active_task_id = Column(String(36), nullable=True)
     session_generation = Column(Integer, nullable=False)
     session_revision = Column(Integer, nullable=False)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
     chat_message_id = Column(String(36), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True)
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

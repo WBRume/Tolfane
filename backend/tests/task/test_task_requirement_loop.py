@@ -2,15 +2,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.domains.auth.models.user import Workspace
-from app.domains.task.models.task import SddTask, SddTaskFollower, TaskStatus
+from app.domains.task.models.task import Task, TaskFollower, TaskStatus
 from app.domains.task.routers.task import crud
 from app.domains.task.schemas.task import TaskResponse
 from app.domains.task.services.provisioning import creation as task_provisioning_creation
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    SddRequirementAuditLog,
-    SddTaskRequirement,
+    Requirement,
+    RequirementAuditLog,
+    TaskRequirement,
 )
 from tests.workspace_asset.test_workspace_asset_boundary import _build_app, _build_db, _seed_workspace, _session
 
@@ -22,10 +22,10 @@ def seeded():
         user, workspace, task = _seed_workspace(db)
         db.add_all(
             [
-                SddRequirement(id="req-101", workspace_id=workspace.id, title="Payments", source_ref="REQ-101"),
-                SddRequirement(id="req-102", workspace_id=workspace.id, title="Delivery"),
+                Requirement(id="req-101", workspace_id=workspace.id, title="Payments", source_ref="REQ-101"),
+                Requirement(id="req-102", workspace_id=workspace.id, title="Delivery"),
                 Workspace(id="other-workspace", name="Other", owner_id=user.id),
-                SddRequirement(id="foreign-req", workspace_id="other-workspace", title="Private"),
+                Requirement(id="foreign-req", workspace_id="other-workspace", title="Private"),
             ]
         )
         db.commit()
@@ -40,8 +40,8 @@ def test_creation_binds_requirement_and_audit_in_one_transaction(seeded):
             db, user, workspace.id, "Implement", requirement_id="req-101"
         )
         assert task.status == TaskStatus.PROVISIONING
-        assert db.query(SddTaskRequirement).filter_by(task_id=task.id, requirement_id="req-101").count() == 1
-        assert db.query(SddRequirementAuditLog).filter_by(task_id=task.id).one().after_json["task_id"] == task.id
+        assert db.query(TaskRequirement).filter_by(task_id=task.id, requirement_id="req-101").count() == 1
+        assert db.query(RequirementAuditLog).filter_by(task_id=task.id).one().after_json["task_id"] == task.id
         assert TaskResponse.model_validate(task).requirements[0].source_ref == "REQ-101"
 
 
@@ -52,7 +52,7 @@ def test_diagnosis_creation_cannot_link_requirement_before_closeout(seeded):
             task_provisioning_creation.create_task_record_for_provision(
                 db, user, workspace.id, "Diagnose", task_type="DIAGNOSIS", requirement_id="req-101"
             )
-        assert db.query(SddTaskRequirement).count() == 0
+        assert db.query(TaskRequirement).count() == 0
 
 
 def test_task_create_api_accepts_requirement_and_detail_exposes_binding(seeded, monkeypatch):
@@ -90,16 +90,16 @@ def test_wrong_workspace_rejected_and_later_failure_rolls_back_binding(seeded, m
             task_provisioning_creation.create_task_record_for_provision(
                 db, user, workspace.id, "Rollback", requirement_id="req-101"
             )
-        assert db.query(SddTask).count() == 1
-        assert db.query(SddTaskRequirement).count() == 0
-        assert db.query(SddRequirementAuditLog).count() == 0
+        assert db.query(Task).count() == 1
+        assert db.query(TaskRequirement).count() == 0
+        assert db.query(RequirementAuditLog).count() == 0
 
 
 def test_hierarchical_picker_and_creation_reject_parent_but_inherit_child_content(seeded, monkeypatch):
     sessions, user, workspace, _ = seeded
     with _session(sessions) as db:
         db.add(
-            SddRequirement(
+            Requirement(
                 id="child",
                 workspace_id=workspace.id,
                 parent_requirement_id="req-101",
@@ -136,8 +136,8 @@ def test_hierarchical_picker_and_creation_reject_parent_but_inherit_child_conten
     assert response.status_code == 400
     assert not run_job
     with _session(sessions) as db:
-        assert db.query(SddTask).count() == 1
-        assert db.query(SddTaskRequirement).count() == 0
+        assert db.query(Task).count() == 1
+        assert db.query(TaskRequirement).count() == 0
     detail = client.get(f"{assets}/requirements/child").json()["requirement"]
     assert detail["body"] == "# Payment specification\nReject invalid payments."
     assert detail["source_metadata"]["task_prompt"] == "Implement payment validation"
@@ -152,12 +152,9 @@ def test_hierarchical_picker_and_creation_reject_parent_but_inherit_child_conten
     assert response.status_code == 202
     with _session(sessions) as db:
         assert (
-            db.query(SddTask).filter_by(id=response.json()["task_id"]).one().description
-            == "Implement payment validation"
+            db.query(Task).filter_by(id=response.json()["task_id"]).one().description == "Implement payment validation"
         )
-        assert (
-            db.query(SddTaskRequirement).filter_by(task_id=response.json()["task_id"]).one().requirement_id == "child"
-        )
+        assert db.query(TaskRequirement).filter_by(task_id=response.json()["task_id"]).one().requirement_id == "child"
 
 
 def test_views_use_real_links_and_current_user_favorites_with_sql_pagination(seeded):
@@ -165,12 +162,12 @@ def test_views_use_real_links_and_current_user_favorites_with_sql_pagination(see
     with _session(sessions) as db:
         db.add_all(
             [
-                SddTask(id="solo", workspace_id=workspace.id, creator_id=user.id, name="Solo"),
-                SddTask(id="linked", workspace_id=workspace.id, creator_id=user.id, name="Linked"),
-                SddTaskRequirement(workspace_id=workspace.id, task_id=task.id, requirement_id="req-101"),
-                SddTaskRequirement(workspace_id=workspace.id, task_id=task.id, requirement_id="req-102"),
-                SddTaskRequirement(workspace_id=workspace.id, task_id="linked", requirement_id="req-101"),
-                SddTaskFollower(workspace_id=workspace.id, task_id=task.id, user_id=user.id),
+                Task(id="solo", workspace_id=workspace.id, creator_id=user.id, name="Solo"),
+                Task(id="linked", workspace_id=workspace.id, creator_id=user.id, name="Linked"),
+                TaskRequirement(workspace_id=workspace.id, task_id=task.id, requirement_id="req-101"),
+                TaskRequirement(workspace_id=workspace.id, task_id=task.id, requirement_id="req-102"),
+                TaskRequirement(workspace_id=workspace.id, task_id="linked", requirement_id="req-101"),
+                TaskFollower(workspace_id=workspace.id, task_id=task.id, user_id=user.id),
             ]
         )
         db.commit()
@@ -200,7 +197,7 @@ def test_picker_searches_100_plus_requirements_without_loading_asset_trees(seede
     with _session(sessions) as db:
         db.add_all(
             [
-                SddRequirement(
+                Requirement(
                     id=f"history-{i}", workspace_id=workspace.id, title=f"History {i}", source_ref=f"REQ-{i + 1000}"
                 )
                 for i in range(120)

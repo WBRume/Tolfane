@@ -11,16 +11,16 @@ logger = get_logger(__name__, category="task_execution")
 
 
 def active(db, task):
-    from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+    from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
     return (
         db.query(TaskChatSubmission.id).filter_by(active_task_id=task.id).first()
-        or db.query(SddAiJob.id)
+        or db.query(AiJob.id)
         .filter(
-            SddAiJob.task_id == task.id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.status.in_(
+            AiJob.task_id == task.id,
+            AiJob.channel == AiJobChannel.TASK_CHAT,
+            AiJob.status.in_(
                 [
                     AiJobStatus.PENDING,
                     AiJobStatus.RUNNING,
@@ -139,9 +139,9 @@ def command(db, task, request, user_id):
 
 
 def on_job_finished(db, job):
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    task = db.query(SddTask).filter_by(id=job.task_id).populate_existing().with_for_update(key_share=True).one_or_none()
+    task = db.query(Task).filter_by(id=job.task_id).populate_existing().with_for_update(key_share=True).one_or_none()
     if not task or not (task.task_meta_json or {}).get("diagnosis_playbook_guide"):
         return None
     if job.session_generation is not None and job.session_generation != task.session_generation:

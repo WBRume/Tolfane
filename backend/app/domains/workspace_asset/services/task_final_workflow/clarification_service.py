@@ -7,12 +7,12 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.domains.workspace_asset.models.workspace_asset import (
+    Clarification,
     ClarificationBlockingLevel,
     ClarificationStatus,
-    SddClarification,
-    SddClarificationThread,
-    SddHumanReview,
-    SddReviewClarificationLink,
+    ClarificationThread,
+    HumanReview,
+    ReviewClarificationLink,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -39,13 +39,13 @@ from app.domains.workspace_asset.services.task_process.writes_support import (
 QUESTION_ENTRY_TYPES = {"QUESTION", "FOLLOW_UP", "REOPEN"}
 
 
-def _ensure_clarification(db: Session, workspace_id: str, task_id: str, clarification_id: str) -> SddClarification:
+def _ensure_clarification(db: Session, workspace_id: str, task_id: str, clarification_id: str) -> Clarification:
     clarification = (
-        db.query(SddClarification)
+        db.query(Clarification)
         .filter(
-            SddClarification.workspace_id == workspace_id,
-            SddClarification.task_id == task_id,
-            SddClarification.id == clarification_id,
+            Clarification.workspace_id == workspace_id,
+            Clarification.task_id == task_id,
+            Clarification.id == clarification_id,
         )
         .first()
     )
@@ -59,25 +59,25 @@ def _link_review_clarification(
     *,
     workspace_id: str,
     task_id: str,
-    review: SddHumanReview | None,
-    clarification: SddClarification,
+    review: HumanReview | None,
+    clarification: Clarification,
 ) -> None:
     if not review:
         return
     existing = (
-        db.query(SddReviewClarificationLink)
+        db.query(ReviewClarificationLink)
         .filter(
-            SddReviewClarificationLink.workspace_id == workspace_id,
-            SddReviewClarificationLink.task_id == task_id,
-            SddReviewClarificationLink.review_id == review.id,
-            SddReviewClarificationLink.clarification_id == clarification.id,
+            ReviewClarificationLink.workspace_id == workspace_id,
+            ReviewClarificationLink.task_id == task_id,
+            ReviewClarificationLink.review_id == review.id,
+            ReviewClarificationLink.clarification_id == clarification.id,
         )
         .first()
     )
     if existing:
         return
     db.add(
-        SddReviewClarificationLink(
+        ReviewClarificationLink(
             workspace_id=workspace_id,
             task_id=task_id,
             review_id=review.id,
@@ -87,7 +87,7 @@ def _link_review_clarification(
     )
 
 
-def _sync_source_review(clarification: SddClarification) -> None:
+def _sync_source_review(clarification: Clarification) -> None:
     if not clarification.source_review:
         return
     from app.domains.workspace_asset.services.task_final_workflow import review_service
@@ -100,10 +100,10 @@ def create_clarification_for_review(
     *,
     workspace_id: str,
     task_id: str,
-    review: SddHumanReview | None,
+    review: HumanReview | None,
     actor_id: str | None,
     payload: ClarificationCreateRequest,
-) -> SddClarification:
+) -> Clarification:
     task = get_task_or_error(db, workspace_id, task_id)
     baseline_service.ensure_task_mutable(task)
     ensure_requirement(db, workspace_id, payload.requirement_id)
@@ -113,7 +113,7 @@ def create_clarification_for_review(
     if not question:
         raise WorkspaceAssetError("Clarification question is required.", status_code=422)
 
-    clarification = SddClarification(
+    clarification = Clarification(
         workspace_id=workspace_id,
         task_id=task_id,
         requirement_id=payload.requirement_id,
@@ -148,7 +148,7 @@ def create_clarification_for_review(
     )
 
     db.add(
-        SddClarificationThread(
+        ClarificationThread(
             workspace_id=workspace_id,
             task_id=task_id,
             clarification_id=clarification.id,
@@ -194,7 +194,7 @@ def create_workflow_clarification(
 
 
 def _apply_message_status(
-    clarification: SddClarification,
+    clarification: Clarification,
     *,
     entry_type: str,
     body: str,
@@ -233,7 +233,7 @@ def add_message(
         raise WorkspaceAssetError("Clarification message body is required.", status_code=422)
     before = clarification_response(clarification).model_dump(mode="json")
     entry_type = payload.entry_type
-    thread = SddClarificationThread(
+    thread = ClarificationThread(
         workspace_id=workspace_id,
         task_id=task_id,
         clarification_id=clarification_id,

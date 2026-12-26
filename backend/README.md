@@ -4,6 +4,12 @@
 
 后端提供任务与 Agent 执行、工作区与资产、案例与诊断规程、API Mock、搜索和实时协作接口。
 
+## 升级到按业务域命名的版本
+
+使用现有数据库原名。停止旧版 API 和作业进程后，使用新版本在 `backend/` 执行 `python -m alembic upgrade head`，再一起启动新版 API、工作区服务和作业进程。迁移 `bc87f31e4a02` 在 PostgreSQL 内重命名 81 张表、相关索引及约束，保留原记录、外键和对象编号。表重命名需要排他锁。回退该版本时先停止新进程，执行 `python -m alembic downgrade 8fe49610a2db`，再切回旧版代码。
+
+Agent 执行模式使用 `AGENT_CLI_MODE`，默认 `real`。分布式锁的默认前缀为 `workspace`。同一部署的 API 和作业进程必须使用相同的 `DISTRIBUTED_LOCK_KEY_PREFIX`。多个部署共用 Redis 时分别配置独立的前缀。
+
 ## 首次启动
 
 以下命令从仓库根目录开始，使用 Windows PowerShell。需要 Python 3.10+、PostgreSQL 18（pg_jieba、pgvector）、Redis 和 Git；Linux 部署可使用 [Docker](../deploy/docker/README.md)，镜像已处理 Windows 专用依赖。
@@ -230,7 +236,7 @@ OpenCode 建议以非特权用户运行（UID 与节点 `WORKSPACE_JOINT_UID` �
 
 ```dotenv
 WORKSPACE_STORAGE_STRATEGY=xfs_reflink
-WORKSPACE_DATA_ROOT=/data/traceforge
+WORKSPACE_DATA_ROOT=/data/workspace
 WORKSPACE_NODE_ID=xfs-node-1
 WORKSPACE_AGENT_TOKEN=<管理令牌>
 WORKSPACE_JOINT_TOKEN=<独立工具令牌，与 /etc/opencode/joint-token 内容一致>
@@ -256,7 +262,7 @@ Tolfane API 侧保持 `AGENT_BACKEND=opencode`、`WORKSPACE_HOST_MODE=remote`、
 
 ```bash
 curl -G "http://127.0.0.1:4097/api/plugin" \
-  --data-urlencode "location[directory]=/data/traceforge/joint-work/smoke-check"
+  --data-urlencode "location[directory]=/data/workspace/joint-work/smoke-check"
 ```
 
 返回 `data` 中包含 `{"id": "workspace-joint", "state": {"status": "active"}}` 即表示部署就绪。无需修改 OpenCode 源码，也无需逐仓配置 Webhook 或变更原有 Git / MR 审批流程。
@@ -318,13 +324,13 @@ Python、Vue、TypeScript、JavaScript、样式与 HTML 源文件最多 1500 行
 
 ## 后台作业与队列中心
 
-`sdd_ai_jobs` 保存执行状态、进度、版本、取消意图和结果提交记录。技能分析表保留分析报告；API Mock 表保留业务关联；准备作业表保留创建请求与资源关联。它们的执行字段是统一作业的只读投影，不再保存另一份执行结论。
+`ai_jobs` 保存执行状态、进度、版本、取消意图和结果提交记录。技能分析表保留分析报告；API Mock 表保留业务关联；准备作业表保留创建请求与资源关联。它们的执行字段是统一作业的只读投影，不再保存另一份执行结论。
 
 领域执行通过 `jobs/domain_jobs.py` 提交与上报，复用现有认领、租约、心跳、进程监督和回收器。产物和 `completion_json` 在同一事务中提交；执行资源确认结束后，由 convergence 推进终态。恢复读取已经提交的完成证据，避免重做业务副作用。初始化继续使用既有的逐步恢复日志，并关联独立作业；基线资源的有效性与每次构建历史分别保存。
 
 队列查询在数据库中完成授权、筛选、计数和分页。排序为业务更新时间、创建时间、ID 的降序；心跳不改变业务更新时间。每一页读取当前数据库快照，动态变化时刷新列表；静态数据有确定顺序。列表、详情和操作使用同一权限及能力规则。`version` 用于拒绝重复或迟到的快照，进度百分比不参与新旧判断。
 
-`sdd_job_attempts` 保存实际认领的尝试；`sdd_job_events` 保存已提交版本并承担通知重投。通知失败不阻止调度。用户重新执行会创建带 `retry_of_job_id` 的新作业，同一原作业的重复重新执行命令返回同一个后继；原终态与结果保留。自动故障恢复保留原身份并新增尝试。重新执行默认重放已保存的业务输入，执行身份采用当前操作者；WORKTREE 分析读取当前工作副本，基线重新准备当前规格版本，两者在新作业中记录输入政策与版本依据。
+`job_attempts` 保存实际认领的尝试；`job_events` 保存已提交版本并承担通知重投。通知失败不阻止调度。用户重新执行会创建带 `retry_of_job_id` 的新作业，同一原作业的重复重新执行命令返回同一个后继；原终态与结果保留。自动故障恢复保留原身份并新增尝试。重新执行默认重放已保存的业务输入，执行身份采用当前操作者；WORKTREE 分析读取当前工作副本，基线重新准备当前规格版本，两者在新作业中记录输入政策与版本依据。
 
 ### 后续执行后端
 
@@ -344,4 +350,4 @@ Celery 与计划调度尚未实现，也未安装相应依赖。接入时需要�
 | 搜索没有结果 | 搜索是否开启、回填状态、Redis；使用 ES 时再检查索引和向量配置 |
 | 联合开发报插件不可用或节点未配置 | 检查 OpenCode `plugins` 配置与 `WORKSPACE_JOINT_URL` / `WORKSPACE_JOINT_CREDENTIAL`、`bash` 执行权限，以及节点 `xfs_reflink` + `WORKSPACE_JOINT_TOKEN` 配置 |
 
-默认日志在 `backend/logs/sdd_app.log`，Agent 会话日志在 `backend/logs/ai_sessions/`；可通过 `LOG_DIR` / `AI_SESSION_LOG_DIR` 调整。
+默认日志在 `backend/logs/app/application.log`，Agent 会话日志在 `backend/logs/ai_sessions/`；可通过 `LOG_DIR` / `AI_SESSION_LOG_DIR` 调整。

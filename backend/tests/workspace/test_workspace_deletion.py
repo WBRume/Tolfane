@@ -6,11 +6,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from app.dependencies import get_db
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.auth.services.auth_service import create_access_token
 from app.domains.task.models.deletion import TaskDeletionCleanup
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services.task_records.deletion import ensure_execution_stopped
 from app.domains.workspace.routers import workspace
 
@@ -23,10 +23,10 @@ def closed_task(db):
     space = Workspace(name="Workspace", owner_id=actor.id)
     db.add(space)
     db.flush()
-    task = SddTask(workspace_id=space.id, creator_id=actor.id, name="Closed task", status=TaskStatus.COMPLETED)
+    task = Task(workspace_id=space.id, creator_id=actor.id, name="Closed task", status=TaskStatus.COMPLETED)
     db.add_all([task, WorkspaceMember(workspace_id=space.id, user_id=actor.id, role=WorkspaceRole.OWNER)])
     db.flush()
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=space.id,
         task_id=task.id,
         creator_id=actor.id,
@@ -62,7 +62,7 @@ def test_delete_workspace_after_task_interruption_has_settled(db, closed_task, m
         response = client.delete(f"/api/workspaces/{workspace_id}")
     assert response.status_code == 200, response.text
     assert db.get(Workspace, workspace_id, populate_existing=True) is None
-    assert db.get(SddTask, task_id, populate_existing=True) is None
+    assert db.get(Task, task_id, populate_existing=True) is None
     assert db.get(TaskDeletionCleanup, task_id).workspace_id == workspace_id
 
 

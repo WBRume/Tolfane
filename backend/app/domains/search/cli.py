@@ -102,16 +102,16 @@ async def create_index(es, name, profile_id=None):
 
 
 def backfill_batch(db, run_id, batch_size):
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
     from app.domains.task.models.chat import ChatMessage
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     run = db.query(SearchBackfillRun).filter(SearchBackfillRun.id == run_id).with_for_update().one()
     if run.status == "done":
         return dto(run)
     from app.domains.diagnosis_playbook.models import PlaybookSpec
 
-    model = {"task": SddTask, "message": ChatMessage, "case": SddCase, "playbook": PlaybookSpec}[run.stage]
+    model = {"task": Task, "message": ChatMessage, "case": Case, "playbook": PlaybookSpec}[run.stage]
     query = db.query(model).filter(model.created_at <= run.boundary)
     if run.cursor:
         stamp, identity = datetime.fromisoformat(run.cursor[0]), run.cursor[1]

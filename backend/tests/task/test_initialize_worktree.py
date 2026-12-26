@@ -8,10 +8,10 @@ import pytest
 from app import database
 from app.agents import selection
 from app.config import settings
-from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel
 from app.domains.ai.services.jobs import publishing
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState
 from app.domains.task.services import chat_submission_service
 from app.domains.task.services import task_session_snapshot_service as snapshots
 from app.domains.task.services.initialization import service, state, worktree
@@ -46,7 +46,7 @@ def environment(tmp_path, monkeypatch):
         task.session_generation = 2
         for name, upstream in zip(("a", "b"), upstreams, strict=True):
             db.add(
-                SddTaskRepository(
+                TaskRepository(
                     id=name,
                     task_id=task.id,
                     repo_url=str(upstream),
@@ -98,9 +98,12 @@ def dirty(root):
         (repo / "dist").mkdir()
         (repo / "dist/result.txt").write_text("ignored output\n")
     (root / "RESULT.md").write_text("task root output\n")
-    spec = root / ".sdd/spec/input.md"
+    spec = root / ".workspace-meta/spec/input.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("input specification\n")
+    old = root / ".sdd/assets/previous.md"
+    old.parent.mkdir(parents=True)
+    old.write_text("previous asset")
 
 
 def advance(upstreams):
@@ -124,13 +127,14 @@ async def test_dual_reset_removes_all_output_and_reuses_git_and_snapshot_store(e
         assert (repo / "stable.txt").stat().st_mtime_ns == stamps[index]
         assert not any((repo / path).exists() for path in ("generated.txt", "untracked.txt", "dist"))
     assert not (root / "RESULT.md").exists()
-    assert (root / ".sdd/spec/input.md").read_text() == "input specification\n"
+    assert (root / ".sdd/assets/previous.md").read_text() == "previous asset"
+    assert (root / ".workspace-meta/spec/input.md").read_text() == "input specification\n"
     with factory() as db:
-        task = db.get(SddTask, "task-1")
+        task = db.get(Task, "task-1")
         operation = state.current(task)
         assert operation["state"] == "COMPLETED"
         assert task.session_generation == 3 and task.session_id is None
-        assert db.get(SddAiJob, result["job"]["id"]).session_id is None
+        assert db.get(AiJob, result["job"]["id"]).session_id is None
         checkpoint = task.task_meta_json["initial_workspace_checkpoint"]
         assert Path(checkpoint).parent == Path(initial).parent
         assert checkpoint != initial
@@ -139,8 +143,8 @@ async def test_dual_reset_removes_all_output_and_reuses_git_and_snapshot_store(e
     again = await initialize(factory)
     assert again["job"]["id"] == result["job"]["id"]
     with factory() as db:
-        assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
-        assert db.get(SddTask, "task-1").session_generation == 3
+        assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
+        assert db.get(Task, "task-1").session_generation == 3
 
 
 @pytest.mark.asyncio
@@ -160,12 +164,12 @@ async def test_interruption_keeps_heads_pinned_and_fences_writes_then_resumes(en
     with pytest.raises(state.InitializationError):
         await initialize(factory)
     with factory() as db:
-        task = db.get(SddTask, "task-1")
+        task = db.get(Task, "task-1")
         operation = state.current(task)
         assert operation["state"] == "RESETTING"
         assert operation["repositories"][0]["completed"] is True
         assert not operation["repositories"][1].get("completed")
-        assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
+        assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
         assert task.session_generation == 2
         with pytest.raises(chat_submission_service.SubmissionError):
             chat_submission_service.assert_no_preparing_submission(db, task.id)
@@ -191,14 +195,14 @@ async def test_failed_baseline_retries_without_advancing_generation_twice(enviro
     with pytest.raises(state.InitializationError):
         await initialize(factory)
     with factory() as db:
-        assert state.current(db.get(SddTask, "task-1"))["state"] == "STARTING"
-        assert db.get(SddTask, "task-1").session_generation == 3
-        assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
+        assert state.current(db.get(Task, "task-1"))["state"] == "STARTING"
+        assert db.get(Task, "task-1").session_generation == 3
+        assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 0
     monkeypatch.setattr(snapshots, "create_checkpoint", original)
     await initialize(factory)
     with factory() as db:
-        assert db.get(SddTask, "task-1").session_generation == 3
-        assert db.query(SddAiJob).filter(SddAiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
+        assert db.get(Task, "task-1").session_generation == 3
+        assert db.query(AiJob).filter(AiJob.channel == AiJobChannel.TASK_CHAT).count() == 1
 
 
 @pytest.mark.asyncio

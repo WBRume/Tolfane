@@ -23,7 +23,7 @@ from app.agents.errors import AgentCancelledError
 from app.agents.selection import resolve_workspace_backend
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services.ai_job_convergence_service import (
     AttemptConvergenceRequest,
@@ -59,7 +59,7 @@ logger = get_logger(__name__, category="workspace_asset")
 
 
 def preview_attempt_is_current(
-    job: SddAiJob,
+    job: AiJob,
     run_token: str | None,
     worker_boot_id: str | None = None,
 ) -> bool:
@@ -76,7 +76,7 @@ def preview_attempt_is_current(
 
 
 def assert_preview_attempt_current(
-    job: SddAiJob,
+    job: AiJob,
     run_token: str | None,
     worker_boot_id: str | None = None,
 ) -> None:
@@ -84,13 +84,13 @@ def assert_preview_attempt_current(
         raise AttemptFencedError(f"Requirement preview attempt is no longer current: job_id={job.id}")
 
 
-def load_preview_job_sync(db: Session, job_id: str) -> SddAiJob | None:
-    return db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+def load_preview_job_sync(db: Session, job_id: str) -> AiJob | None:
+    return db.query(AiJob).filter(AiJob.id == job_id).first()
 
 
 def update_preview_job_state(
     db: Session,
-    job: SddAiJob,
+    job: AiJob,
     *,
     status: AiJobStatus | None = None,
     progress: int | None = None,
@@ -193,7 +193,7 @@ def fail_requirement_preview_sync(
     evidence: Any | None = None,
 ) -> None:
     """preview job 失败终态（线程内单事务，重新加载 job 并加锁）。"""
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).with_for_update().first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).with_for_update().first()
     if not job:
         return
     if not preview_attempt_is_current(job, run_token, worker_boot_id):
@@ -326,7 +326,7 @@ def finalize_requirement_import_sync(
     """
     from app.domains.workspace_asset.models.workspace_asset import RequirementAuditAction
 
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).with_for_update().first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).with_for_update().first()
     if not job:
         raise WorkspaceAssetError("Requirement preview job not found", status_code=404)
     assert_preview_attempt_current(job, run_token, worker_boot_id)
@@ -440,7 +440,7 @@ def finalize_requirement_split_sync(
     """split preview 收尾段。"""
     from app.domains.workspace_asset.models.workspace_asset import RequirementAuditAction
 
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).with_for_update().first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).with_for_update().first()
     if not job:
         raise WorkspaceAssetError("Requirement preview job not found", status_code=404)
     assert_preview_attempt_current(job, run_token, worker_boot_id)

@@ -37,9 +37,9 @@ from app.domains.task.services.provisioning import resources as task_provisionin
 from app.domains.task.services.provisioning.offload import run_provision_io
 from app.domains.task.services.provisioning.resources import ProvisionJobCancelled
 from app.domains.workflow.models.provision_job import (
+    ProvisionJob,
     ProvisionJobStatus,
     ProvisionJobType,
-    SddProvisionJob,
 )
 from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
 from app.domains.workspace.services import workspace_creation, workspace_service
@@ -59,11 +59,11 @@ def _utcnow() -> datetime:
     return datetime.utcnow()
 
 
-def get_job(db: Session, job_id: str) -> SddProvisionJob | None:
-    return db.query(SddProvisionJob).filter(SddProvisionJob.id == str(job_id or "").strip()).first()
+def get_job(db: Session, job_id: str) -> ProvisionJob | None:
+    return db.query(ProvisionJob).filter(ProvisionJob.id == str(job_id or "").strip()).first()
 
 
-def serialize_job(job: SddProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
+def serialize_job(job: ProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
     issue = (
         workspace_failure.from_job(job.result_json, job.error_message, stage=job.stage)
         if job.job_type == ProvisionJobType.CREATE_WORKSPACE and _enum_value(job.status) == "FAILED"
@@ -101,7 +101,7 @@ def serialize_job(job: SddProvisionJob, *, include_server_paths: bool = True) ->
     return redact_server_paths(payload, local_paths=local)
 
 
-def serialize_accepted(job: SddProvisionJob) -> dict[str, Any]:
+def serialize_accepted(job: ProvisionJob) -> dict[str, Any]:
     payload = serialize_job(job)
     return {
         "job_id": payload["job_id"],
@@ -127,8 +127,8 @@ def create_job(
     stage: str = "QUEUED",
     message: str | None = None,
     job_id: str | None = None,
-) -> SddProvisionJob:
-    job = SddProvisionJob(
+) -> ProvisionJob:
+    job = ProvisionJob(
         job_type=job_type,
         context_json=context_json or {},
         creator_id=str(creator_id or "").strip(),
@@ -164,7 +164,7 @@ def schedule_job(job_id: str) -> None:
     domain_jobs.schedule("PROVISION", job_id)
 
 
-def resume_resource_job(db: Session, job: SddProvisionJob) -> None:
+def resume_resource_job(db: Session, job: ProvisionJob) -> None:
     """Resume through a new execution; retain the original terminal history."""
     successor = retry_job(db, source_job=job, creator_id=job.creator_id)
     schedule_job(successor.id)
@@ -173,14 +173,14 @@ def resume_resource_job(db: Session, job: SddProvisionJob) -> None:
 def retry_job(
     db: Session,
     *,
-    source_job: SddProvisionJob,
+    source_job: ProvisionJob,
     creator_id: str,
     message: str | None = None,
-) -> SddProvisionJob:
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+) -> ProvisionJob:
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 
-    receipt = db.query(SddAiJob).filter_by(id=source_job.id).populate_existing().with_for_update().one()
-    previous = db.query(SddAiJob).filter_by(command_key=f"rerun:{source_job.id}").with_for_update().first()
+    receipt = db.query(AiJob).filter_by(id=source_job.id).populate_existing().with_for_update().one()
+    previous = db.query(AiJob).filter_by(command_key=f"rerun:{source_job.id}").with_for_update().first()
     if previous:
         return get_job(db, previous.id)
     if receipt.status not in {AiJobStatus.FAILED, AiJobStatus.CANCELLED}:
@@ -188,11 +188,7 @@ def retry_job(
     # Serialize retries of the same failed job. The task and successor receipt
     # commit together so a failed retry never leaves an unqueued pending task.
     source_job = (
-        db.query(SddProvisionJob)
-        .filter(SddProvisionJob.id == source_job.id)
-        .populate_existing()
-        .with_for_update()
-        .one()
+        db.query(ProvisionJob).filter(ProvisionJob.id == source_job.id).populate_existing().with_for_update().one()
     )
     context_json = dict(source_job.context_json or {}) if isinstance(source_job.context_json, dict) else {}
     previous_id = context_json.pop("retry_job_id", None)
@@ -211,11 +207,11 @@ def retry_job(
             context_json.pop("workspace_operation_key", None)
     if source_job.job_type == ProvisionJobType.CREATE_TASK:
         from app.domains.auth.models.user import WorkspacePermission
-        from app.domains.task.models.task import SddTask
+        from app.domains.task.models.task import Task
         from app.domains.task.schemas.task import TaskCreate
         from app.domains.task.services.provisioning.creation import create_task_from_request
 
-        task = db.get(SddTask, task_id) if task_id else None
+        task = db.get(Task, task_id) if task_id else None
         if not task:
             request = context_json.get("task_create_request")
             if not isinstance(request, dict):
@@ -252,7 +248,7 @@ def retry_job(
 
 def _set_job_state(
     db: Session,
-    job: SddProvisionJob,
+    job: ProvisionJob,
     *,
     status: ProvisionJobStatus | None = None,
     progress: int | None = None,
@@ -264,7 +260,7 @@ def _set_job_state(
     task_id: str | None = None,
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
-) -> SddProvisionJob:
+) -> ProvisionJob:
     db.info["domain_allow_cancel"] = status == ProvisionJobStatus.FAILED or stage in {"CANCELLING", "CANCELLED"}
     execution = domain_jobs.report(
         db,
@@ -397,7 +393,7 @@ def mark_failed(
         db.close()
 
 
-def request_cancel(db: Session, job: SddProvisionJob, *, message: str | None = None) -> bool:
+def request_cancel(db: Session, job: ProvisionJob, *, message: str | None = None) -> bool:
     """标记任务创建 job 为“请求取消”。
 
     返回 True 表示标记成功（后台工作流会在下一个检查点终止并回滚）；
@@ -425,50 +421,50 @@ def is_cancel_requested(job_id: str) -> bool:
         db.close()
 
 
-def get_latest_active_job_for_task(db: Session, task_id: str) -> SddProvisionJob | None:
+def get_latest_active_job_for_task(db: Session, task_id: str) -> ProvisionJob | None:
     """按任务查找最新一个未终态的任务创建 job。"""
     return (
-        db.query(SddProvisionJob)
+        db.query(ProvisionJob)
         .filter(
-            SddProvisionJob.task_id == str(task_id or "").strip(),
-            SddProvisionJob.job_type == ProvisionJobType.CREATE_TASK,
-            SddProvisionJob.status.in_(list(ACTIVE_STATUSES)),
+            ProvisionJob.task_id == str(task_id or "").strip(),
+            ProvisionJob.job_type == ProvisionJobType.CREATE_TASK,
+            ProvisionJob.status.in_(list(ACTIVE_STATUSES)),
         )
-        .order_by(SddProvisionJob.created_at.desc())
+        .order_by(ProvisionJob.created_at.desc())
         .first()
     )
 
 
-def list_active_jobs_for_creator(db: Session, creator_id: str) -> list[SddProvisionJob]:
+def list_active_jobs_for_creator(db: Session, creator_id: str) -> list[ProvisionJob]:
     """列出创建人名下所有未终态的任务创建 job（用于前端浮窗状态恢复）。"""
     from sqlalchemy import select
 
     from app.domains.auth.models.user import WorkspaceMember
 
     return (
-        db.query(SddProvisionJob)
+        db.query(ProvisionJob)
         .filter(
-            SddProvisionJob.creator_id == str(creator_id or "").strip(),
-            SddProvisionJob.workspace_id.in_(
+            ProvisionJob.creator_id == str(creator_id or "").strip(),
+            ProvisionJob.workspace_id.in_(
                 select(WorkspaceMember.workspace_id).where(WorkspaceMember.user_id == creator_id)
             ),
-            SddProvisionJob.job_type == ProvisionJobType.CREATE_TASK,
-            SddProvisionJob.status.in_(list(ACTIVE_STATUSES)),
+            ProvisionJob.job_type == ProvisionJobType.CREATE_TASK,
+            ProvisionJob.status.in_(list(ACTIVE_STATUSES)),
         )
-        .order_by(SddProvisionJob.created_at.asc())
+        .order_by(ProvisionJob.created_at.asc())
         .all()
     )
 
 
-def serialize_active_job(db: Session, job: SddProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
+def serialize_active_job(db: Session, job: ProvisionJob, *, include_server_paths: bool = True) -> dict[str, Any]:
     """序列化浮窗所需的 job 摘要（附带任务名，供跨工作区展示）。"""
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     payload = serialize_job(job, include_server_paths=include_server_paths)
     task_name = ""
     task_id = str(payload.get("task_id") or "").strip()
     if task_id:
-        task = db.query(SddTask).filter(SddTask.id == task_id).first()
+        task = db.query(Task).filter(Task.id == task_id).first()
         if task:
             task_name = str(task.name or "")
     if not task_name:
@@ -659,7 +655,7 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
 
 def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") -> dict[str, Any]:
     from app.domains.workspace.models.workspace_repository import (
-        SddWorkspaceRepository,
+        WorkspaceRepository,
         WorkspaceRepositoryState,
     )
 
@@ -669,9 +665,9 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
         if not workspace:
             raise ValueError("Workspace is missing")
         rows = (
-            db.query(SddWorkspaceRepository)
-            .filter(SddWorkspaceRepository.workspace_id == workspace_id)
-            .order_by(SddWorkspaceRepository.created_at.asc())
+            db.query(WorkspaceRepository)
+            .filter(WorkspaceRepository.workspace_id == workspace_id)
+            .order_by(WorkspaceRepository.created_at.asc())
             .all()
         )
         if workspace.workspace_host:
@@ -848,10 +844,10 @@ def _register_task_sync(*, workspace_id: str, task_id: str, job_id: str) -> None
 
 def _task_is_local(task_id: str) -> bool:
     from app.domains.local_resource.service import is_local
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     with domain_jobs.business_session(SessionLocal) as db:
-        task = db.get(SddTask, task_id)
+        task = db.get(Task, task_id)
         return bool(task and is_local(task))
 
 
@@ -960,7 +956,7 @@ async def _rollback_task_resources(*, workspace_id: str, task_id: str, job_id: s
 
 
 def _workspace_uses_git(workspace_id: str) -> bool:
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 
     db = domain_jobs.business_session(SessionLocal)
     try:
@@ -969,9 +965,7 @@ def _workspace_uses_git(workspace_id: str) -> bool:
             return False
         if git_worktree_service.should_use_git_worktree(workspace.project_path, workspace.git_repo_url):
             return True
-        repo_count = (
-            db.query(SddWorkspaceRepository).filter(SddWorkspaceRepository.workspace_id == workspace.id).count()
-        )
+        repo_count = db.query(WorkspaceRepository).filter(WorkspaceRepository.workspace_id == workspace.id).count()
         return repo_count > 0
     finally:
         db.close()

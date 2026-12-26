@@ -117,7 +117,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     recorder?.dispose(); recorder = undefined
     release(connection); connection = undefined
     release(prepared); prepared = undefined
-    if (requestId) void window.sddDesktop?.speech?.cancel(requestId).catch(() => {})
+    if (requestId) void window.desktopApi?.speech?.cancel(requestId).catch(() => {})
     requestId = ''; connecting.value = false; level.value = 0; state.value = 'idle'; error.value = ''
     if (reprepare) schedulePreparation()
   }
@@ -128,7 +128,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
       const { data } = await api.get('/speech/capabilities')
       if (disposed || request !== capabilityRequest) return
       if (data && ['api', 'offline', 'off'].includes(data.mode)) {
-        const next = data.mode === 'offline' && !window.sddDesktop?.speech ? 'off' : data.mode
+        const next = data.mode === 'offline' && !window.desktopApi?.speech ? 'off' : data.mode
         const nextProvider = data.provider ?? 'bailian'
         const nextTransport = data.transport ?? 'websocket'
         const changed = mode.value !== next || capabilityGeneration !== data.generation
@@ -153,7 +153,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     }
     if (mode.value !== 'offline') return
     try {
-      const next = await window.sddDesktop!.speech!.status()
+      const next = await window.desktopApi!.speech!.status()
       if (!disposed) ready.value = next.ready
     } catch { if (!disposed) ready.value = false }
   }
@@ -222,7 +222,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
       }
       else {
         requestId = crypto.randomUUID()
-        text = (await window.sddDesktop!.speech!.transcribe({ id: requestId, wavBase64 })).text
+        text = (await window.desktopApi!.speech!.transcribe({ id: requestId, wavBase64 })).text
       }
       if (current !== generation || options.disabled()) return
       if (text.trim()) options.onTranscript(text.trim())
@@ -260,7 +260,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     window.addEventListener('pageshow', focused)
     window.addEventListener('blur', blurred)
     window.addEventListener('focus', focused)
-    window.addEventListener('sdd-server-changed', contextChanged)
+    window.addEventListener('api:server-changed', contextChanged)
     window.addEventListener('features:changed', refresh)
     document.addEventListener('visibilitychange', visibilityChanged)
   })
@@ -270,7 +270,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     window.removeEventListener('pageshow', focused)
     window.removeEventListener('blur', blurred)
     window.removeEventListener('focus', focused)
-    window.removeEventListener('sdd-server-changed', contextChanged)
+    window.removeEventListener('api:server-changed', contextChanged)
     window.removeEventListener('features:changed', refresh)
     document.removeEventListener('visibilitychange', visibilityChanged)
   })

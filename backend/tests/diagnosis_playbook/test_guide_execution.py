@@ -1,7 +1,7 @@
 import json
 from uuid import uuid4
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.diagnosis_playbook import guide_execution as execution
 from app.domains.diagnosis_playbook import guide_session as sop
 from app.domains.task.models.chat_submission import TaskChatSubmission
@@ -31,7 +31,7 @@ def command(db, task, user, action):
 
 def finish(db, task, user, *, success=True, recommendation="H1", observed=True, verdict="SUPPORTED"):
     receipt = db.query(TaskChatSubmission).filter_by(active_task_id=task.id).one()
-    job = SddAiJob(
+    job = AiJob(
         task_id=task.id,
         workspace_id=task.workspace_id,
         creator_id=user.id,

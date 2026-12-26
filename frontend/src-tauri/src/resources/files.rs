@@ -1,8 +1,13 @@
 use super::{provider, snapshot};
 use crate::common::*;
-const MANIFEST: &str = ".sdd-runtime-skills.json";
+const MANIFEST: &str = ".workspace-runtime-skills.json";
 fn items(dir: &Path) -> Result<Vec<Value>> {
-    let m = load(child(dir, MANIFEST)?, json!([]))?;
+    let current = child(dir, MANIFEST)?;
+    let m = if current.try_exists()? {
+        read(current)?
+    } else {
+        load(child(dir, ".sdd-runtime-skills.json")?, json!([]))?
+    };
     Ok(if m.is_array() {
         arr(&m)
     } else {
@@ -237,4 +242,16 @@ pub fn documents(root: &Path, t: &str, p: &Value, owner: &Path) -> Result<Value>
     v["task_id"] = json!(t);
     v["content"] = json!(fs::read_to_string(file)?);
     Ok(v)
+}
+
+#[test]
+fn previous_skill_inventory_is_read_only_and_current_inventory_wins() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let old = dir.path().join(".sdd-runtime-skills.json");
+    save(&old, &json!({"items":[{"skill_id":"one"}]}))?;
+    assert_eq!(items(dir.path())?[0]["skill_id"], "one");
+    save(dir.path().join(MANIFEST), &json!({"items":[]}))?;
+    assert!(items(dir.path())?.is_empty());
+    assert!(old.exists());
+    Ok(())
 }

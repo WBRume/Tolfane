@@ -25,8 +25,8 @@ class ProvisionJobStatus(str, PyEnum):
     FAILED = "FAILED"
 
 
-class SddProvisionJob(JobResultProjection, Base):
-    __tablename__ = "sdd_provision_jobs"
+class ProvisionJob(JobResultProjection, Base):
+    __tablename__ = "provision_jobs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     job_type = Column(
@@ -45,7 +45,7 @@ class SddProvisionJob(JobResultProjection, Base):
     )
     task_id = Column(
         String(36),
-        ForeignKey("sdd_tasks.id", ondelete="SET NULL"),
+        ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

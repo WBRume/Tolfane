@@ -82,7 +82,7 @@ const guideSession = proxyRefs(useGuideSession({
 }))
 rawVm.registerPlaybookEvent(guideSession.onEvent)
 // SOP 三栏较挤，任务列表默认收起；用户选择持久化，跨任务与会话保持
-const SOP_TASKLIST_KEY = 'sdd_sop_tasklist_expanded'
+const SOP_TASKLIST_KEY = 'chat.taskList.expanded'
 const showSopTasks = ref(localStorage.getItem(SOP_TASKLIST_KEY) === '1')
 const toggleSopTasks = () => {
   showSopTasks.value = !showSopTasks.value

@@ -17,16 +17,17 @@ from sqlalchemy.orm import Session
 
 from app.agents.selection import resolve_workspace_backend
 from app.core.background_tasks import retain_background_task
+from app.core.workspace_paths import SKILL_PRIVATE_DIRS
 from app.database import SessionLocal
 from app.domains.ai.services.jobs import domain_jobs
 from app.domains.auth.models.user import User
 from app.domains.skill.models.skill import (
-    SddSkill,
-    SddSkillAnalysis,
-    SddSkillVersion,
+    Skill,
+    SkillAnalysis,
     SkillAnalysisRefKind,
     SkillAnalysisStatus,
     SkillRiskLevel,
+    SkillVersion,
 )
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
@@ -106,7 +107,7 @@ def _enum_value(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value or "")
 
 
-def serialize_analysis(analysis: SddSkillAnalysis) -> dict[str, Any]:
+def serialize_analysis(analysis: SkillAnalysis) -> dict[str, Any]:
     risk_level = _enum_value(analysis.risk_level) or None
     risk_items = _dedupe_risks(analysis.risk_items_json or [])
     return {
@@ -140,13 +141,13 @@ def serialize_analysis(analysis: SddSkillAnalysis) -> dict[str, Any]:
     }
 
 
-def get_analysis(db: Session, *, workspace_id: str, skill_id: str, analysis_id: str) -> SddSkillAnalysis | None:
+def get_analysis(db: Session, *, workspace_id: str, skill_id: str, analysis_id: str) -> SkillAnalysis | None:
     return (
-        db.query(SddSkillAnalysis)
+        db.query(SkillAnalysis)
         .filter(
-            SddSkillAnalysis.workspace_id == workspace_id,
-            SddSkillAnalysis.skill_id == skill_id,
-            SddSkillAnalysis.id == analysis_id,
+            SkillAnalysis.workspace_id == workspace_id,
+            SkillAnalysis.skill_id == skill_id,
+            SkillAnalysis.id == analysis_id,
         )
         .first()
     )
@@ -160,35 +161,35 @@ def get_latest_analysis(
     ref_kind: SkillAnalysisRefKind | None = None,
     version_id: str | None = None,
     commit_sha: str | None = None,
-) -> SddSkillAnalysis | None:
-    query = db.query(SddSkillAnalysis).filter(
-        SddSkillAnalysis.workspace_id == workspace_id,
-        SddSkillAnalysis.skill_id == skill_id,
+) -> SkillAnalysis | None:
+    query = db.query(SkillAnalysis).filter(
+        SkillAnalysis.workspace_id == workspace_id,
+        SkillAnalysis.skill_id == skill_id,
     )
 
     if version_id:
-        query = query.filter(SddSkillAnalysis.version_id == version_id)
+        query = query.filter(SkillAnalysis.version_id == version_id)
         if commit_sha:
-            query = query.filter(SddSkillAnalysis.commit_sha == commit_sha)
+            query = query.filter(SkillAnalysis.commit_sha == commit_sha)
     elif ref_kind == SkillAnalysisRefKind.WORKTREE:
         query = query.filter(
-            SddSkillAnalysis.ref_kind == SkillAnalysisRefKind.WORKTREE,
-            SddSkillAnalysis.version_id.is_(None),
+            SkillAnalysis.ref_kind == SkillAnalysisRefKind.WORKTREE,
+            SkillAnalysis.version_id.is_(None),
         )
     elif commit_sha:
-        query = query.filter(SddSkillAnalysis.commit_sha == commit_sha)
+        query = query.filter(SkillAnalysis.commit_sha == commit_sha)
 
-    return query.order_by(SddSkillAnalysis.created_at.desc(), SddSkillAnalysis.id.desc()).first()
+    return query.order_by(SkillAnalysis.created_at.desc(), SkillAnalysis.id.desc()).first()
 
 
 def get_latest_analysis_for_ref(
     db: Session,
     *,
     workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
     ref_kind: str,
     version_id: str | None = None,
-) -> SddSkillAnalysis | None:
+) -> SkillAnalysis | None:
     resolved_kind, version, commit_sha = _resolve_ref(db, skill, ref_kind=ref_kind, version_id=version_id)
     return get_latest_analysis(
         db,
@@ -202,11 +203,11 @@ def get_latest_analysis_for_ref(
 
 def _resolve_ref(
     db: Session,
-    skill: SddSkill,
+    skill: Skill,
     *,
     ref_kind: str,
     version_id: str | None,
-) -> tuple[SkillAnalysisRefKind, SddSkillVersion | None, str | None]:
+) -> tuple[SkillAnalysisRefKind, SkillVersion | None, str | None]:
     normalized = str(ref_kind or SkillAnalysisRefKind.WORKTREE.value).strip().upper()
     if normalized not in {item.value for item in SkillAnalysisRefKind}:
         raise ValueError("Invalid analysis ref_kind")
@@ -233,13 +234,13 @@ def create_analysis_job(
     db: Session,
     *,
     user: User,
-    skill: SddSkill,
+    skill: Skill,
     workspace_id: str,
     ref_kind: str,
     version_id: str | None = None,
-) -> SddSkillAnalysis:
+) -> SkillAnalysis:
     resolved_kind, version, commit_sha = _resolve_ref(db, skill, ref_kind=ref_kind, version_id=version_id)
-    analysis = SddSkillAnalysis(
+    analysis = SkillAnalysis(
         workspace_id=workspace_id,
         skill_id=skill.id,
         version_id=version.id if version else None,
@@ -273,16 +274,16 @@ def create_analysis_job(
     return analysis
 
 
-def retry_analysis_job(db: Session, *, source: SddSkillAnalysis, user_id: str) -> SddSkillAnalysis:
-    from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+def retry_analysis_job(db: Session, *, source: SkillAnalysis, user_id: str) -> SkillAnalysis:
+    from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 
-    receipt = db.query(SddAiJob).filter_by(id=source.id).populate_existing().with_for_update().one()
-    previous = db.query(SddAiJob).filter_by(command_key=f"rerun:{source.id}").with_for_update().first()
+    receipt = db.query(AiJob).filter_by(id=source.id).populate_existing().with_for_update().one()
+    previous = db.query(AiJob).filter_by(command_key=f"rerun:{source.id}").with_for_update().first()
     if previous:
-        return db.get(SddSkillAnalysis, previous.id)
+        return db.get(SkillAnalysis, previous.id)
     if receipt.status not in {AiJobStatus.FAILED, AiJobStatus.CANCELLED}:
         raise ValueError("Only ended unsuccessful jobs can be rerun")
-    analysis = SddSkillAnalysis(
+    analysis = SkillAnalysis(
         workspace_id=source.workspace_id,
         skill_id=source.skill_id,
         version_id=source.version_id,
@@ -334,7 +335,7 @@ async def _run_analysis_in_thread(analysis_id: str) -> None:
         _notification_loop.reset(token)
 
 
-def _publish_analysis(analysis: SddSkillAnalysis) -> None:
+def _publish_analysis(analysis: SkillAnalysis) -> None:
     loop = _notification_loop.get()
     if loop is None or loop.is_closed():
         return
@@ -345,7 +346,7 @@ def _publish_analysis(analysis: SddSkillAnalysis) -> None:
 
 def _set_analysis_state(
     db: Session,
-    analysis: SddSkillAnalysis,
+    analysis: SkillAnalysis,
     *,
     status: SkillAnalysisStatus | None = None,
     progress: int | None = None,
@@ -390,13 +391,13 @@ def _safe_rel(path: str) -> str:
 def _is_internal_path(rel_path: str) -> bool:
     normalized = _safe_rel(rel_path)
     first = normalized.split("/", 1)[0]
-    return first in {".git", ".sdd-internal"}
+    return first in {".git", *SKILL_PRIVATE_DIRS}
 
 
-def _copy_worktree_snapshot(skill: SddSkill, target_root: str) -> None:
+def _copy_worktree_snapshot(skill: Skill, target_root: str) -> None:
     source_root = storage_service.package_abs_path(skill)
     for walk_root, dir_names, file_names in os.walk(source_root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", ".sdd-internal"}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
         rel_walk = os.path.relpath(walk_root, source_root)
         rel_prefix = "" if rel_walk in {"", "."} else storage_service.normalize_path(rel_walk)
         for file_name in file_names:
@@ -413,7 +414,7 @@ def _copy_worktree_snapshot(skill: SddSkill, target_root: str) -> None:
             shutil.copy2(src, dst)
 
 
-def _copy_commit_snapshot(skill: SddSkill, commit_sha: str, target_root: str) -> None:
+def _copy_commit_snapshot(skill: Skill, commit_sha: str, target_root: str) -> None:
     repo_path = storage_service.package_abs_path(skill)
     for rel_path in git_service.list_files_at_ref(repo_path, commit_sha):
         if _is_internal_path(rel_path):
@@ -427,10 +428,10 @@ def _copy_commit_snapshot(skill: SddSkill, commit_sha: str, target_root: str) ->
             file.write(payload)
 
 
-def _make_snapshot(skill: SddSkill, analysis: SddSkillAnalysis) -> str:
+def _make_snapshot(skill: Skill, analysis: SkillAnalysis) -> str:
     snapshot_root = os.path.join(storage_service._skills_root(), ".analysis-snapshots")
     os.makedirs(snapshot_root, exist_ok=True)
-    tmp_root = tempfile.mkdtemp(prefix="sdd-skill-analysis-", dir=snapshot_root)
+    tmp_root = tempfile.mkdtemp(prefix="skill-analysis-", dir=snapshot_root)
     package_root = os.path.join(tmp_root, "package")
     os.makedirs(package_root, exist_ok=True)
     if analysis.commit_sha:
@@ -575,7 +576,7 @@ def _build_risk_item(
     return item
 
 
-def deterministic_scan(package_root: str, skill: SddSkill) -> dict[str, Any]:
+def deterministic_scan(package_root: str, skill: Skill) -> dict[str, Any]:
     file_type_counter: Counter[str] = Counter()
     key_files: list[dict[str, Any]] = []
     risk_items: list[dict[str, Any]] = []
@@ -588,7 +589,7 @@ def deterministic_scan(package_root: str, skill: SddSkill) -> dict[str, Any]:
     dir_count = 0
 
     for walk_root, dir_names, file_names in os.walk(package_root):
-        dir_names[:] = [name for name in dir_names if name not in {".git", ".sdd-internal"}]
+        dir_names[:] = [name for name in dir_names if name not in {".git", *SKILL_PRIVATE_DIRS}]
         for dir_name in dir_names:
             rel_dir = _safe_rel(os.path.relpath(os.path.join(walk_root, dir_name), package_root))
             if rel_dir:
@@ -865,10 +866,10 @@ def run_analysis_job(analysis_id: str) -> None:
     db = domain_jobs.business_session(SessionLocal)
     tmp_root: str | None = None
     try:
-        analysis = db.query(SddSkillAnalysis).filter(SddSkillAnalysis.id == analysis_id).first()
+        analysis = db.query(SkillAnalysis).filter(SkillAnalysis.id == analysis_id).first()
         if not analysis:
             return
-        skill = db.query(SddSkill).filter(SddSkill.id == analysis.skill_id).first()
+        skill = db.query(Skill).filter(Skill.id == analysis.skill_id).first()
         if not skill:
             _set_analysis_state(
                 db,
@@ -963,7 +964,7 @@ def run_analysis_job(analysis_id: str) -> None:
         )
     except Exception as exc:
         try:
-            analysis = db.query(SddSkillAnalysis).filter(SddSkillAnalysis.id == analysis_id).first()
+            analysis = db.query(SkillAnalysis).filter(SkillAnalysis.id == analysis_id).first()
             if analysis:
                 _set_analysis_state(
                     db,

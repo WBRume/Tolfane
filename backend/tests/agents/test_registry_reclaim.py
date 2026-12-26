@@ -91,6 +91,7 @@ class EngineRegistryReclaimTest(unittest.IsolatedAsyncioTestCase):
     async def _run_engine(self, engine, outcome: str) -> None:
         engine.cli = _OutcomeBackend(outcome)
         db_results = {
+            engine.frontend.load_session_context_sync: (1, False),
             session_engine.turn_setup.playbook_turn_sync: {"fence": None, "prompt": ""},
             session_engine.turn_setup.resolve_project_path_sync: ".",
             session_engine.turn_setup.build_runtime_skill_index_sync: [],

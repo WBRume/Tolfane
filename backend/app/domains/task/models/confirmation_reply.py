@@ -7,7 +7,7 @@ from app.domains.auth.models.user import generate_uuid
 
 
 class TaskConfirmationReply(Base):
-    __tablename__ = "sdd_task_confirmation_replies"
+    __tablename__ = "task_confirmation_replies"
     __table_args__ = (
         UniqueConstraint("task_id", "creator_id", "client_message_id", name="uq_task_confirmation_reply_client"),
         CheckConstraint(
@@ -19,8 +19,8 @@ class TaskConfirmationReply(Base):
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False)
-    job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="CASCADE"), nullable=False)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
+    job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="CASCADE"), nullable=False)
     question_id = Column(String(36), ForeignKey("chat_messages.id", ondelete="CASCADE"), nullable=False)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     client_message_id = Column(String(128), nullable=False)

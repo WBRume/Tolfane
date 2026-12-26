@@ -1,9 +1,9 @@
 """
 RAG 标准文档构建器。
 
-当前只构建已入库案例（`SddCase`）的终态知识文档。
+当前只构建已入库案例（`Case`）的终态知识文档。
 
-审批通过后如果用户修改了定位结果，可传入最新 `SddDiagnosisResult`，
+审批通过后如果用户修改了定位结果，可传入最新 `DiagnosisResult`，
 用最新结论覆盖构建内容，但仍复用同一 `doc_key=case:{case_id}`。
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.domains.case_center.models.case import CaseCategory, SddCase
+from app.domains.case_center.models.case import Case, CaseCategory
 from app.domains.rag.schemas import RagChunk, RagDocument, RagVisibility
 
 
@@ -30,7 +30,7 @@ def _text_list(value: Any) -> str:
     return "\n".join(f"- {item}" for item in items)
 
 
-def _problem_description(case: SddCase) -> str:
+def _problem_description(case: Case) -> str:
     """问题描述仅使用创建问题定位任务时填写的问题现象；无现象的旧数据回退到案例描述。"""
     if case.source_task is not None:
         meta = case.source_task.task_meta_json
@@ -142,7 +142,7 @@ def _diagnosis_solution_text(diagnosis_result: Any) -> str:
     return "\n\n".join(parts)
 
 
-def _diagnosis_detail(diagnosis_result: Any, case: SddCase) -> Any:
+def _diagnosis_detail(diagnosis_result: Any, case: Case) -> Any:
     if diagnosis_result is None:
         return case.diagnosis_detail_json
     return {
@@ -155,7 +155,7 @@ def _diagnosis_detail(diagnosis_result: Any, case: SddCase) -> Any:
     }
 
 
-def _review_summary(case: SddCase) -> str:
+def _review_summary(case: Case) -> str:
     records = list(case.review_records or [])
     if not records:
         return ""
@@ -168,7 +168,7 @@ def _review_summary(case: SddCase) -> str:
     return "\n".join(parts)
 
 
-def _build_content(case: SddCase, diagnosis_result: Any = None) -> str:
+def _build_content(case: Case, diagnosis_result: Any = None) -> str:
     analysis = _text(case.analysis_process)
     if diagnosis_result is not None:
         analysis = _diagnosis_analysis_text(diagnosis_result) or analysis
@@ -211,7 +211,7 @@ def _build_content(case: SddCase, diagnosis_result: Any = None) -> str:
     return "\n\n".join(parts)
 
 
-def _build_chunks(case: SddCase, diagnosis_result: Any = None) -> list[RagChunk]:
+def _build_chunks(case: Case, diagnosis_result: Any = None) -> list[RagChunk]:
     chunks: list[RagChunk] = []
     root_cause = _text(getattr(diagnosis_result, "root_cause", None) or case.root_cause)
     sections: list[tuple[str, str]] = [
@@ -238,7 +238,7 @@ def _build_chunks(case: SddCase, diagnosis_result: Any = None) -> list[RagChunk]
 
 
 def build_case_document(
-    case: SddCase,
+    case: Case,
     *,
     version: int = 1,
     diagnosis_result: Any = None,

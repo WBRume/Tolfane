@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import SddAiJob
-from app.domains.asset.models.asset import AssetType, SddAsset
-from app.domains.task.models.task import SddPlanNode, SddTask
-from app.domains.workspace_asset.models.workspace_asset import SddAiOutput
+from app.domains.ai.models.ai_job import AiJob
+from app.domains.asset.models.asset import Asset, AssetType
+from app.domains.task.models.task import PlanNode, Task
+from app.domains.workspace_asset.models.workspace_asset import AiOutput
 from app.domains.workspace_asset.schemas.workspace_asset import (
     AiOutputResponse,
     AiRunSummary,
@@ -29,7 +29,7 @@ from app.domains.workspace_asset.services.common.primitives import (
 )
 
 
-def asset_summary(asset: SddAsset) -> TaskAssetSummary:
+def asset_summary(asset: Asset) -> TaskAssetSummary:
     return TaskAssetSummary(
         id=asset.id,
         asset_type=enum_value(asset.asset_type),
@@ -42,7 +42,7 @@ def asset_summary(asset: SddAsset) -> TaskAssetSummary:
     )
 
 
-def plan_node_summary(node: SddPlanNode) -> PlanNodeAssetSummary:
+def plan_node_summary(node: PlanNode) -> PlanNodeAssetSummary:
     return PlanNodeAssetSummary(
         id=node.id,
         title=node.title,
@@ -54,7 +54,7 @@ def plan_node_summary(node: SddPlanNode) -> PlanNodeAssetSummary:
     )
 
 
-def ai_output_response(output: SddAiOutput) -> AiOutputResponse:
+def ai_output_response(output: AiOutput) -> AiOutputResponse:
     return AiOutputResponse(
         id=output.id,
         workspace_id=output.workspace_id,
@@ -68,7 +68,7 @@ def ai_output_response(output: SddAiOutput) -> AiOutputResponse:
     )
 
 
-def ai_run_summary(job: SddAiJob) -> AiRunSummary:
+def ai_run_summary(job: AiJob) -> AiRunSummary:
     outputs = list(job.outputs or [])
     explicit_adoption_status = json_text(job.result_json, ["adoption_status", "adoptionStatus"])
     output_titles = [item.title for item in outputs if item.title]
@@ -92,7 +92,7 @@ def ai_run_summary(job: SddAiJob) -> AiRunSummary:
 
 def task_summary(
     db: Session,
-    task: SddTask,
+    task: Task,
     *,
     is_following: bool = False,
     counts: dict[str, int] | None = None,
@@ -125,9 +125,9 @@ def task_summary(
         plan_asset_count = int(counts.get("plan_asset_count") or 0)
         plan_node_count = int(counts.get("plan_node_count") or 0)
     else:
-        spec_count = count_rows(db, SddAsset, task.workspace_id, task_id=task.id, asset_type=AssetType.SPEC)
-        plan_asset_count = count_rows(db, SddAsset, task.workspace_id, task_id=task.id, asset_type=AssetType.PLAN)
-        plan_node_count = count_rows(db, SddPlanNode, task.workspace_id, task_id=task.id)
+        spec_count = count_rows(db, Asset, task.workspace_id, task_id=task.id, asset_type=AssetType.SPEC)
+        plan_asset_count = count_rows(db, Asset, task.workspace_id, task_id=task.id, asset_type=AssetType.PLAN)
+        plan_node_count = count_rows(db, PlanNode, task.workspace_id, task_id=task.id)
     return TaskSummary(
         id=task.id,
         execution_location=task.execution_location or "SERVER",

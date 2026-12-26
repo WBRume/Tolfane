@@ -3,12 +3,12 @@
 from sqlalchemy.orm import Session, selectinload
 
 from app.domains.asset.models.asset import (
+    Asset,
+    AssetResolutionProposal,
     AssetResolutionProposalStatus,
+    AssetThread,
     AssetThreadStatus,
-    SddAsset,
-    SddAssetResolutionProposal,
-    SddAssetThread,
-    SddAssetVersion,
+    AssetVersion,
 )
 from app.domains.asset.services.document import repository, transactions
 from app.domains.asset.services.review.errors import ReviewError
@@ -20,16 +20,16 @@ def source_ids(value: dict | None) -> tuple[str, ...]:
 
 
 def matching_drafts(db: Session, thread_id: str, sources: tuple[str, ...], version_id: str):
-    query = db.query(SddAssetResolutionProposal).filter(
-        SddAssetResolutionProposal.thread_id == thread_id,
-        SddAssetResolutionProposal.status == AssetResolutionProposalStatus.DRAFT,
+    query = db.query(AssetResolutionProposal).filter(
+        AssetResolutionProposal.thread_id == thread_id,
+        AssetResolutionProposal.status == AssetResolutionProposalStatus.DRAFT,
     )
     if sources:
-        query = query.filter(SddAssetResolutionProposal.base_version_id == version_id)
+        query = query.filter(AssetResolutionProposal.base_version_id == version_id)
     return [
         proposal
         for proposal in query.order_by(
-            SddAssetResolutionProposal.updated_at.desc(), SddAssetResolutionProposal.created_at.desc()
+            AssetResolutionProposal.updated_at.desc(), AssetResolutionProposal.created_at.desc()
         ).all()
         if source_ids(proposal.proposed_patch_json) == sources
     ]
@@ -37,12 +37,12 @@ def matching_drafts(db: Session, thread_id: str, sources: tuple[str, ...], versi
 
 def validate_sources(
     db: Session,
-    asset: SddAsset,
+    asset: Asset,
     sources: tuple[str, ...],
     version_id: str,
     *,
     lock: bool = False,
-) -> tuple[SddAssetVersion, list[SddAssetThread]]:
+) -> tuple[AssetVersion, list[AssetThread]]:
     if lock:
         transactions.lock_asset(db, asset)
     if not version_id or asset.active_version_id != version_id:
@@ -51,16 +51,16 @@ def validate_sources(
     if not version:
         raise ReviewError(404, "Document version not found")
     query = (
-        db.query(SddAssetThread)
+        db.query(AssetThread)
         .options(
-            selectinload(SddAssetThread.messages),
-            selectinload(SddAssetThread.version).load_only(SddAssetVersion.version_no),
+            selectinload(AssetThread.messages),
+            selectinload(AssetThread.version).load_only(AssetVersion.version_no),
         )
         .filter(
-            SddAssetThread.asset_id == asset.id,
-            SddAssetThread.id.in_(sources),
+            AssetThread.asset_id == asset.id,
+            AssetThread.id.in_(sources),
         )
-        .order_by(SddAssetThread.id)
+        .order_by(AssetThread.id)
         .populate_existing()
     )
     if lock:

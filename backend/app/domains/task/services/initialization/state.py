@@ -3,7 +3,7 @@
 from copy import deepcopy
 from datetime import datetime
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 class InitializationError(ValueError):
@@ -32,7 +32,7 @@ def save(db, task, operation):
 
 
 def update(db, task_id, operation_id, **patch):
-    task = db.query(SddTask).filter_by(id=task_id).with_for_update().one()
+    task = db.query(Task).filter_by(id=task_id).with_for_update().one()
     operation = current(task)
     if operation.get("id") != operation_id:
         raise InitializationError("初始化操作已变化，请刷新后重试。")
@@ -74,11 +74,11 @@ def public(task):
         return {"operation": None}
     from sqlalchemy.orm import object_session
 
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.ai.services.jobs.store import serialize_job
 
     db = object_session(task)
-    job = db.get(SddAiJob, operation["id"]) if db else None
+    job = db.get(AiJob, operation["id"]) if db else None
     operation["repositories"] = [
         {key: value for key, value in repo.items() if key != "url"} for repo in operation.get("repositories", [])
     ]

@@ -11,9 +11,9 @@ from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_file_job
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs.store import blocking_attempt_predicate
-from app.domains.asset.models.asset import SddAssetVersion
+from app.domains.asset.models.asset import AssetVersion
 from app.domains.auth.models.user import Workspace
 from app.domains.task.models.chat_submission import TaskChatSubmission
 from app.domains.task.models.session_turn import (
@@ -22,7 +22,7 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurn,
     TaskSessionTurnStatus,
 )
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.task.services.repository_updates.storage import BLOCKED
 from app.domains.workspace_collaboration.models import CollaborationState
@@ -41,17 +41,17 @@ def _cutoff():
 def _batch(db, cursor: str) -> list[str]:
     return [
         row[0]
-        for row in db.query(SddTask.id)
-        .join(Workspace, Workspace.id == SddTask.workspace_id)
+        for row in db.query(Task.id)
+        .join(Workspace, Workspace.id == Task.workspace_id)
         .filter(
             Workspace.workspace_host["node_id"].as_string() == settings.WORKSPACE_NODE_ID,
             Workspace.workspace_host["strategy"].as_string() == settings.WORKSPACE_STORAGE_STRATEGY,
-            SddTask.id > cursor,
-            SddTask.execution_location == "SERVER",
-            SddTask.status.notin_([TaskStatus.RUNNING, TaskStatus.PROVISIONING]),
-            (SddTask.status.in_(_FINISHED)) | (SddTask.updated_at <= _cutoff()),
+            Task.id > cursor,
+            Task.execution_location == "SERVER",
+            Task.status.notin_([TaskStatus.RUNNING, TaskStatus.PROVISIONING]),
+            (Task.status.in_(_FINISHED)) | (Task.updated_at <= _cutoff()),
         )
-        .order_by(SddTask.id)
+        .order_by(Task.id)
         .limit(20)
     ]
 
@@ -62,7 +62,7 @@ class HibernateBlocked(GitWorktreeError):
 
 
 def hibernation_candidate(db, task_id: str, *, manual: bool = False):
-    task = db.get(SddTask, task_id)
+    task = db.get(Task, task_id)
     if not task:
         raise HibernateBlocked("任务不存在。", "STORAGE_TASK_NOT_FOUND", 404)
     profile = client.task_profile(task)
@@ -91,7 +91,7 @@ def hibernation_candidate(db, task_id: str, *, manual: bool = False):
         collaboration and collaboration.sync_phase not in {"READY", "DELIVERY_PENDING"}
     ):
         raise HibernateBlocked("本地协同仍在进行，请先断开协同或等待同步完成。", "STORAGE_TASK_COLLABORATING")
-    if db.query(SddAiJob.id).filter(SddAiJob.task_id == task_id, blocking_attempt_predicate()).first():
+    if db.query(AiJob.id).filter(AiJob.task_id == task_id, blocking_attempt_predicate()).first():
         raise HibernateBlocked("仍有 AI 作业未结束，无法休眠。", "STORAGE_TASK_AI_JOB")
     if db.query(TaskChatSubmission.id).filter_by(active_task_id=task_id).first():
         raise HibernateBlocked("有聊天提交尚未处理，无法休眠。", "STORAGE_TASK_PENDING_CHAT")
@@ -219,7 +219,7 @@ def _node_references(db) -> tuple[list[str], list[str], dict[str, list[str]]]:
         if url
     }
     prefix = f"workspace-asset://{settings.WORKSPACE_NODE_ID}/"
-    assets = db.query(SddAssetVersion.original_path).filter(SddAssetVersion.original_path.startswith(prefix))
+    assets = db.query(AssetVersion.original_path).filter(AssetVersion.original_path.startswith(prefix))
     pins: dict[str, set[str]] = {}
     for workspace in workspaces:
         for row in workspace.repositories:

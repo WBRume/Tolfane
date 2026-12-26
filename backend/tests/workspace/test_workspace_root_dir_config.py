@@ -78,7 +78,7 @@ def test_workspace_root_dir_env_default_fallback(db, tmp_path, monkeypatch):
 
 
 def test_workspace_root_dir_roundtrip_and_clear(db, tmp_path):
-    override = str(tmp_path / "sdd-root")
+    override = str(tmp_path / "workspace-root")
     _set_root_dir(db, override)
     assert system_config_service.get_config_str(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR) == override
     # 留空表示清空配置（回退 env 默认值），允许写入
@@ -176,7 +176,7 @@ def test_system_config_api_update_workspace_root_dir(db, monkeypatch, tmp_path):
     app = _build_config_app(db)
     client = TestClient(app)
 
-    override = str(tmp_path / "sdd")
+    override = str(tmp_path / "workspace")
     resp = client.put(
         f"/api/system-configs/{system_config_service.CONFIG_WORKSPACE_ROOT_DIR}",
         json={"value": override},

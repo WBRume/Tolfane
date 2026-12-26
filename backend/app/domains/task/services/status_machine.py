@@ -15,7 +15,7 @@ from uuid import uuid4
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.models.task import TaskStatus as S
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 from app.domains.task.models.task_status_event import TaskStatusEvent
@@ -81,7 +81,7 @@ class StatusTransitionError(ValueError):
     code = "TASK_STATUS_TRANSITION_REJECTED"
 
 
-def snapshot(task: SddTask) -> dict:
+def snapshot(task: Task) -> dict:
     return {
         "task_id": task.id,
         "workspace_id": task.workspace_id,
@@ -115,7 +115,7 @@ def _fingerprint(trigger, actor_id, job_id=None, generation=None, revision=None,
 
 def dispatch(
     db: Session,
-    task: SddTask,
+    task: Task,
     trigger: Trigger,
     *,
     event_key: str,
@@ -139,7 +139,7 @@ def dispatch(
     fingerprint = _fingerprint(trigger, actor_id, job_id, generation, revision, reason, content)
     # Flush the caller's pending changes before reloading under the row lock.
     db.flush()
-    task = db.query(SddTask).filter_by(id=task.id).populate_existing().with_for_update(key_share=True).one()
+    task = db.query(Task).filter_by(id=task.id).populate_existing().with_for_update(key_share=True).one()
     # Reload the transition under the task lock to observe the preceding writer.
     previous = db.query(TaskStatusEvent).filter_by(task_id=task.id, event_key=event_key).with_for_update().one_or_none()
     if previous:
@@ -194,7 +194,7 @@ def _write(db, task, target, trigger, job_id):
     if target == S.INTERRUPTED:
         interrupt_kind = "MANUAL" if trigger == Trigger.INTERRUPT else "ABNORMAL"
     affected = (
-        db.query(SddTask)
+        db.query(Task)
         .filter_by(id=task.id, status_seq=sequence)
         .update(
             {
@@ -248,7 +248,7 @@ def _record(db, task, before, trigger, event_key, fingerprint, result, actor_id,
         )
 
 
-def initialize(db: Session, task: SddTask) -> None:
+def initialize(db: Session, task: Task) -> None:
     """The creation path is also audited and delivered transactionally."""
     if not inspect(task).transient:
         raise StatusTransitionError("Only a new task may enter the state machine")
@@ -266,7 +266,7 @@ def initialize(db: Session, task: SddTask) -> None:
 
 def execution_event(
     db: Session,
-    task: SddTask,
+    task: Task,
     trigger: Trigger,
     *,
     job_id: str,

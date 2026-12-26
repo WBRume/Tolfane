@@ -5,15 +5,15 @@ from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.auth.routers.auth import router as auth_router
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec, TaskPlaybookBinding
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.workspace_asset.models.workspace_asset import (
-    SddRequirement,
-    SddTaskRequirement,
+    Requirement,
+    TaskRequirement,
     TaskRequirementRelationType,
 )
 from app.domains.workspace_asset.routers.requirement_documents import router as requirement_documents_router
@@ -44,8 +44,8 @@ def _canvas_client(db):
                 role=WorkspaceRole.VIEWER,
                 permissions_json='["VIEW_DASHBOARD"]',
             ),
-            SddTask(id="task", workspace_id="workspace", creator_id="owner", name="Task"),
-            SddTask(id="other-task", workspace_id="other", creator_id="outsider", name="Other task"),
+            Task(id="task", workspace_id="workspace", creator_id="owner", name="Task"),
+            Task(id="other-task", workspace_id="other", creator_id="outsider", name="Other task"),
         ]
     )
     db.commit()
@@ -155,7 +155,7 @@ def test_canvas_enforces_source_permissions_and_projects_live_state(db):
     assert state["edges"] == []
     assert _operation(client, "member", "delete-card", {"type": "remove_node", "id": "card"}).status_code == 409
 
-    task = db.get(SddTask, "task")
+    task = db.get(Task, "task")
     task.status = TaskStatus.COMPLETED
     db.commit()
     new_state = client.get(".", headers=owner).json()
@@ -212,7 +212,7 @@ def test_canvas_omits_legacy_api_mock_cards_and_their_arrows(db):
 def test_canvas_projects_catalog_and_canonical_links_without_saved_cards(db):
     client = _canvas_client(db)
     owner = {"x-actor": "owner"}
-    db.add(SddRequirement(id="requirement", workspace_id="workspace", title="Requirement"))
+    db.add(Requirement(id="requirement", workspace_id="workspace", title="Requirement"))
     db.commit()
     relationship = "http://testserver/workspaces/workspace/workspace-assets/requirements/requirement/tasks"
     assert (
@@ -244,21 +244,19 @@ def test_independent_tasks_do_not_collapse_small_trees_next_to_wide_branches(db,
     monkeypatch.setattr(tree_preview, "CHILD_LIMIT", 4)
     monkeypatch.setattr(map_queries, "WINDOW_LIMIT", 2)
     task_ids = [f"task-{index}" for index in range(8)]
-    db.add(SddRequirement(id="delivery", workspace_id="workspace", title="Delivery"))
-    db.add(SddRequirement(id="small", workspace_id="workspace", title="Small release"))
+    db.add(Requirement(id="delivery", workspace_id="workspace", title="Delivery"))
+    db.add(Requirement(id="small", workspace_id="workspace", title="Small release"))
     db.add_all(
-        SddTask(id=identifier, workspace_id="workspace", creator_id="owner", name=f"Rollout {identifier}")
+        Task(id=identifier, workspace_id="workspace", creator_id="owner", name=f"Rollout {identifier}")
         for identifier in task_ids
     )
     db.add_all(
-        SddTask(
-            id=f"independent-{index:03}", workspace_id="workspace", creator_id="owner", name=f"Consultation {index}"
-        )
+        Task(id=f"independent-{index:03}", workspace_id="workspace", creator_id="owner", name=f"Consultation {index}")
         for index in range(120)
     )
     db.flush()
     db.add_all(
-        SddTaskRequirement(
+        TaskRequirement(
             workspace_id="workspace",
             requirement_id="delivery",
             task_id=identifier,
@@ -266,10 +264,10 @@ def test_independent_tasks_do_not_collapse_small_trees_next_to_wide_branches(db,
         )
         for identifier in task_ids[:5]
     )
-    db.add(SddRequirement(id="check", workspace_id="workspace", title="Check release", parent_requirement_id="small"))
+    db.add(Requirement(id="check", workspace_id="workspace", title="Check release", parent_requirement_id="small"))
     db.flush()
     db.add(
-        SddTaskRequirement(
+        TaskRequirement(
             workspace_id="workspace",
             requirement_id="check",
             task_id="task",
@@ -277,7 +275,7 @@ def test_independent_tasks_do_not_collapse_small_trees_next_to_wide_branches(db,
         )
     )
     db.add(
-        SddAsset(
+        Asset(
             id="spec",
             workspace_id="workspace",
             task_id="task",
@@ -347,11 +345,11 @@ def test_canvas_keeps_asset_lookup_available_when_graph_is_busy(db, monkeypatch)
 def test_quarter_history_keeps_only_the_summary_and_real_cross_period_edges(db):
     client = _canvas_client(db)
     actor = {"x-actor": "owner"}
-    db.get(SddTask, "task").created_at = datetime(2024, 1, 1)
-    older = SddRequirement(id="older", workspace_id="workspace", title="Older demand", created_at=datetime(2022, 8, 3))
-    current = SddRequirement(id="newer", workspace_id="workspace", title="New demand", created_at=datetime(2026, 11, 3))
+    db.get(Task, "task").created_at = datetime(2024, 1, 1)
+    older = Requirement(id="older", workspace_id="workspace", title="Older demand", created_at=datetime(2022, 8, 3))
+    current = Requirement(id="newer", workspace_id="workspace", title="New demand", created_at=datetime(2026, 11, 3))
     activities = [
-        SddTask(id=identifier, workspace_id="workspace", creator_id="owner", name=identifier, created_at=when)
+        Task(id=identifier, workspace_id="workspace", creator_id="owner", name=identifier, created_at=when)
         for identifier, when in (
             ("old-task", datetime(2022, 8, 9)),
             ("issue-a", datetime(2026, 10, 1)),
@@ -361,7 +359,7 @@ def test_quarter_history_keeps_only_the_summary_and_real_cross_period_edges(db):
     db.add_all([older, current, *activities])
     db.flush()
     db.add_all(
-        SddTaskRequirement(
+        TaskRequirement(
             workspace_id="workspace",
             requirement_id="older",
             task_id=task.id,
@@ -393,15 +391,13 @@ def test_dense_root_pages_follow_real_links_and_keep_unlinked_roots_reachable(db
     monkeypatch.setattr(root_tree, "TYPE_PAGE", 2)
     when = datetime(2026, 11, 3)
     db.add_all(
-        SddRequirement(id=key, workspace_id="workspace", title=key, created_at=when)
+        Requirement(id=key, workspace_id="workspace", title=key, created_at=when)
         for key in ("one", "two", "three", "four", "root")
     )
     db.flush()
-    db.add(
-        SddRequirement(id="sub", workspace_id="workspace", title="Sub", parent_requirement_id="root", created_at=when)
-    )
-    db.get(SddRequirement, "root").predecessor_id = "three"
-    db.add(SddRequirement(id="elsewhere", workspace_id="other", title="Elsewhere", created_at=when))
+    db.add(Requirement(id="sub", workspace_id="workspace", title="Sub", parent_requirement_id="root", created_at=when))
+    db.get(Requirement, "root").predecessor_id = "three"
+    db.add(Requirement(id="elsewhere", workspace_id="other", title="Elsewhere", created_at=when))
     db.commit()
 
     initial = client.get(".", params={"quarter": "2026-Q4"}, headers=owner).json()
@@ -458,14 +454,14 @@ def test_quarter_task_branch_filters_and_cursors_resume_after_an_empty_window(db
     owner = {"x-actor": "owner"}
     monkeypatch.setattr(quarters, "SCAN_LIMIT", 3)
     timestamp = datetime(2026, 11, 4)
-    db.add(SddRequirement(id="delivery", workspace_id="workspace", title="Delivery", created_at=timestamp))
+    db.add(Requirement(id="delivery", workspace_id="workspace", title="Delivery", created_at=timestamp))
     linked = ["a-task", "b-task", "c-task"]
     db.add_all(
-        SddTask(id=identifier, workspace_id="workspace", creator_id="owner", name=identifier, created_at=timestamp)
+        Task(id=identifier, workspace_id="workspace", creator_id="owner", name=identifier, created_at=timestamp)
         for identifier in linked
     )
     db.add(
-        SddTask(
+        Task(
             id="follow",
             workspace_id="workspace",
             creator_id="owner",
@@ -476,7 +472,7 @@ def test_quarter_task_branch_filters_and_cursors_resume_after_an_empty_window(db
     )
     db.flush()
     db.add_all(
-        SddTaskRequirement(
+        TaskRequirement(
             workspace_id="workspace",
             requirement_id="delivery",
             task_id=identifier,
@@ -497,13 +493,13 @@ def test_canvas_projects_real_document_and_agent_diagnosis_provenance(db):
     client = _canvas_client(db)
     owner = {"x-actor": "owner"}
     member = {"x-actor": "member"}
-    legacy_task = db.get(SddTask, "task")
+    legacy_task = db.get(Task, "task")
     legacy_task.task_type = TaskType.DIAGNOSIS.value
     legacy_task.task_meta_json = {"playbook_run_id": "retired-run"}
     db.add_all(
         [
-            SddRequirement(id="parent", workspace_id="workspace", title="Parent"),
-            SddTask(
+            Requirement(id="parent", workspace_id="workspace", title="Parent"),
+            Task(
                 id="diagnosis",
                 workspace_id="workspace",
                 creator_id="owner",
@@ -520,7 +516,7 @@ def test_canvas_projects_real_document_and_agent_diagnosis_provenance(db):
                 bundle_digest="bundle",
                 spec_json={"spec": {"metadata": {"title": "Procedure"}}},
             ),
-            SddAsset(
+            Asset(
                 id="design",
                 workspace_id="workspace",
                 task_id="task",
@@ -533,21 +529,21 @@ def test_canvas_projects_real_document_and_agent_diagnosis_provenance(db):
     db.flush()
     db.add_all(
         [
-            SddRequirement(
+            Requirement(
                 id="leaf",
                 workspace_id="workspace",
                 parent_requirement_id="parent",
                 predecessor_id="parent",
                 title="Leaf",
             ),
-            SddCase(
+            Case(
                 id="case-one",
                 workspace_id="workspace",
                 creator_id="owner",
                 source_task_id="diagnosis",
                 title="Case one",
             ),
-            SddCase(id="case-two", workspace_id="workspace", creator_id="owner", title="Case two"),
+            Case(id="case-two", workspace_id="workspace", creator_id="owner", title="Case two"),
         ]
     )
     db.flush()
@@ -631,7 +627,7 @@ def test_canvas_projects_real_document_and_agent_diagnosis_provenance(db):
 def test_paragraph_cards_remain_anchored_after_document_publication(db):
     client = _canvas_client(db)
     db.add(
-        SddAsset(
+        Asset(
             id="doc",
             task_id="task",
             workspace_id="workspace",
@@ -643,7 +639,7 @@ def test_paragraph_cards_remain_anchored_after_document_publication(db):
     db.flush()
     for version, text in [(1, "Original paragraph"), (2, "Updated paragraph")]:
         db.add(
-            SddAssetVersion(
+            AssetVersion(
                 id=f"version-{version}",
                 asset_id="doc",
                 version_no=version,
@@ -652,7 +648,7 @@ def test_paragraph_cards_remain_anchored_after_document_publication(db):
             )
         )
     db.flush()
-    asset = db.get(SddAsset, "doc")
+    asset = db.get(Asset, "doc")
     asset.active_version_id = "version-1"
     db.commit()
     owner = {"x-actor": "owner"}
@@ -661,7 +657,7 @@ def test_paragraph_cards_remain_anchored_after_document_publication(db):
     assert row["reference"] == {"kind": "document", "id": "doc", "version_id": "version-1", "block": "blk-1"}
     card = _node("doc-card", "card", reference=row["reference"])
     assert _operation(client, "owner", "pin-doc", {"type": "add_node", "node": card}).status_code == 200
-    db.get(SddAsset, "doc").active_version_id = "version-2"
+    db.get(Asset, "doc").active_version_id = "version-2"
     db.commit()
     pinned = client.get(".", headers=owner).json()["nodes"][0]
     assert pinned["details"]["detail"] == "Original paragraph"

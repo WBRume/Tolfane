@@ -17,18 +17,18 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.constants import FINAL_STATUSES
 from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID
 from app.domains.ai.services.jobs.store import merge_json, row_execution_kind, serialize_job
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 
 class AgentAttemptFencedError(RuntimeError):
     """Raised when a late attempt is no longer allowed to write business data."""
 
 
-def task_session_matches_job(task: SddTask | None, job: SddAiJob) -> bool:
+def task_session_matches_job(task: Task | None, job: AiJob) -> bool:
     """A session reset can advance generation before the next turn advances revision."""
     generation = getattr(job, "session_generation", None)
     return bool(
@@ -49,7 +49,7 @@ def attempt_is_current_sync(
     """Check the durable attempt fence inside the same DB transaction as a write."""
     if not run_token:
         return True
-    job = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+    job = db.query(AiJob).filter(AiJob.id == job_id).first()
     if not job:
         return False
     if allowed_statuses is not None:
@@ -129,7 +129,7 @@ def update_job_state_sync(
     is_terminal_write = bool(finalize) or status in FINAL_STATUSES
     db = SessionLocal()
     try:
-        job = convergence.lock_job_in_txn(db, db.query(SddAiJob).filter(SddAiJob.id == job_id))
+        job = convergence.lock_job_in_txn(db, db.query(AiJob).filter(AiJob.id == job_id))
         if not job:
             return None
         if not is_terminal_write and job.completion_json:
@@ -176,7 +176,7 @@ def update_job_state_sync(
             job.channel == AiJobChannel.TASK_CHAT
             and job.task_id
             and (job.session_revision is not None or job.session_generation is not None)
-            and not task_session_matches_job(db.get(SddTask, job.task_id), job)
+            and not task_session_matches_job(db.get(Task, job.task_id), job)
         ):
             return {"payload": serialize_job(job), "broadcast": False, "is_final": False}
         writable_statuses = {
@@ -188,22 +188,22 @@ def update_job_state_sync(
         values = _active_job_values(
             job, status, progress, message, error_message, session_id, agent_backend, context_patch, result_patch
         )
-        values["version"] = SddAiJob.version + 1
+        values["version"] = AiJob.version + 1
         values["state_changed_at"] = func.now()
 
         # 单条 affected-row CAS：token/boot/状态/取消位全部在
         # UPDATE 谓词中判定，消除 SELECT 与 UPDATE 之间的窗口。affected != 1
         # 时按 fenced no-op 处理，不得广播调用方准备的旧 payload。
         affected = (
-            db.query(SddAiJob)
+            db.query(AiJob)
             .filter(
-                SddAiJob.id == job_id,
-                SddAiJob.run_token == token_text,
-                SddAiJob.worker_boot_id == WORKER_BOOT_ID,
-                SddAiJob.execution_backend == "durable",
-                or_(SddAiJob.lease_expires_at.is_(None), SddAiJob.lease_expires_at > datetime.utcnow()),
-                SddAiJob.status.in_(writable_statuses),
-                SddAiJob.cancel_requested_at.is_(None),
+                AiJob.id == job_id,
+                AiJob.run_token == token_text,
+                AiJob.worker_boot_id == WORKER_BOOT_ID,
+                AiJob.execution_backend == "durable",
+                or_(AiJob.lease_expires_at.is_(None), AiJob.lease_expires_at > datetime.utcnow()),
+                AiJob.status.in_(writable_statuses),
+                AiJob.cancel_requested_at.is_(None),
             )
             .update(values, synchronize_session=False)
         )
@@ -211,22 +211,22 @@ def update_job_state_sync(
             db.expire_all()
             from app.domains.notification.services.task_awareness import capture_job
 
-            capture_job(db, db.get(SddAiJob, job_id))
+            capture_job(db, db.get(AiJob, job_id))
             from app.domains.ai.models.job_history import record_event
 
-            record_event(db, db.get(SddAiJob, job_id))
+            record_event(db, db.get(AiJob, job_id))
         db.commit()
         # synchronize_session=False 不会同步 identity map；expire 后重读，
         # 保证返回的 payload 反映 CAS 后的真实行状态。
         db.expire_all()
         if int(affected or 0) != 1:
-            refreshed = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+            refreshed = db.query(AiJob).filter(AiJob.id == job_id).first()
             return {
                 "payload": serialize_job(refreshed) if refreshed else serialize_job(job),
                 "broadcast": False,
                 "is_final": False,
             }
-        refreshed = db.query(SddAiJob).filter(SddAiJob.id == job_id).first()
+        refreshed = db.query(AiJob).filter(AiJob.id == job_id).first()
         payload = serialize_job(refreshed) if refreshed else serialize_job(job)
         return {"payload": payload, "broadcast": True, "is_final": False}
     finally:

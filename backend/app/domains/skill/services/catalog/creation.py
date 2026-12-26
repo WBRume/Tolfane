@@ -8,7 +8,7 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User, generate_uuid
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
@@ -24,7 +24,7 @@ def _build_new_skill_record(
     workspace_id: str | None,
     entry_file_path: str,
     manifest_path: str | None,
-) -> tuple[SddSkill, str]:
+) -> tuple[Skill, str]:
     skill_id = generate_uuid()
     package_path = storage_service.package_relative_path(
         skill_id,
@@ -33,7 +33,7 @@ def _build_new_skill_record(
         name,
     )
 
-    skill = SddSkill(
+    skill = Skill(
         id=skill_id,
         name=name,
         description=description,
@@ -55,13 +55,13 @@ def _persist_new_skill(
     db: Session,
     *,
     user: User,
-    skill: SddSkill,
+    skill: Skill,
     package_abs_path: str,
-    package_initializer: Callable[[SddSkill], None],
+    package_initializer: Callable[[Skill], None],
     auto_publish_initial_version: bool = False,
     initial_change_note: str | None = None,
-    before_commit: Callable[[SddSkill], None] | None = None,
-) -> SddSkill:
+    before_commit: Callable[[Skill], None] | None = None,
+) -> Skill:
     try:
         db.add(skill)
         db.flush()
@@ -107,7 +107,7 @@ def create_skill(
     entry_content: str,
     manifest_content: str | None,
     initial_entries: list[dict[str, object]] | None = None,
-) -> SddSkill:
+) -> Skill:
     dimension, target_workspace_id = skill_catalog_policy._resolve_creation_target_scope(
         db,
         user_id=user.id,
@@ -129,7 +129,7 @@ def create_skill(
         manifest_path=manifest_path,
     )
 
-    def _init_layout(created_skill: SddSkill) -> None:
+    def _init_layout(created_skill: Skill) -> None:
         storage_service.init_package_layout(
             skill=created_skill,
             entry_file_path=created_skill.entry_file_path,

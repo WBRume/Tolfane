@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.domains.asset.services import asset_discussion_service
 from app.domains.asset.services.document import versioning as document_versioning
 from app.domains.asset.services.document.storage import MANAGED_PREFIX
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 SUPPORTED_SPEC_EXTS = {".docx", ".md", ".txt"}
 
@@ -29,7 +29,7 @@ def upload_task_spec(
     file_content: bytes,
 ) -> tuple[str, str, str]:
     """Publish one immutable original and point the task at that committed version."""
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise ValueError("Task not found")
 
@@ -47,7 +47,7 @@ def upload_task_spec(
     )
     if is_local(task):
         safe_name = os.path.basename(version.original_path)
-        task.spec_doc_path = materialize_file(task, f".sdd/spec/{version.id}/{safe_name}", file_content)
+        task.spec_doc_path = materialize_file(task, f".workspace-meta/spec/{version.id}/{safe_name}", file_content)
     else:
         path = version.original_path
         task.spec_doc_path = path if path.startswith(MANAGED_PREFIX) else os.path.abspath(path)

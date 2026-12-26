@@ -151,7 +151,7 @@ class TaskSessionSnapshotTest(unittest.TestCase):
                 store = snapshots._claude_store_dir(project)
                 os.makedirs(store, exist_ok=True)
                 session_path = os.path.join(store, "created-after-boundary.jsonl")
-                self._write(store, "created-after-boundary.jsonl", '{"secret":"TF_FORGET_UNIT"}\n')
+                self._write(store, "created-after-boundary.jsonl", '{"secret":"UNDO_FORGET_UNIT"}\n')
 
                 snapshots._restore_provider_sync(
                     checkpoint,

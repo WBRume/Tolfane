@@ -1,6 +1,6 @@
 import { computed, onMounted, shallowRef } from 'vue'
-import { getSddDesktop } from '@/utils/runtime'
-import type { DesktopConfig } from '@/types/sddDesktop'
+import { getDesktopApi } from '@/utils/runtime'
+import type { DesktopConfig } from '@/types/desktop'
 
 export const ideOptions = [
   { value: 'vscode', label: 'VS Code', mark: 'VS' },
@@ -11,7 +11,7 @@ export type IdeEditor = typeof ideOptions[number]['value']
 type Preference = NonNullable<DesktopConfig['ide']>
 
 export function useIdePreference(reportError: (message: string) => void) {
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   const preference = shallowRef<Preference>({ editor: 'vscode' })
   const busy = shallowRef(false)
   const selected = computed(() => ideOptions.find(option => option.value === preference.value.editor) || ideOptions[0])

@@ -21,7 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs import (
     attempts as ai_attempts,
 )
@@ -87,7 +87,7 @@ def _add_job(db, workspace, task, creator_id, *, status, job_kind=None, queue_ke
     context = {"source": "task_chat"}
     if job_kind:
         context["job_kind"] = job_kind
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace.id,
         task_id=task.id,
         channel=AiJobChannel.TASK_CHAT,
@@ -140,7 +140,7 @@ def test_mark_task_chat_jobs_cancelled_keeps_cancel_event():
             # CLI 仍可能存活时只能进入 TERMINATING；确认进程树退出后
             # 才允许收敛为 CANCELLED。
             with _session(SessionLocal) as db:
-                assert db.query(SddAiJob).filter(SddAiJob.id == job_id).first().status == (AiJobStatus.TERMINATING)
+                assert db.query(AiJob).filter(AiJob.id == job_id).first().status == (AiJobStatus.TERMINATING)
         finally:
             ai_runtime.clear_cancel(job_id)
     finally:

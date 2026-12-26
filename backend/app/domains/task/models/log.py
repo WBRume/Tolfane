@@ -32,11 +32,11 @@ class LogType(str, PyEnum):
     AGENT_STATE = "AGENT_STATE"
 
 
-class SddExecutionLog(Base):
-    __tablename__ = "sdd_execution_logs"
+class ExecutionLog(Base):
+    __tablename__ = "execution_logs"
     __table_args__ = (
         Index(
-            "ix_sdd_execution_logs_task_replay_order",
+            "ix_execution_logs_task_replay_order",
             "task_id",
             "event_order",
             "created_at",
@@ -45,21 +45,21 @@ class SddExecutionLog(Base):
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
-    plan_node_id = Column(String(36), ForeignKey("sdd_plan_nodes.id"), nullable=True)
+    plan_node_id = Column(String(36), ForeignKey("plan_nodes.id"), nullable=True)
     phase = Column(Enum(Phase), nullable=True)
     log_type = Column(Enum(LogType), nullable=False, default=LogType.STDOUT)
     content = Column(Text, nullable=False)
     event_order = Column(BigInteger, nullable=True)
     session_turn_id = Column(
         String(36),
-        ForeignKey("sdd_task_session_turns.id", ondelete="SET NULL"),
+        ForeignKey("task_session_turns.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     # Relationships
-    task = relationship("SddTask", back_populates="execution_logs")
+    task = relationship("Task", back_populates="execution_logs")

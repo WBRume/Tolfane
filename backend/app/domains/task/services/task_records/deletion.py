@@ -16,7 +16,7 @@ from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.filesystem import remove_owned_directory
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_db_txn_with_bind, run_file_job
-from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel
 from app.domains.ai.services.jobs.attempts import mark_task_chat_jobs_cancelled
 from app.domains.ai.services.jobs.registry import runtime
 from app.domains.ai.services.jobs.store import blocking_attempt_predicate
@@ -24,14 +24,14 @@ from app.domains.auth.models.user import Workspace
 from app.domains.local_resource import service as local_resources
 from app.domains.local_resource.client import ResourceClient
 from app.domains.task.models.deletion import TaskDeletionCleanup
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.task_cli_paths import _safe_rmtree, _task_state_root
 from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_execution")
 
 
-def enqueue(db: Session, task: SddTask) -> None:
+def enqueue(db: Session, task: Task) -> None:
     profile = None
     if local_resources.is_local(task):
         binding = local_resources.binding(db, task.id)
@@ -58,11 +58,11 @@ def enqueue_workspace(db: Session, workspace) -> None:
 
 
 def ensure_execution_stopped(db: Session, task_id: str) -> None:
-    task = db.get(SddTask, task_id)
-    jobs = db.query(SddAiJob.id).filter(SddAiJob.task_id == task_id, blocking_attempt_predicate())
+    task = db.get(Task, task_id)
+    jobs = db.query(AiJob.id).filter(AiJob.task_id == task_id, blocking_attempt_predicate())
     profile = workspace_host.task_profile(task)
     if not profile or profile.get("strategy") != "xfs_reflink":
-        jobs = jobs.filter(SddAiJob.channel == AiJobChannel.TASK_CHAT)
+        jobs = jobs.filter(AiJob.channel == AiJobChannel.TASK_CHAT)
     if jobs.with_for_update().first():
         label = f"任务「{task.name}」" if task else "任务"
         raise ValueError(f"{label}的执行尚未确认停止，请稍后重试删除")

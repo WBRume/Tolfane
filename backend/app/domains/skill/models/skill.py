@@ -75,8 +75,8 @@ class SkillRuntimeEventStatus(str, PyEnum):
     FAILED = "FAILED"
 
 
-class SddSkill(Base):
-    __tablename__ = "sdd_skills"
+class Skill(Base):
+    __tablename__ = "skills"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     name = Column(String(200), nullable=False)
@@ -103,36 +103,36 @@ class SddSkill(Base):
     workspace = relationship("Workspace", back_populates="skills")
     creator = relationship("User", foreign_keys=[creator_id], back_populates="skills")
     last_modifier = relationship("User", foreign_keys=[last_modifier_id], back_populates="modified_skills")
-    task_links = relationship("SddTaskSkill", back_populates="skill", cascade="all, delete-orphan")
-    versions = relationship("SddSkillVersion", back_populates="skill", cascade="all, delete-orphan")
-    expert_ratings = relationship("SddSkillExpertRating", back_populates="skill", cascade="all, delete-orphan")
-    review_comments = relationship("SddSkillReviewComment", back_populates="skill", cascade="all, delete-orphan")
-    analyses = relationship("SddSkillAnalysis", back_populates="skill", cascade="all, delete-orphan")
-    runtime_events = relationship("SddSkillRuntimeEvent", back_populates="skill", passive_deletes=True)
+    task_links = relationship("TaskSkill", back_populates="skill", cascade="all, delete-orphan")
+    versions = relationship("SkillVersion", back_populates="skill", cascade="all, delete-orphan")
+    expert_ratings = relationship("SkillExpertRating", back_populates="skill", cascade="all, delete-orphan")
+    review_comments = relationship("SkillReviewComment", back_populates="skill", cascade="all, delete-orphan")
+    analyses = relationship("SkillAnalysis", back_populates="skill", cascade="all, delete-orphan")
+    runtime_events = relationship("SkillRuntimeEvent", back_populates="skill", passive_deletes=True)
 
 
-class SddTaskSkill(Base):
-    __tablename__ = "sdd_task_skills"
-    __table_args__ = (UniqueConstraint("task_id", "skill_id", name="uq_sdd_task_skills_task_skill"),)
+class TaskSkill(Base):
+    __tablename__ = "task_skills"
+    __table_args__ = (UniqueConstraint("task_id", "skill_id", name="uq_task_skills_task_skill"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    task = relationship("SddTask", back_populates="skill_links")
-    skill = relationship("SddSkill", back_populates="task_links")
+    task = relationship("Task", back_populates="skill_links")
+    skill = relationship("Skill", back_populates="task_links")
 
 
-class SddSkillVersion(Base):
-    __tablename__ = "sdd_skill_versions"
+class SkillVersion(Base):
+    __tablename__ = "skill_versions"
     __table_args__ = (
         UniqueConstraint("skill_id", "version_no", name="uq_skill_versions_skill_version"),
         UniqueConstraint("skill_id", "commit_sha", name="uq_skill_versions_skill_commit"),
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
     version_no = Column(Integer, nullable=False)
     commit_sha = Column(String(64), nullable=False)
     parent_commit_sha = Column(String(64), nullable=True)
@@ -142,20 +142,20 @@ class SddSkillVersion(Base):
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
-    skill = relationship("SddSkill", back_populates="versions")
+    skill = relationship("Skill", back_populates="versions")
     creator = relationship("User", back_populates="skill_versions")
-    expert_ratings = relationship("SddSkillExpertRating", back_populates="version")
-    review_comments = relationship("SddSkillReviewComment", back_populates="version")
-    analyses = relationship("SddSkillAnalysis", back_populates="version")
+    expert_ratings = relationship("SkillExpertRating", back_populates="version")
+    review_comments = relationship("SkillReviewComment", back_populates="version")
+    analyses = relationship("SkillAnalysis", back_populates="version")
 
 
-class SddSkillAnalysis(JobExecutionProjection, Base):
-    __tablename__ = "sdd_skill_analyses"
+class SkillAnalysis(JobExecutionProjection, Base):
+    __tablename__ = "skill_analyses"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="CASCADE"), nullable=False, index=True)
-    version_id = Column(String(36), ForeignKey("sdd_skill_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_id = Column(String(36), ForeignKey("skill_versions.id", ondelete="SET NULL"), nullable=True, index=True)
     commit_sha = Column(String(64), nullable=True, index=True)
     ref_kind = Column(Enum(SkillAnalysisRefKind), nullable=False, default=SkillAnalysisRefKind.WORKTREE)
     risk_level = Column(Enum(SkillRiskLevel), nullable=True)
@@ -170,19 +170,19 @@ class SddSkillAnalysis(JobExecutionProjection, Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     workspace = relationship("Workspace")
-    skill = relationship("SddSkill", back_populates="analyses")
-    version = relationship("SddSkillVersion", back_populates="analyses")
+    skill = relationship("Skill", back_populates="analyses")
+    version = relationship("SkillVersion", back_populates="analyses")
     created_by = relationship("User")
 
 
-class SddSkillRuntimeEvent(Base):
-    __tablename__ = "sdd_skill_runtime_events"
+class SkillRuntimeEvent(Base):
+    __tablename__ = "skill_runtime_events"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="SET NULL"), nullable=True, index=True)
-    ai_job_id = Column(String(36), ForeignKey("sdd_ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="SET NULL"), nullable=True, index=True)
+    ai_job_id = Column(String(36), ForeignKey("ai_jobs.id", ondelete="SET NULL"), nullable=True, index=True)
     tool_use_id = Column(String(200), nullable=True, index=True)
     event_type = Column(Enum(SkillRuntimeEventType), nullable=False, index=True)
     evidence_level = Column(Enum(SkillRuntimeEvidenceLevel), nullable=False)
@@ -197,13 +197,13 @@ class SddSkillRuntimeEvent(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False, index=True)
 
     workspace = relationship("Workspace")
-    task = relationship("SddTask")
-    skill = relationship("SddSkill", back_populates="runtime_events")
-    ai_job = relationship("SddAiJob")
+    task = relationship("Task")
+    skill = relationship("Skill", back_populates="runtime_events")
+    ai_job = relationship("AiJob")
 
 
-class SddSkillExpertRating(Base):
-    __tablename__ = "sdd_skill_expert_ratings"
+class SkillExpertRating(Base):
+    __tablename__ = "skill_expert_ratings"
     __table_args__ = (
         UniqueConstraint(
             "skill_id",
@@ -214,28 +214,28 @@ class SddSkillExpertRating(Base):
     )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    version_id = Column(String(36), ForeignKey("sdd_skill_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    version_id = Column(String(36), ForeignKey("skill_versions.id", ondelete="SET NULL"), nullable=True, index=True)
     expert_user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     score = Column(Integer, nullable=False)
     note = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    skill = relationship("SddSkill", back_populates="expert_ratings")
+    skill = relationship("Skill", back_populates="expert_ratings")
     workspace = relationship("Workspace")
-    version = relationship("SddSkillVersion", back_populates="expert_ratings")
+    version = relationship("SkillVersion", back_populates="expert_ratings")
     expert = relationship("User", back_populates="skill_ratings")
 
 
-class SddSkillReviewComment(Base):
-    __tablename__ = "sdd_skill_review_comments"
+class SkillReviewComment(Base):
+    __tablename__ = "skill_review_comments"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    skill_id = Column(String(36), ForeignKey("sdd_skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String(36), ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    version_id = Column(String(36), ForeignKey("sdd_skill_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_id = Column(String(36), ForeignKey("skill_versions.id", ondelete="CASCADE"), nullable=False, index=True)
     expert_user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     file_path = Column(String(500), nullable=False, index=True)
     body = Column(Text, nullable=False)
@@ -249,7 +249,7 @@ class SddSkillReviewComment(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    skill = relationship("SddSkill", back_populates="review_comments")
+    skill = relationship("Skill", back_populates="review_comments")
     workspace = relationship("Workspace")
-    version = relationship("SddSkillVersion", back_populates="review_comments")
+    version = relationship("SkillVersion", back_populates="review_comments")
     expert = relationship("User", back_populates="skill_review_comments")

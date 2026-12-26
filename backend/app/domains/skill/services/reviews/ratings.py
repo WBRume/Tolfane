@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.domains.auth.models.user import User
-from app.domains.skill.models.skill import SddSkill, SddSkillExpertRating, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension, SkillExpertRating
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import versions as skill_packages_versions
 
@@ -14,36 +14,36 @@ from app.domains.skill.services.packages import versions as skill_packages_versi
 def get_skill_rating_summary(
     db: Session,
     workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
     user_id: str,
 ) -> tuple[float | None, int, int | None, str | None]:
     if skill.dimension == SkillDimension.GLOBAL:
-        rating_scope_filters = [SddSkillExpertRating.skill_id == skill.id]
+        rating_scope_filters = [SkillExpertRating.skill_id == skill.id]
         my_rating_scope_filters = [
-            SddSkillExpertRating.skill_id == skill.id,
-            SddSkillExpertRating.expert_user_id == user_id,
+            SkillExpertRating.skill_id == skill.id,
+            SkillExpertRating.expert_user_id == user_id,
         ]
     else:
         rating_scope_filters = [
-            SddSkillExpertRating.skill_id == skill.id,
-            SddSkillExpertRating.workspace_id == workspace_id,
+            SkillExpertRating.skill_id == skill.id,
+            SkillExpertRating.workspace_id == workspace_id,
         ]
         my_rating_scope_filters = [
-            SddSkillExpertRating.skill_id == skill.id,
-            SddSkillExpertRating.workspace_id == workspace_id,
-            SddSkillExpertRating.expert_user_id == user_id,
+            SkillExpertRating.skill_id == skill.id,
+            SkillExpertRating.workspace_id == workspace_id,
+            SkillExpertRating.expert_user_id == user_id,
         ]
 
     rating_query = db.query(
-        func.avg(SddSkillExpertRating.score).label("avg_score"),
-        func.count(SddSkillExpertRating.id).label("rating_count"),
+        func.avg(SkillExpertRating.score).label("avg_score"),
+        func.count(SkillExpertRating.id).label("rating_count"),
     ).filter(*rating_scope_filters)
     avg_score, rating_count = rating_query.first() or (None, 0)
 
     my_rating = (
-        db.query(SddSkillExpertRating)
+        db.query(SkillExpertRating)
         .filter(*my_rating_scope_filters)
-        .order_by(SddSkillExpertRating.updated_at.desc(), SddSkillExpertRating.created_at.desc())
+        .order_by(SkillExpertRating.updated_at.desc(), SkillExpertRating.created_at.desc())
         .first()
     )
 
@@ -58,30 +58,30 @@ def get_skill_rating_summary(
 def list_skill_ratings(
     db: Session,
     workspace_id: str,
-    skill: SddSkill,
-) -> list[SddSkillExpertRating]:
-    query = db.query(SddSkillExpertRating).options(
-        joinedload(SddSkillExpertRating.expert), joinedload(SddSkillExpertRating.version)
+    skill: Skill,
+) -> list[SkillExpertRating]:
+    query = db.query(SkillExpertRating).options(
+        joinedload(SkillExpertRating.expert), joinedload(SkillExpertRating.version)
     )
     if skill.dimension == SkillDimension.GLOBAL:
-        query = query.filter(SddSkillExpertRating.skill_id == skill.id)
+        query = query.filter(SkillExpertRating.skill_id == skill.id)
     else:
         query = query.filter(
-            SddSkillExpertRating.workspace_id == workspace_id,
-            SddSkillExpertRating.skill_id == skill.id,
+            SkillExpertRating.workspace_id == workspace_id,
+            SkillExpertRating.skill_id == skill.id,
         )
 
-    return query.order_by(SddSkillExpertRating.created_at.desc()).all()
+    return query.order_by(SkillExpertRating.created_at.desc()).all()
 
 
 def upsert_skill_rating(
     db: Session,
     user: User,
     workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
     score: int,
     note: str | None,
-) -> SddSkillExpertRating:
+) -> SkillExpertRating:
     if not skill_catalog_policy.can_review_skill(db, user, workspace_id, skill):
         raise PermissionError("Only workspace experts can rate this skill")
     review_workspace_id = skill_catalog_policy._resolve_review_workspace_id(db, user, workspace_id, skill)
@@ -89,15 +89,13 @@ def upsert_skill_rating(
     latest_version = skill_packages_versions.get_latest_skill_version(db, skill.id)
     version_id = latest_version.id if latest_version else None
 
-    rating_query = db.query(SddSkillExpertRating).filter(
-        SddSkillExpertRating.skill_id == skill.id,
-        SddSkillExpertRating.expert_user_id == user.id,
+    rating_query = db.query(SkillExpertRating).filter(
+        SkillExpertRating.skill_id == skill.id,
+        SkillExpertRating.expert_user_id == user.id,
     )
     if skill.dimension == SkillDimension.WORKSPACE:
-        rating_query = rating_query.filter(SddSkillExpertRating.workspace_id == review_workspace_id)
-    rating = rating_query.order_by(
-        SddSkillExpertRating.updated_at.desc(), SddSkillExpertRating.created_at.desc()
-    ).first()
+        rating_query = rating_query.filter(SkillExpertRating.workspace_id == review_workspace_id)
+    rating = rating_query.order_by(SkillExpertRating.updated_at.desc(), SkillExpertRating.created_at.desc()).first()
 
     if rating:
         rating.score = score
@@ -105,7 +103,7 @@ def upsert_skill_rating(
         rating.version_id = version_id
         rating.workspace_id = review_workspace_id
     else:
-        rating = SddSkillExpertRating(
+        rating = SkillExpertRating(
             skill_id=skill.id,
             workspace_id=review_workspace_id,
             version_id=version_id,

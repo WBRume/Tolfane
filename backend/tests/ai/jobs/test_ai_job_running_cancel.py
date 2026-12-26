@@ -24,7 +24,7 @@ from app.agents.contract import (
 )
 from app.agents.supervision import process_supervisor
 from app.core.offload import run_db_txn
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.jobs import attempts as ai_attempts
 from app.domains.ai.services.jobs import executors as ai_executors
@@ -61,7 +61,7 @@ def test_running_cancel_with_dead_proof_converges_cancelled_immediately(monkeypa
     )
 
     assert payload["status"] == AiJobStatus.CANCELLED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.CANCELLED
     assert saved.process_pid is None
     assert saved.run_token is None
@@ -75,7 +75,7 @@ def test_interrupt_mode_converges_resumable_interrupted(monkeypatch):
     _owned_job(db, status=AiJobStatus.TERMINATING, cancel_requested=True)
     patch_ai_job_db(monkeypatch, factory)
 
-    row = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    row = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     evidence = ai_attempts.termination_evidence_for_row(
         row,
         confirmed_dead=True,
@@ -93,7 +93,7 @@ def test_interrupt_mode_converges_resumable_interrupted(monkeypatch):
 
     assert payload["status"] == AiJobStatus.INTERRUPTED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.INTERRUPTED
     # ownership 已清空：恢复流程可以直接重建 attempt。
     assert saved.run_token is None
@@ -107,7 +107,7 @@ def test_reaper_uses_the_persisted_stop_intent(monkeypatch, intent, expected):
     factory = _session_factory()
     with factory() as db:
         _owned_job(db, status=AiJobStatus.TERMINATING, cancel_requested=True)
-        db.get(SddAiJob, "convergence-job").context_json = {"termination_mode": intent}
+        db.get(AiJob, "convergence-job").context_json = {"termination_mode": intent}
         db.commit()
     patch_ai_job_db(monkeypatch, factory)
 
@@ -116,7 +116,7 @@ def test_reaper_uses_the_persisted_stop_intent(monkeypatch, intent, expected):
     )
     assert payload["status"] == expected.value
     with factory() as db:
-        job = db.get(SddAiJob, "convergence-job")
+        job = db.get(AiJob, "convergence-job")
         assert job.status == expected
         assert job.context_json["termination_mode"] == intent
         assert job.run_token is None
@@ -129,7 +129,7 @@ def test_cancel_mode_still_converges_cancelled(monkeypatch):
     _owned_job(db, status=AiJobStatus.TERMINATING, cancel_requested=True)
     patch_ai_job_db(monkeypatch, factory)
 
-    row = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    row = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     evidence = ai_attempts.termination_evidence_for_row(
         row,
         confirmed_dead=True,
@@ -151,7 +151,7 @@ def test_cancel_mode_still_converges_cancelled(monkeypatch):
 
 
 def _seed_preview_job_for_termination(db, *, cancel_requested: bool):
-    job = SddAiJob(
+    job = AiJob(
         id="preview-cancel-job",
         workspace_id="ws-1",
         channel=AiJobChannel.ASSET_THREAD,
@@ -181,7 +181,7 @@ def test_requirement_preview_user_cancel_converges_cancelled_never_retried(monke
     _seed_preview_job_for_termination(db, cancel_requested=True)
     patch_ai_job_db(monkeypatch, factory)
 
-    row = db.query(SddAiJob).filter(SddAiJob.id == "preview-cancel-job").first()
+    row = db.query(AiJob).filter(AiJob.id == "preview-cancel-job").first()
     evidence = ai_attempts.termination_evidence_for_row(
         row,
         confirmed_dead=True,
@@ -198,7 +198,7 @@ def test_requirement_preview_user_cancel_converges_cancelled_never_retried(monke
 
     assert payload["status"] == AiJobStatus.CANCELLED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "preview-cancel-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "preview-cancel-job").first()
     assert saved.status == AiJobStatus.CANCELLED
 
 
@@ -210,7 +210,7 @@ def test_requirement_preview_crash_still_retries_before_max_attempts(monkeypatch
     _seed_preview_job_for_termination(db, cancel_requested=False)
     patch_ai_job_db(monkeypatch, factory)
 
-    row = db.query(SddAiJob).filter(SddAiJob.id == "preview-cancel-job").first()
+    row = db.query(AiJob).filter(AiJob.id == "preview-cancel-job").first()
     evidence = ai_attempts.termination_evidence_for_row(
         row,
         confirmed_dead=True,
@@ -243,7 +243,7 @@ def test_running_cancel_unconfirmed_tree_keeps_ownership(monkeypatch):
     )
 
     assert payload["status"] == AiJobStatus.ORPHANED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"
     assert saved.worker_boot_id == ai_registry.WORKER_BOOT_ID
@@ -303,9 +303,9 @@ def test_runner_convergence_consumes_runtime_before_reset(monkeypatch):
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.CANCELLED
     assert saved.process_pid is None
 
@@ -345,7 +345,7 @@ def test_runner_convergence_unconfirmed_cancel_becomes_orphaned(monkeypatch):
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"
@@ -387,7 +387,7 @@ def test_runner_convergence_leaves_running_job_safe_terminal(monkeypatch):
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.INTERRUPTED
     assert saved.process_pid is None
 
@@ -410,7 +410,7 @@ def test_runner_converges_persisted_stop_before_provider_dispatch(monkeypatch):
     )
 
     with factory() as db:
-        job = db.get(SddAiJob, "convergence-job")
+        job = db.get(AiJob, "convergence-job")
         assert job.status == AiJobStatus.INTERRUPTED
         assert job.cancel_requested_at is not None
         assert job.run_token is None
@@ -492,7 +492,7 @@ def test_broadcast_orphaned_never_emits_final_event(monkeypatch):
 
 
 def _seed_preview_job(db, *, token="run-1", cancel_requested=False):
-    job = SddAiJob(
+    job = AiJob(
         id="preview-job",
         workspace_id="ws-1",
         channel=AiJobChannel.ASSET_THREAD,
@@ -514,9 +514,9 @@ def test_requirement_preview_fence_rolls_back_batch_and_items(monkeypatch):
     """fence 命中时 finalizer 必须抛出专用异常，外层事务整体 rollback。"""
     from app.domains.ai.services.ai_job_convergence_service import AttemptFencedError
     from app.domains.workspace_asset.models.workspace_asset import (
-        SddRequirementAuditLog,
-        SddRequirementImportBatch,
-        SddRequirementImportItem,
+        RequirementAuditLog,
+        RequirementImportBatch,
+        RequirementImportItem,
     )
     from app.domains.workspace_asset.services.requirements.preview import runner as preview_runner
 
@@ -547,19 +547,19 @@ def test_requirement_preview_fence_rolls_back_batch_and_items(monkeypatch):
         asyncio.run(_run())
 
     # 外层事务 rollback：batch/items/audit 全部不存在。
-    assert db.query(SddRequirementImportBatch).count() == 0
-    assert db.query(SddRequirementImportItem).count() == 0
-    assert db.query(SddRequirementAuditLog).count() == 0
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "preview-job").first()
+    assert db.query(RequirementImportBatch).count() == 0
+    assert db.query(RequirementImportItem).count() == 0
+    assert db.query(RequirementAuditLog).count() == 0
+    saved = db.query(AiJob).filter(AiJob.id == "preview-job").first()
     assert saved.status == AiJobStatus.RUNNING
 
 
 def test_requirement_preview_success_commits_batch_with_job(monkeypatch):
     """SUCCESS 与 batch/items/audit 必须同事务提交。"""
     from app.domains.workspace_asset.models.workspace_asset import (
-        SddRequirementAuditLog,
-        SddRequirementImportBatch,
-        SddRequirementImportItem,
+        RequirementAuditLog,
+        RequirementImportBatch,
+        RequirementImportItem,
     )
     from app.domains.workspace_asset.services.requirements.preview import runner as preview_runner
 
@@ -600,11 +600,11 @@ def test_requirement_preview_success_commits_batch_with_job(monkeypatch):
 
     result = asyncio.run(_run())
     assert result["item_count"] == 1
-    assert db.query(SddRequirementImportBatch).count() == 1
-    assert db.query(SddRequirementImportItem).count() == 1
-    assert db.query(SddRequirementAuditLog).count() == 1
+    assert db.query(RequirementImportBatch).count() == 1
+    assert db.query(RequirementImportItem).count() == 1
+    assert db.query(RequirementAuditLog).count() == 1
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "preview-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "preview-job").first()
     assert saved.status == AiJobStatus.SUCCESS
     assert saved.run_token is None
 
@@ -648,7 +648,7 @@ def test_unknown_death_evidence_converges_orphaned_and_keeps_ownership(monkeypat
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"

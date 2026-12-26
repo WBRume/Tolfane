@@ -7,20 +7,20 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.domains.auth.models.user import User, Workspace, generate_uuid
-from app.domains.dashboard.models.metric import SddDashboardMetric
+from app.domains.dashboard.models.metric import DashboardMetric
 from app.domains.skill.services.packages import storage as skill_storage_service
 from app.domains.skill.services.runtime import bindings as skill_runtime_bindings
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.schemas.task import TaskCreate
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_execution")
 
 
-def request_for_retry(task: SddTask, data: TaskCreate) -> dict:
+def request_for_retry(task: Task, data: TaskCreate) -> dict:
     """Freeze default repository selection and branches at acceptance time."""
     payload = data.model_dump(mode="json")
     if task.repo_bindings:
@@ -31,7 +31,7 @@ def request_for_retry(task: SddTask, data: TaskCreate) -> dict:
     return payload
 
 
-def create_task_from_request(db: Session, user: User, workspace_id: str, data: TaskCreate, *, commit=True) -> SddTask:
+def create_task_from_request(db: Session, user: User, workspace_id: str, data: TaskCreate, *, commit=True) -> Task:
     values = data.model_dump(exclude={"execution"})
     values["description"] = (data.description or "").strip()
     values["repository_ids"] = values["repository_ids"] or None
@@ -99,7 +99,7 @@ def create_task_record_for_provision(
     agent_model=None,
     requirement_id: str | None = None,
     commit: bool = True,
-) -> SddTask:
+) -> Task:
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if not ws:
         raise ValueError("Workspace not found")
@@ -109,17 +109,17 @@ def create_task_record_for_provision(
         if task_type == "DIAGNOSIS":
             raise ValueError("Diagnosis tasks may link a Requirement when completed, not during creation")
         requirement = (
-            db.query(SddRequirement)
+            db.query(Requirement)
             .filter(
-                SddRequirement.id == requirement_id,
-                SddRequirement.workspace_id == workspace_id,
+                Requirement.id == requirement_id,
+                Requirement.workspace_id == workspace_id,
             )
             .with_for_update()
             .first()
         )
         if not requirement:
             raise ValueError("Requirement not found in this workspace")
-        if db.query(SddRequirement.id).filter(SddRequirement.parent_requirement_id == requirement.id).first():
+        if db.query(Requirement.id).filter(Requirement.parent_requirement_id == requirement.id).first():
             raise ValueError("Parent Requirement has child Requirements; create Task for a child Requirement")
 
     selected_skills = skill_runtime_bindings.validate_task_skill_ids(
@@ -143,7 +143,7 @@ def create_task_record_for_provision(
             "diagnosis_playbook_guide": task_binding(db, workspace_id, diagnosis_playbook_spec_id),
         }
 
-    task = SddTask(
+    task = Task(
         id=task_id,
         workspace_id=workspace_id,
         creator_id=user.id,
@@ -176,7 +176,7 @@ def create_task_record_for_provision(
             from app.domains.workspace_asset.services.requirements.presenters import add_requirement_audit
 
             db.add(
-                SddTaskRequirement(
+                TaskRequirement(
                     workspace_id=workspace_id,
                     requirement_id=requirement.id,
                     task_id=task.id,
@@ -225,7 +225,7 @@ def create_task_record_for_provision(
         db.flush()
 
         task.dashboard_metrics.append(
-            SddDashboardMetric(
+            DashboardMetric(
                 workspace_id=workspace_id,
                 metric_type="REQUIREMENT_DURATION",
                 metric_value=float(requirement_duration_hours),

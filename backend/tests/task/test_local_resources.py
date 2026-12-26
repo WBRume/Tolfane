@@ -115,8 +115,8 @@ def test_local_preinput_has_no_deadline_or_auto_submit(monkeypatch):
     monkeypatch.setattr(service, "require_online", lambda *args: None)
     from datetime import datetime
 
-    from app.domains.task.models.pre_input import SddTaskPreInput
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.pre_input import TaskPreInput
+    from app.domains.task.models.task import Task
     from app.domains.task.services import pre_input_service as pre
     from tests.task.test_pre_input_service import _seed
     from tests.workspace_asset.test_workspace_asset_boundary import _build_db
@@ -124,7 +124,7 @@ def test_local_preinput_has_no_deadline_or_auto_submit(monkeypatch):
     engine, factory = _build_db()
     with factory() as db:
         _seed(db)
-        db.get(SddTask, "task-1").execution_location = "LOCAL"
+        db.get(Task, "task-1").execution_location = "LOCAL"
         db.commit()
         result = pre._create_pre_input_sync(
             db,
@@ -135,7 +135,7 @@ def test_local_preinput_has_no_deadline_or_auto_submit(monkeypatch):
             edit_permission="ALL",
             wait_seconds=1,
         )
-        row = db.get(SddTaskPreInput, result["pre_input_id"])
+        row = db.get(TaskPreInput, result["pre_input_id"])
         assert row.deadline_at is None
         assert not pre._maybe_auto_submit(db, row)
         with pytest.raises(pre.PreInputError):

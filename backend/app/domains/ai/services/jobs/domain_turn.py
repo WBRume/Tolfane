@@ -14,7 +14,7 @@ from app.agents import current_agent_attempt
 from app.agents.domain_tools import DomainTool, DomainToolRun
 from app.agents.domain_tools.invocation import invoke_domain
 from app.agents.domain_tools.runtime import Milestone
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.schemas.job_result import JobArtifact, JobCompletion
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError, attempt_is_current_sync
 from app.domains.ai.services.jobs.store import job_kind_of, merge_json
@@ -99,16 +99,16 @@ def persisted_milestones(events: list[dict[str, Any]] | None) -> list[dict[str, 
     return events
 
 
-def lock_domain_attempt(db: Session, job_id: str, run_token: str | None) -> SddAiJob:
+def lock_domain_attempt(db: Session, job_id: str, run_token: str | None) -> AiJob:
     """Serialize artifact commits with cancellation and competing attempts."""
-    job = db.query(SddAiJob).filter_by(id=job_id).with_for_update().first()
+    job = db.query(AiJob).filter_by(id=job_id).with_for_update().first()
     if not job or job.completion_json or not attempt_is_current_sync(db, job_id=job_id, run_token=run_token):
         raise AgentAttemptFencedError(f"Domain attempt is no longer current: {job_id}")
     return job
 
 
 def stage_domain_success(
-    job: SddAiJob,
+    job: AiJob,
     *,
     message: str,
     result: dict[str, Any],

@@ -14,7 +14,7 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.case_center.routers import case as case_center_router
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType
+from app.domains.task.models.task import Task, TaskStatus, TaskType
 from app.domains.task.routers import task as task_router
 from app.domains.task.services.provisioning.creation import create_task_record_for_provision
 from app.domains.task.services.task_records.queries import list_tasks
@@ -22,7 +22,7 @@ from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed
 
 
 def test_case_transition_refreshes_stale_state_before_checking():
-    from app.domains.case_center.models.case import SddCase
+    from app.domains.case_center.models.case import Case
     from app.domains.case_center.schemas.case import CaseCreateRequest
     from app.domains.case_center.services import case_service
 
@@ -34,7 +34,7 @@ def test_case_transition_refreshes_stale_state_before_checking():
                 db, workspace.id, user, CaseCreateRequest(title="Race", problem_description="State changed")
             )
             db.execute(
-                update(SddCase).where(SddCase.id == case.id).values(status="PENDING_REVIEW"),
+                update(Case).where(Case.id == case.id).values(status="PENDING_REVIEW"),
                 execution_options={"synchronize_session": False},
             )
             assert case.status == "DRAFT"
@@ -184,7 +184,7 @@ def test_diagnosis_result_upsert_and_validation():
 
         # 研发态任务不允许
         with _session(SessionLocal) as db:
-            dev = SddTask(
+            dev = Task(
                 id="task-dev-1",
                 workspace_id=ws_id,
                 creator_id=user.id,
@@ -209,10 +209,10 @@ def test_case_lifecycle_full_flow():
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_diagnosis_task(db)
             # 先保存定位结果
-            from app.domains.task.models.diagnosis import SddDiagnosisResult
+            from app.domains.task.models.diagnosis import DiagnosisResult
 
             db.add(
-                SddDiagnosisResult(
+                DiagnosisResult(
                     task_id=task.id,
                     workspace_id=workspace.id,
                     created_by_id=user.id,
@@ -318,11 +318,11 @@ def test_serialize_case_backfills_diagnosis_detail_from_source_task():
     try:
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_diagnosis_task(db, workspace_id="ws-legacy", task_id="task-legacy")
-            from app.domains.case_center.models.case import SddCase
-            from app.domains.task.models.diagnosis import SddDiagnosisResult
+            from app.domains.case_center.models.case import Case
+            from app.domains.task.models.diagnosis import DiagnosisResult
 
             db.add(
-                SddDiagnosisResult(
+                DiagnosisResult(
                     task_id=task.id,
                     workspace_id=workspace.id,
                     created_by_id=user.id,
@@ -334,7 +334,7 @@ def test_serialize_case_backfills_diagnosis_detail_from_source_task():
                     confidence=77,
                 )
             )
-            case = SddCase(
+            case = Case(
                 workspace_id=workspace.id,
                 creator_id=user.id,
                 source_task_id=task.id,

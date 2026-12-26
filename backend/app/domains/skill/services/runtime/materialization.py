@@ -11,17 +11,18 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.domains.skill.models.skill import SddSkill
+from app.core.workspace_paths import SKILL_PRIVATE_DIRS
+from app.domains.skill.models.skill import Skill
 from app.domains.skill.services.packages import git as git_service
 from app.domains.skill.services.packages import storage as storage_service
 from app.domains.skill.services.runtime import bindings as skill_runtime_bindings
 from app.domains.skill.services.runtime import layout as skill_runtime_layout
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
-TASK_SKILLS_MANIFEST = ".sdd-runtime-skills.json"
+TASK_SKILLS_MANIFEST = ".workspace-runtime-skills.json"
 
 
-def build_task_skill_folder_map(skills: list[SddSkill]) -> dict[str, str]:
+def build_task_skill_folder_map(skills: list[Skill]) -> dict[str, str]:
     used_names: set[str] = set()
     mapping: dict[str, str] = {}
     for skill in skills:
@@ -34,7 +35,7 @@ def build_task_skill_folder_map(skills: list[SddSkill]) -> dict[str, str]:
     return mapping
 
 
-def _runtime_skill_manifest_item(skill: SddSkill, folder_name: str) -> dict[str, object]:
+def _runtime_skill_manifest_item(skill: Skill, folder_name: str) -> dict[str, object]:
     return {
         "skill_id": skill.id,
         "name": skill.name,
@@ -55,9 +56,12 @@ def _runtime_manifest_path(target_dir: str) -> str:
     return os.path.join(target_dir, TASK_SKILLS_MANIFEST)
 
 
-def _read_runtime_manifest(target_dir: str) -> list[dict[str, object]]:
+def read_runtime_manifest(target_dir: str) -> list[dict[str, object]]:
     manifest_path = _runtime_manifest_path(target_dir)
-    if not os.path.isfile(manifest_path):
+    # Only old materializations use this name. Every rebuild writes the current manifest.
+    if not os.path.lexists(manifest_path):
+        manifest_path = os.path.join(target_dir, ".sdd-runtime-skills.json")
+    if os.path.islink(manifest_path) or not os.path.isfile(manifest_path):
         return []
     try:
         with open(manifest_path, encoding="utf-8") as file:
@@ -115,7 +119,7 @@ def _preserve_existing_runtime_skill_dirs(
 
     preserved: list[dict[str, object]] = []
     seen_folders = set(used_folders)
-    manifest_items = _read_runtime_manifest(source_dir)
+    manifest_items = read_runtime_manifest(source_dir)
     for item in manifest_items:
         skill_id = str(item.get("skill_id") or "").strip()
         folder = str(item.get("materialized_dir") or "").strip()
@@ -162,7 +166,7 @@ def _is_internal_skill_path(rel_path: str) -> bool:
     if not normalized:
         return False
     first_segment = normalized.split("/", 1)[0]
-    return first_segment in {".git", ".sdd-internal"}
+    return first_segment in {".git", *SKILL_PRIVATE_DIRS}
 
 
 def _safe_join_target_root(target_root: str, rel_path: str) -> str:
@@ -174,7 +178,7 @@ def _safe_join_target_root(target_root: str, rel_path: str) -> str:
     return abs_target
 
 
-def _copy_single_skill_package(skill: SddSkill, skill_target_dir: str) -> None:
+def _copy_single_skill_package(skill: Skill, skill_target_dir: str) -> None:
     source_root = storage_service.package_abs_path(skill)
     if not os.path.isdir(source_root):
         raise FileNotFoundError(f"Skill package not found: {skill.package_path}")
@@ -199,7 +203,7 @@ def _copy_single_skill_package(skill: SddSkill, skill_target_dir: str) -> None:
 
 
 def _copy_skills_to_target(
-    skills: list[SddSkill],
+    skills: list[Skill],
     target_dir: str,
     *,
     preserve_from_dir: str | None = None,
@@ -244,7 +248,7 @@ def _rename_skill_directory(source: str, target: str) -> None:
 
 
 def _replace_skills_atomically(
-    skills: list[SddSkill],
+    skills: list[Skill],
     target_dir: str,
     *,
     preserve_deleted_runtime_skills: bool = True,
@@ -284,7 +288,7 @@ def materialize_task_skills(
     *,
     preserve_deleted_runtime_skills: bool = True,
 ) -> list[str]:
-    task = db.query(SddTask).filter(SddTask.id == task_id).first()
+    task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise ValueError("Task not found")
 
@@ -297,7 +301,7 @@ def materialize_task_skills(
         import tempfile
         from pathlib import Path
 
-        with tempfile.TemporaryDirectory(prefix="tf-skills-") as staging:
+        with tempfile.TemporaryDirectory(prefix="workspace-skills-") as staging:
             destination = Path(staging) / "skills"
             _replace_skills_atomically(
                 skill_runtime_bindings.get_task_skills(db, task_id),

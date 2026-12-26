@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.domains.api_mock.models.api_mock import SddApiMockEndpoint, SddApiMockProject
+from app.domains.api_mock.models.api_mock import ApiMockEndpoint, ApiMockProject
 
 from .openapi_normalizer import build_operation_payload
 from .path_matcher import _normalize_path
@@ -22,33 +22,33 @@ from .source_version_service import (
 
 def list_endpoints(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     source_version_id: str | None = None,
     keyword: str | None = None,
-) -> list[SddApiMockEndpoint]:
+) -> list[ApiMockEndpoint]:
     target_source_id = resolve_active_source_id(project, source_version_id)
     if not target_source_id:
         return []
-    query = db.query(SddApiMockEndpoint).filter(
-        SddApiMockEndpoint.project_id == project.id,
-        SddApiMockEndpoint.source_version_id == target_source_id,
+    query = db.query(ApiMockEndpoint).filter(
+        ApiMockEndpoint.project_id == project.id,
+        ApiMockEndpoint.source_version_id == target_source_id,
     )
 
     if keyword:
         like = f"%{keyword.strip()}%"
         query = query.filter(
             or_(
-                SddApiMockEndpoint.path.ilike(like),
-                SddApiMockEndpoint.method.ilike(like),
-                SddApiMockEndpoint.tag.ilike(like),
-                SddApiMockEndpoint.summary.ilike(like),
-                SddApiMockEndpoint.operation_id.ilike(like),
+                ApiMockEndpoint.path.ilike(like),
+                ApiMockEndpoint.method.ilike(like),
+                ApiMockEndpoint.tag.ilike(like),
+                ApiMockEndpoint.summary.ilike(like),
+                ApiMockEndpoint.operation_id.ilike(like),
             )
         )
 
     endpoints = query.order_by(
-        SddApiMockEndpoint.tag.asc(), SddApiMockEndpoint.path.asc(), SddApiMockEndpoint.method.asc()
+        ApiMockEndpoint.tag.asc(), ApiMockEndpoint.path.asc(), ApiMockEndpoint.method.asc()
     ).all()
 
     source = get_source_version(db, project, target_source_id)
@@ -69,12 +69,12 @@ def list_endpoints(
     return endpoints
 
 
-def get_endpoint(db: Session, project: SddApiMockProject, endpoint_id: str) -> SddApiMockEndpoint | None:
+def get_endpoint(db: Session, project: ApiMockProject, endpoint_id: str) -> ApiMockEndpoint | None:
     endpoint = (
-        db.query(SddApiMockEndpoint)
+        db.query(ApiMockEndpoint)
         .filter(
-            SddApiMockEndpoint.project_id == project.id,
-            SddApiMockEndpoint.id == endpoint_id,
+            ApiMockEndpoint.project_id == project.id,
+            ApiMockEndpoint.id == endpoint_id,
         )
         .first()
     )
@@ -104,17 +104,17 @@ def find_endpoint_by_method_path(
     source_version_id: str,
     method: str,
     path: str,
-) -> SddApiMockEndpoint | None:
+) -> ApiMockEndpoint | None:
     normalized = _normalize_path(path)
     return (
-        db.query(SddApiMockEndpoint)
+        db.query(ApiMockEndpoint)
         .filter(
-            SddApiMockEndpoint.project_id == project_id,
-            SddApiMockEndpoint.source_version_id == source_version_id,
+            ApiMockEndpoint.project_id == project_id,
+            ApiMockEndpoint.source_version_id == source_version_id,
         )
         .filter(
-            SddApiMockEndpoint.method == method.upper(),
-            SddApiMockEndpoint.path == normalized,
+            ApiMockEndpoint.method == method.upper(),
+            ApiMockEndpoint.path == normalized,
         )
         .first()
     )
@@ -169,7 +169,7 @@ def _apply_endpoint_update_to_source(
 
 def update_endpoint(
     db: Session,
-    project: SddApiMockProject,
+    project: ApiMockProject,
     *,
     endpoint_id: str,
     row_version: int,
@@ -183,7 +183,7 @@ def update_endpoint(
     request_schema_json: dict[str, Any] | None,
     responses_json: dict[str, Any] | None,
     response_schema_json: dict[str, Any] | None,
-) -> SddApiMockEndpoint:
+) -> ApiMockEndpoint:
     project = lock_project_source(db, project)
     endpoint = get_endpoint(db, project, endpoint_id)
     if not endpoint:

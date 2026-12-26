@@ -32,7 +32,7 @@ import app.models.workspace_asset  # noqa: E402
 import app.models.workspace_repository  # noqa: E402,F401
 from app.database import Base  # noqa: E402
 from app.domains.auth.models.user import User, Workspace  # noqa: E402
-from app.domains.task.models.task import SddTask  # noqa: E402
+from app.domains.task.models.task import Task  # noqa: E402
 from app.domains.task.models.task_repository import (  # noqa: E402
     TaskRepositoryState,
 )
@@ -85,7 +85,7 @@ def _seed_task(db):
     db.add(user)
     db.add(workspace)
     db.commit()
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id="ws-1",
         creator_id="user-1",

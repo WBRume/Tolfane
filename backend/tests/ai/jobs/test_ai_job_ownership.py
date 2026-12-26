@@ -10,7 +10,7 @@ import asyncio
 
 from app.agents import bind_agent_attempt, reset_agent_attempt
 from app.agents.contract import AgentAttemptContext
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs import attempts as ai_attempts
 from app.domains.ai.services.jobs import fencing as ai_fencing
 from app.domains.ai.services.jobs import registry as ai_registry
@@ -41,7 +41,7 @@ def test_task_chat_success_clears_active_process_ownership(monkeypatch):
     )
 
     assert result["payload"]["status"] == AiJobStatus.SUCCESS.value
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.process_pid is None
     assert saved.process_started_at is None
     assert saved.process_group_id is None
@@ -61,7 +61,7 @@ def test_interrupted_job_clears_ownership_only_after_confirmed_death(monkeypatch
         reason="tree still alive",
         failure_code="PROCESS_TREE_STILL_ALIVE",
     )
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert orphaned["status"] == AiJobStatus.ORPHANED.value
     assert saved.process_pid == 4242
     assert saved.run_token == "run-1"
@@ -73,7 +73,7 @@ def test_interrupted_job_clears_ownership_only_after_confirmed_death(monkeypatch
         reason="tree dead",
         failure_code="OK",
     )
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     db.refresh(saved)
     assert interrupted["status"] == AiJobStatus.INTERRUPTED.value
     assert saved.process_pid is None
@@ -94,7 +94,7 @@ def test_orphaned_job_retains_process_identity(monkeypatch):
         failure_code="PROCESS_TREE_UNKNOWN",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.ORPHANED.value
     assert saved.process_pid == 4242
     assert saved.process_group_id == 4242
@@ -107,7 +107,7 @@ def test_old_run_token_cannot_finalize_current_attempt():
 
     result = _finalize(db, dead=True, token="old-run")
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result is None
     assert saved.status == AiJobStatus.RUNNING
     assert saved.process_pid == 5151
@@ -135,7 +135,7 @@ def test_user_terminating_state_cannot_be_overwritten_by_engine_error(monkeypatc
         reset_agent_attempt(token)
 
     db.expire_all()
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.TERMINATING
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.TERMINATING
 
 
 def test_success_clears_all_ownership_fields():
@@ -145,7 +145,7 @@ def test_success_clears_all_ownership_fields():
 
     result = _finalize(db, success=True, dead=True)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.SUCCESS.value
     _assert_no_ownership(saved)
 
@@ -157,7 +157,7 @@ def test_interrupted_clears_all_ownership_fields():
 
     result = _finalize(db, success=False, dead=True, timeout_interrupted=True)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.INTERRUPTED.value
     _assert_no_ownership(saved)
 
@@ -179,7 +179,7 @@ def test_confirmed_dead_failure_writes_failed_and_clears_ownership():
         error_message="provider error after exit",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.FAILED.value
     _assert_no_ownership(saved)
 
@@ -206,7 +206,7 @@ def test_unconfirmed_failure_with_missing_pid_writes_orphaned():
         error_message="provider error, tree unconfirmed",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.run_token == "run-1"
@@ -237,7 +237,7 @@ def test_update_job_state_started_without_death_proof_orphans_without_pid():
         error_message="spawn callback cancelled before PID attach",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.run_token == "run-1"
@@ -268,7 +268,7 @@ def test_update_job_state_confirmed_dead_allows_terminal_and_clears_ownership():
         error_message="provider error after clean exit",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.FAILED.value
     assert saved.status == AiJobStatus.FAILED
     _assert_no_ownership(saved)
@@ -298,7 +298,7 @@ def test_update_job_state_never_started_allows_business_failure():
         error_message="remote provider rejected the request",
     )
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.FAILED.value
     assert saved.status == AiJobStatus.FAILED
     _assert_no_ownership(saved)

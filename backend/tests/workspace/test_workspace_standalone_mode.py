@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db, require_admin
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
-from app.domains.management.models.management import SddManagementRepository
+from app.domains.management.models.management import ManagementRepository
 from app.domains.system_config.models.system_config import SystemConfig
 from app.domains.system_config.services import system_config_service
 from app.domains.task.services import git_worktree_service
@@ -33,7 +33,7 @@ def _seed_user(db) -> User:
 def _seed_repos(db, count: int = 2):
     rows = []
     for index in range(count):
-        row = SddManagementRepository(
+        row = ManagementRepository(
             id=f"repo-{index + 1}",
             name=f"repo-{index + 1}",
             git_url=f"https://example.com/repo-{index + 1}.git",
@@ -280,10 +280,8 @@ def test_standalone_multi_repo_job_clones_repos_end_to_end(db, tmp_path, monkeyp
     system_config_service.set_config_value(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR, str(tmp_path))
     db.add_all(
         [
-            SddManagementRepository(
-                id="repo-a", name="repo-a", git_url=source_a, repo_type="OOTB", default_branch="main"
-            ),
-            SddManagementRepository(
+            ManagementRepository(id="repo-a", name="repo-a", git_url=source_a, repo_type="OOTB", default_branch="main"),
+            ManagementRepository(
                 id="repo-b", name="repo-b", git_url=source_b, repo_type="CUSTOM", default_branch="main"
             ),
         ]
@@ -367,12 +365,12 @@ def _seed_workspace_with_repos(db):
         is_expert=True,
     )
     from app.domains.workspace.models.workspace_repository import (
-        SddWorkspaceRepository,
+        WorkspaceRepository,
         WorkspaceRepositoryState,
     )
 
     ws_repos = [
-        SddWorkspaceRepository(
+        WorkspaceRepository(
             workspace_id="ws-1",
             repository_id="repo-1",
             repo_url="https://example.com/repo-1.git",
@@ -383,7 +381,7 @@ def _seed_workspace_with_repos(db):
             base_dir="C:/ws/repo/repo-1",
             state=WorkspaceRepositoryState.READY,
         ),
-        SddWorkspaceRepository(
+        WorkspaceRepository(
             workspace_id="ws-1",
             repository_id="repo-2",
             repo_url="https://example.com/repo-2.git",

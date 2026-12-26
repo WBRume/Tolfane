@@ -31,18 +31,18 @@ from app.domains.auth.models.user import (  # noqa: E402
     WorkspaceRole,
 )
 from app.domains.case_center.models.case import (  # noqa: E402
+    Case,
     CasePriority,
     CaseStatus,
-    SddCase,
 )
 from app.domains.rag import models as rag_models  # noqa: E402
-from app.domains.rag.models import SddRagSyncQueue  # noqa: E402
+from app.domains.rag.models import RagSyncQueue  # noqa: E402
 from app.domains.rag.schemas import RagOutboxStatus, RagQueueStatus  # noqa: E402
 from app.domains.rag.services import document_builder, outbox_service  # noqa: E402
 from app.domains.task.models.diagnosis import (  # noqa: E402
     DiagnosisResultStatus,
 )
-from app.domains.task.models.task import SddTask, TaskStatus, TaskType  # noqa: E402
+from app.domains.task.models.task import Task, TaskStatus, TaskType  # noqa: E402
 from app.domains.task.schemas.diagnosis import DiagnosisResultPayload  # noqa: E402
 from app.domains.task.services import diagnosis_result_service  # noqa: E402
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session  # noqa: E402
@@ -57,7 +57,7 @@ def _seed_diagnosis_task(db, workspace_id="ws-rag", task_id="task-rag"):
 
 
 def _seed_approved_case(db, task, case_id="case-rag-1"):
-    case = SddCase(
+    case = Case(
         id=case_id,
         workspace_id=task.workspace_id,
         creator_id=task.creator_id,
@@ -79,7 +79,7 @@ def _seed_approved_case(db, task, case_id="case-rag-1"):
 
 
 def _queues(db):
-    return db.query(SddRagSyncQueue).order_by(SddRagSyncQueue.created_at.asc()).all()
+    return db.query(RagSyncQueue).order_by(RagSyncQueue.created_at.asc()).all()
 
 
 def test_approve_case_enqueues_into_workspace_running_queue():
@@ -252,7 +252,7 @@ def test_diagnosis_result_update_after_approval_enqueues_update():
             )
             assert result.status == DiagnosisResultStatus.DRAFT.value
 
-            rows = db.query(rag_models.SddRagOutbox).filter(rag_models.SddRagOutbox.doc_key == f"case:{case.id}").all()
+            rows = db.query(rag_models.RagOutbox).filter(rag_models.RagOutbox.doc_key == f"case:{case.id}").all()
             assert len(rows) == 1
             row = rows[0]
             assert row.payload_json["version"] == 2
@@ -269,7 +269,7 @@ def test_diagnosis_result_update_before_approval_does_not_enqueue():
     try:
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_diagnosis_task(db)
-            case = SddCase(
+            case = Case(
                 id="case-rag-draft",
                 workspace_id=task.workspace_id,
                 creator_id=task.creator_id,
@@ -290,7 +290,7 @@ def test_diagnosis_result_update_before_approval_does_not_enqueue():
                 actor_user_id=user.id,
             )
 
-            count = db.query(rag_models.SddRagOutbox).count()
+            count = db.query(rag_models.RagOutbox).count()
             assert count == 0
             assert len(_queues(db)) == 0
     finally:
@@ -308,7 +308,7 @@ def _seed_second_workspace(db, user, ws_id="ws-rag-b", task_id="task-rag-b", nam
         permissions_json="[]",
         is_expert=True,
     )
-    task_b = SddTask(
+    task_b = Task(
         id=task_id,
         workspace_id=ws_b.id,
         creator_id=user.id,
@@ -367,10 +367,10 @@ def test_queues_are_isolated_by_workspace():
             case_a2 = _seed_approved_case(db, task_a, case_id="case-rag-ws-a2")
             row_a2 = outbox_service.enqueue_case_published(db, case_a2)
             queue_a_new = (
-                db.query(SddRagSyncQueue)
+                db.query(RagSyncQueue)
                 .filter(
-                    SddRagSyncQueue.id == row_a2.queue_id,
-                    SddRagSyncQueue.workspace_id == "ws-rag-a",
+                    RagSyncQueue.id == row_a2.queue_id,
+                    RagSyncQueue.workspace_id == "ws-rag-a",
                 )
                 .first()
             )
@@ -392,8 +392,8 @@ def test_list_queues_and_cases_respect_workspace_scope():
             case_b = _seed_approved_case(db, task_b, case_id="case-rag-ws-b")
             outbox_service.enqueue_case_published(db, case_a)
             outbox_service.enqueue_case_published(db, case_b)
-            queue_a = db.query(SddRagSyncQueue).filter(SddRagSyncQueue.workspace_id == "ws-rag-a").first()
-            queue_b = db.query(SddRagSyncQueue).filter(SddRagSyncQueue.workspace_id == "ws-rag-b").first()
+            queue_a = db.query(RagSyncQueue).filter(RagSyncQueue.workspace_id == "ws-rag-a").first()
+            queue_b = db.query(RagSyncQueue).filter(RagSyncQueue.workspace_id == "ws-rag-b").first()
 
             # 管理员（workspace_ids=None）：全部队列可见
             queues_admin, total_admin = outbox_service.list_queues(db, workspace_ids=None)

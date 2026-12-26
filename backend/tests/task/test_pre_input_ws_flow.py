@@ -24,7 +24,7 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.auth.services import auth_service
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import chat_submission_service, pre_input_worker, task_event_publisher
 from app.domains.websocket.ws import task_handler
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
@@ -71,7 +71,7 @@ def _seed(db, project_path: str):
     owner = User(id="u-owner", email="owner@example.com", hashed_password="x", display_name="Owner")
     member = User(id="u-member", email="member@example.com", hashed_password="x", display_name="Member")
     workspace = Workspace(id="ws-1", name="Workspace", owner_id=owner.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id=workspace.id,
         creator_id=owner.id,
@@ -222,7 +222,7 @@ def test_ws_pre_input_full_flow(ws_env):
 
 
 def test_ws_chat_message_persists_receipt_before_background_preparation(ws_env, monkeypatch):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.models.chat import ChatMessage
     from app.domains.task.models.chat_submission import TaskChatSubmission
     from app.domains.task.services import chat_submission_service
@@ -247,12 +247,12 @@ def test_ws_chat_message_persists_receipt_before_background_preparation(ws_env, 
             assert event["payload"]["receipt"]["client_message_id"] == "client-1"
             receipt_id = event["payload"]["receipt"]["id"]
             assert ws_env.get(TaskChatSubmission, receipt_id).content == "hello agent"
-            assert ws_env.query(ChatMessage).count() == ws_env.query(SddAiJob).count() == 0
+            assert ws_env.query(ChatMessage).count() == ws_env.query(AiJob).count() == 0
     assert receipt_id in scheduled
 
 
 def test_ws_chat_message_broadcasts_submission_to_second_client(ws_env, monkeypatch):
-    from app.domains.ai.models.ai_job import SddAiJob
+    from app.domains.ai.models.ai_job import AiJob
     from app.domains.task.models.chat import ChatMessage
     from app.domains.task.models.chat_submission import TaskChatSubmission
     from app.domains.task.services import chat_submission_service
@@ -287,7 +287,7 @@ def test_ws_chat_message_broadcasts_submission_to_second_client(ws_env, monkeypa
                 assert receipt["version"] == 1
                 row = ws_env.get(TaskChatSubmission, receipt["id"])
                 assert row is not None and row.client_message_id == "client-a-message"
-                assert ws_env.query(ChatMessage).count() == ws_env.query(SddAiJob).count() == 0
+                assert ws_env.query(ChatMessage).count() == ws_env.query(AiJob).count() == 0
     assert receipt["id"] in scheduled
 
 

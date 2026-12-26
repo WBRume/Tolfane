@@ -23,8 +23,8 @@ from app.domains.auth.models.user import (
     WorkspaceRole,
 )
 from app.domains.management.models.management import (
-    SddManagementProject,
-    SddManagementProjectProduct,
+    ManagementProject,
+    ManagementProjectProduct,
 )
 from app.domains.task.services import git_worktree_service
 from app.domains.workspace.models.invite_link import WorkspaceInviteLink
@@ -185,8 +185,8 @@ def get_workspace_and_member(db: Session, workspace_id: str, user_id: str) -> tu
         .options(
             joinedload(Workspace.owner),
             joinedload(Workspace.project)
-            .joinedload(SddManagementProject.products)
-            .joinedload(SddManagementProjectProduct.product),
+            .joinedload(ManagementProject.products)
+            .joinedload(ManagementProjectProduct.product),
             joinedload(Workspace.repositories),
         )
         .filter(Workspace.id == workspace_id)
@@ -416,9 +416,9 @@ def _create_custom_repository_workspace(
     repositories,
     _slugify_unique,
 ):
-    from app.domains.management.models.management import SddManagementRepository
+    from app.domains.management.models.management import ManagementRepository
     from app.domains.management.services import repository_service as mgmt_repository_service
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository, WorkspaceRepositoryState
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository, WorkspaceRepositoryState
 
     # 独立多仓库模式：未关联管理项目，手动指定项目/产品名称，并逐仓选择分支。
     if not normalized_project_path:
@@ -433,8 +433,8 @@ def _create_custom_repository_workspace(
         )
 
     repo_rows = (
-        db.query(SddManagementRepository)
-        .filter(SddManagementRepository.id.in_([str(item.get("repository_id") or "").strip() for item in repositories]))
+        db.query(ManagementRepository)
+        .filter(ManagementRepository.id.in_([str(item.get("repository_id") or "").strip() for item in repositories]))
         .all()
     )
     repos_by_id = {row.id: row for row in repo_rows}
@@ -461,7 +461,7 @@ def _create_custom_repository_workspace(
         candidate = _slugify_unique(slug, seen_slugs)
         base_dir = os.path.join(normalized_project_path or "", candidate)
         workspace.repositories.append(
-            SddWorkspaceRepository(
+            WorkspaceRepository(
                 repository_id=repo_row.id,
                 repo_url=repo_row.git_url,
                 repo_name=repo_row.name,
@@ -480,11 +480,11 @@ def _create_project_workspace(
 ):
     from app.domains.management.services import project_service
     from app.domains.management.services import repository_service as mgmt_repository_service
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository, WorkspaceRepositoryState
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository, WorkspaceRepositoryState
 
     # Multi-repository layout: the workspace references a management project
     # and its repository set is materialized by the provision job.
-    project = db.query(SddManagementProject).filter(SddManagementProject.id == project_id).first()
+    project = db.query(ManagementProject).filter(ManagementProject.id == project_id).first()
     if not project:
         raise ValueError("Project not found")
     if not normalized_project_path:
@@ -529,7 +529,7 @@ def _create_project_workspace(
         seen_slugs.add(candidate)
         base_dir = os.path.join(normalized_project_path or "", candidate)
         workspace.repositories.append(
-            SddWorkspaceRepository(
+            WorkspaceRepository(
                 repository_id=item["repository_id"],
                 repo_url=item["git_url"],
                 repo_name=item["repository_name"],
@@ -674,9 +674,9 @@ def create_workspace(
     )
     db.add(member)
     if provision_job_id:
-        from app.domains.workflow.models.provision_job import SddProvisionJob
+        from app.domains.workflow.models.provision_job import ProvisionJob
 
-        job = db.get(SddProvisionJob, provision_job_id)
+        job = db.get(ProvisionJob, provision_job_id)
         if not job:
             raise ValueError("Workspace provision job not found")
         # Publish the association atomically with the workspace so polling and
@@ -695,21 +695,21 @@ def create_workspace(
 def _ready_workspace_filter(db: Session):
     from sqlalchemy import and_
 
-    from app.domains.workflow.models.provision_job import ProvisionJobStatus, ProvisionJobType, SddProvisionJob
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository, WorkspaceRepositoryState
+    from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobStatus, ProvisionJobType
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository, WorkspaceRepositoryState
 
-    creation_jobs = db.query(SddProvisionJob.id).filter(
-        SddProvisionJob.workspace_id == Workspace.id,
-        SddProvisionJob.job_type == ProvisionJobType.CREATE_WORKSPACE,
+    creation_jobs = db.query(ProvisionJob.id).filter(
+        ProvisionJob.workspace_id == Workspace.id,
+        ProvisionJob.job_type == ProvisionJobType.CREATE_WORKSPACE,
     )
     return and_(
-        ~Workspace.repositories.any(SddWorkspaceRepository.state != WorkspaceRepositoryState.READY),
+        ~Workspace.repositories.any(WorkspaceRepository.state != WorkspaceRepositoryState.READY),
         ~creation_jobs.filter(
-            SddProvisionJob.status.in_([ProvisionJobStatus.PENDING, ProvisionJobStatus.RUNNING])
+            ProvisionJob.status.in_([ProvisionJobStatus.PENDING, ProvisionJobStatus.RUNNING])
         ).exists(),
         or_(
             ~creation_jobs.exists(),
-            creation_jobs.filter(SddProvisionJob.status == ProvisionJobStatus.SUCCESS).exists(),
+            creation_jobs.filter(ProvisionJob.status == ProvisionJobStatus.SUCCESS).exists(),
         ),
     )
 
@@ -734,8 +734,8 @@ def list_user_workspace_summaries(db: Session, user: User) -> list[dict[str, obj
         .options(
             joinedload(Workspace.owner),
             joinedload(Workspace.project)
-            .joinedload(SddManagementProject.products)
-            .joinedload(SddManagementProjectProduct.product),
+            .joinedload(ManagementProject.products)
+            .joinedload(ManagementProjectProduct.product),
             joinedload(Workspace.repositories),
         )
         .order_by(Workspace.created_at.desc())
@@ -925,13 +925,13 @@ def remove_member(db: Session, workspace_id: str, member_id: str, operator_user_
 
     # 移除成员：删除其在工作区的个人阅读状态与回执（重新加入按首次访问处理）
     from app.domains.task.models.reading import TaskReadingReceipt, TaskReadingState
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     db.query(TaskReadingState).filter(
         TaskReadingState.user_id == member.user_id,
         TaskReadingState.workspace_id == workspace_id,
     ).delete(synchronize_session=False)
-    workspace_task_ids = db.query(SddTask.id).filter(SddTask.workspace_id == workspace_id).subquery()
+    workspace_task_ids = db.query(Task.id).filter(Task.workspace_id == workspace_id).subquery()
     db.query(TaskReadingReceipt).filter(
         TaskReadingReceipt.user_id == member.user_id,
         TaskReadingReceipt.task_id.in_(workspace_task_ids),
@@ -975,13 +975,13 @@ def get_user_permission_payload(db: Session, workspace_id: str, user_id: str) ->
 
 
 def workspace_deletion_tasks(db: Session, workspace_id: str) -> list[str]:
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
-    return [task_id for (task_id,) in db.query(SddTask.id).filter_by(workspace_id=workspace_id).order_by(SddTask.id)]
+    return [task_id for (task_id,) in db.query(Task.id).filter_by(workspace_id=workspace_id).order_by(Task.id)]
 
 
 def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[str] | None = None) -> bool:
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
     from app.domains.task.services.task_records import deletion
 
     ws = db.query(Workspace).filter_by(id=workspace_id).populate_existing().with_for_update().first()
@@ -989,7 +989,7 @@ def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[st
         return False
 
     # Lock the current task rows before checking and deleting the workspace.
-    tasks = db.query(SddTask).filter_by(workspace_id=workspace_id).populate_existing().with_for_update().all()
+    tasks = db.query(Task).filter_by(workspace_id=workspace_id).populate_existing().with_for_update().all()
     if any(task.status == TaskStatus.PROVISIONING for task in tasks):
         raise ValueError("工作区有正在准备的任务，请先取消创建并等待清理完成")
     if locked_task_ids is not None and set(locked_task_ids) != {task.id for task in tasks}:
@@ -1009,7 +1009,7 @@ def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[st
 def _delete_legacy_workspace(db, ws, tasks) -> bool:
     from app.domains.system_config.services import system_config_service
     from app.domains.task.services.task_records import commands
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 
     workspace_id = ws.id
     original_project_path = str(ws.project_path or "").strip()
@@ -1021,7 +1021,7 @@ def _delete_legacy_workspace(db, ws, tasks) -> bool:
         if managed_root
         else ""
     )
-    repo_dirs = db.query(SddWorkspaceRepository.base_dir).filter_by(workspace_id=workspace_id).all()
+    repo_dirs = db.query(WorkspaceRepository.base_dir).filter_by(workspace_id=workspace_id).all()
     owns_repositories = bool(project_root and repo_dirs) and all(
         base_dir and _is_path_within(os.path.realpath(base_dir), project_root) for (base_dir,) in repo_dirs
     )
@@ -1438,12 +1438,12 @@ def workspace_uses_git_worktree(db: Session, workspace_id: str) -> bool:
 
     任务删除等场景据此决定是否需要叠加工作区仓库锁。
     """
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository
 
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if not workspace:
         return False
     if bool(str(workspace.project_path or "").strip() and str(workspace.git_repo_url or "").strip()):
         return True
-    repo_count = db.query(SddWorkspaceRepository).filter(SddWorkspaceRepository.workspace_id == workspace_id).count()
+    repo_count = db.query(WorkspaceRepository).filter(WorkspaceRepository.workspace_id == workspace_id).count()
     return repo_count > 0

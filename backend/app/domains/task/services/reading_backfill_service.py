@@ -20,7 +20,7 @@ from app.core.logging import get_logger
 from app.domains.system_config.models.system_config import SystemConfig
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.history_window_service import history_keyset, parse_order_key
 from app.domains.task.services.reading_capture_service import (
     KIND_MESSAGE,
@@ -76,7 +76,7 @@ def _order_tuple(message: ChatMessage):
 
 
 def iter_task_ids(db: Session) -> list[str]:
-    rows = db.query(SddTask.id).order_by(SddTask.id.asc()).all()
+    rows = db.query(Task.id).order_by(Task.id.asc()).all()
     return [row[0] for row in rows]
 
 
@@ -334,7 +334,7 @@ def coverage_check(db: Session, *, task_id: str) -> dict[str, Any]:
     }
 
 
-def ensure_reading_ready(db: Session, task: SddTask) -> bool:
+def ensure_reading_ready(db: Session, task: Task) -> bool:
     """自动就绪：覆盖核对通过则就地置 reading_ready（调用方须已持任务行锁）。
 
     部署后新建的任务全部消息由实时捕获建条目，无需人工 CLI；带未回填
@@ -350,7 +350,7 @@ def ensure_reading_ready(db: Session, task: SddTask) -> bool:
 
 
 def backfill_status(db: Session) -> dict[str, Any]:
-    rows = db.query(SddTask).order_by(SddTask.id.asc()).all()
+    rows = db.query(Task).order_by(Task.id.asc()).all()
     out = []
     for task in rows:
         item_count = (
@@ -385,10 +385,10 @@ def cleanup_receipts(db: Session, *, batch_size: int = 500) -> dict[str, Any]:
     stale_epochs = (
         db.query(TaskReadingReceipt.user_id, TaskReadingReceipt.task_id, TaskReadingReceipt.reading_epoch)
         .join(
-            SddTask,
-            SddTask.id == TaskReadingReceipt.task_id,
+            Task,
+            Task.id == TaskReadingReceipt.task_id,
         )
-        .filter(SddTask.reading_epoch > TaskReadingReceipt.reading_epoch)
+        .filter(Task.reading_epoch > TaskReadingReceipt.reading_epoch)
         .limit(batch_size)
         .all()
     )

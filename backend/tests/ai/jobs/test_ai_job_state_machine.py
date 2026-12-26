@@ -16,7 +16,7 @@ import pytest
 
 from app.agents import bind_agent_attempt, reset_agent_attempt, reset_agent_attempt_runtime
 from app.agents.contract import AgentAttemptContext, AgentAttemptRuntimeState, AgentProcessIdentity
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs import attempts as ai_attempts
 from app.domains.ai.services.jobs import fencing as ai_fencing
 from app.domains.ai.services.jobs import publishing as ai_publishing
@@ -48,7 +48,7 @@ def test_finalize_on_clean_interrupted_row_is_noop(monkeypatch):
     result = _finalize(db, success=False, dead=True)
 
     assert result is None
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.status == AiJobStatus.INTERRUPTED
 
 
@@ -68,7 +68,7 @@ def test_finalize_on_leaked_interrupted_row_still_converges(monkeypatch):
     # 生产路径由外层 run_db_txn 提交；测试需要显式提交后再读。
     db.commit()
     db.expire_all()
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.status == AiJobStatus.INTERRUPTED
     assert saved.run_token is None
 
@@ -94,7 +94,7 @@ def test_engine_error_does_not_interrupt_before_termination_finalizer(monkeypatc
     finally:
         reset_agent_attempt(token)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.status == AiJobStatus.RUNNING
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"
@@ -107,7 +107,7 @@ def test_task_chat_unconfirmed_tree_becomes_orphaned():
 
     result = _finalize(db, dead=False)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.process_pid == 5151
@@ -131,7 +131,7 @@ def test_task_chat_unconfirmed_tree_without_persisted_pid_becomes_orphaned(monke
     # False must never degrade to a clean terminal state.
     result = _finalize(db, dead=False)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.run_token == "run-1"
@@ -155,7 +155,7 @@ def test_task_chat_started_without_death_proof_orphans_without_pid(monkeypatch):
 
     result = _finalize(db, dead=None, process_started=True)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.run_token == "run-1"
@@ -178,7 +178,7 @@ def test_task_chat_never_started_allows_clean_interrupted(monkeypatch):
 
     result = _finalize(db, success=False, dead=None, process_started=False)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.INTERRUPTED.value
     assert saved.status == AiJobStatus.INTERRUPTED
     _assert_no_ownership(saved)
@@ -191,7 +191,7 @@ def test_task_chat_confirmed_dead_error_becomes_clean_interrupted():
 
     result = _finalize(db, success=False, dead=True)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.INTERRUPTED.value
     assert saved.status == AiJobStatus.INTERRUPTED
     _assert_no_ownership(saved)
@@ -204,7 +204,7 @@ def test_task_chat_confirmed_dead_success_becomes_clean_success():
 
     result = _finalize(db, success=True, dead=True)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.SUCCESS.value
     assert saved.status == AiJobStatus.SUCCESS
     _assert_no_ownership(saved)
@@ -222,7 +222,7 @@ def test_task_chat_no_local_process_error_becomes_clean_interrupted():
 
     result = _finalize(db, success=False, dead=None)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["status"] == AiJobStatus.INTERRUPTED.value
     assert saved.status == AiJobStatus.INTERRUPTED
     _assert_no_ownership(saved)
@@ -244,7 +244,7 @@ def test_dirty_interrupted_with_ownership_is_reaped(monkeypatch):
     )
     assert adopted is not None
     db.expire_all()
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.TERMINATING
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.TERMINATING
 
     payload = ai_attempts.finish_termination_sync(
         "reliability-job",
@@ -255,7 +255,7 @@ def test_dirty_interrupted_with_ownership_is_reaped(monkeypatch):
         expected_termination_attempt=adopted.termination_attempt,
     )
     db.expire_all()
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert payload["status"] == AiJobStatus.INTERRUPTED.value
     assert saved.status == AiJobStatus.INTERRUPTED
     _assert_no_ownership(saved)
@@ -330,7 +330,7 @@ async def test_expired_reaper_cannot_finalize_a_new_reservation_in_same_boot(mon
     try:
         await asyncio.wait_for(entered[0].wait(), timeout=5)
         with factory() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             job.lease_expires_at = datetime(2000, 1, 1)
             db.commit()
         second = asyncio.create_task(ai_reaper.reap_stale_jobs())
@@ -338,7 +338,7 @@ async def test_expired_reaper_cannot_finalize_a_new_reservation_in_same_boot(mon
         release[0].set()
         assert await asyncio.wait_for(first, timeout=5) == 0
         with factory() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             assert job.status == AiJobStatus.TERMINATING
             assert job.run_token == "run-1"
         broadcast.assert_not_awaited()
@@ -346,7 +346,7 @@ async def test_expired_reaper_cannot_finalize_a_new_reservation_in_same_boot(mon
         assert await asyncio.wait_for(second, timeout=5) == 1
         broadcast.assert_awaited_once()
         with factory() as db:
-            job = db.get(SddAiJob, job_id)
+            job = db.get(AiJob, job_id)
             assert job.status == AiJobStatus.INTERRUPTED
             _assert_no_ownership(job)
     finally:
@@ -370,7 +370,7 @@ def test_dirty_interrupted_without_death_proof_is_not_cleared(monkeypatch):
     )
     assert adopted is not None
     db.expire_all()
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.TERMINATING
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.TERMINATING
 
     payload = ai_attempts.finish_termination_sync(
         "reliability-job",
@@ -381,7 +381,7 @@ def test_dirty_interrupted_without_death_proof_is_not_cleared(monkeypatch):
         expected_termination_attempt=adopted.termination_attempt,
     )
     db.expire_all()
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert payload["status"] == AiJobStatus.ORPHANED.value
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.process_pid == 5151
@@ -396,7 +396,7 @@ def test_clean_interrupted_row_is_not_reaped(monkeypatch):
 
     rows = ai_reaper.list_reclaimable_jobs_sync()
     assert rows == []
-    assert db.get(SddAiJob, "reliability-job").status == AiJobStatus.INTERRUPTED
+    assert db.get(AiJob, "reliability-job").status == AiJobStatus.INTERRUPTED
 
 
 def test_claim_persists_containment_id_derived_from_run_token(monkeypatch):
@@ -407,7 +407,7 @@ def test_claim_persists_containment_id_derived_from_run_token(monkeypatch):
 
     job_id = ai_store.take_next_pending_job_id_sync("TASK_CHAT:task-1")
     assert job_id == "reliability-job"
-    claimed = db.get(SddAiJob, "reliability-job")
+    claimed = db.get(AiJob, "reliability-job")
     assert claimed.run_token
     assert claimed.process_containment_id == f"runtoken:{claimed.run_token}"
 
@@ -456,7 +456,7 @@ def test_runtime_evidence_survives_cli_exit_then_outer_failure(monkeypatch):
         reset_agent_attempt_runtime(state_token)
         reset_agent_attempt(attempt_token)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.status == AiJobStatus.INTERRUPTED
     _assert_no_ownership(saved)
 
@@ -505,7 +505,7 @@ def test_unconfirmed_runtime_evidence_finalizes_orphaned(monkeypatch):
         reset_agent_attempt_runtime(state_token)
         reset_agent_attempt(attempt_token)
 
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"
@@ -517,7 +517,7 @@ def test_update_job_state_orphaned_retains_containment_and_ownership():
     factory = _session_factory()
     db = factory()
     _owned_running_job(db)
-    job = db.get(SddAiJob, "reliability-job")
+    job = db.get(AiJob, "reliability-job")
     job.process_containment_id = "runtoken:run-1"
     job.process_execution_kind = "LOCAL_PROCESS"
     db.commit()
@@ -538,7 +538,7 @@ def test_update_job_state_orphaned_retains_containment_and_ownership():
     )
 
     db.expire_all()
-    saved = db.get(SddAiJob, "reliability-job")
+    saved = db.get(AiJob, "reliability-job")
     assert result["payload"]["status"] == AiJobStatus.ORPHANED.value
     assert saved.process_pid == 5151
     assert saved.run_token == "run-1"

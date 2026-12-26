@@ -14,9 +14,9 @@ from app.agents import AgentAttemptContext
 from app.core.logging import get_logger
 from app.core.offload import run_db
 from app.database import SessionLocal
-from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.services.jobs.fencing import task_session_matches_job
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 
 logger = get_logger(__name__, category="task_execution")
 
@@ -119,7 +119,7 @@ class SessionGate:
         if not self._armed:
             return True
         try:
-            job = db.query(SddAiJob).filter(SddAiJob.id == self.job_id).first()
+            job = db.query(AiJob).filter(AiJob.id == self.job_id).first()
             if not job or job.status in {
                 AiJobStatus.REVERTED,
                 AiJobStatus.CANCELLED,
@@ -135,7 +135,7 @@ class SessionGate:
             ):
                 return False
             if job.task_id:
-                task = db.query(SddTask).filter(SddTask.id == job.task_id).first()
+                task = db.query(Task).filter(Task.id == job.task_id).first()
                 if not task_session_matches_job(task, job):
                     return False
             return int(job.session_revision if job.session_revision is not None else -1) == int(self.session_revision)

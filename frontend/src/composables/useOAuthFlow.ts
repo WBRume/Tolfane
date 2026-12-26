@@ -2,7 +2,7 @@
  * OAuth 流程编排组合式函数（T04 / F-04）
  * useOAuthFlow 是「唯一感知双端差异的地方」。
  *  - Web：调 authorize 接口拿到 authorize_url 后整页跳转；
- *  - Tauri：预留 sddDesktop.oauth.start() 通道（T05 实现 IPC 后无缝切换），
+ *  - Tauri：预留 desktopApi.oauth.start() 通道（T05 实现 IPC 后无缝切换），
  *    未暴露前回退 Web 行为，页面逻辑不写死 Web-only。
  */
 import router from '@/router'
@@ -13,7 +13,7 @@ import {
   getOAuthAuthorizeUrl,
   resolveOAuthTicket,
 } from '@/services/oauthApi'
-import { getSddDesktop, isDesktop } from '@/utils/runtime'
+import { getDesktopApi, isDesktop } from '@/utils/runtime'
 import type {
   OAuthClientType,
   OAuthIntent,
@@ -54,7 +54,7 @@ export const useOAuthFlow = () => {
 
     // T05：Tauri 走本地回环（RFC 8252），主进程打开系统浏览器并接收回调，
     // 把 ticket 回抛后由前端复用既有 /resolve + 绑定流程。
-    const desktopOAuth = getSddDesktop()?.oauth
+    const desktopOAuth = getDesktopApi()?.oauth
     if (isDesktop() && desktopOAuth?.start) {
       const result = await desktopOAuth.start({ provider, intent, clientType })
       if (result?.error) {

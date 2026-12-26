@@ -27,11 +27,11 @@ class PreInputEditPermission(str, PyEnum):
     NONE = "NONE"  # 不可编辑（仅发起人可编辑）
 
 
-class SddTaskPreInput(Base):
-    __tablename__ = "sdd_task_pre_inputs"
+class TaskPreInput(Base):
+    __tablename__ = "task_pre_inputs"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    task_id = Column(String(36), ForeignKey("sdd_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     creator_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     main_text = Column(Text, nullable=False)
@@ -57,12 +57,12 @@ class SddTaskPreInput(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    task = relationship("SddTask", foreign_keys=[task_id])
+    task = relationship("Task", foreign_keys=[task_id])
     creator = relationship("User", foreign_keys=[creator_id])
     mentions = relationship(
-        "SddTaskPreInputMention",
+        "TaskPreInputMention",
         cascade="all, delete-orphan",
-        order_by="SddTaskPreInputMention.position",
+        order_by="TaskPreInputMention.position",
     )
 
     @property
@@ -74,41 +74,39 @@ class SddTaskPreInput(Base):
         existing = {mention.user_id: mention for mention in self.mentions}
         mentions = []
         for position, user_id in enumerate(dict.fromkeys(str(value) for value in (values or []))):
-            mention = existing.get(user_id) or SddTaskPreInputMention(user_id=user_id)
+            mention = existing.get(user_id) or TaskPreInputMention(user_id=user_id)
             mention.position = position
             mentions.append(mention)
         self.mentions = mentions
 
     contributions = relationship(
-        "SddTaskPreInputContribution",
+        "TaskPreInputContribution",
         back_populates="pre_input",
         cascade="all, delete-orphan",
-        order_by="SddTaskPreInputContribution.created_at.asc()",
+        order_by="TaskPreInputContribution.created_at.asc()",
     )
 
 
-class SddTaskPreInputMention(Base):
-    __tablename__ = "sdd_task_pre_input_mentions"
+class TaskPreInputMention(Base):
+    __tablename__ = "task_pre_input_mentions"
     __table_args__ = (Index("ix_pre_input_mentions_user", "user_id", "pre_input_id"),)
 
-    pre_input_id = Column(String(36), ForeignKey("sdd_task_pre_inputs.id", ondelete="CASCADE"), primary_key=True)
+    pre_input_id = Column(String(36), ForeignKey("task_pre_inputs.id", ondelete="CASCADE"), primary_key=True)
     # Keep historical mentions even if the original user no longer exists.
     user_id = Column(String(36), primary_key=True)
     position = Column(Integer, nullable=False)
 
 
-class SddTaskPreInputContribution(Base):
-    __tablename__ = "sdd_task_pre_input_contributions"
+class TaskPreInputContribution(Base):
+    __tablename__ = "task_pre_input_contributions"
     __table_args__ = (UniqueConstraint("pre_input_id", "user_id", name="uq_pre_input_contribution_user"),)
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-    pre_input_id = Column(
-        String(36), ForeignKey("sdd_task_pre_inputs.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    pre_input_id = Column(String(36), ForeignKey("task_pre_inputs.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     content = Column(Text, nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    pre_input = relationship("SddTaskPreInput", back_populates="contributions")
+    pre_input = relationship("TaskPreInput", back_populates="contributions")
     user = relationship("User", foreign_keys=[user_id])

@@ -5,7 +5,7 @@ import os
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import Workspace
-from app.domains.task.models.task import SddTask, TaskStatus
+from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.models.task_repository import TaskRepositoryState
 from app.domains.task.services import git_worktree_service as git
 from app.domains.task.services.task_repository_details import (
@@ -56,7 +56,7 @@ def _align_workspace_baselines(workspace, profile, workspace_repos, task_repos) 
 
 def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
     """Pin commits and persist ownership before releasing the workspace lock."""
-    task = db.query(SddTask).filter_by(id=task_id, workspace_id=workspace_id).one()
+    task = db.query(Task).filter_by(id=task_id, workspace_id=workspace_id).one()
     workspace = db.get(Workspace, workspace_id)
     if workspace is None:
         raise ValueError("Workspace not found")
@@ -141,7 +141,7 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
     db.commit()
 
 
-def materialize_worktrees(db: Session, task: SddTask, checkpoint) -> bool:
+def materialize_worktrees(db: Session, task: Task, checkpoint) -> bool:
     """Return false for legacy/direct callers without a staged registration."""
     receipt = (task.task_meta_json or {}).get(REGISTRATION_KEY)
     if not receipt:

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.reading import TaskReadingItem, TaskReadingState
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services.conversation.history import serialize_history_messages
 from app.domains.task.services.history_window_service import (
     fetch_bounded_window,
@@ -105,7 +105,7 @@ def resolve_resume(
     workspace_id: str,
     task_id: str,
 ) -> dict[str, Any]:
-    task = db.query(SddTask).filter(SddTask.id == task_id, SddTask.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if task is None:
         raise HTTPException(404, "Task not found")
     if not task.reading_ready:

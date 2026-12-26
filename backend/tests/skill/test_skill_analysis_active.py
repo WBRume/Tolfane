@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.domains.skill.models.skill import SddSkill, SkillAnalysisStatus, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillAnalysisStatus, SkillDimension
 from app.domains.skill.routers.skill import list_active_skill_analyses
 from app.domains.workspace.services import workspace_service
 from tests.ai.jobs.domain_job_test_utils import make_analysis
@@ -10,7 +10,7 @@ from tests.skill import test_skill_analysis_service as scan_tests
 def test_active_analyses_only_restore_owned_accessible_running_jobs(monkeypatch):
     db = scan_tests.SkillAnalysisDeterministicScanTest()._db()
     try:
-        skill = SddSkill(
+        skill = Skill(
             id="visible",
             name="Visible skill",
             workspace_id="ws",
@@ -19,7 +19,7 @@ def test_active_analyses_only_restore_owned_accessible_running_jobs(monkeypatch)
             last_modifier_id="user",
             package_path="fixture",
         )
-        hidden_skill = SddSkill(
+        hidden_skill = Skill(
             id="hidden",
             name="Moved skill",
             workspace_id="other",

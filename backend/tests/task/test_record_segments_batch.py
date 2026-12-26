@@ -9,8 +9,8 @@ if BACKEND_ROOT not in sys.path:
 
 from app.domains.task.models.context_token import (  # noqa: E402
     ContextTokenCategory,
-    SddContextTokenSegment,
-    SddContextTokenSnapshot,
+    ContextTokenSegment,
+    ContextTokenSnapshot,
 )
 from app.domains.task.services import context_token_service  # noqa: E402
 
@@ -41,10 +41,10 @@ def _tool_result_kwargs(tool_use_id: str) -> dict:
 
 def _count(db, category) -> int:
     return (
-        db.query(SddContextTokenSegment)
+        db.query(ContextTokenSegment)
         .filter(
-            SddContextTokenSegment.task_id == "task-batch",
-            SddContextTokenSegment.category == category,
+            ContextTokenSegment.task_id == "task-batch",
+            ContextTokenSegment.category == category,
         )
         .count()
     )
@@ -94,7 +94,7 @@ def test_batch_writes_single_transaction_with_dedupe(db):
     assert _count(db, ContextTokenCategory.THINKING) == 1
     assert _count(db, ContextTokenCategory.HITL) == 1
 
-    snapshots = db.query(SddContextTokenSnapshot).filter(SddContextTokenSnapshot.task_id == "task-batch").all()
+    snapshots = db.query(ContextTokenSnapshot).filter(ContextTokenSnapshot.task_id == "task-batch").all()
     assert len(snapshots) == 1
     assert snapshots[0].input_tokens == 42
     # 批内含无响应 HITL → snapshot 标记 WAITING_HITL
@@ -119,11 +119,11 @@ def test_thinking_replaces_cumulative_content_and_keeps_jobs_separate(db):
     another_job = ("thinking", {**common, "ai_job_id": "next-job", "content": "下一轮"})
 
     assert context_token_service.record_segments_batch(db, [initial]) == 1
-    original_id = db.query(SddContextTokenSegment.id).scalar()
+    original_id = db.query(ContextTokenSegment.id).scalar()
     assert context_token_service.record_segments_batch(db, [initial, latest, another_job]) == 1
     assert context_token_service.record_segments_batch(db, [latest]) == 0
 
-    segment = db.query(SddContextTokenSegment).filter_by(ai_job_id="job-batch").one()
+    segment = db.query(ContextTokenSegment).filter_by(ai_job_id="job-batch").one()
     assert segment.id == original_id
     assert segment.preview == "新的思考"
     assert segment.char_count == segment.attribution_units == 4
@@ -173,7 +173,7 @@ def test_chat_confirmation_preserves_entire_batch_and_running_snapshot(db):
     assert _count(db, ContextTokenCategory.TOOL_INPUT) == 1
     assert _count(db, ContextTokenCategory.THINKING) == 1
     confirmation = (
-        db.query(SddContextTokenSegment)
+        db.query(ContextTokenSegment)
         .filter_by(
             task_id="task-batch",
             source_kind="confirmation_prompt",
@@ -182,4 +182,4 @@ def test_chat_confirmation_preserves_entire_batch_and_running_snapshot(db):
     )
     assert confirmation.source_ref_id == "interaction-form"
     assert confirmation.metadata_json == {"interaction_id": "interaction-form", "has_response": False}
-    assert db.query(SddContextTokenSnapshot).filter_by(task_id="task-batch").one().status == "RUNNING"
+    assert db.query(ContextTokenSnapshot).filter_by(task_id="task-batch").one().status == "RUNNING"

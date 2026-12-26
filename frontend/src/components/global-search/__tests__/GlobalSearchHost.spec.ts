@@ -42,6 +42,6 @@ it.each([
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 1)
   window.dispatchEvent(new Event('features:changed'))
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 2)
-  window.dispatchEvent(new Event('sdd-server-changed'))
+  window.dispatchEvent(new Event('api:server-changed'))
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 3)
 })

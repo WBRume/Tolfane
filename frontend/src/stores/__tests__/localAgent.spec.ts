@@ -29,7 +29,7 @@ const desktopMock = vi.hoisted(() => ({
 }))
 
 vi.mock('@/utils/runtime', () => ({
-  getSddDesktop: () => desktopMock,
+  getDesktopApi: () => desktopMock,
   isDesktop: () => true,
 }))
 
@@ -143,15 +143,15 @@ describe('localAgent store workspace repo mapping', () => {
   })
 
   it('binds a personal fork to the server repository even when remote URLs differ and the tree is dirty', async () => {
-    const server = 'https://github.com/LiZheng0613/sdd-tdd-workflow.git'
+    const server = 'https://github.com/LiZheng0613/example-workflow.git'
     desktopMock.config.getRepoMapping.mockResolvedValue(null)
     desktopMock.config.setRepoMapping.mockImplementation(async (payload) => ({ ...payload, updatedAt: 'now' }))
-    desktopMock.git.getRemoteUrl.mockResolvedValue({ remoteUrl: 'https://github.com/WBRume/sdd-tdd-workflow.git' })
+    desktopMock.git.getRemoteUrl.mockResolvedValue({ remoteUrl: 'https://github.com/WBRume/example-workflow.git' })
     desktopMock.git.getStatus.mockResolvedValue({ isClean: false, raw: ' M code.ts', entries: [], unmergedFiles: [] })
     const store = useLocalAgentStore()
     await store.setWorkspaceContext({ id: 'ws-fork', git_repo_url: server })
-    expect(await store.saveMappingFor(server, 'G:/proj/sdd-tdd-workflow')).toBe(true)
-    expect(desktopMock.config.setRepoMapping).toHaveBeenCalledWith(expect.objectContaining({ remoteUrl: server, localPath: 'G:/proj/sdd-tdd-workflow' }))
+    expect(await store.saveMappingFor(server, 'G:/proj/example-workflow')).toBe(true)
+    expect(desktopMock.config.setRepoMapping).toHaveBeenCalledWith(expect.objectContaining({ remoteUrl: server, localPath: 'G:/proj/example-workflow' }))
     expect(store.repoReadyFor(server)).toBe(true)
     expect(store.statusFor(server)).toContain('WBRume')
   })

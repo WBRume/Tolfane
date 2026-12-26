@@ -10,8 +10,9 @@ import tempfile
 from dataclasses import dataclass, field
 
 from app.config import settings
+from app.core.workspace_paths import METADATA_DIRS
 from app.domains.auth.models.user import Workspace
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 
@@ -67,7 +68,7 @@ class RepoPatchSnapshot:
     files: list[PatchFileChange] = field(default_factory=list)
 
 
-_EXCLUDED_PATHS = [":(exclude).sdd/**"]
+_EXCLUDED_PATHS = [f":(exclude){name}/**" for name in METADATA_DIRS]
 _DIFF_PATHSPEC = ["--", ".", *_EXCLUDED_PATHS]
 _GIT_TIMEOUT_SECONDS = 180
 
@@ -78,7 +79,7 @@ def _normalize_git_path(value: str) -> str:
 
 def _is_excluded_path(path: str | None) -> bool:
     normalized = _normalize_git_path(path or "")
-    return normalized == ".sdd" or normalized.startswith(".sdd/")
+    return normalized.partition("/")[0] in METADATA_DIRS
 
 
 def _command_output(result: subprocess.CompletedProcess) -> str:
@@ -127,7 +128,7 @@ def _try_git(repo_path: str, args: list[str]) -> str | None:
     return value or None
 
 
-def _assert_task_repo(task: SddTask) -> str:
+def _assert_task_repo(task: Task) -> str:
     repo_path = os.path.abspath(str(task.project_path or "").strip())
     if not repo_path or not os.path.isdir(repo_path):
         raise GitPatchError("Task worktree path does not exist", status_code=409)
@@ -259,18 +260,18 @@ def _diff_for_path(repo_path: str, env: dict[str, str], entry: dict[str, str]) -
 
 
 def _build_temp_index(repo_path: str, base_commit_sha: str) -> dict[str, str]:
-    temp_dir = tempfile.mkdtemp(prefix="sdd-task-patch-")
+    temp_dir = tempfile.mkdtemp(prefix="task-patch-")
     index_path = os.path.join(temp_dir, "index")
     env = dict(os.environ)
     env["GIT_INDEX_FILE"] = index_path
-    env["_SDD_TEMP_INDEX_DIR"] = temp_dir
+    env["_PATCH_TEMP_INDEX_DIR"] = temp_dir
     _run_git(repo_path, ["read-tree", base_commit_sha], env=env)
     _run_git(repo_path, ["add", "-A", "--", ".", *_EXCLUDED_PATHS], env=env)
     return env
 
 
 def _cleanup_temp_index(env: dict[str, str]) -> None:
-    temp_dir = str(env.get("_SDD_TEMP_INDEX_DIR") or "")
+    temp_dir = str(env.get("_PATCH_TEMP_INDEX_DIR") or "")
     if not temp_dir:
         return
     try:
@@ -364,7 +365,7 @@ def _generate_patch_snapshot_for_repo(
 
 
 def generate_task_patch_snapshot(
-    task: SddTask,
+    task: Task,
     workspace: Workspace | None = None,
 ) -> TaskPatchSnapshot:
     from app.workspace_host import client as workspace_host
@@ -403,13 +404,13 @@ def _host_patch(task, path, url, branch, baseline) -> TaskPatchSnapshot | None:
 
 
 def generate_task_repo_patch_snapshots(
-    task: SddTask,
+    task: Task,
     workspace: Workspace | None = None,
     db=None,
 ) -> list[RepoPatchSnapshot]:
     """Generate one patch snapshot per changed repository of a task.
 
-    Repository bindings come from sdd_task_repositories (READY state).
+    Repository bindings come from task_repositories (READY state).
     Unchanged repositories are skipped; if nothing changed anywhere, raise.
     Falls back to the legacy single-repository snapshot when the task has no
     repository bindings.

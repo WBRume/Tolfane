@@ -14,7 +14,7 @@ const apiMock = vi.hoisted(() => ({
 
 const desktopMock = vi.hoisted(() => ({
   desktop: null as null | { download: { save: (...args: unknown[]) => Promise<unknown> } },
-  getSddDesktop: () => desktopMock.desktop,
+  getDesktopApi: () => desktopMock.desktop,
 }))
 
 vi.mock('@/utils/api', () => ({
@@ -22,7 +22,7 @@ vi.mock('@/utils/api', () => ({
 }))
 
 vi.mock('@/utils/runtime', () => ({
-  getSddDesktop: () => desktopMock.desktop,
+  getDesktopApi: () => desktopMock.desktop,
 }))
 
 // jsdom 的 Blob 未实现 arrayBuffer()，而桌面保存分支依赖它（真实 Chromium/Tauri 均有）。

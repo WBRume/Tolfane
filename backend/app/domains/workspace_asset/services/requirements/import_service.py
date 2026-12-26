@@ -13,12 +13,12 @@ from typing import Any
 from sqlalchemy.orm import Session, selectinload
 
 from app.domains.workspace_asset.models.workspace_asset import (
+    Requirement,
     RequirementAuditAction,
+    RequirementImportBatch,
     RequirementImportBatchStatus,
     RequirementImportItemStatus,
     RequirementStatus,
-    SddRequirement,
-    SddRequirementImportBatch,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     RequirementDetailResponse,
@@ -53,7 +53,7 @@ from app.domains.workspace_asset.services.requirements.segmentation import (
 from app.domains.workspace_asset.services.requirements.writes import normalize_requirement_status
 
 
-def _ensure_batch_open(batch: SddRequirementImportBatch, message: str) -> None:
+def _ensure_batch_open(batch: RequirementImportBatch, message: str) -> None:
     if enum_value(batch.status) != RequirementImportBatchStatus.PREVIEW.value:
         raise WorkspaceAssetError(message, status_code=409)
 
@@ -74,7 +74,7 @@ def create_requirement_direct_import(
     """上传文档不经 AI preview，直接按文档标题创建一条 Requirement。"""
     parsed = parse_requirement_document(file_name, raw)
     markdown = str(parsed.get("normalized_markdown") or "").strip()
-    requirement = SddRequirement(
+    requirement = Requirement(
         workspace_id=workspace_id,
         created_by_id=actor_id,
         owner_id=actor_id,
@@ -152,14 +152,14 @@ def _create_requirement_from_values(
     *,
     workspace_id: str,
     actor_id: str | None,
-    batch: SddRequirementImportBatch,
+    batch: RequirementImportBatch,
     values: dict[str, Any],
     item_metadata: dict[str, Any],
-    parent: SddRequirement | None,
+    parent: Requirement | None,
     created_from: str,
     change_reason: str | None,
-) -> SddRequirement:
-    requirement = SddRequirement(
+) -> Requirement:
+    requirement = Requirement(
         workspace_id=workspace_id,
         created_by_id=actor_id,
         owner_id=actor_id,
@@ -234,7 +234,7 @@ def confirm_requirement_import(
         parent_title = direct_import_title(
             batch.source_filename or "Imported Requirement", batch.normalized_markdown or ""
         )
-        parent = SddRequirement(
+        parent = Requirement(
             workspace_id=workspace_id,
             created_by_id=actor_id,
             owner_id=actor_id,
@@ -365,16 +365,16 @@ def find_requirement_split_draft(
 ) -> RequirementImportBatchResponse | None:
     """「拆分」入口草稿回绑：该需求最近一个带未提交草稿的 PREVIEW 拆分批次。"""
     batch = (
-        db.query(SddRequirementImportBatch)
-        .options(selectinload(SddRequirementImportBatch.items))
+        db.query(RequirementImportBatch)
+        .options(selectinload(RequirementImportBatch.items))
         .filter(
-            SddRequirementImportBatch.workspace_id == workspace_id,
-            SddRequirementImportBatch.source_kind == "split",
-            SddRequirementImportBatch.source_ref == str(requirement_id),
-            SddRequirementImportBatch.status == RequirementImportBatchStatus.PREVIEW,
-            SddRequirementImportBatch.draft_json.isnot(None),
+            RequirementImportBatch.workspace_id == workspace_id,
+            RequirementImportBatch.source_kind == "split",
+            RequirementImportBatch.source_ref == str(requirement_id),
+            RequirementImportBatch.status == RequirementImportBatchStatus.PREVIEW,
+            RequirementImportBatch.draft_json.isnot(None),
         )
-        .order_by(SddRequirementImportBatch.updated_at.desc(), SddRequirementImportBatch.created_at.desc())
+        .order_by(RequirementImportBatch.updated_at.desc(), RequirementImportBatch.created_at.desc())
         .first()
     )
     return import_batch_response(batch) if batch else None
@@ -408,7 +408,7 @@ def confirm_requirement_split(
         values = _import_item_values(item, override)
         if values is None:
             continue
-        child = SddRequirement(
+        child = Requirement(
             workspace_id=workspace_id,
             created_by_id=actor_id,
             owner_id=actor_id,

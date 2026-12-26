@@ -1,11 +1,11 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { createVerificationRun, uploadVerificationLog } from '@/services/agentApi'
 import type { AgentTask, ChangeProposal, VerificationRunStatus } from '@/types/agent'
-import type { DesktopCommandExitEvent, DesktopCommandOutputEvent, SddDesktopApi } from '@/types/sddDesktop'
+import type { DesktopCommandExitEvent, DesktopCommandOutputEvent, DesktopApi } from '@/types/desktop'
 import { excerptText, redactLog } from './localAgentUtils'
 
 type VerificationOptions = {
-  desktop: SddDesktopApi
+  desktop: DesktopApi
   task: AgentTask
   proposal: ChangeProposal
   repoPath: string
@@ -72,7 +72,7 @@ export const useLocalAgentVerification = () => {
   const isRunning = computed(() => Boolean(runningRunId.value))
   const logText = computed(() => logLines.value.join(''))
 
-  const ensureListeners = (desktop: SddDesktopApi) => {
+  const ensureListeners = (desktop: DesktopApi) => {
     if (!cleanupOutput) cleanupOutput = desktop.process.onCommandOutput(handleOutput)
     if (!cleanupExit) cleanupExit = desktop.process.onCommandExit((event) => {
       void handleExit(event)
@@ -96,7 +96,7 @@ export const useLocalAgentVerification = () => {
     runningRunId.value = run.runId
   }
 
-  const cancelVerification = async (desktop: SddDesktopApi) => {
+  const cancelVerification = async (desktop: DesktopApi) => {
     if (!runningRunId.value) return
     await desktop.process.cancelCommand(runningRunId.value)
   }

@@ -69,10 +69,10 @@ async def _read_node_workspace(profile, run_id, arguments):
 
 def _task_profile(task_id):
     from app.database import SessionLocal
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     with SessionLocal() as db:
-        return workspace_host.task_profile(db.get(SddTask, task_id))
+        return workspace_host.task_profile(db.get(Task, task_id))
 
 
 def _node_scope(view, project_path, expected_profile, expected_task):

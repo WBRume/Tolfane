@@ -24,7 +24,7 @@ from app.agents.contract import (
     reset_agent_attempt,
     reset_agent_attempt_runtime,
 )
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import (
     REMOTE_STOP_UNCONFIRMED,
@@ -92,7 +92,7 @@ def test_remote_cancel_acknowledged_converges_cancelled():
 
     assert result.changed is True
     assert result.status == AiJobStatus.CANCELLED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.process_execution_kind == EXECUTION_KIND_REMOTE_SESSION
 
 
@@ -104,7 +104,7 @@ def test_remote_cancel_unacknowledged_becomes_orphaned_with_remote_code():
     result = convergence.converge_job_attempt_sync(db, _remote_termination_request(ack=False, remote_started=True))
 
     assert result.status == AiJobStatus.ORPHANED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.failure_code == REMOTE_STOP_UNCONFIRMED
     assert saved.run_token == "run-1"
     assert saved.process_pid is None
@@ -169,7 +169,7 @@ def test_remote_provider_error_finalizes_failed():
     result = convergence.converge_job_attempt_sync(db, request)
 
     assert result.status == AiJobStatus.FAILED.value
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.failure_code == "PROVIDER_ERROR"
 
 
@@ -256,7 +256,7 @@ def test_remote_runner_exit_nack_with_swallowed_error_stays_orphaned(monkeypatch
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.ORPHANED
     assert saved.run_token == "run-1"
     assert saved.failure_code == REMOTE_STOP_UNCONFIRMED
@@ -298,7 +298,7 @@ def test_remote_runner_exit_ack_converges_and_clears_ownership(monkeypatch):
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.CANCELLED
     assert saved.run_token is None
 
@@ -347,7 +347,7 @@ def test_remote_runner_exit_nack_with_provider_outcome_allows_terminal(monkeypat
 
     asyncio.run(_run())
 
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.status == AiJobStatus.CANCELLED
 
 
@@ -355,7 +355,7 @@ def test_remote_runner_exit_nack_with_provider_outcome_allows_terminal(monkeypat
 
 
 def _seed_orphaned_remote_job(db, *, token="run-remote", backend="dsh", session_id="persisted-session-1"):
-    job = SddAiJob(
+    job = AiJob(
         id="remote-reap-job",
         workspace_id="ws-1",
         task_id="task-1",
@@ -418,7 +418,7 @@ def test_remote_reaper_uses_persisted_backend_and_session_id(monkeypatch, locato
         def scan_before_locator_is_committed(task_id=None):
             rows = scan(task_id)
             with factory.begin() as writer:
-                writer.get(SddAiJob, "remote-reap-job").session_id = "persisted-session-1"
+                writer.get(AiJob, "remote-reap-job").session_id = "persisted-session-1"
             return rows
 
         monkeypatch.setattr(ai_reaper, "list_reclaimable_jobs_sync", scan_before_locator_is_committed)
@@ -429,7 +429,7 @@ def test_remote_reaper_uses_persisted_backend_and_session_id(monkeypatch, locato
     assert fake_backend.calls == ["persisted-session-1"]
 
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "remote-reap-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "remote-reap-job").first()
     assert saved.status == AiJobStatus.INTERRUPTED
     assert saved.run_token is None
     # ACK 后不再反复进入 reaper。
@@ -456,7 +456,7 @@ def test_remote_reaper_nack_remains_orphaned(monkeypatch):
     assert reclaimed == 1
 
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "remote-reap-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "remote-reap-job").first()
     assert saved.status == AiJobStatus.ORPHANED
     # ownership 必须保留。
     assert saved.run_token is not None
@@ -522,7 +522,7 @@ def _remote_normal_request(
 
 
 def _seed_running_remote_job(db):
-    job = SddAiJob(
+    job = AiJob(
         id="convergence-job",
         workspace_id="ws-1",
         channel=AiJobChannel.TASK_CHAT,
@@ -555,7 +555,7 @@ def test_remote_normal_failure_without_outcome_or_stop_ack_is_orphaned():
     assert result.changed is True
     assert result.status == AiJobStatus.ORPHANED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     # ownership / durable locator 必须保留给 reaper。
     assert saved.run_token == "run-1"
     assert saved.session_id == "persisted-session-1"
@@ -572,7 +572,7 @@ def test_remote_normal_stop_nack_is_orphaned():
     assert result.changed is True
     assert result.status == AiJobStatus.ORPHANED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.run_token == "run-1"
 
 
@@ -590,7 +590,7 @@ def test_remote_normal_result_allows_business_terminal():
     assert result.changed is True
     assert result.status == AiJobStatus.FAILED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.run_token is None
     assert saved.finished_at is not None
 
@@ -609,7 +609,7 @@ def test_remote_session_never_started_allows_clean_failure():
     assert result.changed is True
     assert result.status == AiJobStatus.FAILED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.run_token is None
 
 
@@ -627,7 +627,7 @@ def test_remote_stop_ack_allows_interrupted():
     assert result.changed is True
     assert result.status == AiJobStatus.INTERRUPTED.value
     db.expire_all()
-    saved = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    saved = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert saved.run_token is None
 
 
@@ -635,13 +635,13 @@ def test_remote_stop_ack_allows_interrupted():
 def test_task_chat_callbacks_require_current_generation_at_first_revision(monkeypatch, task_generation):
     from app.domains.ai.services.jobs import fencing
     from app.domains.ai.services.jobs.executors.task_chat import _sync_engine_session_sync
-    from app.domains.task.models.task import SddTask, TaskStatus
+    from app.domains.task.models.task import Task, TaskStatus
     from app.engine.session.gate import SessionGate
 
     factory = _session_factory()
     monkeypatch.setattr(fencing, "SessionLocal", factory)
     with factory() as db:
-        task = SddTask(
+        task = Task(
             id="task-1",
             workspace_id="ws-1",
             creator_id="user-1",

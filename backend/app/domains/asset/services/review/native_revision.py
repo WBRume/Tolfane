@@ -6,7 +6,7 @@ import re
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
-from app.domains.asset.models.asset import SddAssetVersion
+from app.domains.asset.models.asset import AssetVersion
 from app.domains.asset.schemas.revision import (
     AppendDocxChapter,
     DocxRegionsReply,
@@ -71,7 +71,7 @@ def build_text_revision(original: str, candidate: str) -> dict:
     return {"kind": "text", "original": original, "changes": changes}
 
 
-def render_text_revision(version: SddAssetVersion, revision: dict, changes: list[dict]) -> bytes:
+def render_text_revision(version: AssetVersion, revision: dict, changes: list[dict]) -> bytes:
     original, encoding, bom = decode_source(read_original(version))
     if original != revision["original"]:
         raise ValueError("The original source no longer matches the revision")
@@ -115,7 +115,7 @@ def read_docx_regions(blocks: list[dict], focus: list[str], request: DocxRevisio
     return DocxRegionsReply(regions=matches[:8], more_matches=len(matches) > 8)
 
 
-def build_docx_revision(version: SddAssetVersion, request: DocxRevisionRequest) -> dict:
+def build_docx_revision(version: AssetVersion, request: DocxRevisionRequest) -> dict:
     regions = docx_edit_regions(version.blocks_json or [])
     changes = []
     for index, operation in enumerate(request.changes, 1):
@@ -163,7 +163,7 @@ def build_docx_revision(version: SddAssetVersion, request: DocxRevisionRequest) 
 
 
 def render_docx_revision(
-    version: SddAssetVersion, changes: list[dict], *, preview: bool = False
+    version: AssetVersion, changes: list[dict], *, preview: bool = False
 ) -> tuple[bytes, list[dict], list[dict]]:
     if not version.original_path:
         raise ValueError("The original DOCX is unavailable")

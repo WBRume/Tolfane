@@ -7,11 +7,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.case_center.models.case import SddCase
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook import analysis_guide, router
 from app.domains.diagnosis_playbook.contracts import PlaybookError
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec
-from app.domains.task.models.task import SddTask
+from app.domains.task.models.task import Task
 from app.domains.task.routers.task import crud
 from app.domains.task.services.provisioning.creation import create_task_record_for_provision
 from app.engine.session import turn_setup
@@ -20,7 +20,7 @@ from tests.workspace_asset.test_workspace_asset_boundary import _seed_workspace
 
 def seed_case(db):
     user, workspace, task = _seed_workspace(db)
-    case = SddCase(
+    case = Case(
         workspace_id=workspace.id,
         creator_id=user.id,
         title="支付回调 NullPointerException",
@@ -72,7 +72,7 @@ def test_promoted_spec_task_creation_and_agent_context(db, monkeypatch):
         },
     )
     assert created.status_code == 202, created.text
-    task = db.get(SddTask, created.json()["task_id"])
+    task = db.get(Task, created.json()["task_id"])
     bound = task.task_meta_json["diagnosis_playbook_guide"]
     assert task.task_type == "DIAGNOSIS"
     assert "call_chain" not in bound["context"]
@@ -102,7 +102,7 @@ def test_missing_or_cross_workspace_selection_cannot_create_task(db):
     promoted = analysis_guide.promote_case(db, case)
     with pytest.raises(PlaybookError, match="PLAYBOOK_NOT_FOUND"):
         analysis_guide.task_binding(db, "another-workspace", promoted["spec"]["id"])
-    before = db.query(SddTask).count()
+    before = db.query(Task).count()
 
     with pytest.raises(ValueError, match="requires a DIAGNOSIS task"):
         create_task_record_for_provision(
@@ -118,7 +118,7 @@ def test_missing_or_cross_workspace_selection_cannot_create_task(db):
             phenomenon="checkout 支付异常",
             diagnosis_playbook_spec_id="missing",
         )
-    assert db.query(SddTask).count() == before
+    assert db.query(Task).count() == before
 
 
 def test_recommendations_rank_matches_and_only_include_current_workspace(db):
@@ -130,7 +130,7 @@ def test_recommendations_rank_matches_and_only_include_current_workspace(db):
     case.diagnosis_detail_json = {}
     case.analysis_process = "检查布局"
     # A separate case, not a new version of the first.
-    other = SddCase(
+    other = Case(
         workspace_id=workspace.id, creator_id=case.creator_id, title="布局溢出", problem_description="CSS overflow"
     )
     db.add(other)
@@ -156,7 +156,7 @@ async def test_draft_recommendations_search_and_paginate_on_server(db, monkeypat
     user, workspace, _, case = seed_case(db)
     promoted = analysis_guide.promote_case(db, case)
     for index in range(10):
-        other = SddCase(
+        other = Case(
             workspace_id=workspace.id, creator_id=user.id, title=f"布局溢出 {index}", problem_description="CSS overflow"
         )
         db.add(other)

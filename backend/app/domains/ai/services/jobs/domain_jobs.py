@@ -11,7 +11,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agents import current_agent_attempt
 from app.agents.errors import AgentCancelledError
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError
 
 QUEUE_PREFIX = "DOMAIN_JOB:"
@@ -32,9 +32,9 @@ def enqueue(
     result: dict[str, Any] | None = None,
     retry_of_job_id: str | None = None,
     command_key: str | None = None,
-) -> SddAiJob:
+) -> AiJob:
     """Add a receipt without committing the caller's business transaction."""
-    receipt = SddAiJob(
+    receipt = AiJob(
         id=job_id,
         workspace_id=workspace_id,
         task_id=task_id,
@@ -70,12 +70,12 @@ def schedule_by_id(job_id: str) -> None:
     from app.domains.ai.services.jobs.backends import dispatch
 
     with SessionLocal() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         if receipt:
             dispatch(receipt)
 
 
-def check_ownership(db: Session, *, allow_cancel: bool = False, job_id: str | None = None) -> SddAiJob | None:
+def check_ownership(db: Session, *, allow_cancel: bool = False, job_id: str | None = None) -> AiJob | None:
     from app.domains.ai.services.jobs.registry import runtime
 
     attempt = current_agent_attempt()
@@ -93,16 +93,16 @@ def check_ownership(db: Session, *, allow_cancel: bool = False, job_id: str | No
         # concurrent cancel with this transaction's artifact commit.
         fence = (
             db.query(
-                SddAiJob.run_token,
-                SddAiJob.worker_boot_id,
-                SddAiJob.status,
-                SddAiJob.lease_expires_at,
-                SddAiJob.cancel_requested_at,
-                SddAiJob.completion_json,
-                SddAiJob.result_json,
-                SddAiJob.execution_backend,
+                AiJob.run_token,
+                AiJob.worker_boot_id,
+                AiJob.status,
+                AiJob.lease_expires_at,
+                AiJob.cancel_requested_at,
+                AiJob.completion_json,
+                AiJob.result_json,
+                AiJob.execution_backend,
             )
-            .filter(SddAiJob.id == attempt.job_id)
+            .filter(AiJob.id == attempt.job_id)
             .with_for_update()
             .first()
         )
@@ -117,7 +117,7 @@ def check_ownership(db: Session, *, allow_cancel: bool = False, job_id: str | No
         raise AgentAttemptFencedError("Domain job attempt no longer owns its execution receipt")
     if not allow_cancel and (fence.cancel_requested_at or fence.status == AiJobStatus.TERMINATING):
         raise AgentCancelledError("Domain job cancelled")
-    receipt = db.get(SddAiJob, attempt.job_id)
+    receipt = db.get(AiJob, attempt.job_id)
     # A worker may have loaded the receipt before cancellation committed on
     # another connection. Completion must use the intent read under this lock.
     set_committed_value(receipt, "cancel_requested_at", fence.cancel_requested_at)
@@ -138,7 +138,7 @@ def report(
     error_message: str | None = None,
     result: dict[str, Any] | None = None,
     artifacts: list[dict[str, Any]] | None = None,
-) -> SddAiJob:
+) -> AiJob:
     """Stage execution facts with the caller's artifacts in one transaction.
 
     Completion is durable before process cleanup. Only convergence can expose
@@ -216,7 +216,7 @@ def business_session(factory, *, allow_cancel: bool = False) -> Session:
 
 def request_cancel(db: Session, job_id: str) -> bool:
     with db.no_autoflush:
-        receipt = db.query(SddAiJob).filter_by(id=job_id).populate_existing().with_for_update().first()
+        receipt = db.query(AiJob).filter_by(id=job_id).populate_existing().with_for_update().first()
         if receipt and receipt.completion_json:
             return False
     if (
@@ -244,7 +244,7 @@ def begin_cancel_finalization(job_id: str) -> bool:
     )
 
     with SessionLocal() as db:
-        receipt = db.get(SddAiJob, job_id)
+        receipt = db.get(AiJob, job_id)
         if receipt is None or not receipt.cancel_requested_at:
             return False
         if workspace_cleanup_pending(receipt):
@@ -266,7 +266,7 @@ def begin_cancel_finalization(job_id: str) -> bool:
         return True
 
 
-def workspace_cleanup_pending(job: SddAiJob) -> bool:
+def workspace_cleanup_pending(job: AiJob) -> bool:
     return (
         job.queue_source == "provision"
         and job.job_type == "CREATE_WORKSPACE"

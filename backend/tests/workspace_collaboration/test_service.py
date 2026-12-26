@@ -22,8 +22,8 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurn,
     TaskSessionTurnStatus,
 )
-from app.domains.task.models.task import SddTask, TaskStatus
-from app.domains.task.models.task_repository import SddTaskRepository, TaskRepositoryState
+from app.domains.task.models.task import Task, TaskStatus
+from app.domains.task.models.task_repository import TaskRepository, TaskRepositoryState
 from app.domains.task.services import (
     task_session_service,
 )
@@ -59,7 +59,7 @@ def environment(db, tmp_path, monkeypatch, collaboration_repository_templates):
     db.add(User(id="u", email="collaboration@test.local", display_name="Driver", hashed_password="x"))
     db.add(Workspace(id="w", name="Multi repo", owner_id="u"))
     db.add(WorkspaceMember(id="member", workspace_id="w", user_id="u", role=WorkspaceRole.OWNER))
-    task = SddTask(
+    task = Task(
         id="t",
         workspace_id="w",
         creator_id="u",
@@ -76,7 +76,7 @@ def environment(db, tmp_path, monkeypatch, collaboration_repository_templates):
         template, sha = collaboration_repository_templates[name]
         shutil.copytree(template, root)
         db.add(
-            SddTaskRepository(
+            TaskRepository(
                 id=name,
                 task_id="t",
                 repository_id=None,
@@ -478,7 +478,7 @@ def test_lease_session_and_repository_identity_are_fenced(environment):
     state = service.renew_lease(
         db, task, "u", LeaseRequest(client_id="desktop", instance_id="boot", lease_epoch=state["lease_epoch"])
     )
-    db.get(SddTaskRepository, "web").branch_name = "other"
+    db.get(TaskRepository, "web").branch_name = "other"
     db.flush()
     with pytest.raises(service.CollaborationError, match="bindings changed"):
         service.handoff(db, task, "u", input_request(environment, state))
@@ -497,7 +497,7 @@ def test_lease_lock_contention_returns_retryable_busy_without_faking_renewal(env
         assert query.column_descriptions[0]["entity"] is CollaborationState
         raise OperationalError("SELECT FOR UPDATE NOWAIT", {}, LockNotAvailable("row lock busy"))
 
-    monkeypatch.setattr(type(db.query(SddTask)), "with_for_update", busy)
+    monkeypatch.setattr(type(db.query(Task)), "with_for_update", busy)
     with pytest.raises(service.CollaborationError) as failed:
         service.renew_lease(
             db, task, "u", LeaseRequest(**{k: state[k] for k in ("client_id", "instance_id", "lease_epoch")})
@@ -536,8 +536,8 @@ def test_private_untracked_environment_and_ignored_files_never_enter_manifest(en
     (root / "api/.gitignore").write_text("ignored/\n")
     (root / "api/ignored").mkdir()
     (root / "api/ignored/cache").write_bytes(b"ignore")
-    (root / "api/.sdd").mkdir()
-    (root / "api/.sdd/internal").write_bytes(b"private")
+    (root / "api/.workspace-meta").mkdir()
+    (root / "api/.workspace-meta/internal").write_bytes(b"private")
     (root / "api/new.txt").write_bytes(b"include")
     backup = root / "api/nested/.Team-one-SYNC/backup.txt"
     backup.parent.mkdir(parents=True)
@@ -565,6 +565,7 @@ def test_private_untracked_environment_and_ignored_files_never_enter_manifest(en
         "C:/x",
         "a\\b",
         "a/.git/config",
+        ".workspace-meta/state",
         ".sdd/state",
         "CON.txt",
         "a//b",
@@ -785,7 +786,7 @@ async def test_committed_undo_recovers_delivery_and_cleanup(environment, tmp_pat
     assert db.query(ChatMessage.id).all() == [("keep",)]
     assert file.read_bytes() == baseline and session_path.read_bytes() == session_prefix
     assert not checkpoint.exists()
-    task = db.get(SddTask, "t")
+    task = db.get(Task, "t")
     assert task.session_id == "session"
     state = service.get_state(db, task)
     assert state["sync_phase"] == "DELIVERY_PENDING" and state["recovery_kind"] is None
@@ -920,7 +921,7 @@ def _git_link_placeholder(environment, *, commit=True):
     git(root, "update-index", "--add", "--cacheinfo", "120000", blob, "linked.txt")
     if commit:
         git(root, "commit", "-m", "tracked link placeholder")
-        db.get(SddTaskRepository, "api").base_commit_sha = git(root, "rev-parse", "HEAD")
+        db.get(TaskRepository, "api").base_commit_sha = git(root, "rev-parse", "HEAD")
         db.commit()
     return root
 

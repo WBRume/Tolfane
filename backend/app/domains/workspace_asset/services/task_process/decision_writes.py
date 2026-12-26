@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.domains.asset.services import decision_service
 from app.domains.workspace_asset.models.workspace_asset import (
+    Decision,
     DecisionStatus,
-    SddDecision,
     TaskProcessAuditAction,
     TaskProcessRecordType,
 )
@@ -65,7 +65,7 @@ def create_decision(
         )
     except decision_service.DecisionSourceError as exc:
         raise WorkspaceAssetError(str(exc), status_code=exc.status_code) from exc
-    decision = SddDecision(
+    decision = Decision(
         workspace_id=workspace_id,
         task_id=task_id,
         requirement_id=payload.requirement_id,
@@ -150,8 +150,8 @@ def update_decision(
     payload: DecisionUpdateRequest,
 ) -> None:
     decision = (
-        db.query(SddDecision)
-        .filter(SddDecision.workspace_id == workspace_id, SddDecision.task_id == task_id, SddDecision.id == decision_id)
+        db.query(Decision)
+        .filter(Decision.workspace_id == workspace_id, Decision.task_id == task_id, Decision.id == decision_id)
         .first()
     )
     if not decision:

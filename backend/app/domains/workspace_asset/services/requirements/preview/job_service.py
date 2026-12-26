@@ -11,15 +11,15 @@ from typing import Any
 
 from sqlalchemy.orm import Session, selectinload
 
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services.jobs.registry import runtime as ai_job_runtime
 from app.domains.auth.models.user import Workspace
 from app.domains.workspace_asset.models.workspace_asset import (
     RequirementAuditAction,
+    RequirementImportBatch,
     RequirementImportBatchStatus,
+    RequirementImportItem,
     RequirementImportItemStatus,
-    SddRequirementImportBatch,
-    SddRequirementImportItem,
 )
 from app.domains.workspace_asset.schemas.workspace_asset import (
     RequirementPreviewJobResponse,
@@ -53,11 +53,11 @@ def workspace_project_path_or_error(db: Session, workspace_id: str) -> str:
     return os.path.abspath(project_path)
 
 
-def get_import_batch(db: Session, workspace_id: str, batch_id: str) -> SddRequirementImportBatch | None:
+def get_import_batch(db: Session, workspace_id: str, batch_id: str) -> RequirementImportBatch | None:
     return (
-        db.query(SddRequirementImportBatch)
-        .options(selectinload(SddRequirementImportBatch.items))
-        .filter(SddRequirementImportBatch.workspace_id == workspace_id, SddRequirementImportBatch.id == batch_id)
+        db.query(RequirementImportBatch)
+        .options(selectinload(RequirementImportBatch.items))
+        .filter(RequirementImportBatch.workspace_id == workspace_id, RequirementImportBatch.id == batch_id)
         .first()
     )
 
@@ -77,9 +77,9 @@ def create_requirement_preview_batch(
     audit_action: RequirementAuditAction,
     requirement_id: str | None = None,
     reason: str | None = None,
-) -> SddRequirementImportBatch:
+) -> RequirementImportBatch:
     """落一条 PREVIEW 批次与全部预览条目，并写 preview 创建审计。"""
-    batch = SddRequirementImportBatch(
+    batch = RequirementImportBatch(
         workspace_id=workspace_id,
         created_by_id=actor_id,
         source_kind=clean_optional(source_kind, limit=80) or "document",
@@ -96,7 +96,7 @@ def create_requirement_preview_batch(
     db.flush()
     for item_data in items:
         db.add(
-            SddRequirementImportItem(
+            RequirementImportItem(
                 workspace_id=workspace_id,
                 batch_id=batch.id,
                 title=item_data["title"],
@@ -123,7 +123,7 @@ def create_requirement_preview_batch(
     return batch
 
 
-def preview_job_response(db: Session, job: SddAiJob) -> RequirementPreviewJobResponse:
+def preview_job_response(db: Session, job: AiJob) -> RequirementPreviewJobResponse:
     context = job.context_json if isinstance(job.context_json, dict) else {}
     batch = None
     batch_id = str(context.get("preview_batch_id") or "").strip()
@@ -164,13 +164,13 @@ def list_active_requirement_preview_jobs(
 ) -> list[RequirementPreviewJobResponse]:
     """浮窗刷新恢复：当前用户名下未终态的 requirement preview 作业。"""
     jobs = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.creator_id == creator_id,
-            SddAiJob.queue_key.like(f"{REQUIREMENT_PREVIEW_QUEUE_PREFIX}%"),
-            SddAiJob.status.in_([AiJobStatus.PENDING, AiJobStatus.RUNNING]),
+            AiJob.creator_id == creator_id,
+            AiJob.queue_key.like(f"{REQUIREMENT_PREVIEW_QUEUE_PREFIX}%"),
+            AiJob.status.in_([AiJobStatus.PENDING, AiJobStatus.RUNNING]),
         )
-        .order_by(SddAiJob.created_at.desc())
+        .order_by(AiJob.created_at.desc())
         .limit(max(1, min(int(limit or 20), 100)))
         .all()
     )
@@ -179,10 +179,10 @@ def list_active_requirement_preview_jobs(
 
 def get_requirement_preview_job(db: Session, workspace_id: str, job_id: str) -> RequirementPreviewJobResponse | None:
     job = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.workspace_id == workspace_id,
-            SddAiJob.id == job_id,
+            AiJob.workspace_id == workspace_id,
+            AiJob.id == job_id,
         )
         .first()
     )
@@ -216,7 +216,7 @@ def create_requirement_import_preview_job(
     project_path = workspace_project_path_or_error(db, workspace_id)
     from .hosted import specification
 
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=None,
         asset_id=None,
@@ -265,13 +265,13 @@ def create_requirement_split_preview_job(
     # 回收尚未完成时再次发起拆分，直接复用未收敛的旧作业，绝不并行拉起
     # 第二个 CLI（旧 CLI 的进程树可能尚未确认死亡）。
     unconverged = (
-        db.query(SddAiJob)
+        db.query(AiJob)
         .filter(
-            SddAiJob.workspace_id == workspace_id,
-            SddAiJob.queue_key == f"{REQUIREMENT_PREVIEW_QUEUE_PREFIX}{workspace_id}",
-            SddAiJob.status.notin_(list(FINAL_STATUSES)),
+            AiJob.workspace_id == workspace_id,
+            AiJob.queue_key == f"{REQUIREMENT_PREVIEW_QUEUE_PREFIX}{workspace_id}",
+            AiJob.status.notin_(list(FINAL_STATUSES)),
         )
-        .order_by(SddAiJob.created_at.desc())
+        .order_by(AiJob.created_at.desc())
         .all()
     )
     for stale in unconverged:
@@ -284,7 +284,7 @@ def create_requirement_split_preview_job(
     project_path = workspace_project_path_or_error(db, workspace_id)
     from .hosted import specification
 
-    job = SddAiJob(
+    job = AiJob(
         workspace_id=workspace_id,
         task_id=None,
         asset_id=None,

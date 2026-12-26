@@ -15,11 +15,11 @@ import type {
   ChangeProposalFile,
   ChangeProposalRepoPatch,
 } from '@/types/agent'
-import type { DesktopRepoMapping } from '@/types/sddDesktop'
+import type { DesktopRepoMapping } from '@/types/desktop'
 import { getApiServerUrl, setApiServerUrl } from '@/utils/api'
 import { readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
 import { remoteUrlsMatch } from '@/composables/local-agent/localAgentUtils'
-import { getSddDesktop, isDesktop } from '@/utils/runtime'
+import { getDesktopApi, isDesktop } from '@/utils/runtime'
 import { normalizeRemoteUrl } from '@/composables/local-agent/localAgentUtils'
 import { chooseGitRemote, getLocalGitRemotes } from '@/composables/local-agent/localGitRemotes'
 
@@ -39,7 +39,7 @@ const keyFor = (remote: string) => normalizeRemoteUrl(remote)
 
 export const useLocalAgentStore = defineStore('localAgent', () => {
   const authStore = useAuthStore()
-  const desktop = getSddDesktop()
+  const desktop = getDesktopApi()
   const desktopAvailable = computed(() => isDesktop() && Boolean(desktop))
 
   const initialized = ref(false)

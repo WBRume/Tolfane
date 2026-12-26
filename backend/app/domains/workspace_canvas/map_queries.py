@@ -2,12 +2,12 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
-from app.domains.case_center.models.case import SddCase
+from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, Asset
+from app.domains.case_center.models.case import Case
 from app.domains.diagnosis_playbook.models import CasePlaybookLink
-from app.domains.task.models.task import SddTask, TaskType
-from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
-from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.domains.task.models.task import Task, TaskType
+from app.domains.workspace_asset.models.requirement_document import RequirementDocumentLink
+from app.domains.workspace_asset.models.workspace_asset import Requirement, TaskRequirement
 from app.domains.workspace_canvas import relations, sources, tree_children
 from app.domains.workspace_canvas.quarter_calendar import FiscalCalendar
 from app.domains.workspace_canvas.schemas import CanvasAssetWindow, SourceReference, VisibleAsset
@@ -58,9 +58,9 @@ class Nearby:
             self.refs[(order, identifier)] = sources.reference_for(kind, identifier)
 
     def requirement(self, rid: str):
-        requirement = SddRequirement
-        task_link = SddTaskRequirement
-        document_link = SddRequirementDocumentLink
+        requirement = Requirement
+        task_link = TaskRequirement
+        document_link = RequirementDocumentLink
         own = self.db.query(requirement).filter(requirement.id == rid, requirement.workspace_id == self.workspace_id)
         self.add("requirement", requirement.parent_requirement_id, own)
         self.add("requirement", requirement.predecessor_id, own)
@@ -90,7 +90,7 @@ class Nearby:
         self.add("document", document_link.task_asset_id, links)
 
     def task(self, tid: str):
-        task_link = SddTaskRequirement
+        task_link = TaskRequirement
         self.add(
             "requirement",
             task_link.requirement_id,
@@ -98,47 +98,47 @@ class Nearby:
         )
         self.add(
             "document",
-            SddAsset.id,
-            self.db.query(SddAsset).filter(
-                SddAsset.task_id == tid,
-                SddAsset.workspace_id == self.workspace_id,
-                SddAsset.asset_type.in_(DOCUMENT_ASSET_TYPES),
+            Asset.id,
+            self.db.query(Asset).filter(
+                Asset.task_id == tid,
+                Asset.workspace_id == self.workspace_id,
+                Asset.asset_type.in_(DOCUMENT_ASSET_TYPES),
             ),
         )
         self.add(
             "case",
-            SddCase.id,
-            self.db.query(SddCase).filter(SddCase.source_task_id == tid, SddCase.workspace_id == self.workspace_id),
+            Case.id,
+            self.db.query(Case).filter(Case.source_task_id == tid, Case.workspace_id == self.workspace_id),
         )
-        guide = SddTask.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string()
+        guide = Task.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string()
         self.add(
             "playbook",
             guide,
-            self.db.query(SddTask).filter(SddTask.id == tid, SddTask.workspace_id == self.workspace_id),
+            self.db.query(Task).filter(Task.id == tid, Task.workspace_id == self.workspace_id),
         )
 
     def document(self, did: str, native: bool):
-        link = SddRequirementDocumentLink
+        link = RequirementDocumentLink
         column = link.document_id if native else link.task_asset_id
         self.add("requirement", link.requirement_id, self.db.query(link).filter(column == did))
         if not native:
             self.add(
                 "task",
-                SddAsset.task_id,
-                self.db.query(SddAsset).filter(SddAsset.id == did, SddAsset.workspace_id == self.workspace_id),
+                Asset.task_id,
+                self.db.query(Asset).filter(Asset.id == did, Asset.workspace_id == self.workspace_id),
             )
 
     def case(self, cid: str):
         self.add(
             "task",
-            SddCase.source_task_id,
-            self.db.query(SddCase)
-            .join(SddTask, SddTask.id == SddCase.source_task_id)
+            Case.source_task_id,
+            self.db.query(Case)
+            .join(Task, Task.id == Case.source_task_id)
             .filter(
-                SddCase.id == cid,
-                SddCase.workspace_id == self.workspace_id,
-                SddTask.workspace_id == self.workspace_id,
-                SddTask.task_type == TaskType.DIAGNOSIS,
+                Case.id == cid,
+                Case.workspace_id == self.workspace_id,
+                Task.workspace_id == self.workspace_id,
+                Task.task_type == TaskType.DIAGNOSIS,
             ),
         )
         self.add(

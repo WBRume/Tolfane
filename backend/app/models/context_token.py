@@ -1,4 +1,4 @@
 from app.domains.task.models.context_token import (  # noqa: F401
-    SddContextTokenSegment,
-    SddContextTokenSnapshot,
+    ContextTokenSegment,
+    ContextTokenSnapshot,
 )

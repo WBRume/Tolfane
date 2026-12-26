@@ -17,7 +17,7 @@ def _crlf_checkout_paths(root, commit, names):
     """Read pinned checkout attributes without running clean/smudge filters."""
     if not names:
         return set()
-    with tempfile.TemporaryDirectory(prefix="tf-review-attributes-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="workspace-review-attributes-") as temporary:
         options = {
             "cwd": str(root),
             "env_extra": {"GIT_INDEX_FILE": str(Path(temporary) / "index"), "GIT_ATTR_NOSYSTEM": "1"},
@@ -143,7 +143,7 @@ def _ignored_at_checkpoint(names, entries, untracked):
     """
     if not untracked:
         return set()
-    with tempfile.TemporaryDirectory(prefix="tf-review-ignore-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="workspace-review-ignore-") as temporary:
         rules = {name: item for name, item in names.items() if Path(name).name == ".gitignore"}
         for directory in {item["git_dir"] for item in rules.values()}:
             group = {name: item for name, item in rules.items() if item["git_dir"] == directory}

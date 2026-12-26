@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
-from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
+from app.domains.asset.models.asset import Asset, AssetType, AssetVersion
 from app.domains.asset.routers import assets as asset_assets
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
 
@@ -16,7 +16,7 @@ def _seed_pdf_asset(db, tmp_path):
     task.project_path = str(tmp_path)
     pdf_path = tmp_path / "spec.pdf"
     pdf_path.write_bytes(b"%PDF-1.4 test-bytes")
-    asset = SddAsset(
+    asset = Asset(
         task_id=task.id,
         workspace_id=task.workspace_id,
         creator_id=task.creator_id,
@@ -28,7 +28,7 @@ def _seed_pdf_asset(db, tmp_path):
     )
     db.add(asset)
     db.flush()
-    version = SddAssetVersion(
+    version = AssetVersion(
         asset_id=asset.id,
         version_no=1,
         original_path=str(pdf_path),

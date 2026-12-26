@@ -18,7 +18,7 @@ from app.agents.contract import (
     reset_agent_attempt_runtime,
 )
 from app.agents.errors import AgentError
-from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
+from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
 from app.domains.ai.services import ai_job_convergence_service as convergence
 from app.domains.ai.services.ai_job_convergence_service import REMOTE_STOP_UNCONFIRMED
 from app.domains.ai.services.jobs import attempts as ai_attempts
@@ -37,13 +37,13 @@ from tests.ai.jobs.ai_job_test_utils import (
 
 def test_claim_persists_execution_kind_for_task_backend(monkeypatch):
     from app.domains.auth.models.user import User, Workspace
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     factory = _session_factory()
     db = factory()
     user = User(id="user-1", email="c@example.com", hashed_password="x", display_name="C")
     workspace = Workspace(id="ws-1", name="W", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id="ws-1",
         creator_id="user-1",
@@ -52,7 +52,7 @@ def test_claim_persists_execution_kind_for_task_backend(monkeypatch):
         status="RUNNING",
         agent_backend="opencode",
     )
-    job = SddAiJob(
+    job = AiJob(
         id="convergence-job",
         workspace_id="ws-1",
         task_id="task-1",
@@ -68,7 +68,7 @@ def test_claim_persists_execution_kind_for_task_backend(monkeypatch):
     job_id = ai_store.take_next_pending_job_id_sync("TASK_CHAT:task-1")
 
     assert job_id == "convergence-job"
-    claimed = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    claimed = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     # 必须断言显式 execution kind，而不是“PID 为空”。
     assert claimed.process_execution_kind == EXECUTION_KIND_REMOTE_SESSION
     assert claimed.process_pid is None
@@ -76,13 +76,13 @@ def test_claim_persists_execution_kind_for_task_backend(monkeypatch):
 
 def test_claim_persists_local_kind_for_claude_backend(monkeypatch):
     from app.domains.auth.models.user import User, Workspace
-    from app.domains.task.models.task import SddTask
+    from app.domains.task.models.task import Task
 
     factory = _session_factory()
     db = factory()
     user = User(id="user-1", email="c@example.com", hashed_password="x", display_name="C")
     workspace = Workspace(id="ws-1", name="W", owner_id=user.id)
-    task = SddTask(
+    task = Task(
         id="task-1",
         workspace_id="ws-1",
         creator_id="user-1",
@@ -91,7 +91,7 @@ def test_claim_persists_local_kind_for_claude_backend(monkeypatch):
         status="RUNNING",
         agent_backend="claude-code",
     )
-    job = SddAiJob(
+    job = AiJob(
         id="convergence-job",
         workspace_id="ws-1",
         task_id="task-1",
@@ -107,7 +107,7 @@ def test_claim_persists_local_kind_for_claude_backend(monkeypatch):
     job_id = ai_store.take_next_pending_job_id_sync("TASK_CHAT:task-1")
 
     assert job_id == "convergence-job"
-    claimed = db.query(SddAiJob).filter(SddAiJob.id == "convergence-job").first()
+    claimed = db.query(AiJob).filter(AiJob.id == "convergence-job").first()
     assert claimed.process_execution_kind == EXECUTION_KIND_LOCAL_PROCESS
 
 

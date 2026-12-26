@@ -4,7 +4,7 @@ from base64 import b64encode
 
 from sqlalchemy.orm import Session
 
-from app.domains.asset.models.asset import SddAssetResolutionProposal
+from app.domains.asset.models.asset import AssetResolutionProposal
 from app.domains.asset.schemas.asset import AssetManualEditBlockRequest, AssetResolutionApplyRequest
 from app.domains.asset.services import asset_discussion_service, asset_resolution_service, asset_service
 from app.domains.asset.services.document import repository
@@ -31,10 +31,10 @@ def apply_resolution(
         raise ReviewError(status_code=404, detail="Thread not found")
 
     proposal = (
-        db.query(SddAssetResolutionProposal)
+        db.query(AssetResolutionProposal)
         .filter(
-            SddAssetResolutionProposal.id == data.proposal_id,
-            SddAssetResolutionProposal.thread_id == thread.id,
+            AssetResolutionProposal.id == data.proposal_id,
+            AssetResolutionProposal.thread_id == thread.id,
         )
         .first()
     )

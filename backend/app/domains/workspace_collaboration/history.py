@@ -3,8 +3,8 @@
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User
-from app.domains.task.models.task_repository import SddTaskRepository
-from app.domains.workspace_asset.models.workspace_asset import HumanDeltaStatus, SddHumanDelta
+from app.domains.task.models.task_repository import TaskRepository
+from app.domains.workspace_asset.models.workspace_asset import HumanDelta, HumanDeltaStatus
 
 from .models import CollaborationHandoff
 
@@ -13,7 +13,7 @@ def record_delta(db: Session, task, handoff: CollaborationHandoff) -> None:
     # The handoff and its task-detail index commit together. File bytes stay in
     # the immutable object store and are fetched only when a file is opened.
     db.add(
-        SddHumanDelta(
+        HumanDelta(
             workspace_id=task.workspace_id,
             task_id=task.id,
             created_by_id=handoff.actor_user_id,
@@ -39,8 +39,8 @@ def list_changes(db: Session, task_id: str, page: int, page_size: int) -> dict:
     rows = {row.id: row for row in query.filter(CollaborationHandoff.id.in_(ids))} if ids else {}
     users = dict(db.query(User.id, User.display_name).filter(User.id.in_({row.actor_user_id for row in rows.values()})))
     delta_ids = dict(
-        db.query(SddHumanDelta.collaboration_handoff_id, SddHumanDelta.id).filter(
-            SddHumanDelta.task_id == task_id, SddHumanDelta.collaboration_handoff_id.in_(ids)
+        db.query(HumanDelta.collaboration_handoff_id, HumanDelta.id).filter(
+            HumanDelta.task_id == task_id, HumanDelta.collaboration_handoff_id.in_(ids)
         )
     )
     items = []
@@ -66,7 +66,7 @@ def change_detail(db: Session, task_id: str, handoff_id: str) -> dict:
     row = db.query(CollaborationHandoff).filter_by(task_id=task_id, id=handoff_id).first()
     if row is None:
         raise CollaborationError("HANDOFF_NOT_FOUND", "Local change record not found", 404)
-    repositories = {repo.id: repo for repo in db.query(SddTaskRepository).filter_by(task_id=task_id)}
+    repositories = {repo.id: repo for repo in db.query(TaskRepository).filter_by(task_id=task_id)}
     files = []
     for changed_repo in row.repository_deltas_json:
         repo_id = changed_repo["task_repository_id"]

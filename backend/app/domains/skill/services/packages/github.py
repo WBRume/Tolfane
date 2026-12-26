@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User
-from app.domains.skill.models.skill import SddSkill, SddSkillVersion
+from app.domains.skill.models.skill import Skill, SkillVersion
 from app.domains.skill.services.catalog import creation as skill_catalog_creation
 from app.domains.skill.services.catalog import policy as skill_catalog_policy
 from app.domains.skill.services.packages import git as git_service
@@ -31,8 +31,8 @@ def import_skill_from_github(
     dimension_value: str,
     workspace_id: str | None,
     follow_official_source: bool = False,
-    before_commit: Callable[[SddSkill], None] | None = None,
-) -> SddSkill:
+    before_commit: Callable[[Skill], None] | None = None,
+) -> Skill:
     dimension, target_workspace_id = skill_catalog_policy._resolve_creation_target_scope(
         db,
         user_id=user.id,
@@ -81,7 +81,7 @@ def import_skill_from_github(
                 skill.source_commit_sha = source_commit_sha
                 skill.source_last_synced_at = datetime.utcnow()
 
-            def _import_layout(created_skill: SddSkill) -> None:
+            def _import_layout(created_skill: Skill) -> None:
                 storage_service.import_package_from_directory(
                     skill=created_skill,
                     source_dir=source_skill_dir,
@@ -104,10 +104,10 @@ def import_skill_from_github(
 def sync_skill_from_official_source(
     db: Session,
     user: User,
-    skill: SddSkill,
+    skill: Skill,
     *,
     context_workspace_id: str,
-) -> tuple[SddSkillVersion | None, bool]:
+) -> tuple[SkillVersion | None, bool]:
     if not skill_catalog_policy.can_manage_skill(db, skill, user):
         raise PermissionError("No permission to sync this skill")
     if not skill_catalog_policy.ensure_skill_visible_in_workspace(skill, context_workspace_id):
@@ -140,7 +140,7 @@ def sync_skill_from_official_source(
 
             sync_note = f"Sync from GitHub: {skill.source_repo_url}#{relative_source}"
             commit_meta = git_service.commit_all(repo_path, sync_note)
-            version: SddSkillVersion | None = None
+            version: SkillVersion | None = None
             if commit_meta:
                 version = skill_packages_versions.record_published_version(
                     db,

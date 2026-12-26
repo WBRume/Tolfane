@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User, WorkspaceMember
-from app.domains.skill.models.skill import SddSkill, SkillDimension
+from app.domains.skill.models.skill import Skill, SkillDimension
 from app.domains.skill.services.packages import storage as storage_service
 from app.domains.workspace.services import workspace_service
 
@@ -46,7 +46,7 @@ def _normalize_manifest_path(value: str | None) -> str:
     return storage_service.normalize_relative_path(normalized)
 
 
-def can_manage_skill(db: Session, skill: SddSkill, user: User) -> bool:
+def can_manage_skill(db: Session, skill: Skill, user: User) -> bool:
     if skill.creator_id == user.id:
         return True
     if skill.workspace_id:
@@ -54,16 +54,16 @@ def can_manage_skill(db: Session, skill: SddSkill, user: User) -> bool:
     return False
 
 
-def is_source_locked_skill(skill: SddSkill) -> bool:
+def is_source_locked_skill(skill: Skill) -> bool:
     return bool(getattr(skill, "source_locked", False))
 
 
-def _ensure_not_source_locked(skill: SddSkill) -> None:
+def _ensure_not_source_locked(skill: Skill) -> None:
     if is_source_locked_skill(skill):
         raise PermissionError("This skill follows an official GitHub source and cannot be edited manually")
 
 
-def ensure_skill_visible_in_workspace(skill: SddSkill, workspace_id: str) -> bool:
+def ensure_skill_visible_in_workspace(skill: Skill, workspace_id: str) -> bool:
     dimension = skill.dimension.value if hasattr(skill.dimension, "value") else str(skill.dimension)
     if dimension == SkillDimension.GLOBAL.value:
         return True
@@ -90,7 +90,7 @@ def _resolve_creation_target_scope(
     return dimension, target_workspace_id
 
 
-def can_review_skill(db: Session, user: User, workspace_id: str, skill: SddSkill) -> bool:
+def can_review_skill(db: Session, user: User, workspace_id: str, skill: Skill) -> bool:
     if skill.dimension == SkillDimension.WORKSPACE:
         if skill.workspace_id != workspace_id:
             return False
@@ -102,7 +102,7 @@ def _resolve_review_workspace_id(
     db: Session,
     user: User,
     context_workspace_id: str,
-    skill: SddSkill,
+    skill: Skill,
 ) -> str:
     if skill.dimension == SkillDimension.WORKSPACE:
         if skill.workspace_id != context_workspace_id:

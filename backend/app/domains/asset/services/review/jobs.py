@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.domains.ai.models.ai_job import SddAiJob
+from app.domains.ai.models.ai_job import AiJob
 from app.domains.ai.services.jobs import constants as ai_job_constants
 from app.domains.ai.services.jobs.store import create_asset_thread_job, serialize_job
 from app.domains.asset.models.asset import (
+    AssetResolutionProposal,
     AssetResolutionProposalStatus,
     AssetThreadMessageRole,
-    SddAssetResolutionProposal,
 )
 from app.domains.asset.schemas.asset import AssetJointProposalCreateRequest
 from app.domains.asset.services import asset_discussion_service, asset_service
@@ -22,10 +22,10 @@ from app.domains.asset.services.review.errors import ReviewError
 from app.domains.task.services import task_cli_state_service
 
 
-def _revision_jobs_for_thread(db: Session, thread_id: str) -> list[SddAiJob]:
+def _revision_jobs_for_thread(db: Session, thread_id: str) -> list[AiJob]:
     return (
-        db.query(SddAiJob)
-        .filter(SddAiJob.thread_id == thread_id, SddAiJob.status.in_(ai_job_constants.ACTIVE_STATUSES))
+        db.query(AiJob)
+        .filter(AiJob.thread_id == thread_id, AiJob.status.in_(ai_job_constants.ACTIVE_STATUSES))
         .populate_existing()
         .all()
     )
@@ -150,10 +150,10 @@ def create_resolution_rewrite_job(
     )
     proposal_id = str(context_json.get("proposal_id") or "").strip() or None
     proposal = (
-        db.query(SddAssetResolutionProposal)
+        db.query(AssetResolutionProposal)
         .filter(
-            SddAssetResolutionProposal.id == proposal_id,
-            SddAssetResolutionProposal.thread_id == thread.id,
+            AssetResolutionProposal.id == proposal_id,
+            AssetResolutionProposal.thread_id == thread.id,
         )
         .populate_existing()
         .first()
