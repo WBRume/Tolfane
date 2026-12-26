@@ -1,7 +1,7 @@
 import type { DeliveryPlan, JointAssessment, LocalCollaborationStatus } from '@/types/collaboration'
 
 export function hasJointReceipt(joint: JointAssessment, phase: string, local?: LocalCollaborationStatus | null) {
-  if (phase !== 'READY' || !joint.allow || !local) return false
+  if (local?.state === 'RECOVERY_REQUIRED' || local?.conflicts?.length || phase !== 'READY' || !joint.allow || !local) return false
   const onBase = local.baseline?.snapshot_id === joint.snapshot_id
   if (!joint.delivery) return onBase
   return joint.delivery.repositories.length > 0 && joint.delivery.repositories.every(repo => {
@@ -71,7 +71,7 @@ export function deliveryStatusMeta(plan: DeliveryPlan): { tone: DeliveryTone; ba
     case 'waiting':
       return { tone: 'is-amber', badge: '建议后置合入' }
     case 'ready':
-      if (deliveryHasRebased(plan)) return { tone: 'is-blue', badge: '已更新基线' }
+      if (deliveryHasRebased(plan)) return { tone: 'is-blue', badge: '待更新目录' }
       if (plan.repositories.some(repo => repo.limited)) return { tone: 'is-amber', badge: '待核对顺序' }
       return { tone: 'is-emerald', badge: '合并检查通过' }
     case 'merged':

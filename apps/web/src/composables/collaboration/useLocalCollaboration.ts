@@ -11,7 +11,7 @@ import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } f
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { expandManifest, expandStatus, manifestDelta } from '@contracts/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
-import { deliveryHasRebased, hasJointReceipt } from './delivery'
+import { hasJointReceipt } from './delivery'
 
 const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
@@ -57,7 +57,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const driver = computed(() => state.value?.driver_user_id === auth.user?.id && state.value?.client_id === identity.client_id && state.value?.instance_id === identity.instance_id)
   const remoteSender = computed(() => !desktop && state.value?.driver_user_id === auth.user?.id && state.value?.driver_connected === true)
   const canReconnect = computed(() => available && enabled.value && state.value?.driver_user_id === auth.user?.id && (driver.value || state.value?.driver_connected === false))
-  const phase = computed(() => busy.value && !enabled.value ? 'ENABLING' : state.value?.sync_phase || 'DISABLED')
+  const phase = computed(() => busy.value && !enabled.value ? 'ENABLING' : local.value?.conflicts?.length && state.value?.sync_phase === 'READY' ? 'CONFLICT_PENDING' : state.value?.sync_phase || 'DISABLED')
   const label = computed(() => (preparationRequired.value ? t('collaboration.preparationRequired') : deliveryRetryRequired.value && !busy.value ? t('collaboration.deliveryRetryRequired') : t(`collaboration.phases.${phase.value}`, phase.value)) + (phase.value === 'READY' && local.value?.local_changes?.length ? ` · ${t('collaboration.localCount', { count: local.value.local_changes.length })}` : ''))
   const held = computed(() => state.value?.joint?.allow === false && phase.value === 'DELIVERY_PENDING')
   const blocked = computed(() => supported.value && (busy.value || leaving.value || (participating.value || remoteSender.value) && (loading.value || enabled.value && (preparationRequired.value || Boolean(error.value) || local.value?.state === 'RECOVERY_REQUIRED' || (!driver.value && !remoteSender.value) || state.value?.driver_connected === false || (!held.value && !['READY', 'DISABLED'].includes(phase.value))))))
@@ -190,6 +190,22 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     catch (reason) { if (missingBinding(reason, taskId)) return null; throw reason }
   }
 
+  const dedicated = new Map<string, string>()
+  async function dedicate(repositoryId: string) {
+    const row = mappedRepositories().find(r => r.task_repository_id === repositoryId)
+    if (!row || busy.value) return
+    const token = generation
+    busy.value = true
+    try {
+      const path = await native<string>('dedicate', { task_id: String(options.task()?.id), repositories: [row] })
+      check(token)
+      dedicated.set(repositoryId, path)
+      await loadMappings()
+      await inspectMappings(token)
+      error.value = ''
+    } catch (reason) { if (token === generation) error.value = describeError(reason) }
+    finally { if (token === generation) busy.value = false }
+  }
   async function loadMappings() {
     const token = generation, wsId = options.workspaceId()
     mappingsDirty = false
@@ -198,9 +214,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     for (const repo of state.value?.repositories || []) {
       const mapping = await loadLocalRepoMapping(desktop?.config, wsId, repo, preferences)
       check(token)
-      if (mapping) next[repo.task_repository_id] = mapping
+      if (mapping) next[repo.task_repository_id] = { ...mapping, local_path: dedicated.get(repo.task_repository_id) || mapping.local_path }
     }
-    mappings.value = next
     if (available && (!nativeIdentityReady || !directories.value)) {
       const described = await native<NonNullable<typeof directories.value> & { client_id?: string; instance_id?: string }>('describe', { task_id: String(options.task()?.id), directory_mode: 'MAPPED', repositories: (state.value?.repositories || []).map(repo => ({ ...repo, ...next[repo.task_repository_id] })) })
       check(token); directories.value = described
@@ -211,6 +226,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       local.value = await readBinding()
       check(token); bindingMetadataLoaded = true
     }
+    for (const row of local.value?.repositories || []) {
+      if (!row.generation || local.value?.released && !local.value.suspended) continue
+      next[row.task_repository_id] = { local_path: row.local_worktree_path, configured_git_url: row.configured_git_url || row.repo_url }
+    }
+    mappings.value = next
   }
 
   function bindingPrepared(status: LocalCollaborationStatus | null) {
@@ -464,6 +484,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   async function refreshOnce() {
     const token = generation
     retryAt = 0
+    let acknowledgingInput = false
     let preparingId: string | null | undefined
     try {
       const next = await remote().state(); check(token)
@@ -517,19 +538,23 @@ function createController(options: { workspaceId: () => string; task: () => Reco
           && (!local.value?.baseline || local.value.baseline.workspace_revision < accepted.workspace_revision)) {
           const operationId = next.input_submission_id ? `handoff:${next.input_submission_id}` : localStorage.getItem(standaloneKey)
           if (!operationId) throw new Error('COLLABORATION_INPUT_RECEIPT_REQUIRED')
+          acknowledgingInput = true
           const advanced = await native<LocalCollaborationStatus>('accept_input', { task_id: accepted.task_id, operation_id: operationId, target: accepted }); check(token); local.value = advanced
+          acknowledgingInput = false
           if (!next.input_submission_id) localStorage.removeItem(standaloneKey)
         }
         input.value = accepted
       }
-      if (next.joint?.allow === false) return
+      // A verified input can be followed by a held output. Its review action
+      // must not inherit a transient error from the previous receipt.
+      if (next.joint?.allow === false) { error.value = ''; return }
       if (next.sync_phase === 'PREPARING') await prepareInput(token)
       else if (next.snapshot_id && next.snapshot_id !== lastTarget && ['DELIVERY_PENDING', 'CONFLICT_PENDING'].includes(next.sync_phase)) {
         await reconcile(await snapshot(next.snapshot_id), token)
       } else if (next.sync_phase === 'READY' && next.snapshot_id && next.joint?.accepted &&
-        next.joint.delivery && deliveryHasRebased(next.joint.delivery) && !hasJointReceipt(next.joint, next.sync_phase, local.value)) {
+        next.joint.delivery && !local.value?.conflicts?.length && !hasJointReceipt(next.joint, next.sync_phase, local.value)) {
         const manifest = await snapshot(next.snapshot_id)
-        check(token)
+        await cacheManifest(manifest, token); check(token)
         local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id,
           operation_id: 'pr-' + next.joint.version, target: manifest, preview: false })
         check(token)
@@ -546,7 +571,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         // A lock refusal has not consumed a write. A handoff timeout may have
         // committed it. Observe the authoritative submission before retrying
         // with the same frozen operation ID, never mark either as a failed cut.
-        if (taskBusy(reason) || (timedOut(reason) && (preparingId || loading.value))) {
+        if (taskBusy(reason) || (timedOut(reason) && (preparingId || acknowledgingInput || loading.value))) {
           retryAt = Date.now() + 1000
           return
         }
@@ -668,7 +693,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     try {
       if (!participating.value) await resumeForDownload(token)
       local.value = await native<LocalCollaborationStatus>('restore', { task_id: String(options.task()?.id), operation_id: crypto.randomUUID(), conflict_set_id: conflictSetId, decision, selected: selected.map(row => ({ task_repository_id: row.task_repository_id, path: row.path, expected_sha256: row.expected_sha256 ?? row.local?.sha256 ?? null })) })
-      check(token); if (participating.value) await receipt(state.value!.snapshot_id!, local.value, token)
+      check(token); if (participating.value && state.value?.sync_phase !== 'READY') await receipt(state.value!.snapshot_id!, local.value, token)
     } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally {
       try { if (!participating.value) await suspendLocal() } catch (reason) { error.value = describeError(reason) }
@@ -706,7 +731,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const operationId = localStorage.getItem(standaloneKey) || `manual-${crypto.randomUUID()}`, token = generation
     localStorage.setItem(standaloneKey, operationId); busy.value = true
     try {
-      const capture = await native<CollaborationCapture>('capture', { task_id: String(options.task()?.id), operation_id: operationId, include_objects: false, session_generation: state.value!.session_generation, session_revision: state.value!.session_revision })
+      const capture = await native<CollaborationCapture>('capture', { task_id: String(options.task()?.id), operation_id: operationId, include_drafts: true, include_objects: false, session_generation: state.value!.session_generation, session_revision: state.value!.session_revision })
       check(token); await uploadManifest(capture.manifest, token, new Map())
       const accepted = await remote().post('handoff', { ...fence(), operation_id: operationId, manifest: capture.manifest, input_cut_seq: capture.input_cut_seq ?? 0 }); check(token); state.value = accepted
       const manifest = await snapshot(accepted.input_snapshot_id!); check(token)
@@ -894,12 +919,13 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     localRefreshQueued = true
     void drainUpdates()
   })
-  const openDirectory = (repositoryId?: string) => {
-    const delivery = repositoryId && local.value?.deliveries?.[repositoryId]
-    if (delivery && state.value?.joint?.allow && state.value.joint.delivery?.repositories.some(r =>
-      r.repository === repositoryId && r.tree === delivery.tree && r.target === delivery.target)) return desktop?.system.openPath(delivery.path)
-    const path = repositoryId ? local.value?.repositories?.find(repo => repo.task_repository_id === repositoryId)?.local_worktree_path : local.value?.repositories?.[0]?.local_worktree_path
-    return path ? desktop?.system.openPath(path) : undefined
+  async function openDirectory(repositoryId?: string) {
+    const row = local.value?.repositories?.find(r => !repositoryId || r.task_repository_id === repositoryId)
+    if (!row) return
+    try {
+      const path = await native<string>('task_path', { task_id: local.value!.task_id, taskRepositoryId: row.task_repository_id, generation: row.generation, remoteUrl: row.repo_url })
+      await desktop?.system.openPath(path)
+    } catch { error.value = '任务目录或分支发生变化，请在仓库与版本中核对' }
   }
   const submissionMetadata = () => {
     // Only a persisted PREPARING state or explicit handoff may upload local input.
@@ -944,7 +970,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     clearInterval(branchClock)
     disposed = true; generation++; clearInterval(heartbeat); clearInterval(stageClock); stopMappingUpdates(); stopLocalUpdates?.()
   })
-  return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, view, handoffLocalChanges, listBackups, exportBackup }
+  return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, dedicate, view, handoffLocalChanges, listBackups, exportBackup }
 }
 type Controller = ReturnType<typeof createController>
 const controllers = new Map<string, { scope: EffectScope; controller: Controller; users: number }>()
@@ -1015,6 +1041,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     onEvent: (payload: Record<string, unknown>) => active.value?.onEvent(payload),
     onConnectionReady: (taskId: string) => active.value?.onConnectionReady(taskId),
     refreshComparison: async () => { await active.value?.refreshComparison() },
+    dedicate: async (id: string) => { await active.value?.dedicate(id) },
     checkMappings: async () => { await active.value?.checkMappings() }, selectMapping: async (repositoryId: string) => { await active.value?.selectMapping(repositoryId) },
     handoffLocalChanges: async () => { await active.value?.handoffLocalChanges() },
     listBackups: async () => active.value ? active.value.listBackups() : { backup_directory: '', backups: [] as CollaborationBackup[] }, exportBackup: async (backup: CollaborationBackup) => { await active.value?.exportBackup(backup) },

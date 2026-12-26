@@ -112,7 +112,7 @@ const canReceiveReviewed = computed(() =>
     && !joint.value.accepted
     && c.value.driver
     && c.value.participating
-    && ['DELIVERY_PENDING', 'READY'].includes(c.value.phase)
+    && ['DELIVERY_PENDING', 'READY', 'CONFLICT_PENDING'].includes(c.value.phase)
     && !ui.value?.setup
     && ui.value?.action === 'none',
   ),
@@ -232,7 +232,7 @@ const exports = proxyRefs(useTaskFileExport({
   scope: () => diffScope.value,
   files,
   visibleFiles: filteredFiles,
-  cloud: file => file.kind === 'cloud' ? file.right || file.left : review.value.cloud.get(file.key),
+  cloud: file => file.kind === 'conflicts' ? undefined : file.kind === 'cloud' ? file.right || file.left : review.value.cloud.get(file.key),
 }))
 const activeExport = computed(() => active.value && exports.entries.get(active.value.key))
 const activePath = computed(() => activeExport.value?.path || (active.value?.repo_slug ? `${active.value.repo_slug}/${active.value.path}` : active.value?.path) || '')
@@ -286,7 +286,8 @@ const restoreDescription = computed(() => pendingRestore.value?.conflicts.map(ro
   return `${repo?.repo_slug || row.task_repository_id}/${row.path}${!row.cloud ? ` · ${t('collaboration.delete')}` : ''}`
 }).join('\n') || '')
 const canReconnect = computed(() => c.value.canReconnect)
-const readComparisonText = computed(() => diffScope.value === 'round' && (downloadOnly.value || pair.value === 'local-cloud' || pair.value === 'auto' && active.value?.kind !== 'cloud')
+const readComparisonText = computed(() => Boolean(active.value && c.value.local?.deliveries?.[active.value.task_repository_id]?.owner?.[active.value.path] !== undefined)
+  || diffScope.value === 'round' && (downloadOnly.value || pair.value === 'local-cloud' || pair.value === 'auto' && active.value?.kind !== 'cloud')
   ? c.value.readText : props.reviewQuery.readText)
 const activeConflict = computed(() => c.value.conflicts.find(item => collaborationFileKey(item.task_repository_id, item.path) === active.value?.key))
 const deviceHint = computed(() => c.value.state?.driver_connected === false ? canReconnect.value ? 'reconnectHint' : 'reconnectElsewhereHint' : 'activeDeviceHint')
@@ -369,6 +370,7 @@ async function confirmRestore() {
       :active-version="reviewVersion"
       :joint="joint"
       :joint-label="jointLabel"
+      :installed="Boolean(joint && hasJointReceipt(joint, c.phase, c.local))"
       :can-receive-reviewed="canReceiveReviewed"
       :can-rework="canRework"
       :busy="c.busy"
@@ -415,7 +417,7 @@ async function confirmRestore() {
         >
           <span>{{ jointLabel }}</span>
         </button>
-        <button v-if="canReceiveReviewed" type="button" class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">接收到本机审阅</button>
+        <button v-if="canReceiveReviewed" type="button" class="btn-secondary btn-xs" :disabled="c.busy" @click="c.receiveReviewed()">{{ joint?.delivery?.repositories.some(r => r.base !== r.target) ? '保存后更新当前目录' : '接收到本机审阅' }}</button>
         <button v-if="canRework && joint" class="btn-secondary btn-xs" type="button" :disabled="c.busy" @click="reworkVersion = joint.version">退回本轮输入</button>
         <RepositoryUpdateEntry class="update-entry" :model="updates" @open="showRemoteChanges" />
       </div>

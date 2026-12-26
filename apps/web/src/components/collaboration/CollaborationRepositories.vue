@@ -22,7 +22,8 @@ const repos = computed(() => {
     baseline: repo.base_commit_sha, creation_baseline: repo.base_commit_sha,
   }))
   return versions.map(repo => ({ ...repo,
-    path: (!props.setup && c.value?.local?.repositories?.find(row => row.task_repository_id === repo.id)?.local_worktree_path)
+    binding: c.value?.local?.repositories?.find(row => row.task_repository_id === repo.id),
+    path: ( c.value?.local?.repositories?.find(row => row.task_repository_id === repo.id)?.local_worktree_path)
       || c.value?.mappings[repo.id]?.local_path || '',
     check: c.value?.mappingChecks.find(row => row.task_repository_id === repo.id),
     target: props.targets?.find(row => row.id === repo.id)?.target,
@@ -31,7 +32,7 @@ const repos = computed(() => {
 const allMapped = computed(() => repos.value.length > 0 && repos.value.every(repo => repo.path))
 const resumable = computed(() => Boolean(c.value?.local?.baseline && (!c.value.local.released || c.value.local.suspended)))
 const canPrepare = computed(() => c.value?.available && (!c.value.participating || c.value.preparationRequired))
-const problemText = (code: string) => t(code === 'HEAD_MISMATCH' ? 'collaboration.headMismatch' : code === 'WORKTREE_DIRTY' ? 'collaboration.worktreeDirty' : 'collaboration.ui.repoCheckError', { code })
+const problemText = (code: string) => code === 'DIRECTORY_BUSY' ? '该目录正由另一任务使用' : t(code === 'HEAD_MISMATCH' ? 'collaboration.headMismatch' : code === 'WORKTREE_DIRTY' ? 'collaboration.worktreeDirty' : 'collaboration.ui.repoCheckError', { code })
 watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.loading, ready => {
   if (ready && c.value && !c.value.busy && !c.value.mappingChecks.length) void c.value.checkMappings()
 }, { immediate: true })
@@ -68,7 +69,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
             <span class="context-label"><GitCommitHorizontal :size="14" />版本提交</span>
             <div class="commit-flow">
               <div class="commit-node" title="当前云端任务基准提交">
-                <span class="node-tag">基线 (Base)</span>
+                <span class="node-tag">云端基线</span>
                 <code class="commit-token" :title="repo.baseline">{{ repo.baseline.slice(0, 8) }}</code>
               </div>
               <template v-if="repo.target && repo.target !== repo.baseline">
@@ -86,20 +87,31 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
 
           <!-- 本地目录映射控制区 -->
           <div class="mapping-row">
-            <span class="context-label"><Monitor :size="14" />本地映射</span>
+            <span class="context-label"><Monitor :size="14" />{{ repo.binding ? '任务目录' : '本地映射' }}</span>
             <div class="path-control" :class="{ empty: !repo.path }">
               <span :title="repo.path" class="path-text">{{ repo.path || (c?.available ? '尚未关联本地仓库' : '在桌面端关联本地仓库') }}</span>
-              <button v-if="canPrepare" class="path-action" type="button" :disabled="c?.busy" :aria-label="`${repo.path ? '更换' : '选择'} ${repo.name} 本地仓库`" @click="c?.selectMapping(repo.id)">
+              <button v-if="canPrepare && !repo.binding" class="path-action" type="button" :disabled="c?.busy" :aria-label="`${repo.path ? '更换' : '选择'} ${repo.name} 本地仓库`" @click="c?.selectMapping(repo.id)">
                 <FolderOpen :size="13" />
                 <span>{{ repo.path ? '更换' : '选择目录' }}</span>
               </button>
-              <button v-else-if="c?.participating && c.driver && repo.path" class="path-action" type="button" @click="c.openDirectory(repo.id)">
+              <button v-else-if="c && repo.binding && repo.path" class="path-action" type="button" @click="c.openDirectory(repo.id)">
                 <FolderOpen :size="13" />
                 <span>打开</span>
               </button>
             </div>
           </div>
 
+          <div v-if="repo.binding?.task_branch" class="local-state">
+            <GitBranch :size="13" />
+            <code>{{ repo.binding.task_branch }}</code>
+            <span v-if="repo.binding.installed_head">本地交付基线 <code :title="repo.binding.installed_head">{{ repo.binding.installed_head.slice(0, 8) }}</code></span>
+            <span v-if="repo.binding.local_head && repo.binding.local_head !== repo.binding.installed_head">
+              本地提交 <code :title="repo.binding.local_head">{{ repo.binding.local_head.slice(0, 8) }}</code> 与任务一致
+            </span>
+            <span v-if="repo.binding.staging === 'partial'" class="staging-notice">有其他暂存内容，提交前请核对</span>
+            <span v-else-if="repo.binding.staging === 'exact'">暂存内容与任务一致</span>
+            <span v-else-if="repo.binding.staging === 'unstaged'">未暂存</span>
+          </div>
           <div v-if="setup && repo.path" class="local-state" :class="{ warning: repo.check?.errors.length }">
             <AlertCircle v-if="repo.check?.errors.length" :size="13" />
             <Check v-else-if="repo.check" :size="13" />
@@ -107,6 +119,8 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
             <span>{{ t(repo.check?.errors.length ? 'collaboration.ui.checkFailed' : resumable ? 'collaboration.session.resumeBaseline' : repo.check ? 'collaboration.ui.checkPassed' : 'collaboration.ui.notChecked') }}</span>
           </div>
 
+          <button v-if="c && setup && !repo.binding && repo.check?.errors.some(code => ['WORKTREE_DIRTY','DIRECTORY_BUSY','HEAD_MISMATCH'].includes(code))"
+            type="button" class="text-action" :disabled="c.busy" @click="c.dedicate(repo.id)">保留原目录，创建任务工作树</button>
           <details class="check-details">
             <summary><ChevronDown :size="12" />版本详情</summary>
             <dl>
@@ -396,11 +410,18 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
 }
 .local-state {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 5px 10px;
   margin: 2px 0 0 88px;
   font-size: 11px;
   color: #16a34a;
+}
+.staging-notice {
+  color: #b45309;
+  background: #fffbeb;
+  border-radius: 4px;
+  padding: 2px 6px;
 }
 .local-state.warning {
   color: #d97706;

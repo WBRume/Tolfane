@@ -20,13 +20,15 @@ type NodeState = 'merged' | 'current-ready' | 'current-waiting' | 'waiting' | 'u
 const props = defineProps<{
   plan: DeliveryPlan
   compact?: boolean
+  installed?: boolean
 }>()
 
 const expandedRepos = ref<Record<string, boolean>>({})
 
 const name = (id: string) => props.plan.names[id] || '关联任务'
-const title = computed(() => deliveryTitle(props.plan))
-const statusMeta = computed(() => deliveryStatusMeta(props.plan))
+const installed = computed(() => props.installed && props.plan.status === 'ready')
+const title = computed(() => installed.value ? '独立改动已在当前任务目录' : deliveryTitle(props.plan))
+const statusMeta = computed(() => installed.value ? { tone: 'is-emerald', badge: '已更新目录' } : deliveryStatusMeta(props.plan))
 
 const verdictLabel: Record<DeliveryTrial['status'], string> = {
   clean: '无文本冲突',
@@ -137,7 +139,7 @@ function isTrialsOpen(repository: string): boolean {
               <span
                 v-if="!compact && nodeState(repo, id) === 'current-ready'"
                 class="node-tag is-ready"
-              >当前 · 可接收本机</span>
+              >{{ installed ? '当前 · 已接收' : '当前 · 可接收本机' }}</span>
               <span
                 v-else-if="!compact && nodeState(repo, id) === 'current-waiting'"
                 class="node-tag is-current"

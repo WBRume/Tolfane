@@ -1,8 +1,12 @@
+mod advance;
 mod binding;
+pub use binding::task_path;
 mod delivery;
 mod merge;
 mod metadata;
+mod metrics;
 mod objects;
+mod projection;
 mod scan;
 mod transport;
 mod write;
@@ -88,6 +92,7 @@ impl Collaboration {
             .join(format!("{}.json", identifier(t)?)))
     }
     fn persist(&self, b: &Value) -> Result<()> {
+        let _span = metrics::phase("persist");
         save(self.file(s(&b["task_id"]))?, b)
     }
     fn bindings(&self) -> Result<Vec<Value>> {
@@ -119,6 +124,7 @@ impl Collaboration {
         Ok(json!({"managed_roots":roots}))
     }
     fn load(&self, t: &str) -> Result<Value> {
+        let _span = metrics::phase("binding");
         let file = self.file(t)?;
         if !file.try_exists()? {
             return Ok(Value::Null);
@@ -179,14 +185,25 @@ impl Collaboration {
         )
     }
     pub fn execute(&mut self, command: &Value) -> Result<Value> {
+        metrics::measure(&self.dir.clone(), s(&command["kind"]), || {
+            self.execute_inner(command)
+        })
+    }
+    fn execute_inner(&mut self, command: &Value) -> Result<Value> {
         let kind = s(&command["kind"]);
         let mut p = command["payload"].clone();
         if kind == "describe" {
             return self.describe(&p);
         }
-        let _lock = matches!(kind, "prepare" | "initialize" | "release" | "suspend")
-            .then(|| resources::REGISTRATION.lock());
-        if matches!(kind, "prepare" | "stage_mappings" | "inspect_mappings") {
+        let _lock = matches!(
+            kind,
+            "dedicate" | "prepare" | "initialize" | "release" | "suspend"
+        )
+        .then(|| resources::REGISTRATION.lock());
+        if matches!(
+            kind,
+            "dedicate" | "prepare" | "stage_mappings" | "inspect_mappings"
+        ) {
             identifier(s(&p["task_id"]))?;
             let mut list = vec![];
             if kind == "prepare" && p["directory_mode"] != "MAPPED" {
@@ -207,6 +224,7 @@ impl Collaboration {
         }
         self.index.metrics.clear();
         let mut result = self.dispatch(kind, &mut p);
+        let _transport = metrics::phase("encode");
         if matches!(kind, "prepare" | "initialize") {
             let sync = self.managed();
             if result.is_ok() {
@@ -250,6 +268,7 @@ impl Collaboration {
             "missing_objects" => {
                 return Ok(json!({"missing":self.objects.missing(arr(&p["sha256"]))?}))
             }
+            "dedicate" => return self.dedicate(p),
             "stage_mappings" | "inspect_mappings" => {
                 return self.mapping(p, kind == "stage_mappings")
             }
@@ -257,6 +276,10 @@ impl Collaboration {
         }
         let t = identifier(s(&p["task_id"]))?.to_owned();
         let mut b = self.load(&t)?;
+        self.recover_advance(&mut b)?;
+        if kind == "task_path" {
+            return Ok(json!(binding::resolve(&b, p)?));
+        }
         if kind == "cancel_checkout" {
             self.cuts.remove(&t);
             if b.is_null() {
@@ -328,7 +351,8 @@ impl Collaboration {
                 delivery::authorize(&b, m, g, "stage")?;
                 self.validate(&b, m, &b["baseline"])?;
                 let local = self.scan(&b, false)?;
-                let stage = delivery::stage(&b, m, g, local)?;
+                let _span = metrics::phase("stage");
+                let stage = delivery::stage(&b, m, g, local, &mut self.objects)?;
                 b["stagedDelivery"] = stage;
                 self.persist(&b)?;
                 Ok(json!({"version":g["version"]}))
@@ -393,7 +417,8 @@ impl Collaboration {
                 return Ok(v);
             }
         };
-        let received = transport::received(b);
+        let _span = metrics::phase("status");
+        let received = projection::materialize(&transport::received(b), &b["deliveries"]);
         v["state"] = json!(if !arr(&b["errors"]).is_empty() {
             "RECOVERY_REQUIRED"
         } else if !arr(&b["conflicts"]).is_empty() {
@@ -405,6 +430,13 @@ impl Collaboration {
         });
         v["local_changes"] = json!(transport::changes(&received, &local));
         v["local_scan_seq"] = self.sequence(b, &local)?;
+        for r in v["repositories"].as_array_mut().into_iter().flatten() {
+            if r["generation"].is_string() {
+                let tip = crate::git::git(path(r), &["rev-parse", "HEAD"])?;
+                r["staging"] = json!(advance::staging(r, &b["deliveries"][rid(r)], &tip)?);
+                r["local_head"] = json!(tip);
+            }
+        }
         v["manifest"] = local;
         v["received"] = received;
         v["scan_metrics"] = json!(self.index.metrics);
@@ -443,6 +475,9 @@ impl Collaboration {
                 );
                 m[field] = value.clone()
             }
+        }
+        if !reused && b["deliveries"].is_object() {
+            projection::capture(b, &mut m, &mut self.objects, p["include_drafts"] == true)?;
         }
         let delta = if saved["transfer_manifest"].is_object() {
             saved["transfer_manifest"].clone()
@@ -484,7 +519,11 @@ impl Collaboration {
                 }
             }
         }
-        let status = self.status(b, (!reused).then(|| m.clone()), false)?;
+        let status = self.status(
+            b,
+            (!reused && !b["deliveries"].is_object()).then(|| m.clone()),
+            false,
+        )?;
         Ok(
             json!({"manifest":if p["delta_transport"]==true{delta}else{m},"objects":objects,"input_cut_seq":seq,"status":status}),
         )

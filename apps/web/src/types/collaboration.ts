@@ -114,12 +114,12 @@ export type CollaborationState = {
   progress_seq?: number; progress_epoch?: string; final_progress_seq?: number
 }
 export type LocalCollaborationStatus = {
-  deliveries?: Record<string, { target: string; tree: string; path: string; branch: string; snapshot: string }>
+  deliveries?: Record<string, { target: string; tree: string; path: string; branch: string; snapshot: string; owner?: Record<string, CollaborationFile | null>; parent?: Record<string, CollaborationFile | null> }>
   released?: boolean; suspended?: boolean
   directory_mode?: 'MAPPED'
   transport?: { token: string; base_token?: string; bases?: Record<string, string> }
   task_id: string; binding_id?: string; task_root?: string
-  repositories?: Array<CollaborationRepository & { local_worktree_path: string; mapped_repo_root: string }>
+  repositories?: Array<CollaborationRepository & { local_worktree_path: string; mapped_repo_root: string; configured_git_url?: string; generation?: string; installed_head?: string; local_head?: string; task_branch?: string; staging?: 'committed' | 'unstaged' | 'partial' | 'exact' }>
   manifest?: CollaborationManifest; baseline?: CollaborationManifest; target?: CollaborationManifest
   received?: CollaborationManifest
   conflict_set_id?: string; conflicts?: CollaborationConflict[]

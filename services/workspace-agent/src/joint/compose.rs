@@ -96,6 +96,26 @@ fn change(
     }
     Ok(())
 }
+// A replacement can insert declarations ABOVE a modified return. Positional
+// zipping assigns the original statement to the declaration and makes the
+// return look like someone else's insertion. Only anchor a unique statement.
+fn statement(s: &str) -> bool {
+    matches!(
+        s.split_whitespace().next(),
+        Some("return" | "throw" | "yield")
+    )
+}
+fn attributed(original: &Rows, body: &Body, pos: Option<&Vec<u64>>) -> Result<Rows> {
+    let result = rows(body, pos)?;
+    if result.len() > original.len()
+        && original
+            .iter()
+            .any(|(k, s)| statement(s) && result.get(k).is_some_and(|v| !statement(v)))
+    {
+        return edit(original, text(body).context("Missing source")?, &Set::new());
+    }
+    Ok(result)
+}
 fn edit(before: &Rows, output: &str, reserved: &Set<u64>) -> Result<Rows> {
     let keys: Vec<_> = before.keys().copied().collect();
     let a: Vec<_> = before.values().map(String::as_str).collect();
@@ -107,6 +127,28 @@ fn edit(before: &Rows, output: &str, reserved: &Set<u64>) -> Result<Rows> {
     let mut result = Rows::new();
     for op in capture_diff_slices(Algorithm::Patience, &a, &b) {
         let (left, right) = (op.old_range(), op.new_range());
+        if left.len() == 1
+            && right.len() > 1
+            && statement(a[left.start])
+            && a[left.start].split_whitespace().next() == b[right.end - 1].split_whitespace().next()
+            && !b[right.start..right.end - 1].iter().any(|v| statement(v))
+        {
+            let anchor = keys[left.start];
+            let low = left.start.checked_sub(1).map_or(0, |i| keys[i]);
+            let step = (anchor - low) / right.len() as u64;
+            ensure!(step > 1, "Row precision exhausted");
+            for (j, line) in b[right.start..right.end - 1].iter().enumerate() {
+                let floor = low + step * j as u64;
+                let mut k = floor + step;
+                while reserved.contains(&k) || k % STEP == 0 || result.contains_key(&k) {
+                    k = floor + (k - floor) / 2;
+                    ensure!(k > floor, "Row precision exhausted")
+                }
+                result.insert(k, line.to_string());
+            }
+            result.insert(anchor, b[right.end - 1].into());
+            continue;
+        }
         for (i, j) in left.clone().zip(right.clone()) {
             result.insert(keys[i], b[j].into());
         }
@@ -171,7 +213,7 @@ impl Layer {
             self.value = chapters.apply(author, value, positions, self.owners.is_empty())?;
         } else if self.owners.is_empty() {
             self.value = value.clone();
-            self.rows = rows(value, positions)?;
+            self.rows = attributed(&self.original, value, positions)?;
         } else {
             let mode = self.base.as_ref().context("Exclusive file change")?.1;
             ensure!(
@@ -180,7 +222,7 @@ impl Layer {
                     .all(|v| text(v).is_some() && v.as_ref().unwrap().1 == mode),
                 "Exclusive file change"
             );
-            let other = rows(value, positions)?;
+            let other = attributed(&self.original, value, positions)?;
             let mut merged = self.rows.clone();
             for &k in self
                 .original
@@ -224,7 +266,7 @@ impl Layer {
             "Shared executable mode"
         );
         let changed = edit(&self.rows, text(output).unwrap(), &self.reserved)?;
-        let independent = rows(own, author.positions.get(&self.key))?;
+        let independent = attributed(&self.original, own, author.positions.get(&self.key))?;
         let mut result = independent.clone();
         for &k in self
             .rows
@@ -330,4 +372,29 @@ pub(super) fn view(node: &Node, a: &Author, base: &Inventory, layers: &Layers) -
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+    #[test]
+    fn independent_declaration_and_wrapped_return() -> Result<()> {
+        let body = |s: &str| Some((s.as_bytes().to_vec(), false));
+        let base=body("  return { delayMs: Math.min(state.delayMs * 2, maxDelayMs), attempt: state.attempt + 1 }\n");
+        let mut sources = Sources::new();
+        for (id,s) in [
+        ("a","  return { delayMs: Math.min(Math.max(Math.ceil(state.delayMs * 2), 1), maxDelayMs), attempt: state.attempt + 1 }\n"),
+        ("b","  return { delayMs: Math.min(state.delayMs * 3, maxDelayMs), attempt: state.attempt + 1 }\n"),
+        ("c","  const ceilingMs = Number.isFinite(maxDelayMs) && maxDelayMs > 0\n    ? Math.max(20, Math.floor(maxDelayMs))\n    : RETRY_BACKOFF_MAX_MS\n  return { delayMs: Math.min(state.delayMs * 2, ceilingMs), attempt: state.attempt + 1 }\n")
+    ]{sources.insert(id.to_owned(),(body(s),None));}
+        let mut layer = Layer::new("backoff.ts", base)?;
+        for (k, (value, pos)) in &sources {
+            layer.apply(k, value, pos.as_ref())?
+        }
+        layer.prove(&sources)?;
+        assert!(text(&layer.value)
+            .unwrap()
+            .contains("Math.ceil(state.delayMs * 3), 1), ceilingMs"));
+        Ok(())
+    }
 }

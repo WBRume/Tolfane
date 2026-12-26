@@ -27,6 +27,7 @@ const props = defineProps<{
   jointLabel?: string
   canReceiveReviewed?: boolean
   canRework?: boolean
+  installed?: boolean
   busy?: boolean
 }>()
 
@@ -325,7 +326,7 @@ watch(
             :disabled="busy"
             @click="emit('receive-reviewed')"
           >
-            接收到本机审阅
+            {{ joint.delivery?.repositories.some(r => r.target !== r.base) ? '保存后更新当前目录' : '接收到本机审阅' }}
           </button>
           <button
             v-if="canRework"
@@ -341,7 +342,7 @@ watch(
 
       <template v-if="visibleDetail">
         <div v-if="showDeliveryInTask && joint?.delivery" class="detail-delivery-banner">
-          <DeliveryOrder :plan="joint.delivery" compact />
+          <DeliveryOrder :plan="joint.delivery" :installed="installed" compact />
         </div>
         <ExpertReviewDetail
           :item="visibleDetail"
@@ -365,7 +366,7 @@ watch(
 
       <!-- 无专家互斥、但有合入顺序或联合校验门禁时的统一流畅滚动区 -->
       <div v-else-if="(showDeliveryInTask || showStandaloneJointCard) && joint" class="review-standalone-scroll">
-        <DeliveryOrder v-if="showDeliveryInTask && joint.delivery" :plan="joint.delivery" />
+        <DeliveryOrder v-if="showDeliveryInTask && joint.delivery" :plan="joint.delivery" :installed="installed" />
 
         <div v-if="joint.checks.length || !showDeliveryInTask" class="standalone-joint-card">
           <div class="standalone-joint-head">

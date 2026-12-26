@@ -120,6 +120,44 @@ fn binding(p: &Value, root: &Path, repos: Vec<Value>) -> Value {
     b
 }
 impl Collaboration {
+    pub(super) fn dedicate(&self, p: &Value) -> Result<Value> {
+        let t = identifier(s(&p["task_id"]))?;
+        ensure!(self.load(t)?.is_null(), "任务已有工作目录");
+        let r = &inputs(p)?[0];
+        unique(r, &[])?;
+        let meta = inspect(Path::new(s(&r["local_path"])), url(r), &self.roots()?)?;
+        let source = Path::new(s(&meta["repo_root"]));
+        let code = sha(json!([t, rid(r)]).to_string());
+        let root = absolute(&source.with_file_name(format!(
+            "{}-task-{}",
+            source.file_name().unwrap().to_string_lossy(),
+            &code[..12]
+        )))?;
+        ensure!(!root.try_exists()?, "任务目录已存在，请先核对");
+        let commit = s(&r["base_commit_sha"]);
+        let branch = format!("workspace/checkout/{}", &code[..12]);
+        git(
+            source,
+            &[
+                "-c",
+                projection::hooks(),
+                "worktree",
+                "add",
+                "--no-track",
+                "-b",
+                &branch,
+                "--",
+                &root.to_string_lossy(),
+                commit,
+            ],
+        )?;
+        resources::grant(
+            self.dir.parent().unwrap(),
+            &[root.to_string_lossy().into_owned()],
+            false,
+        )?;
+        Ok(json!(root))
+    }
     pub(super) fn mapping(&mut self, p: &Value, stage: bool) -> Result<Value> {
         let t = s(&p["task_id"]);
         let roots = self.roots()?;
@@ -189,6 +227,9 @@ impl Collaboration {
                 mapped["common_git_dir"] = meta["common_git_dir"].clone();
                 mapped["directory_mode"] = json!("MAPPED");
                 mapped["files"] = json!([]);
+                if self.unoccupied(t, std::slice::from_ref(&mapped)).is_err() {
+                    errors.push("DIRECTORY_BUSY".into());
+                }
                 repos.push(mapped);
                 Ok(())
             })();
@@ -213,7 +254,7 @@ impl Collaboration {
     }
     fn unoccupied(&self, t: &str, repos: &[Value]) -> Result<()> {
         for other in self.bindings()? {
-            if other["task_id"] == t || other["released"] == true {
+            if other["task_id"] == t || other["released"] == true && other["suspended"] != true {
                 continue;
             }
             for r in repos {
@@ -353,6 +394,8 @@ impl Collaboration {
                     &previous,
                 )?
             }
+            projection::initialize(&mut b)?;
+            self.persist(&b)?;
             let mut result = if changed {
                 let mut request = p.clone();
                 request["operation_id"] = json!(format!("delivery-{}", s(&target["snapshot_id"])));
@@ -541,4 +584,37 @@ impl Collaboration {
         self.persist(b)?;
         Ok(b["initialization"]["receipt"].clone())
     }
+}
+
+pub fn task_path(home: &Path, p: &Value) -> Result<PathBuf> {
+    let dir = resources::state(home, "collaboration");
+    let file = dir
+        .join("collaboration/bindings")
+        .join(format!("{}.json", identifier(s(&p["taskId"]))?));
+    let binding = read(file)?;
+    ensure!(binding["task_id"] == p["taskId"], "IDE_MAPPING_REQUIRED");
+    let root = resolve(&binding, p)?;
+    inside(&root, &resources::roots(&read(dir.join("host.json"))?)?)
+}
+
+pub(super) fn resolve(b: &Value, p: &Value) -> Result<PathBuf> {
+    let r = repo(b, identifier(s(&p["taskRepositoryId"]))?);
+    ensure!(
+        r.is_object()
+            && r["generation"].is_string()
+            && r["generation"] == p["generation"]
+            && (b["released"] != true || b["suspended"] == true)
+            && crate::git::mapping_key(s(&r["repo_url"]))
+                == crate::git::mapping_key(s(&p["remoteUrl"])),
+        "IDE_MAPPING_REQUIRED"
+    );
+    let root = path(r);
+    ensure!(
+        crate::git::common(root)? == Path::new(s(&r["common_git_dir"]))
+            && dunce::canonicalize(git(root, &["rev-parse", "--absolute-git-dir"])?)?
+                == Path::new(s(&r["git_dir"]))
+            && git(root, &["symbolic-ref", "--short", "HEAD"])? == r["task_branch"],
+        "IDE_MAPPING_REQUIRED"
+    );
+    Ok(root.to_owned())
 }

@@ -453,6 +453,20 @@ describe('local collaboration presentation and review', () => {
     expect(review.cloudKnown).toBe(false)
     expect(review.files).toEqual([])
   })
+  it('uses the pending projected file for the Agent side when local edits shadow the cloud row', () => {
+    const { controller, model } = fixture()
+    const row = model.reviewDiff.value!.files[0]!
+    const local = { ...row.right!, sha256: 'mine', content_sha256: 'mine' }
+    const desired = { ...row.right!, sha256: 'after-B', content_sha256: 'after-B' }
+    model.local.value.manifest = { ...model.local.value.manifest!, repositories: model.local.value.manifest!.repositories.map(r =>
+      r.task_repository_id === row.task_repository_id ? { ...r, files: [local] } : r) }
+    model.local.value.conflicts = [{ task_repository_id: row.task_repository_id, path: row.path, local, cloud: desired, base: row.right }]
+    const result = collaborationReview(proxyRefs(controller), true, 'round', model.reviewDiff.value)
+    const conflict = result.files.find(f => f.kind === 'conflicts')!
+    expect(conflict.left?.sha256).toBe('mine')
+    expect(conflict.right?.sha256).toBe('after-B')
+    expect(result.cloud.get(conflict.key)?.sha256).toBe('after-B')
+  })
   it('compares the captured versions for a one-time receipt', () => {
     const { controller, reviewQuery, model } = fixture()
     model.participating.value = false

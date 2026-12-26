@@ -169,7 +169,18 @@ def assessment(db, task, state, *, issue=False):
             else {}
         )
         plan["task"] = task.id
-        if plan["status"] != "ready":
+        # A verified patch can be edited locally while an earlier PR is pending.
+        # Keep the order visible and require the driver's explicit review.
+        if (
+            plan["status"] == "waiting"
+            and plan["repositories"]
+            and all(
+                row.get("status") in {"ready", "waiting"} and row.get("target") and row.get("tree")
+                for row in plan["repositories"]
+            )
+        ):
+            status = "review"
+        elif plan["status"] != "ready":
             status = "delivery_" + plan["status"]
         elif any(repo["limited"] or repo["base"] != repo["target"] for repo in plan["repositories"]):
             status = "review"

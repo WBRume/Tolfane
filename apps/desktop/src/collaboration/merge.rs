@@ -82,6 +82,7 @@ fn update(m: &mut Value, key: &str, name: &str, v: Value) {
 }
 impl Collaboration {
     pub(super) fn validate(&self, b: &Value, m: &Value, base: &Value) -> Result<()> {
+        let _span = metrics::phase("validate");
         ensure!(
             m["protocol_version"] == 2
                 && m["task_id"] == b["task_id"]
@@ -179,13 +180,14 @@ impl Collaboration {
         m: &Value,
         local: &mut Value,
     ) -> Result<(Vec<Value>, Vec<Change>)> {
+        let physical = projection::materialize(&b["baseline"], &b["deliveries"]);
         let mut issues = vec![];
         let mut changes = vec![];
         for r in arr(&m["repositories"]) {
             let key = rid(r);
             let bound = repo(b, key);
             scan::identity(bound)?;
-            let base = files_of(repo(&b["baseline"], key));
+            let base = files_of(repo(&physical, key));
             let cloud = files_of(r);
             let before = |name: &str| {
                 b["applied"]
@@ -220,16 +222,31 @@ impl Collaboration {
                 let left = current.get(name).copied().unwrap_or(&Value::Null);
                 let right = cloud.get(name).copied().unwrap_or(&Value::Null);
                 let related = groups.get(name);
+                if let Some(choice) = b["resolutions"].get(format!("{key}:{name}")) {
+                    if same(&choice["local"], left) && same(&choice["cloud"], right) {
+                        if choice["decision"] != "keep" && !same(left, right) {
+                            changes.push(Change {
+                                key: key.into(),
+                                name: name.into(),
+                                local: left.clone(),
+                                cloud: right.clone(),
+                            });
+                        }
+                        continue;
+                    }
+                }
                 if related.is_none() {
                     if same(left, right) || same(old, right) {
                         continue;
                     }
-                    if same(old, left) {
+                    if let Some(merged) =
+                        projection::replay(path(bound), &mut self.objects, old, left, right)?
+                    {
                         changes.push(Change {
                             key: key.into(),
                             name: name.into(),
                             local: left.clone(),
-                            cloud: right.clone(),
+                            cloud: merged,
                         });
                         continue;
                     }
@@ -243,6 +260,7 @@ impl Collaboration {
             }
         }
         self.objects.flush()?;
+        changes.sort_by_key(|x| (x.cloud.is_object(), std::cmp::Reverse(x.name.len())));
         Ok((issues, changes))
     }
     fn apply(
@@ -252,30 +270,28 @@ impl Collaboration {
         local: &mut Value,
         p: &Value,
         rows: &[Change],
-        restore: bool,
     ) -> Result<()> {
-        let keep = restore && p["decision"] == "keep";
+        let restore = b["resolutions"].is_object();
         let op = identifier(s(&p["operation_id"]))?;
         delivery::authorize(b, m, &p["permit"], "apply")?;
+        // A branch advance can issue a new projection for the same snapshot.
+        // Scope write replays to the signed delivery, not just the snapshot id.
+        let key;
+        let op = if arr(&p["permit"]["projections"]).is_empty() {
+            op
+        } else {
+            key = sha(json!([op, p["permit"]["binding_id"], p["permit"]["version"]]).to_string());
+            &key
+        };
         for row in rows {
             let r = repo(b, &row.key);
             let name = &row.name;
-            let result = if keep {
-                scan::observe(path(r), name, s(&row.local["mode"]), &mut self.objects).and_then(
-                    |v| {
-                        ensure!(same(&v, &row.local), "LOCAL_FILE_CHANGED_RECONFIRM");
-                        update(local, &row.key, name, v);
-                        Ok(())
-                    },
-                )
-            } else {
-                row.apply(
-                    &mut self.objects,
-                    b,
-                    op,
-                    &context(m, r, if restore { "restore" } else { "receive" }),
-                )
-            };
+            let result = row.apply(
+                &mut self.objects,
+                b,
+                op,
+                &context(m, r, if restore { "restore" } else { "receive" }),
+            );
             if let Err(e) = result {
                 errors(b, e);
                 self.persist(b)?;
@@ -284,7 +300,7 @@ impl Collaboration {
             b["applied"][format!("{}:{name}", row.key)] = row.cloud.clone();
             self.persist(b)?;
         }
-        if !keep && arr(&b["errors"]).is_empty() {
+        if arr(&b["errors"]).is_empty() {
             for row in rows {
                 let actual = scan::observe(
                     path(repo(b, &row.key)),
@@ -340,10 +356,56 @@ impl Collaboration {
             Some(x) => x,
             None => self.scan(b, false)?,
         };
-        let (issues, changes) = self.plan(b, m, &mut local)?;
-        if issues.is_empty() && !changes.is_empty() && writing {
-            self.apply(b, m, &mut local, p, &changes, false)?
+        let entries = staged
+            .as_ref()
+            .map(|v| &v["entries"])
+            .unwrap_or(&Value::Null);
+        for r in arr(&b["repositories"]) {
+            ensure!(
+                projection::head(r) == s(&r["base_commit_sha"]) || entries[rid(r)].is_object(),
+                "当前任务已更新基线，正在等待新的独立交付版本"
+            );
         }
+        let effective = projection::materialize(m, entries);
+        let (issues, changes) = {
+            let _span = metrics::phase("plan");
+            self.plan(b, &effective, &mut local)?
+        };
+        metrics::count("n_writes", changes.len() as u64);
+        let install_timer = metrics::phase("install");
+        let mut locks = BTreeMap::new();
+        if issues.is_empty()
+            && writing
+            && !preview
+            && entries.as_object().is_some_and(|v| !v.is_empty())
+        {
+            delivery::authorize(b, m, &p["permit"], "apply")?;
+            for r in arr(&b["repositories"]) {
+                let plan = &entries[rid(r)]["plan"];
+                if plan.is_object() {
+                    locks.insert(rid(r).to_owned(), advance::lock(r, plan, &self.dir)?);
+                }
+            }
+            b["installing"] = entries.clone();
+            self.persist(b)?;
+        }
+        if issues.is_empty() && !changes.is_empty() && writing {
+            self.apply(b, m, &mut local, p, &changes)?
+        }
+        if !locks.is_empty() {
+            if arr(&b["errors"]).is_empty() {
+                for r in b["repositories"].as_array_mut().unwrap() {
+                    if let Some(lock) = locks.get(rid(r)) {
+                        let plan = &entries[rid(r)]["plan"];
+                        advance::install(r, plan, lock)?;
+                        r["owner_tree"] = entries[rid(r)]["tree"].clone();
+                    }
+                }
+            } else {
+                b["installing"] = Value::Null;
+            }
+        }
+        drop(install_timer);
         if preview {
             if writing {
                 b.as_object_mut().unwrap().remove("stagedDelivery");
@@ -357,9 +419,11 @@ impl Collaboration {
         conflicts(b, issues);
         if arr(&b["conflicts"]).is_empty() && arr(&b["errors"]).is_empty() {
             if let Some(stage) = staged {
+                b["installing"] = Value::Null;
                 b["deliveries"] = stage["entries"].clone();
                 b.as_object_mut().unwrap().remove("stagedDelivery");
             }
+            b["resolutions"] = Value::Null;
             b["baseline"] = m.clone();
             b["target"] = Value::Null;
             b["applied"] = json!({});
@@ -387,7 +451,14 @@ impl Collaboration {
             !selected.is_empty(),
             "COLLABORATION_SELECTED_FILES_REQUIRED"
         );
-        let mut changes = vec![];
+        let effective = projection::materialize(
+            &target,
+            staged
+                .as_ref()
+                .map(|stage| &stage["entries"])
+                .unwrap_or(&Value::Null),
+        );
+        let mut resolutions = b["resolutions"].clone();
         let mut keys = BTreeSet::new();
         for row in selected {
             let r = repo(b, rid(row));
@@ -412,36 +483,27 @@ impl Collaboration {
                 keys.insert((rid(row), name)),
                 "COLLABORATION_CONFLICT_CONFIRMATION_EXPIRED"
             );
-            changes.push(Change {
-                key: rid(row).into(),
-                name: name.into(),
-                local: issue["local"].clone(),
-                cloud: issue["cloud"].clone(),
-            })
+            let next = files_of(repo(&effective, rid(row)))
+                .get(name)
+                .copied()
+                .unwrap_or(&Value::Null);
+            ensure!(
+                same(next, &issue["cloud"]),
+                "交付版本已更新，请重新核对差异"
+            );
+            let actual =
+                scan::observe(path(r), name, s(&issue["local"]["mode"]), &mut self.objects)?;
+            if !same(&actual, &issue["local"]) {
+                errors(b, anyhow!("本地文件已再次保存，请刷新差异后重新确认"));
+                self.persist(b)?;
+                return self.status(b, None, false);
+            }
+            resolutions[format!("{}:{name}", rid(row))] =
+                json!({"local":actual,"cloud":next,"decision":p["decision"]});
         }
-        changes.sort_by_key(|x| (x.cloud.is_object(), std::cmp::Reverse(x.name.len())));
-        let mut local = if let Some(stage) = staged {
-            stage["local"].clone()
-        } else {
-            self.scan(b, false)?
-        };
-        self.apply(b, &target, &mut local, p, &changes, true)?;
-        if !arr(&b["errors"]).is_empty() {
-            self.persist(b)?;
-            return self.status(b, None, false);
-        }
-        let remaining = arr(&b["conflicts"])
-            .iter()
-            .filter(|v| !keys.contains(&(rid(v), s(&v["path"]))))
-            .cloned()
-            .collect();
-        conflicts(b, remaining);
-        self.persist(b)?;
-        if arr(&b["conflicts"]).is_empty() {
-            let mut request = p.clone();
-            request["target"] = target;
-            return self.reconcile(b, &request, Some(local));
-        }
-        self.status(b, Some(local), false)
+        b["resolutions"] = resolutions;
+        let mut request = p.clone();
+        request["target"] = target;
+        self.reconcile(b, &request, None)
     }
 }

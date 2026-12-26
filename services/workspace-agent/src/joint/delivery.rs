@@ -518,7 +518,14 @@ pub(super) fn assess(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
                 .unwrap_or("ready")
         }
     };
-    if data["issue"] != true || status != "ready" {
+    // A merge-order constraint still permits reviewing an independently
+    // proved owner patch. Never issue mixed or incomplete repository sets.
+    let reviewable = rows.iter().all(|r| {
+        matches!(r["status"].as_str(), Some("ready" | "waiting"))
+            && r["tree"].is_string()
+            && r["patch"].is_string()
+    });
+    if data["issue"] != true || !reviewable {
         for r in rows.iter_mut() {
             r.as_object_mut().unwrap().remove("patch");
         }

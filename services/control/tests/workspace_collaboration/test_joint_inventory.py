@@ -60,7 +60,12 @@ def test_only_the_current_driver_can_acknowledge_the_previous_frozen_input(monke
         "repository_set_digest": "digest",
         "repositories": [],
     }
-    monkeypatch.setattr(service, "_state", lambda *args: state)
+
+    def current_state(db, task_id, *, nowait):
+        assert nowait
+        return state
+
+    monkeypatch.setattr(service, "_state", current_state)
     monkeypatch.setattr(service, "managed", lambda s: True)
     monkeypatch.setattr(service, "get_snapshot", lambda *args: snapshot)
     monkeypatch.setattr(service, "_check_session", lambda *args: None)

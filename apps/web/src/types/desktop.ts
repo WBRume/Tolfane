@@ -151,7 +151,7 @@ export type DesktopApi = {
     removeRepoMapping: (payload: { workspaceId: string; remoteUrl: string }) => Promise<{ removed: boolean }>
   }
   system: {
-    openInIde: (payload: { workspaceId: string; remoteUrl: string; path: string; line?: number; column?: number }) => Promise<{ ok: boolean }>
+    openInIde: (payload: { taskId?: string; taskRepositoryId?: string; generation?: string; workspaceId: string; remoteUrl: string; path: string; line?: number; column?: number }) => Promise<{ ok: boolean }>
     openExternal: (url: string) => Promise<{ ok: boolean }>
     openPath: (path: string) => Promise<{ ok: boolean }>
   }

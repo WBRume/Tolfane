@@ -58,9 +58,21 @@ pub fn identity(r: &Value) -> Result<()> {
         ],
     )?;
     let f: Vec<_> = v.lines().collect();
+    let committed = f.len() == 4
+        && f[0] != projection::head(r)
+        && r["owner_tree"].is_string()
+        && git(root, &["rev-parse", "HEAD^{tree}"])? == r["owner_tree"]
+        && git(
+            root,
+            &["merge-base", "--is-ancestor", projection::head(r), f[0]],
+        )
+        .is_ok();
+    if f.len() == 4 && f[1] == r["task_branch"] && f[0] != projection::head(r) && !committed {
+        bail!("本机已有提交或分支历史发生变化，请在原 IDE 核对并整合最新基线。客户端未改写提交")
+    }
     ensure!(
         f.len() == 4
-            && f[0] == r["base_commit_sha"]
+            && (f[0] == projection::head(r) || committed)
             && f[1] == r["task_branch"]
             && dunce::canonicalize(f[2])? == Path::new(s(&r["common_git_dir"]))
             && (r["directory_mode"] != "MAPPED"
@@ -306,6 +318,7 @@ impl Index {
         clean: bool,
         force: bool,
     ) -> Result<Value> {
+        let _span = metrics::phase("scan");
         self.metrics.clear();
         let mut total = 0;
         let mut m = if b["target"].is_object() {
@@ -324,6 +337,7 @@ impl Index {
             let key = format!("{t}:{}:{}", rid(r), root.display());
             self.watch(t, &key, root);
             let dirty = self.dirty.lock().remove(&key).unwrap_or_default();
+            let list_timer = metrics::phase("git_list");
             let mut list = tracked(root, clean)?;
             if !clean {
                 let others = raw(
@@ -347,7 +361,13 @@ impl Index {
                     "COLLABORATION_CASE_COLLISION"
                 )
             }
-            let stamps = inventory(root, list.keys())?;
+            drop(list_timer);
+            let stamps = {
+                let _span = metrics::phase("inventory");
+                inventory(root, list.keys())?
+            };
+            metrics::count("n_files", list.len() as u64);
+            let content_timer = metrics::phase("content");
             let index = self.cache.entry(key.clone()).or_default();
             let mut files = BTreeMap::new();
             let mut new = 0;
@@ -404,6 +424,9 @@ impl Index {
                     files.insert(name.clone(), value);
                 }
             }
+            drop(content_timer);
+            metrics::count("n_read", count as u64);
+            metrics::count("n_bytes", bytes);
             total += files
                 .values()
                 .map(|v| v["size"].as_u64().unwrap_or(0))

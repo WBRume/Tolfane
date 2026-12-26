@@ -71,6 +71,7 @@ beforeEach(() => {
   mocks.api.upload.mockReset().mockResolvedValue(undefined)
   mocks.native.mockImplementation(async ({ kind, payload }) => {
     if (kind === 'inspect_mappings' || kind === 'stage_mappings') return { ready: true, checks: manifest.repositories.map(repo => ({ task_repository_id: repo.task_repository_id, local_path: `G:/${repo.repo_slug}`, expected_head: repo.base_commit_sha, local_head: repo.base_commit_sha, clean: true, changes: [], errors: [] })) }
+    if (kind === 'task_path') return JSON.stringify(local.repositories?.find(r => r.task_repository_id === payload.taskRepositoryId)?.local_worktree_path)
     if (kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories }
     if (kind === 'binding' && payload.optional && !state.enabled) return local.suspended ? local : null
     if (['status', 'binding'].includes(kind) && !state.enabled) throw new Error('COLLABORATION_BINDING_MISSING')
@@ -1111,6 +1112,36 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.post.mock.calls.some(([action]) => action === 'permit')).toBe(false)
     expect(mocks.api.post.mock.calls.some(([action]) => action === 'receipt')).toBe(!stale)
     expect(Boolean(controller.error.value)).toBe(stale)
+  })
+  it('retries an input receipt under contention and unlocks the held review without replaying output', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    local = { ...local, target: undefined }
+    await controller.refresh()
+    const handoff = { ...manifest, snapshot_id: 'cut', workspace_revision: 2, source: 'HUMAN_HANDOFF' as const }
+    state = { ...state, sync_phase: 'DELIVERY_PENDING', snapshot_id: 'reviewed',
+      input_snapshot_id: 'cut', input_submission_id: 'turn', input_mode: 'LOCAL',
+      joint: { snapshot_id: 'reviewed', status: 'review', version: 'a'.repeat(64), allow: false,
+        accepted: false, participants: 3, paths: [], checks: [] } }
+    mocks.api.snapshot.mockResolvedValue(handoff)
+    const post = mocks.api.post.getMockImplementation()!
+    let attempts = 0
+    mocks.api.post.mockImplementation(async (action, payload) => {
+      if (action === 'permit' && payload.input_receipt && ++attempts === 1) throw { code: 'ECONNABORTED' }
+      return post(action, payload)
+    })
+    mocks.native.mockClear()
+    await controller.refresh()
+    expect(attempts).toBe(1)
+    expect(controller.error.value).toBe('')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(attempts).toBe(2)
+    mocks.api.state.mockRejectedValueOnce(new Error('interrupted'))
+    await controller.refresh()
+    expect(controller.error.value).toBeTruthy()
+    await controller.refresh()
+    expect(controller.error.value).toBe('')
+    expect(mocks.native.mock.calls.some(([r]) => r.kind === 'accept_input')).toBe(true)
+    expect(mocks.native.mock.calls.some(([r]) => ['capture', 'reconcile'].includes(r.kind))).toBe(false)
   })
   it('accepts the handoff before receiving output after rejoining', async () => {
     setup(); await flushPromises(); await controller.enable(); await controller.leave()

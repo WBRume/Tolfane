@@ -55,8 +55,26 @@ export function collaborationReview(c: CollaborationContext, localAvailable: boo
   const local = localAvailable ? localFiles(c.local) : manifestFiles(null)
   const received = manifestFiles(localAvailable ? c.local?.received || c.local?.baseline : null)
   const conflicts = localAvailable && scope === 'round' ? c.conflicts : []
-  const conflictKeys = new Set(conflicts.map(file => collaborationFileKey(file.task_repository_id, file.path)))
-  const diff = scope === 'round' && c.receivedOnce && !c.participating ? receivedDiff(c) : cloudDiff
+  const byKey = new Map(conflicts.map(file => [collaborationFileKey(file.task_repository_id, file.path), file]))
+  const conflictKeys = new Set(byKey.keys())
+  let diff = scope === 'round' && c.receivedOnce && !c.participating ? receivedDiff(c) : cloudDiff
+  if (scope === 'cumulative' && localAvailable && diff && c.state?.joint?.allow) {
+    const files = [...diff.files]
+    for (const row of c.state.joint.delivery?.repositories || []) {
+      const installed = c.local?.deliveries?.[row.repository]
+      if (!installed?.owner || !installed.parent || installed.target !== row.target || installed.tree !== row.tree ||
+        installed.snapshot !== c.state.joint.snapshot_id) continue
+      const repo = c.state.repositories.find(item => item.task_repository_id === row.repository)
+      if (!repo) continue
+      for (let i = files.length - 1; i >= 0; i--) if (files[i]?.task_repository_id === row.repository) files.splice(i, 1)
+      for (const [path, right] of Object.entries(installed.owner)) {
+        const left = installed.parent[path] || null
+        files.push({ task_repository_id: row.repository, repo_slug: repo.repo_slug, path, left, right,
+          change: !right ? 'D' : !left ? 'A' : left.content_sha256 === right.content_sha256 ? 'T' : 'M' })
+      }
+    }
+    diff = { ...diff, files }
+  }
   const changes = diffFiles(diff, local, localAvailable, scope === 'cumulative' ? '任务修改' : '本轮修改')
 
   const localChanges = (localAvailable && scope === 'round' ? changedFiles(received, local) : []).map(file => ({
@@ -66,6 +84,9 @@ export function collaborationReview(c: CollaborationContext, localAvailable: boo
   const all = new Map([...(changes?.files || []), ...localChanges].map(file => [file.key, file]))
   for (const file of conflicts) {
     const key = collaborationFileKey(file.task_repository_id, file.path)
+    if (file.cloud) changes?.cloud.set(key, file.cloud)
+    else changes?.cloud.delete(key)
+    if (file.base) changes?.base.set(key, file.base)
     const content = file.cloud || file.local || file.base
     if (!all.has(key) && content) all.set(key, { ...content, path: file.path, key, task_repository_id: file.task_repository_id,
       repo_slug: c.state?.repositories.find(repo => repo.task_repository_id === file.task_repository_id)?.repo_slug || file.task_repository_id,
@@ -74,7 +95,7 @@ export function collaborationReview(c: CollaborationContext, localAvailable: boo
   const files = [...all.values()].map(file => {
     const kind = conflictKeys.has(file.key) ? 'conflicts' : localKeys.has(file.key) ? 'local' : 'cloud'
     const left = kind === 'local' ? received.get(file.key) : kind === 'conflicts' && localAvailable ? local.get(file.key) : file.left
-    const right = kind === 'local' ? local.get(file.key) : file.right
+    const right = kind === 'conflicts' ? byKey.get(file.key)?.cloud ?? null : kind === 'local' ? local.get(file.key) : file.right
     const current = local.get(file.key)
     const delivered = localAvailable && current?.content_sha256 === right?.content_sha256 && current?.mode === right?.mode
     return { ...file, kind, left, right, delivered, statusLabel: kind === 'cloud' ? file.statusLabel : undefined,

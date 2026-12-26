@@ -67,7 +67,7 @@ const canReceiveReviewed = computed(() =>
     && !joint.value.accepted
     && c.value.driver
     && c.value.participating
-    && ['DELIVERY_PENDING', 'READY'].includes(c.value.phase),
+    && ['DELIVERY_PENDING', 'READY', 'CONFLICT_PENDING'].includes(c.value.phase),
   ),
 )
 
@@ -131,7 +131,7 @@ const presentation = computed(() => {
       action: 'review' as const,
     }
   }
-  if (j.delivery && j.delivery.status !== 'ready') {
+  if (j.delivery && j.delivery.status !== 'ready' && !(j.delivery.status === 'waiting' && canReceiveReviewed.value)) {
     const meta = deliveryStatusMeta(j.delivery)
     return {
       tone: meta.tone,
@@ -180,7 +180,7 @@ const presentation = computed(() => {
       icon: deliveryReady ? 'pr' : 'shield',
       title: j.delivery ? deliveryTitle(j.delivery) : j.expert?.status === 'expert_aligned' ? '已按方案对齐，待接收至本机' : '独立改动待接收',
       desc: !j.delivery ? jointCheckSummary(j.checks) : '',
-      cta: canReceiveReviewed.value ? '接收到本机审阅' : '查看验收',
+      cta: !canReceiveReviewed.value ? '查看验收' : deliveryReady && deliveryHasRebased(j.delivery!) ? '保存后更新当前目录' : '接收到本机审阅',
       action: canReceiveReviewed.value ? ('receive' as const) : ('review' as const),
     }
   }
@@ -312,13 +312,13 @@ watch(
       </div>
     </div>
 
-    <DeliveryOrder v-if="joint?.delivery?.repositories.length" :plan="joint.delivery" compact />
+    <DeliveryOrder v-if="joint?.delivery?.repositories.length" :plan="joint.delivery" :installed="Boolean(readyDeliveries.length)" compact />
 
     <div v-if="readyDeliveries.length" class="pr-delivery-bar">
       <div v-for="item in readyDeliveries" :key="item.repository" class="pr-delivery-row">
         <div class="pr-delivery-info">
           <FolderOpen :size="14" class="pr-folder-icon" />
-          <span class="pr-delivery-label">本地隔离目录</span>
+          <span class="pr-delivery-label">当前任务目录</span>
           <code class="pr-branch-tag">{{ item.branch }}</code>
         </div>
         <button

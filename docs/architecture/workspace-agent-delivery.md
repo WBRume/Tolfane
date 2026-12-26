@@ -1,5 +1,7 @@
 # 执行节点原生化交付与验收
 
+> **固定任务目录复验**　[原 IDE 继续开发、部分暂存及独立提交](fixed-task-directory-acceptance.md)记录了 B 先合入后的新流程与实测。历史报告中另开 PR 工作树的行为已移除。
+
 > **后续实机复验**　原待确认项已由专家流程处理。首次接收的可复现失败、裁决后同一行贡献丢失、独立交付和分支推进详见[后续验收报告](expert-receipt-acceptance.md)。下文保留首次测试时的状态。
 
 2026 年 12 月 26 日，Windows x64 与 OpenCloudOS 9 x86_64。业务 API、PostgreSQL、Redis 与托管开发目录均在原远端测试环境。桌面操作使用 NSIS 内的 Tolfane.exe、WebView2 和真实账号的 DeepSeek Harness 工作区。自动化经 WebView2 操作客户端按钮，仓库映射通过 Windows 目录选择框完成。Git、数据库和服务进程只用于核查实际结果或部署。

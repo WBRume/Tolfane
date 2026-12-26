@@ -95,7 +95,10 @@ def _input_receipt(task, state, target, user_id, request):
 def issue(db, task, user_id, request, *, prepared=None):
     from . import service
 
-    state = service._state(db, task.id)
+    # Sealing a large output can hold the task row longer than the request.
+    # Use the same retryable lock refusal as the capture path. Never sign a
+    # permit against an unlocked or stale row.
+    state = service._state(db, task.id, nowait=True)
     target = service.get_snapshot(db, task.id, request.snapshot_id)
     version = ""
     projections = []

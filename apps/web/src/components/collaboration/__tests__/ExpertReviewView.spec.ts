@@ -455,7 +455,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     expect(drawer.findAll('.trial-row')).toHaveLength(2)
     drawer.unmount()
 
-    // 接收至本机后展示本地隔离目录条并支持一键打开目录
+    // 接收至本机后展示当前任务目录条并支持一键打开目录
     const openDirectory = vi.fn()
     const card = mount(CollaborationJointCard, {
       props: {
@@ -501,7 +501,7 @@ describe('collaboration review notification deep link and drawer workflow', () =
     })
     await flushPromises()
     expect(card.text()).toContain('独立改动已接收至本机')
-    expect(card.text()).toContain('本地隔离目录')
+    expect(card.text()).toContain('当前任务目录')
     expect(card.text()).toContain('pr/6c6d187c9f49cbae')
     expect(card.text()).not.toContain('提交 PR')
     await card.get('.pr-folder').trigger('click')

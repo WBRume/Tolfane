@@ -1,3 +1,4 @@
+use super::metrics;
 use crate::{
     common::*,
     git::{git, raw},
@@ -165,6 +166,8 @@ impl Objects {
         Ok(bytes)
     }
     pub fn missing(&self, keys: &[Value]) -> Result<Vec<String>> {
+        let _span = metrics::phase("missing");
+        metrics::count("n_objects", keys.len() as u64);
         let mut missing = vec![];
         let mut groups: BTreeMap<PathBuf, BTreeMap<String, (&str, u64)>> = BTreeMap::new();
         for v in keys {

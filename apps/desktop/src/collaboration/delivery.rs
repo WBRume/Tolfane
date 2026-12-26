@@ -50,6 +50,7 @@ pub fn message(m: &Value, g: &Value) -> Vec<u8> {
     .into_bytes()
 }
 pub fn authorize(b: &Value, m: &Value, g: &Value, purpose: &str) -> Result<()> {
+    let _span = metrics::phase("authorize");
     let now = chrono::Utc::now().timestamp_millis();
     ensure!(
         !s(&b["delivery_key"]).is_empty()
@@ -70,6 +71,7 @@ pub fn authorize(b: &Value, m: &Value, g: &Value, purpose: &str) -> Result<()> {
     check().context("COLLABORATION_INVALID_PERMIT")
 }
 fn prove(root: &Path, target: &str, tree: &str, patch: &[u8]) -> Result<()> {
+    let _span = metrics::phase("prove");
     let tmp = tempfile::tempdir()?;
     let index = tmp.path().join("index");
     let index = index.to_string_lossy();
@@ -99,43 +101,8 @@ fn prove(root: &Path, target: &str, tree: &str, patch: &[u8]) -> Result<()> {
     );
     Ok(())
 }
-fn verify_files(dir: &Path, tree: &str, initial: bool) -> Result<()> {
-    let index = git(
-        dir,
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    )?;
-    let expected = format!("{index}.delivery-{tree}");
-    if initial {
-        fs::File::create_new(&expected)?.write_all(&fs::read(&index)?)?
-    }
-    let env = [("GIT_INDEX_FILE", expected.as_str())];
-    ensure!(
-        Path::new(&expected).is_file()
-            && String::from_utf8(raw(dir, &["write-tree"], &env, None)?)?.trim() == tree
-            && raw(dir, &["diff", "--name-only"], &env, None)?.is_empty()
-            && raw(
-                dir,
-                &["ls-files", "--others", "--exclude-standard"],
-                &env,
-                None
-            )?
-            .is_empty(),
-        "交付目录有本机改动，请核对后再提交 PR"
-    );
-    Ok(())
-}
-fn verify_folder(dir: &Path, b: &str, tip: &str, tree: &str) -> Result<()> {
-    absolute(dir)?;
-    ensure!(
-        dir.is_dir()
-            && git(dir, &["symbolic-ref", "--short", "HEAD"])? == b
-            && git(dir, &["rev-parse", "HEAD"])? == tip
-            && git(dir, &["diff", "--cached", "--name-only"])?.is_empty(),
-        "交付分支、暂存区或目录已改变"
-    );
-    verify_files(dir, tree, false)
-}
 fn remote(r: &Value, tip: &str) -> Result<String> {
+    let _span = metrics::phase("remote");
     let name = format!("refs/heads/{}", s(&r["branch_name"]));
     let cwd = path(r);
     git(cwd, &["check-ref-format", &name])?;
@@ -151,19 +118,13 @@ fn remote(r: &Value, tip: &str) -> Result<String> {
     );
     Ok(name)
 }
-fn clean(cwd: &Path) -> Result<bool> {
-    Ok(git(
-        cwd,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=normal",
-        ],
-    )?
-    .is_empty())
-}
-pub fn stage(b: &Value, m: &Value, g: &Value, local: Value) -> Result<Value> {
+pub fn stage(
+    b: &Value,
+    m: &Value,
+    g: &Value,
+    local: Value,
+    objects: &mut objects::Objects,
+) -> Result<Value> {
     let mut entries = json!({});
     for projection in arr(&g["projections"]) {
         let (key, tip, tree) = (s(&projection[0]), s(&projection[1]), s(&projection[2]));
@@ -181,78 +142,27 @@ pub fn stage(b: &Value, m: &Value, g: &Value, local: Value) -> Result<Value> {
             "本机仓库与交付版本不匹配"
         );
         let reference = remote(r, tip)?;
-        if tip == r["base_commit_sha"] && git(cwd, &["rev-parse", "HEAD"])? == tip && clean(cwd)? {
-            prove(cwd, tip, tree, &patch)?;
-            continue;
-        }
-        git(
-            cwd,
-            &[
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--",
-                url(r),
-                &reference,
-            ],
-        )?;
-        git(
-            cwd,
-            &["merge-base", "--is-ancestor", s(&r["base_commit_sha"]), tip],
-        )?;
-        prove(cwd, tip, tree, &patch)?;
-        let code = sha(json!([b["task_id"], key, tip, tree]).to_string());
-        let code = &code[..16];
-        let branch = format!("pr/{code}");
-        let folder = absolute(&cwd.with_file_name(format!(
-            "{}-pr-{code}",
-            cwd.file_name().unwrap_or_default().to_string_lossy()
-        )))?;
-        let previous = b["stagedDelivery"]["entries"]
-            .get(key)
-            .unwrap_or(&b["deliveries"][key]);
-        if previous["path"] == json!(folder)
-            && previous["tree"] == tree
-            && previous["target"] == tip
-        {
-            verify_folder(&folder, &branch, tip, tree)?
-        } else {
-            ensure!(
-                !folder.exists(),
-                "交付目录已有内容，请保留本机改动并核对分支"
-            );
+        if tip != projection::head(r) {
             git(
                 cwd,
                 &[
                     "-c",
-                    if cfg!(windows) {
-                        "core.hooksPath=NUL"
-                    } else {
-                        "core.hooksPath=/dev/null"
-                    },
-                    "worktree",
-                    "add",
-                    "-b",
-                    &branch,
-                    &folder.to_string_lossy(),
-                    tip,
+                    projection::hooks(),
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--",
+                    url(r),
+                    &reference,
                 ],
             )?;
-            raw(
-                &folder,
-                &["apply", "--index", "--whitespace=nowarn", "-"],
-                &[],
-                Some(&patch),
-            )?;
-            ensure!(
-                git(&folder, &["write-tree"])? == tree
-                    && git(&folder, &["rev-parse", "HEAD"])? == tip,
-                "交付内容发生变化"
-            );
-            verify_files(&folder, tree, true)?;
-            git(&folder, &["read-tree", tip])?;
         }
-        entries[key] = json!({"target":tip,"tree":tree,"path":folder,"branch":branch,"snapshot":m["snapshot_id"]});
+        prove(cwd, tip, tree, &patch)?;
+        let plan = advance::prepare(r, tip, tree, objects.directory())?;
+        let files = projection::overlay(cwd, s(&r["base_commit_sha"]), tree, objects)?;
+        let owner = projection::overlay(cwd, tip, tree, objects)?;
+        let parent = projection::overlay(cwd, tree, tip, objects)?;
+        entries[key] = json!({"owner":owner,"parent":parent,"plan":plan,"files":files,"target":tip,"tree":tree,"path":cwd,"branch":r["task_branch"],"generation":r["generation"],"snapshot":m["snapshot_id"]});
     }
     Ok(
         json!({"local":local,"version":g["version"],"snapshot":m["snapshot_id"],"binding":g["binding_id"],"proof":sha(g["projections"].to_string()),"entries":entries}),
@@ -277,20 +187,14 @@ pub fn verify(b: &Value, m: &Value, g: &Value) -> Result<Option<Value>> {
         let tip = s(&row[1]);
         let r = repo(b, key);
         let entry = &stage["entries"][key];
-        let cwd = path(r);
-        if entry.is_object() {
-            verify_folder(
-                Path::new(s(&entry["path"])),
-                s(&entry["branch"]),
-                tip,
-                s(&row[2]),
-            )?
-        } else {
-            ensure!(
-                git(cwd, &["rev-parse", "HEAD"])? == tip && clean(cwd)?,
-                "准备交付后本机代码发生变化"
-            )
-        }
+        ensure!(
+            entry["target"] == tip
+                && entry["tree"] == row[2]
+                && entry["generation"] == r["generation"]
+                && entry["path"] == r["local_worktree_path"],
+            "交付目录或版本发生变化"
+        );
+        scan::identity(r)?;
         remote(r, tip)?;
     }
     authorize(b, m, g, "apply")?;

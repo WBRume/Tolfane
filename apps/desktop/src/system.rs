@@ -111,8 +111,13 @@ pub fn execute(w: &WebviewWindow, home: &Path, name: &str, p: &Value) -> Result<
         "open-in-ide" => {
             let c = config(home, "get", p)?;
             let m = &c["repoMappings"][key(p)?];
-            ensure!(!m.is_null(), "IDE_MAPPING_REQUIRED");
-            let (file, line, col) = target(s(&m["localPath"]), p)?;
+            let root = if p["taskId"].is_string() {
+                crate::collaboration::task_path(home, p)?
+            } else {
+                ensure!(!m.is_null(), "IDE_MAPPING_REQUIRED");
+                PathBuf::from(s(&m["localPath"]))
+            };
+            let (file, line, col) = target(&root.to_string_lossy(), p)?;
             let ide = &c["ide"];
             let editor = s(&ide["editor"]);
             if editor == "vscode" {

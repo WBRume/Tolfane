@@ -11,7 +11,9 @@ export function useOpenInIde(context: () => CollaborationContext, workspaceId: (
     if (!desktop?.system.openInIde) { error.value = hint(repositoryId); return }
     const c = context(), repo = c.state?.repositories.find(row => row.task_repository_id === repositoryId)
     if (!repo || !c.mappings[repositoryId]) { c.view.page = 'settings'; return }
-    try { await desktop.system.openInIde({ workspaceId: workspaceId(), remoteUrl: repo.repo_url, path, line, column }) }
+    const binding = c.local?.repositories?.find(row => row.task_repository_id === repositoryId)
+    const task = binding?.generation ? { taskId: c.local!.task_id, taskRepositoryId: repositoryId, generation: binding.generation } : {}
+    try { await desktop.system.openInIde({ ...task, workspaceId: workspaceId(), remoteUrl: repo.repo_url, path, line, column }) }
     catch (reason) {
       const message = String(reason)
       error.value = message.includes('IDE_FILE_MISSING') ? '本地尚无此文件。可先接收云端代码，再在 IDE 中打开。'

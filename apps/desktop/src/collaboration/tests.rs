@@ -708,3 +708,5 @@ fn cancelled_checkout_does_not_claim_the_repository_or_mutate_its_index() -> Res
     assert_eq!(run(&mut c, "stage_mappings", &other)?["ready"], true);
     Ok(())
 }
+
+mod advance;
