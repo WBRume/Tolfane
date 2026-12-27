@@ -42,6 +42,14 @@ pub(crate) struct Job {
     pub cancel: AtomicBool,
     pub events: watch::Sender<Value>,
 }
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Explicitly release the open file description lock before close(),
+        // avoiding transient EAGAIN on Linux if a concurrent child fork still
+        // holds an inherited fd prior to execve().
+        let _ = fs2::FileExt::unlock(&self._owner);
+    }
+}
 impl Deref for Node {
     type Target = Inner;
     fn deref(&self) -> &Inner {

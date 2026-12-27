@@ -152,7 +152,17 @@ def prepare(
         if register is not None:
             register(destination, head)
         else:
-            git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
+            git(
+                source,
+                "clone",
+                "-c",
+                "core.longpaths=true",
+                "--no-hardlinks",
+                "--no-checkout",
+                "--",
+                str(source),
+                str(destination),
+            )
             git(destination, "config", "core.longpaths", "true")
             git(destination, "fetch", "--no-tags", str(source), commit)
     target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))

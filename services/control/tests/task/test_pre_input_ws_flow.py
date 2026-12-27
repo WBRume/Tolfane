@@ -204,7 +204,7 @@ def test_ws_pre_input_full_flow(ws_env):
             assert done_evt["type"] == "pre_input_submitted"
             assert done_evt["payload"]["status"] == "SUBMITTED"
             chat_evt = _receive_business(owner_ws)
-            while chat_evt["type"] == "task_status_changed":
+            while chat_evt["type"] in {"task_status_changed", "chat_job_update"}:
                 chat_evt = _receive_business(owner_ws)
             assert chat_evt["type"] == "chat_submission_update"
             assert chat_evt["payload"]["receipt"]["status"] == "EXECUTING"
@@ -216,9 +216,9 @@ def test_ws_pre_input_full_flow(ws_env):
             # must leave the new document editable.
             owner_ws.send_json({"type": "pre_input_create", "payload": {"main_text": "next document"}})
             next_event = _receive_business(owner_ws)
-            # The previous job's status can be published after the execution
-            # receipt, before the new document event reaches the same socket.
-            while next_event["type"] == "task_status_changed":
+            # The previous job's status or job updates can be published after
+            # the execution receipt, before the new document event reaches the same socket.
+            while next_event["type"] in {"task_status_changed", "chat_job_update"}:
                 next_event = _receive_business(owner_ws)
             assert next_event["type"] == "pre_input_update", next_event
             next_input = next_event["payload"]
@@ -227,6 +227,8 @@ def test_ws_pre_input_full_flow(ws_env):
             owner_ws.send_json({"type": "pre_input_submit", "payload": {"pre_input_id": pre_input_id}})
             owner_ws.send_json({"type": "pre_input_edit_document", "payload": {"text": "next document edited"}})
             next_update = _receive_business(owner_ws)
+            while next_update["type"] in {"task_status_changed", "chat_job_update"}:
+                next_update = _receive_business(owner_ws)
             assert next_update["type"] == "pre_input_update"
             assert next_update["payload"]["id"] == next_input["id"]
             assert next_update["payload"]["status"] == "COLLECTING"

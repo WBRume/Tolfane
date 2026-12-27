@@ -149,9 +149,10 @@ mod tests {
     #[test]
     fn restart_reaps_only_journaled_generations_and_recovers_archive_move() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let root = dir.path().join("node");
-        let open = || Node::open(crate::Settings::testing(root.clone(), "worktree"));
+        let root_arg = dir.path().join("node");
+        let open = || Node::open(crate::Settings::testing(root_arg.clone(), "worktree"));
         let node = open()?;
+        let root = node.root.clone();
         let key = sha("origin");
         let generation = || {
             root.join("repos")

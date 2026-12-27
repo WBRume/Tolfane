@@ -130,7 +130,7 @@ def shadow_git(
     """Keep GIT_DIR short; Git checks its UTF-8 length even with longpaths enabled."""
     return git(
         directory,
-        ["--git-dir=.", "-c", "core.longpaths=true", *args],
+        ["-c", "core.longpaths=true", "--git-dir=.", *args],
         data,
         stdin_file=stdin_file,
         stdout_file=stdout_file,
@@ -333,13 +333,20 @@ class Shadow:
     def capture(self, protected: list[str], ref: str, *, force_raw: bool = False) -> dict:
         self.initialize()
         config = None
-        if os.name == "nt" and self.source:
-            config = git(self.source, ["config", "--list", "--null"])
-            self.run(["config", "core.symlinks", "false" if b"core.symlinks\nfalse\0" in config else "true"])
         indexed = self.run(["ls-files", "--stage", "-z"])
         entries = [row.split(b"\t", 1) for row in indexed.split(b"\0") if row]
         # A cold index is an independent byte-for-byte copy of the source index.
         link_placeholders = self._windows_modes(entries, indexed if self.cold else None)
+        if os.name == "nt" and self.source:
+            config = git(self.source, ["config", "--list", "--null"])
+            effective_symlinks = None
+            for row in config.split(b"\0"):
+                if row.lower().startswith(b"core.symlinks\n"):
+                    effective_symlinks = row.split(b"\n", 1)[1].strip().lower()
+            shadow_symlinks = (
+                "false" if (effective_symlinks in (b"false", b"0", b"no", b"off") or link_placeholders) else "true"
+            )
+            self.run(["config", "core.symlinks", shadow_symlinks])
         if any(row[0].split()[2] != b"0" for row in entries):
             raise ValueError("Snapshot source index has unresolved conflicts")
         names = {os.fsdecode(row[1]) for row in entries}
@@ -781,7 +788,9 @@ def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs
             os.replace(parked, target)
     for repo in saved["repositories"]:
         actual = git(repo["repo_path"], ["rev-parse", "--absolute-git-dir"]).decode().strip()
-        if os.path.normcase(actual) != os.path.normcase(repo["git_dir"]):
+        actual_norm = os.path.normcase(service._windows_long_path(os.path.abspath(actual)))
+        saved_norm = os.path.normcase(service._windows_long_path(os.path.abspath(repo["git_dir"])))
+        if actual_norm != saved_norm:
             owned_dir = (managed_git_dirs or {}).get(repo["repo_path"])
             previous = (previous_git_dirs or {}).get(repo["repo_path"], set())
             if (

@@ -532,9 +532,10 @@ pub fn execute(
         return Ok(json!({"root":dir,"worktree":worktree,"provider":provider}));
     }
     let turn = |v: &Value| -> Result<PathBuf> {
-        let path = inside(s(v), &[owner.into()])?;
+        let owner = absolute(owner)?;
+        let path = inside(s(v), std::slice::from_ref(&owner))?;
         ensure!(
-            path.strip_prefix(owner)?
+            path.strip_prefix(&owner)?
                 .components()
                 .next()
                 .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("turn-")),

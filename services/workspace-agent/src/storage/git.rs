@@ -251,21 +251,21 @@ pub fn verify(node: &Node, base: &Path, checkout: &Path) -> Result<()> {
         "Invalid worktree"
     );
     let control = fs::read_to_string(&path)?;
-    let dir = Path::new(
+    let dir = absolute(Path::new(
         control
             .trim_end()
             .strip_prefix("gitdir: ")
             .context("Invalid gitdir")?,
-    );
+    ))?;
     ensure!(
-        dir.parent() == Some(base.join("worktrees").as_path()),
+        dir.parent()
+            .is_some_and(|parent| workspace_core::same_path(parent, &base.join("worktrees"))),
         "Invalid worktree owner"
     );
-    absolute(dir)?;
-    let back = fs::read_to_string(child(dir, "gitdir")?)?;
+    let back = fs::read_to_string(child(&dir, "gitdir")?)?;
     ensure!(
-        Path::new(back.trim_end()) == path
-            && fs::read_to_string(child(dir, "commondir")?)?.trim() == "../..",
+        workspace_core::same_path(&absolute(Path::new(back.trim_end()))?, &path)
+            && fs::read_to_string(child(&dir, "commondir")?)?.trim() == "../..",
         "Git common directory mismatch"
     );
     Ok(())

@@ -264,6 +264,7 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
             return None
 
         patch_ai_job_db(monkeypatch, SessionLocal)
+        monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
         monkeypatch.setattr(diagnosis_result_service, "SessionLocal", SessionLocal)
         monkeypatch.setattr(ai_diagnosis_summary, "resolve_task_backend", lambda *_args: "opencode")
         monkeypatch.setattr(ai_diagnosis_summary, "backend_supports_fork", lambda *_args: True)

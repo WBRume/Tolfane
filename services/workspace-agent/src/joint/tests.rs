@@ -32,7 +32,7 @@ struct Lab {
 impl Lab {
     fn new(content: &str) -> Result<Self> {
         let (dir, node) = setup()?;
-        let source = dir.path().join("imports/shop");
+        let source = node.root.join("imports/shop");
         fs::create_dir_all(&source)?;
         git(&node, &source, &["init", "-b", "main"])?;
         git(&node, &source, &["config", "core.autocrlf", "false"])?;

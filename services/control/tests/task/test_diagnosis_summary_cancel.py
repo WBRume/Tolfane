@@ -172,6 +172,7 @@ def _patch_executor_common(monkeypatch, SessionLocal, *, run_impl):
         raise AssertionError("cancelled summary must not upsert diagnosis card")
 
     patch_ai_job_db(monkeypatch, SessionLocal)
+    monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
     monkeypatch.setattr(ai_provider_turn, "run_cli_single_turn", run_impl)
     monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _ignore_broadcast)
     monkeypatch.setattr(

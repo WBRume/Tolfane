@@ -44,6 +44,7 @@ def _capture_schedule_and_drive_queue(monkeypatch, SessionLocal, workspace_id):
         lambda ws_id: scheduled.append(ws_id),
     )
     patch_ai_job_db(monkeypatch, SessionLocal)
+    monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
 
     def _drive():
         assert scheduled == [workspace_id]

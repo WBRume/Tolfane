@@ -41,7 +41,17 @@ def finish(original: Path, root: Path, repo: dict, *, lock_repo=nullcontext) -> 
 
 def create_adaptation(source: Path, destination: Path, target: str) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    git.git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
+    git.git(
+        source,
+        "clone",
+        "-c",
+        "core.longpaths=true",
+        "--no-hardlinks",
+        "--no-checkout",
+        "--",
+        str(source),
+        str(destination),
+    )
     git.git(destination, "config", "core.longpaths", "true")
     git.git(
         destination,

@@ -63,8 +63,8 @@ def storage_root(request, tmp_path, monkeypatch):
                         pass
                     time.sleep(0.05)
             profile = client.current_profile()
-            assert Path(profile["data_root"]) == Path(root)
-            yield Path(root)
+            assert Path(profile["data_root"]).resolve() == Path(root).resolve()
+            yield Path(profile["data_root"])
         finally:
             client._configured_http().close()
             client._http.cache_clear()

@@ -340,6 +340,17 @@ def remove_task_worktree(
             )
 
 
+def _windows_long_path(path: str) -> str:
+    """Expand Windows 8.3 short names without resolving symlinks or junctions."""
+    if os.name != "nt":
+        return path
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+    return buf.value if 0 < length < len(buf) else path
+
+
 def archive_workspace_repository(
     *,
     workspace_id: str,
@@ -353,8 +364,10 @@ def archive_workspace_repository(
 
     abs_project_path = _to_abs_path(project_path, label="project_path")
     _assert_not_root_path(abs_project_path, label="project_path")
-    if os.path.normcase(os.path.realpath(abs_project_path)) != os.path.normcase(abs_project_path):
+    long_project_path = _windows_long_path(abs_project_path)
+    if os.path.normcase(os.path.realpath(abs_project_path)) != os.path.normcase(long_project_path):
         raise GitWorktreeError("Workspace project path traverses a symbolic link or junction", status_code=409)
+    abs_project_path = long_project_path
     if not os.path.isdir(abs_project_path):
         raise GitWorktreeError(f"Workspace project path does not exist: {abs_project_path}", status_code=409)
 

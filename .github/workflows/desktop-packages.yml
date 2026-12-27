@@ -2,8 +2,6 @@ name: Desktop packages
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['apps/**', 'contracts/**', 'crates/**', 'tools/**', 'Cargo.*', 'package*.json', '.github/workflows/desktop-packages.yml']
   push:
     tags: ['v*']
 
@@ -20,8 +18,8 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -38,7 +36,7 @@ jobs:
         run: npm run build:desktop -- --bundles nsis
       - name: Verify native-only installer
         run: ./apps/desktop/scripts/verify-installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Tolfane-desktop-windows-x64
           if-no-files-found: error

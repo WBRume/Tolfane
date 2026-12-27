@@ -106,6 +106,17 @@ def _file_manifest(root: str) -> dict[str, dict[str, Any]]:
     return dict(sorted(result.items()))
 
 
+def _windows_long_path(path: str) -> str:
+    """Expand Windows 8.3 short names without resolving symlinks or junctions."""
+    if os.name != "nt":
+        return path
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+    return buf.value if 0 < length < len(buf) else path
+
+
 def _candidate_repo_paths(task_root: str, repo_rel_paths: Iterable[str]) -> list[str]:
     values = [task_root]
     for rel in repo_rel_paths:
@@ -123,7 +134,9 @@ def _candidate_repo_paths(task_root: str, repo_rel_paths: Iterable[str]) -> list
         top = _run_git(candidate, ["rev-parse", "--show-toplevel"], check=False)
         if top.returncode < 0:
             raise TaskSessionSnapshotError("Repository discovery failed", code="SNAPSHOT_GIT_ERROR")
-        if top.returncode != 0 or os.path.normcase(os.path.abspath(top.stdout.strip())) != normalized:
+        top_path = os.path.normcase(_windows_long_path(os.path.abspath(top.stdout.strip())))
+        candidate_long = os.path.normcase(_windows_long_path(os.path.abspath(candidate)))
+        if top.returncode != 0 or top_path != candidate_long:
             continue
         seen.add(normalized)
         output.append(os.path.abspath(candidate))
@@ -155,8 +168,8 @@ def _git_state(task_root: str, repo_path: str, metadata_dir: str) -> dict[str, A
         head = head_result.stdout.strip() if head_result.returncode == 0 else None
         branch_result = _run_git(repo_path, ["symbolic-ref", "--quiet", "--short", "HEAD"], check=False)
         branch = branch_result.stdout.strip() if branch_result.returncode == 0 else None
-        git_dir = _run_git(repo_path, ["rev-parse", "--git-dir"]).stdout.strip()
-        index_path = _run_git(repo_path, ["rev-parse", "--git-path", "index"]).stdout.strip()
+        git_dir = _run_git(repo_path, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"]).stdout.strip()
+        index_path = _run_git(repo_path, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).stdout.strip()
     if not os.path.isabs(git_dir):
         git_dir = os.path.abspath(os.path.join(repo_path, git_dir))
     if not os.path.isabs(index_path):

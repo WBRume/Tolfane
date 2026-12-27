@@ -27,8 +27,9 @@ fn walk(root: &Path) -> Result<Vec<String>> {
         Ok(())
     }
     let mut files = vec![];
-    if absolute(root)?.try_exists()? {
-        list(root, root, &mut files)?
+    let root = absolute(root)?;
+    if root.try_exists()? {
+        list(&root, &root, &mut files)?
     }
     files.sort();
     Ok(files)
@@ -217,9 +218,10 @@ pub fn restore(root: &Path, checkpoint: &Path, current: bool) -> Result<()> {
     if m["kind"] != "dsh_session_dir" || m["source"].is_null() {
         return Ok(());
     }
-    let target = inside(s(&m["source"]), &[root.into()])?;
+    let root = absolute(root)?;
+    let target = inside(s(&m["source"]), std::slice::from_ref(&root))?;
     ensure!(
-        target.strip_prefix(root)?.components().count() == 2
+        target.strip_prefix(&root)?.components().count() == 2
             && target.ends_with(encode(s(&m["session_id"]))),
         "INVALID_SESSION_ROOT"
     );
