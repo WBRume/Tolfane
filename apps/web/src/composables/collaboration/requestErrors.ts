@@ -38,3 +38,16 @@ export function localErrorKey(reason: unknown) {
   const code = /^(?:Error: )?([A-Z][A-Z0-9_]+)(?=[:\s]|$)/.exec(message)?.[1]
   return code && localErrors.get(code)
 }
+
+export function writerActive(error: unknown) {
+  const response = (error as RequestFailure | null)?.response
+  return response?.status === 409 && response.data?.detail?.code === 'WRITER_ACTIVE'
+}
+
+export function initialVersionAdvanced(error: unknown) {
+  const response = (error as RequestFailure | null)?.response
+  return response?.status === 409 && [
+    'TASK_BUSY', 'SESSION_CHANGED', 'SNAPSHOT_CHANGED', 'DELIVERY_HELD',
+    'DELIVERY_NOT_PENDING', 'STATE_CHANGED', 'STALE_STATE',
+  ].includes(response.data?.detail?.code || '')
+}

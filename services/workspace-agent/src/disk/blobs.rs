@@ -266,8 +266,14 @@ pub fn copy(
     let input = open(source)?;
     #[cfg(target_os = "linux")]
     if t.node.strategy == "xfs_reflink" && form.is_empty() {
-        storage::reflink(&input, target.as_file())?;
-        return process(target.as_file(), io::sink(), "", PRIVATE_MAX);
+        use std::os::unix::fs::MetadataExt;
+        // OverlayFS and the snapshot store have distinct superblocks. Stream
+        // through the hashing reader on that boundary, never trust an upper
+        // path as a substitute for the descriptor the caller opened.
+        if input.metadata()?.dev() == target.as_file().metadata()?.dev() {
+            storage::reflink(&input, target.as_file())?;
+            return process(target.as_file(), io::sink(), "", PRIVATE_MAX);
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = t;

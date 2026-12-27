@@ -305,3 +305,49 @@ async def test_recovery_applies_directory_permissions_without_submitting_another
         assert adapter._emit_run_result.call_args.args[0] is reconciled
     finally:
         await adapter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["late", "disabled", "duplicate", "timeout", "cancel"])
+async def test_directory_plugin_is_mandatory_before_session_creation(case, monkeypatch):
+    from app.agents.errors import AgentCancelledError, AgentTimeoutError
+
+    adapter = OpenCodeAdapter("http://agent")
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        assert request.url.path == "/api/plugin"
+        assert request.url.params["location[directory]"] == "/root/joint-work/one"
+        if case == "cancel":
+            adapter._interrupted = True
+        ready = {"id": "workspace-joint", "state": {"status": "active"}}
+        plugins = {
+            "late": [ready] if attempts >= 7 else [],
+            "disabled": [{"id": "workspace-joint", "state": {"status": "disabled"}}],
+            "duplicate": [ready, ready],
+            "timeout": [{"id": "other", "state": {"status": "active"}}],
+            "cancel": [ready],
+        }
+        return httpx.Response(200, json={"data": plugins[case]})
+
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter._create_session = AsyncMock(side_effect=AgentError("session reached"))
+    if case == "late":
+        monkeypatch.setattr("app.agents.adapters.opencode.opencode_adapter.asyncio.sleep", AsyncMock())
+    timeout = 0.03 if case == "timeout" else 10.0
+    expected = {"timeout": AgentTimeoutError, "cancel": AgentCancelledError}.get(case, AgentError)
+    try:
+        with pytest.raises(expected):
+            await adapter.run(
+                AgentRunRequest(project_path="/root/joint-work/one", startup_timeout_seconds=timeout), AsyncMock()
+            )
+        if case == "late":
+            assert attempts == 7
+            adapter._create_session.assert_awaited_once()
+        else:
+            adapter._create_session.assert_not_awaited()
+            assert attempts == 1
+    finally:
+        await adapter.close()

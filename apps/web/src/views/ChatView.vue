@@ -127,8 +127,11 @@ watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.
   const intent = consumeCollaborationIntent(String(vm.route.params.wsId || ''), vm.currentTask.id)
   if (!intent) return
   controller.view.value.page = 'settings'
-  showApplyPatchDrawer.value = true
-  void controller.enableForCreation(intent).finally(intent.dispose)
+  const taskId = vm.currentTask.id
+  void controller.enableForCreation(intent).finally(() => {
+    intent.dispose()
+    if (taskId === vm.currentTask?.id && controller.error.value) showApplyPatchDrawer.value = true
+  })
 })
 
 const openCollaborationReviewDrawer = (target: 'review' | 'workspace-reviews' | 'files', version?: string) => {

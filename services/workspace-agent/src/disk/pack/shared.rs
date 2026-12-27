@@ -4,29 +4,29 @@ use super::*;
 use std::os::unix::fs::MetadataExt;
 
 impl Writer {
-    pub(super) fn reuse_layout(&mut self, dir: &Path, task: &Task) -> Result<()> {
+    pub(super) fn reuse_layout(&mut self, dir: &Path, task: &Task) -> Result<bool> {
         let Some(id) = task.node.last_pack.lock().clone() else {
-            return Ok(());
+            return Ok(false);
         };
         if id == task.id {
-            return Ok(());
+            return Ok(false);
         }
         // A purge, different base or concurrent append simply loses the hint.
         let Ok(Some(reader)) = Reader::open(task.node, &id) else {
-            return Ok(());
+            return Ok(false);
         };
         let meta = reader.file.metadata()?;
         if meta.nlink() != 1 || meta.len() != self.end {
-            return Ok(());
+            return Ok(false);
         }
         let Ok(Some(layout)) = self.matching_layout(&reader) else {
-            return Ok(());
+            return Ok(false);
         };
         let mut clone = tempfile::NamedTempFile::new_in(dir)?;
         if crate::storage::reflink(&reader.file, clone.as_file()).is_err()
             || clone.as_file().metadata()?.len() != self.end
         {
-            return Ok(());
+            return Ok(false);
         }
 
         // The source may have changed after reading its private index. Check
@@ -38,14 +38,14 @@ impl Writer {
             buf.resize(*size as usize, 0);
             stream.read_exact(&mut buf)?;
             if sha(&buf) != *key {
-                return Ok(());
+                return Ok(false);
             }
         }
         drop(stream);
         clone.as_file().sync_all()?;
         clone.persist(dir.join("initial.data"))?;
         self.entries = layout.into_iter().map(|(k, p, s)| (k, (p, s))).collect();
-        Ok(())
+        Ok(true)
     }
 
     fn matching_layout(&self, reader: &Reader) -> Result<Option<Vec<Layout>>> {

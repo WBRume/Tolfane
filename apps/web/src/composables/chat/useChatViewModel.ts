@@ -773,7 +773,7 @@ export function useChatViewModel() {
     initializationIdentity: collaboration.initializationIdentity,
     resetForInitialization: collaboration.resetForInitialization,
     finishInitialization: collaboration.finishInitialization,
-    collaborationBlocked: () => collaboration.blocked.value,
+    collaborationBlocked: () => collaboration.startBlocked.value,
     getSubmissionMetadata: collaboration.submissionMetadata,
     getCurrentTask: () => taskState.currentTask.value,
     isTaskPreStart: taskState.isTaskPreStart,

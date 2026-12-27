@@ -10,7 +10,7 @@ use std::{
 // Every component is resolved by the kernel, including on the second
 // name lookup. Reject symlinks and magic links even if a parent changes
 // while the file descriptor is being read. Never retry an unsafe open.
-fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
+pub(crate) fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
     ensure!(
         path.is_absolute()
             && !path

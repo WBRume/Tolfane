@@ -107,4 +107,12 @@ def capture(task_root, store, repositories: list[dict], snapshot_id: str) -> dic
         (committed - captured) * 1000,
         (perf_counter() - committed) * 1000,
     )
-    return {"digest": digest, "packed": b64encode(packed).decode("ascii"), "checkout": proofs, "changes": changes}
+    from .joint import identity
+
+    return {
+        "digest": digest,
+        "packed": b64encode(packed).decode("ascii"),
+        "checkout": proofs,
+        "changes": changes,
+        "development_digest": identity(current),
+    }

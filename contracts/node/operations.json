@@ -191,7 +191,7 @@
   },
   "task.joint": {
     "task_id": "str",
-    "action": "prepare|bind|evidence|checkpoint|delivery|withdraw|document",
+    "action": "prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
     "data": "dict"
   }
 }

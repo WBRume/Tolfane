@@ -63,16 +63,36 @@ def _validate_job(db, job_id: str, run_token: str | None):
 
     job = db.get(AiJob, job_id)
     if not job or not job.task_id:
-        return None
+        return None, None
     task = db.get(Task, job.task_id)
     if not (job.context_json or {}).get("collaboration"):
         service.start_cloud(db, task, job, run_token)
-    manifest = service.validate_execution(db, task, job.id, expected_run_token=run_token)
-    if manifest:
+    snapshot = service.execution_snapshot(db, task, job.id, expected_run_token=run_token)
+    manifest = None
+    prime = None
+    if snapshot:
+        from . import joint
+
+        prime = joint.baseline_request(db, task, job)
+        manifest = {"snapshot_id": snapshot.id, "workspace_revision": snapshot.manifest_json["workspace_revision"]}
         from .session import is_cloud_input
 
         submission = (job.context_json or {}).get("submission_id")
         manifest["cloud_input"] = not submission or is_cloud_input(db, task.id, submission)
+    return manifest, prime
+
+
+def _prepare_input(job_id, run_token):
+    from app.database import SessionLocal
+
+    # Publish the frozen input first. A cold Git projection can take longer
+    # than a PostgreSQL statement timeout. It owns no driver or author state.
+    with SessionLocal() as db, db.begin():
+        manifest, prime = _validate_job(db, job_id, run_token)
+    if prime:
+        prime()
+    # The execution transaction rechecks ownership, generation, repositories
+    # and the live inventory before opening an author or dispatching a tool.
     return manifest
 
 
@@ -138,13 +158,8 @@ async def execution(job_id: str):
     attempt = current_agent_attempt()
     run_token = attempt.run_token if attempt else None
     from app.core.offload import run_git_job
-    from app.database import SessionLocal
 
-    def prepare_input():
-        with SessionLocal() as db, db.begin():
-            return _validate_job(db, job_id, run_token)
-
-    accepted = await run_git_job(prepare_input)
+    accepted = await run_git_job(_prepare_input, job_id, run_token)
     stop = asyncio.Event()
     collector = asyncio.create_task(_progress_loop(job_id, stop, run_token)) if accepted else None
     try:

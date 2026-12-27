@@ -223,7 +223,7 @@ fn repo_cut(
     );
     Ok(json!({"repo_rel_path":name,"head":head,"branch":branch,"index":hash.raw}))
 }
-fn stamp(m: &fs::Metadata) -> Value {
+pub(crate) fn stamp(m: &fs::Metadata) -> Value {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -261,7 +261,7 @@ pub fn relative(root: &Path, path: &Path) -> Result<String> {
     Ok(name)
 }
 #[cfg(target_os = "linux")]
-mod small;
+pub(crate) mod small;
 
 pub fn scan(t: &Task, review: bool) -> Result<Value> {
     ensure!(absolute(&t.root)?.is_dir(), "task root missing");

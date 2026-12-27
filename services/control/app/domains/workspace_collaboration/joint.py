@@ -30,6 +30,30 @@ def call(task, action, **data):
     return client.task_call(task, "task.joint", action=action, data=data)
 
 
+def baseline_request(db, task, job):
+    """Copy only the registered Git bindings across the transaction boundary."""
+    from functools import partial
+
+    from app.agents.selection import resolve_task_backend
+
+    from . import service
+
+    profile = client.task_profile(task)
+    if not profile or profile["strategy"] != "xfs_reflink" or not (job.context_json or {}).get("collaboration"):
+        return None
+    backend = (job.agent_service_binding or {}).get("backend") or resolve_task_backend(db, task.id)
+    if backend != "opencode":
+        return None
+    return partial(
+        client.call,
+        "task.joint",
+        profile=dict(profile),
+        task_id=task.id,
+        action="prime",
+        data={"workspace": task.workspace_id, "repositories": service.repository_metadata(db, task)},
+    )
+
+
 def prepare(db, task, job, backend, token):
     from . import documents, followup, service
 
@@ -52,15 +76,23 @@ def prepare(db, task, job, backend, token):
         if current:
             withdraw(task)
         return bool(current)
-    manifest = service.validate_execution(db, task, job.id, expected_run_token=token)
-    if not manifest:
+    snapshot = service.execution_snapshot(db, task, job.id, expected_run_token=token)
+    if not snapshot:
         raise ValueError("Execution input is unavailable")
     state = service._state(db, task.id)
-    # A cold author checkout can outlast the lease while the execution
-    # transaction holds the state row and prevents desktop heartbeats.
+    # Protect only the final author binding. The immutable projection was
+    # prepared outside this transaction and confers no execution rights.
     reservation = service._reserve_driver_lease(state)
     execution = {"job": job.id, "epoch": state.execution_epoch}
-    inventory = identity(manifest["repositories"])
+    # The node computes this projection from the same sealed capture. It
+    # still proves the live input matches before publishing any view.
+    from . import manifest_store
+
+    if checkout := snapshot.manifest_json.get("checkout_delivery"):
+        manifest_store.verified_inventory(db, snapshot)
+        inventory = checkout["development_digest"]
+    else:
+        inventory = identity(manifest_store.read_manifest(db, snapshot)["repositories"])
     path = call(
         task,
         "prepare",

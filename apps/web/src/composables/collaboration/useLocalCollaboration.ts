@@ -1,5 +1,5 @@
 import type { CheckoutIntent } from '@/components/task-create/lib/localCollaborationIntent'
-import { connectionFailed, localErrorKey, taskBusy, timedOut } from './requestErrors'
+import { connectionFailed, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -37,6 +37,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const previewConflicts = shallowRef<CollaborationConflict[]>([])
   const error = shallowRef(''), busy = shallowRef(false), loading = shallowRef(true)
   const establishing = shallowRef(false)
+  // A new task has no local input yet. Only its first cloud command may
+  // overlap the automatic connection. Ordinary sends still require a receipt.
+  const openingNewCheckout = shallowRef(false)
   const preparationRequired = shallowRef(false)
   const participating = shallowRef(false), leaving = shallowRef(false), receivedOnce = shallowRef(false)
   const deliveryRetryRequired = shallowRef(false)
@@ -673,6 +676,12 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       try { return await remote().enable(payload) }
       catch (error) {
         const interrupted = timedOut(error) || connectionFailed(error)
+        if (openingNewCheckout.value && (taskBusy(error) || writerActive(error)) && attempt < 15) {
+          // The server starts from a pinned cloud cut even if this request
+          // loses the initial task lock. Reuse the exact operation id.
+          await new Promise(resolve => setTimeout(resolve, Math.min(2000, 200 * 2 ** attempt)))
+          continue
+        }
         if (!(taskBusy(error) && attempt < 2 || interrupted && attempt === 0)) throw error
         await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)))
       }
@@ -683,6 +692,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (busy.value || !available || !state.value || state.value.repository_configured === false) return
     if (state.value.enabled && intent) return
     if (state.value.enabled) { if (!participating.value) await claimDriver(); else await recover(); return }
+    openingNewCheckout.value = Boolean(intent && !local.value && !participating.value)
     establishing.value = true
     busy.value = true; error.value = ''
     const token = generation, taskId = String(options.task()?.id), started = performance.now()
@@ -725,8 +735,22 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const enabledAt = performance.now()
       preparationRequired.value = true
       let prepared: number
-      if (inspected && delivery) prepared = await receiveCheckout(delivery, token, inspected, previousBindingId)
-      else {
+      if (inspected && delivery) {
+        try { prepared = await receiveCheckout(delivery, token, inspected, previousBindingId) }
+        catch (reason) {
+          if (!openingNewCheckout.value || !initialVersionAdvanced(reason)) throw reason
+          // A first command can advance the session between stage, permit
+          // and receipt. Never retry an old permit or acknowledge a new cut.
+          const current = await remote().state()
+          check(token)
+          if (!current.enabled || current.binding_id !== accepted.binding_id || current.lease_epoch !== acquiredLeaseEpoch
+            || !['PREPARING', 'RUNNING', 'WAITING_HITL'].includes(current.sync_phase)
+            || local.value?.state === 'RECOVERY_REQUIRED') throw reason
+          state.value = current
+          await prepareCurrentBinding(token, previousBindingId, inspected)
+          prepared = performance.now()
+        }
+      } else {
         await prepareCurrentBinding(token, previousBindingId, inspected)
         prepared = performance.now()
         // An attach neither acknowledges the current output nor changes the running input.
@@ -751,7 +775,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
     finally {
       void native('cancel_checkout', {task_id: taskId}).catch(() => {})
-      if (token === generation) { establishing.value = false; busy.value = false }
+      if (token === generation) { openingNewCheckout.value = false; establishing.value = false; busy.value = false }
     }
   }
 
@@ -1055,7 +1079,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     clearInterval(branchClock)
     disposed = true; generation++; clearInterval(heartbeat); clearInterval(stageClock); stopMappingUpdates(); stopLocalUpdates?.()
   })
-  return { initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, dedicate, view, handoffLocalChanges, listBackups, exportBackup }
+  return { openingNewCheckout, initializationIdentity, resetForInitialization, finishInitialization, participating, leaving, receivedOnce, leave, receiveOnce, receiveReviewed, supported, available, state, local, cloud, input, error, busy, establishing, loading, preparationRequired, mappingChecks, operationStage, operationSeconds, enabled, driver, remoteSender, canReconnect, phase, label, blocked, conflicts, mappings, refresh, enable, restore, readText, openDirectory, submissionMetadata, directories, activity, progressive, setProgressive, claimDriver, recover, onEvent, onConnectionReady, refreshComparison, checkMappings, selectMapping, dedicate, view, handoffLocalChanges, listBackups, exportBackup }
 }
 type Controller = ReturnType<typeof createController>
 const controllers = new Map<string, { scope: EffectScope; controller: Controller; users: number }>()
@@ -1103,6 +1127,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     cloud: computed(() => active.value?.cloud.value || null), input: computed(() => active.value?.input.value || null),
     error: computed(() => active.value?.error.value || ''), busy: computed(() => active.value?.busy.value || false),
     establishing: computed(() => active.value?.establishing.value || false),
+    startBlocked: computed(() => Boolean(active.value?.blocked.value && !active.value.openingNewCheckout.value)),
     loading: computed(() => active.value?.loading.value || false), enabled: computed(() => active.value?.enabled.value || false),
     preparationRequired: computed(() => active.value?.preparationRequired.value || false),
     mappingChecks: computed(() => active.value?.mappingChecks.value || []),

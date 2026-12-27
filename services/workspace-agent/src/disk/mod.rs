@@ -18,6 +18,8 @@ mod committed;
 mod documents;
 mod handoff;
 mod inventory;
+#[cfg(target_os = "linux")]
+pub(crate) use inventory::{small::checked_open, stamp};
 pub(crate) mod pack;
 mod provider;
 mod repository;

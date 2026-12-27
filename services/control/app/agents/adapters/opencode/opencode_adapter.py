@@ -717,19 +717,26 @@ class OpenCodeAdapter(AgentBackend):
         self._persist_stop_admission = None
 
     async def _check_joint_plugin(self, request: AgentRunRequest):
-        if "/joint-work/" not in (request.project_path or ""):
-            return
         client = await self._ensure_client()
-        # A new directory starts its plugins on the first request.
-        for delay in (0, 0.15, 0.4, 1, 2):
-            await asyncio.sleep(delay)
+        # Startup is lazy and specific to this directory. The caller's
+        # watchdog bounds the whole wait, including IO. Never reuse a peer's
+        # ready signal or count a status poll as model activity.
+        delay = 0.15
+        while not self._interrupted:
             response = await client.get(
                 f"{self.server_url}/api/plugin", params={"location[directory]": request.project_path}
             )
             self._check_response(response, "workspace plugin")
-            if any(p["id"] == "workspace-joint" and p["state"]["status"] == "active" for p in response.json()["data"]):
+            states = [p["state"]["status"] for p in response.json()["data"] if p["id"] == "workspace-joint"]
+            if self._interrupted:
+                break
+            if states == ["active"]:
                 return
-        raise AgentError("OpenCode workspace isolation plugin is unavailable")
+            if len(states) > 1 or any(s in {"error", "failed", "disabled"} for s in states):
+                raise AgentError("OpenCode workspace isolation plugin is unavailable")
+            await asyncio.sleep(delay)
+            delay = min(1.5, delay * 2)
+        raise AgentCancelledError("Stopped while waiting for the workspace isolation plugin")
 
     async def run(self, request: AgentRunRequest, on_event: AgentEventSink) -> AgentRunResult:
         await self._ensure_client()
@@ -757,7 +764,8 @@ class OpenCodeAdapter(AgentBackend):
         session_id = request.session_id or ""
         self._native_created = None
         try:
-            await self._check_joint_plugin(request)
+            if "/joint-work/" in (request.project_path or ""):
+                await watchdog.wait(self._check_joint_plugin(request))
             if request.session_id:
                 session_id = request.session_id
                 await self._ensure_workspace_permissions(

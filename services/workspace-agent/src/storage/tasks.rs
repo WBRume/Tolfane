@@ -68,6 +68,11 @@ pub(super) fn remove(node: &Node, base: &Path, work: &Path) -> Result<()> {
         return Ok(());
     }
     verify(node, base, work)?;
+    #[cfg(target_os = "linux")]
+    if xfs(node) && work.starts_with(node.root.join("tasks")) {
+        crate::overlay::detach(node, work)?;
+        verify(node, base, work)?;
+    }
     git(
         node,
         base,
@@ -204,6 +209,8 @@ pub(super) fn materialize(node: &Node, id: &str) -> Result<()> {
                 })?;
             }
             if xfs(node) {
+                #[cfg(target_os = "linux")]
+                crate::overlay::detach(node, &path)?;
                 for item in fs::read_dir(&path)? {
                     checkpoint(node)?;
                     let item = item?;

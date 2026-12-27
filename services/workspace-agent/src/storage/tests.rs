@@ -348,14 +348,15 @@ fn lifecycle(t: &Setup) -> Result<()> {
     };
     activate(&t.node, "first")?;
     if let Some(before) = before {
-        assert_eq!(before.len(), 2);
-        assert_eq!(
-            fs::read_dir(pool)?
-                .flatten()
-                .map(|v| v.path())
-                .collect::<BTreeSet<_>>(),
-            before
-        );
+        // The second task and three advances all still own their lower.
+        // A cache limit may only evict an unmounted generation.
+        assert_eq!(before.len(), 4);
+        let restored = pool.join(&head);
+        let mut after = fs::read_dir(pool)?
+            .map(|p| p.map(|x| x.path()))
+            .collect::<std::io::Result<BTreeSet<_>>>()?;
+        assert!(after.remove(&restored));
+        assert_eq!(after, before);
     }
     assert_eq!(git::revision(&t.node, &old, "HEAD")?, head);
     assert_eq!(git(&t.node, &old, &["write-tree"])?, index);

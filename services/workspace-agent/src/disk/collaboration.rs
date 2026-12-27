@@ -138,11 +138,25 @@ fn capture(t: &Task, d: &Value, repos: &[Value], initial: bool) -> Result<Value>
     if !initial {
         return Ok(output);
     }
+    let mut development = BTreeMap::new();
+    for repo in output.as_array().context("inventory")? {
+        let prefix = inventory::prefix(required(repo, "rel_path")?);
+        for f in repo["files"].as_array().context("files")? {
+            let name = prefix.clone() + required(f, "path")?;
+            ensure!(
+                development
+                    .insert(name, (required(f, "sha256")?, f["mode"] == "100755"))
+                    .is_none(),
+                "Ambiguous development path"
+            );
+        }
+    }
+    let development_digest = crate::joint::digest(&development);
     let base = committed::inventory(t, repos, true)?;
     let (proofs, changes) = checkout(&base, output.as_array().context("inventory")?)?;
     attach(t, &digest, required(d, "snapshot_id")?)?;
     Ok(
-        json!({"digest":digest,"packed":STANDARD.encode(zstd::bulk::compress(&raw,3)?),"checkout":proofs,"changes":changes}),
+        json!({"development_digest":development_digest,"digest":digest,"packed":STANDARD.encode(zstd::bulk::compress(&raw,3)?),"checkout":proofs,"changes":changes}),
     )
 }
 fn workspace_files(t: &Task, cut: &Value, repos: &[&str]) -> Result<BTreeMap<String, Value>> {

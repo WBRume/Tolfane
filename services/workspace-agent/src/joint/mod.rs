@@ -44,7 +44,7 @@ fn id(s: &str) -> Result<&str> {
 fn field<'a>(v: &'a Value, name: &str) -> Result<&'a str> {
     v[name].as_str().context("Missing field")
 }
-fn digest<T: Serialize + ?Sized>(value: &T) -> String {
+pub(crate) fn digest<T: Serialize + ?Sized>(value: &T) -> String {
     // Python and Rust sign exactly the same sorted, ASCII-escaped inventory.
     let raw = serde_json::to_string(value).expect("serializable inventory");
     if raw.bytes().all(|x| x < 127) {
@@ -192,7 +192,7 @@ impl Author {
     }
     fn baseline(&self, node: &Node) -> Result<Inventory> {
         let raw = node
-            .get(&format!("joint.anchor.{}", self.id), &self.base)?
+            .get("joint.anchor", &self.base)?
             .context("Missing pinned anchor")?;
         ensure!(digest(&raw) == self.base, "Corrupt anchor");
         Ok(serde_json::from_value(raw)?)
@@ -382,7 +382,9 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         base
     };
     a.base = digest(&baseline);
-    node.put(&format!("joint.anchor.{}", a.id), &a.base, &json!(baseline))?;
+    if old.is_none() || a.document.is_some() {
+        node.put("joint.anchor", &a.base, &json!(baseline))?;
+    }
     if let Some(prev) = old {
         ensure!(prev.head == prev.installed, "Uninstalled revision");
         a.head = prev.head.clone();
@@ -507,6 +509,10 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     withdraw(node, task)?;
     #[cfg(target_os = "linux")]
     watch::forget(node, task);
+    #[cfg(target_os = "linux")]
+    if node.strategy == "xfs_reflink" {
+        crate::overlay::detach(node, &child(&node.root, &format!("joint-work/{task}"))?)?;
+    }
     for (sid, binding) in node.list(SESSION)? {
         if binding["task"] == task {
             node.delete(SESSION, &sid)?;
@@ -514,7 +520,6 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     }
     node.delete(AUTHOR, task)?;
     for source in [
-        "anchor",
         "revision",
         "proof",
         "replay",
@@ -541,6 +546,18 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();
     match action {
+        #[cfg(target_os = "linux")]
+        "prime" => {
+            let workspace = id(field(data, "workspace")?)?;
+            let author = Author {
+                id: task.to_owned(),
+                workspace: workspace.to_owned(),
+                repositories: serde_json::from_value(data["repositories"].clone())?,
+                ..Default::default()
+            };
+            trees::layers::prime(node, &author)?;
+            Ok(Value::Null)
+        }
         "prepare" => prepare(node, task, serde_json::from_value(data.clone())?),
         "bind" => bind(node, task, data),
         "checkpoint" => checkpoint(node, task, data),

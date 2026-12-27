@@ -468,7 +468,11 @@ def _open_workspace(db, task, state, repos):
     snapshot_id = str(uuid4())
     cut = store.capture_initial(task.project_path, repos, snapshot_id)
     inventory = manifest_store.store_packed(db, task.id, cut["digest"], b64decode(cut["packed"], validate=True))
-    delivery = {"checkout": cut["checkout"], "changes": cut["changes"]}
+    delivery = {
+        "checkout": cut["checkout"],
+        "changes": cut["changes"],
+        "development_digest": cut["development_digest"],
+    }
     initial = _snapshot(
         db, task, state, "INITIAL", [], attached_id=snapshot_id, stored_inventory=inventory, checkout_delivery=delivery
     )
@@ -508,7 +512,9 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
     _check_task(task)
-    state = _state(db, task.id)
+    # A racing cloud start can still own the initial capture. Roll back
+    # immediately with TASK_BUSY so the same operation id can retry.
+    state = _state(db, task.id, nowait=True)
     previous = _operation(db, task.id, request.operation_id, "ENABLE", request.model_dump())
     if previous:
         if not state or not state.enabled or previous["binding_id"] != state.binding_id:
@@ -920,7 +926,7 @@ def _bind_execution(state, submission_id, job_id, execution_epoch):
     }
 
 
-def validate_execution(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
+def execution_snapshot(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None):
     state = _state(db, task.id)
     if not managed(state):
         return None
@@ -935,7 +941,12 @@ def validate_execution(db: Session, task: Task, job_id: str, *, expected_run_tok
         state.execution_epoch = int(job.attempt_count or 0)
     if state.run_id != job_id or state.sync_phase not in {"RUNNING", "WAITING_HITL", "STOPPING"}:
         _fail("EXECUTION_FENCED", "This job is not authorized for the current collaboration input")
-    return get_snapshot(db, task.id, state.input_snapshot_id)
+    return snapshot_record(db, task.id, state.input_snapshot_id)
+
+
+def validate_execution(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
+    snapshot = execution_snapshot(db, task, job_id, expected_run_token=expected_run_token)
+    return manifest_store.read_manifest(db, snapshot) if snapshot else None
 
 
 def capture_progress(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:

@@ -2,6 +2,8 @@
 use super::*;
 
 #[cfg(target_os = "linux")]
+pub(crate) mod seal;
+#[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use sha2::Digest;
@@ -329,7 +331,6 @@ fn template(
             templates.push(path)
         }
     }
-    let mut private = None;
     if !templates.contains(&target) {
         let tmp = tempfile::Builder::new()
             .prefix(".building-")
@@ -369,6 +370,7 @@ fn template(
             }
         }
         if let Some(donor) = best {
+            seal::verify(node, donor)?;
             linux::tree(node, &child(donor, "tree")?, &tree)?;
             linux::stamp(&child(donor, "index")?, &index, &tree, &algorithm)?;
         }
@@ -411,29 +413,42 @@ fn template(
             &[],
             &env,
         )?;
-        fs::write(path.join(".ready"), oid)?;
-        if historical && templates.len() >= node.template_limit {
-            private = Some((tmp, path));
-        } else {
-            fs::rename(&path, &target)?;
+        fs::write(path.join(".ready"), seal::signature(node, &path, oid)?)?;
+        fs::rename(&path, &target)?;
+        if !historical {
             templates.sort_by_key(|p| {
                 p.join(".ready")
                     .symlink_metadata()
                     .and_then(|m| m.modified())
                     .unwrap_or(UNIX_EPOCH)
             });
-            while templates.len() >= node.template_limit.max(1) {
-                fs::remove_dir_all(templates.remove(0))?;
+            let mut excess = templates
+                .len()
+                .saturating_sub(node.template_limit.max(1) - 1);
+            for old in templates {
+                if excess == 0 {
+                    break;
+                }
+                if !crate::overlay::pinned(node, &old)? {
+                    fs::remove_dir_all(old)?;
+                    excess -= 1;
+                }
             }
         }
+    } else {
+        seal::verify(node, &target)?;
     }
-    let source = private.as_ref().map_or(&target, |(_, p)| p);
+    let source = &target;
     fs::OpenOptions::new()
         .write(true)
         .open(child(source, ".ready")?)?
         .set_modified(SystemTime::now())?;
     if let Some(work) = work {
-        linux::tree(node, &child(source, "tree")?, work)?;
+        if work.starts_with(node.root.join("tasks")) {
+            crate::overlay::attach(node, work, &child(source, "tree")?)?;
+        } else {
+            linux::tree(node, &child(source, "tree")?, work)?;
+        }
         let index = PathBuf::from(git(
             node,
             work,

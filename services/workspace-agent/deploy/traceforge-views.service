@@ -1,0 +1,19 @@
+[Unit]
+Description=Private workspace overlay mounts
+RequiresMountsFor=/data/traceforge
+Before=traceforge-workspace-agent.service traceforge-opencode.service
+
+[Service]
+Type=exec
+User=traceforge
+Group=traceforge
+WorkingDirectory=/data/traceforge
+RuntimeDirectory=traceforge-views
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=WORKSPACE_VIEW_SOCKET=/run/traceforge-views/control
+ExecStart=/usr/local/libexec/workspace-agent views
+ExecStartPost=/bin/sh -ec 'for i in $(seq 1 50); do test ! -S /run/traceforge-views/control || exit 0; sleep 0.1; done; exit 1'
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

@@ -60,9 +60,10 @@ impl Writer {
             self.file.get_ref().metadata()?.len() == self.end && !path.try_exists()?,
             "invalid initial payload"
         );
-        self.file.get_ref().sync_all()?;
-        if t.node.strategy == "xfs_reflink" && self.end > 0 {
-            self.reuse_layout(dir, t)?;
+        // The candidate has not been published. Only sync the exact
+        // verified object that will become this task's private pack.
+        if !(t.node.strategy == "xfs_reflink" && self.end > 0 && self.reuse_layout(dir, t)?) {
+            self.file.get_ref().sync_all()?;
         }
         let mut conn = Connection::open_with_flags(
             path,

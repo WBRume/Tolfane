@@ -6,6 +6,8 @@ mod git;
 mod load;
 mod metrics;
 mod pool;
+#[cfg(target_os = "linux")]
+pub(crate) use pool::seal;
 mod process;
 mod recovery;
 mod rotation;
@@ -64,6 +66,10 @@ pub fn init(node: &Node) -> Result<()> {
     }
     if xfs(node) {
         pool::check_volume(node)?
+    }
+    #[cfg(target_os = "linux")]
+    if xfs(node) {
+        crate::overlay::recover(node)?;
     }
     recovery::startup(node)
 }

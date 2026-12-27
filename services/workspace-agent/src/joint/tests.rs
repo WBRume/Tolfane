@@ -277,3 +277,66 @@ fn packed_initial_cut_stays_pinned_through_joint_edit_and_corruption() -> Result
     assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, SOURCE);
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes() -> Result<()> {
+    let Some(root) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir_in(root)?;
+    let node = Node::open(Settings::testing(dir.path().to_owned(), "xfs_reflink"))?;
+    let lab = Lab::with_node(SOURCE, dir, node)?;
+    let request = lab.input("b", "warm")?;
+    let count = lab.node.list("overlay")?.len();
+    let _: crate::protocol::Command = serde_json::from_value(json!({
+        "op": "task.joint",
+        "params": {"task_id":"b", "action":"prime", "data":request}
+    }))?;
+    dispatch(&lab.node, "b", "prime", &request)?;
+    assert_eq!(count, lab.node.list("overlay")?.len());
+    assert!(lab.node.get(AUTHOR, "b")?.is_none());
+    let mut forged = request;
+    forged["workspace"] = json!("unrelated");
+    assert!(dispatch(&lab.node, "b", "prime", &forged).is_err());
+    lab.start("a")?;
+    lab.start("b")?;
+    let a = Author::lookup(&lab.node, "a")?;
+    let b = Author::lookup(&lab.node, "b")?;
+    assert_eq!(a.base, b.base);
+    assert_eq!(lab.node.list("joint.anchor")?.len(), 1);
+    let views = lab.node.list("overlay")?;
+    assert_eq!(views.len(), 4);
+    assert_eq!(
+        views
+            .iter()
+            .map(|(_, v)| v["lower"].as_str().unwrap())
+            .collect::<Set<_>>()
+            .len(),
+        2
+    );
+    fs::write(lab.work("a").join(FILE), "untrusted")?;
+    fs::write(lab.task("a").join(FILE), "own")?;
+    assert_eq!(fs::read_to_string(lab.work("b").join(FILE))?, SOURCE);
+    assert_eq!(fs::read_to_string(lab.task("b").join(FILE))?, SOURCE);
+    assert_eq!(fs::read_to_string(lab.task("a").join(FILE))?, "own");
+    assert!(!lab.work("b").join("shop/.git").exists());
+    let base = a.baseline(&lab.node)?;
+    let shared = lab
+        .node
+        .root
+        .join("node/layers")
+        .join(&a.base)
+        .join("tree")
+        .join(FILE);
+    assert_eq!(fs::read_to_string(&shared)?, SOURCE);
+    crate::overlay::recover(&lab.node)?;
+    fs::write(shared, SOURCE.replace("* 1", "* 9"))?;
+    assert!(crate::overlay::recover(&lab.node).is_err());
+    assert!(trees::reset(&lab.node, &a, &base).is_err());
+    assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, "untrusted");
+    release(&lab.node, "a")?;
+    assert!(!lab.work("a").exists());
+    assert!(lab.work("b").exists());
+    Ok(())
+}

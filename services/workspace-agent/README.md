@@ -5,7 +5,7 @@
 | 使用场景 | 存储策略 | 所需环境 |
 | --- | --- | --- |
 | 常规托管任务、独立 Git 工作树 | `worktree` | Windows、macOS 或 Linux |
-| 大仓库快速创建任务、共享只读模板 | `xfs_reflink` | Linux，启用 reflink 的 XFS，支持纳秒时间比较的 Git |
+| 大仓库快速创建任务、共享只读模板 | `xfs_reflink` | Linux，启用 reflink 的 XFS，支持纳秒时间比较的 Git，用户命名空间、OverlayFS 和下述挂载服务 |
 | 多个 OpenCode 任务轮内对齐与独立交付 | `xfs_reflink` 和独立工具凭证 | 另需本机 OpenCode 插件、用户命名空间、OverlayFS、委派的 cgroup v2 |
 
 ## 构建和检查
@@ -44,7 +44,32 @@ file "target/$target/node/workspace-agent" "target/$target/node/joint-bash"
 | `WORKSPACE_STORAGE_STRATEGY` | 节点和控制面选择同一策略。数据根首次启动时登记节点 ID、绝对路径与策略 |
 | `WORKSPACE_GIT_HOSTS` | 精确主机白名单，以逗号分隔。例如 `gitee.com,git.internal:8443`。仅写主机名允许该主机的其他端口 |
 | `WORKSPACE_PARALLELISM` | 同时运行的作业上限，默认 6，范围 1 到 64 |
-| `WORKSPACE_TEMPLATE_LIMIT` | 每个仓库保留的 XFS 模板上限，默认 6，范围 1 到 32 |
+| `WORKSPACE_TEMPLATE_LIMIT` | 空闲 XFS 模板的回收目标，默认 6，范围 1 到 32。使用中的基线始终保留 |
+| `WORKSPACE_VIEW_SOCKET` | XFS 模式的本机 Unix 套接字，节点和挂载服务取同一路径 |
+
+### XFS 与开发目录
+
+普通 Git 节点可直接启动。XFS 节点需和同机 OpenCode 共享私有挂载命名空间。部署样例沿用测试机的服务名，见 [挂载单元](deploy/traceforge-views.service) 和 [启动器](deploy/join-views)。按实际部署统一替换专用账户、数据根、单元名和绝对路径。启动器和二进制由 root 安装，权限为 `0755`，账户不能改写。两个网络服务和挂载服务使用同一非 root 账户。原有只读配置挂载也要在挂载单元声明。
+
+在节点和 OpenCode 的 systemd 单元分别增加如下配置，将原来的绝对启动命令作为启动器参数。下方以节点为例，OpenCode 保留原来的监听地址、参数和环境。须同时保留节点的 cgroup 委派。
+
+```ini
+[Unit]
+After=traceforge-views.service
+BindsTo=traceforge-views.service
+PartOf=traceforge-views.service
+[Service]
+Environment=WORKSPACE_VIEW_SOCKET=/run/traceforge-views/control
+ExecStart=
+ExecStart=+/usr/local/libexec/join-views /usr/local/libexec/workspace-agent
+```
+
+执行 `systemctl daemon-reload` 后启动两个服务。检查三个 MainPID 的 `/proc/<pid>/ns/mnt` 一致。启动器只为加入挂载命名空间临时使用主机权限，在执行网络服务前降权。两个网络进程应为非 root，`CapEff` 为零且 `NoNewPrivs` 为 1。挂载进程只有新用户命名空间内的权限，只接受同账户套接字请求。宿主机直接查看任务路径时看不到合成目录，应从同一挂载命名空间只读检查。
+
+- `templates/<repo>/<sha>/tree` 保存 Git 检出。每个任务的 Git 管理信息、写入层和索引独立，承载初始快照、独立交付和撤销。
+- `node/layers/<digest>/tree` 只包含允许进入开发目录的文件，链接按文本处理。OpenCode 只打开 `joint-work/<task>`。各任务按需写入独立上层，工具完成后根据归属生成交付差量。沙箱继续隔离网络、进程及文件系统。
+- 首次运行先提交冻结输入，再在数据库事务外调用 `task.joint/prime` 构建不可变目录。此时不会打开作者目录、获得工具写权限或绑定会话。真正启动前必须重新核对执行身份、仓库、快照及工作树内容。桌面端遇到同一任务的写锁会收到 `TASK_BUSY`，使用原操作编号重试。
+- 挂载记录先落盘。重启时先验证基线并恢复挂载，再处理任务。暂停、释放和重试必须先卸载再清理写入层。切换版本前须排空旧节点、清理旧模板和一次性开发视图，既有任务数据应离线转换，禁止直接套用旧节点目录。
 
 开发时可使用仅本机可读的配置文件。以下命令在仓库根目录运行，文件中的值须符合 shell 语法且来源可信。
 
@@ -160,26 +185,28 @@ printf 'Authorization: Bearer %s\n' "$WORKSPACE_AGENT_TOKEN" |
 
 ## 独立 XFS 验收
 
-选择可写的 XFS 试验目录，避开线上数据根。`TEST_XFS_ROOT` 必须明确设置，未设置时普通单测不会触发实际 XFS 工作树流程。
+选择可写的 XFS 试验目录，避开线上数据根。运行测试的进程和专用挂载服务必须处于同一个私有挂载命名空间。普通单测不设置 `TEST_XFS_ROOT` 时会跳过真实 XFS 工作树。专用挂载服务的工作目录为试验根，使用空目录和同一非特权账户，向挂载服务和测试命令同时传入下列两个环境变量。仅在隔离的测试环境中设置 `TEST_XFS_ROOT`，它允许挂载服务处理该根目录内以 `.tmp` 开头的临时节点。
 
 ```sh
 target="$(uname -m)-unknown-linux-musl"
 export TEST_XFS_ROOT=/data/agent-validation
+export WORKSPACE_VIEW_SOCKET="$TEST_XFS_ROOT/control"
 mkdir -p "$TEST_XFS_ROOT"
+# 在试验根启动 workspace-agent views 后，按上面的启动器示例加入该服务的挂载命名空间再执行。
 cargo test --locked -p workspace-agent --lib storage:: -- --test-threads=1
 python3 services/control/benchmarks/workspace_reflink.py \
   --root "$TEST_XFS_ROOT" --agent "$PWD/target/$target/node/workspace-agent" \
   --size-mib 64 --tasks 8 --workers 2
 ```
 
-[基准脚本](../control/benchmarks/workspace_reflink.py) 需要 Python 3.10+、Git、`df` 和 `xfs_io`。脚本使用临时数据根、随机管理令牌和临时回环端口，真实调用 Rust 节点注册并物化任务，检查工作树状态、分支内容、模板淘汰和共享物理区间，退出时停止进程并清理目录。去掉三个规模参数后使用 2560 MiB 仓库、52 个任务、2 个并发工作线程。报告包含启动耗时、整体耗时、单次检出和状态检查峰值以及文件系统实际增量。该基准只测存储，联合开发另需通过真实 OpenCode 会话核对工具调用、审批后续写和独立交付。
+[基准脚本](../control/benchmarks/workspace_reflink.py) 需要 Python 3.10+、Git 和 `df`。脚本使用临时数据根、随机管理令牌和临时回环端口，真实调用 Rust 节点注册并物化任务，检查分支内容、工作树状态、在用模板固定、OverlayFS 挂载以及私有写入隔离。退出时先释放已登记的任务再停止进程并清理目录。去掉三个规模参数后使用 2560 MiB 仓库、52 个任务、2 个并发工作线程。报告包含启动耗时、整体耗时、单次检出和状态检查峰值以及文件系统实际增量。该基准只测存储，联合开发另需通过真实 OpenCode 会话核对工具调用、审批后续写和独立交付。
 
 ## 升级与巡检
 
 - 用 `systemctl show <服务名> -p DropInPaths -p EnvironmentFiles` 同时核对节点与 OpenCode 的配置来源。临时 drop-in 和只读绑定可能使进程继续读取其他插件目录或凭证。检查实际插件的激活状态、来源和路径，再用真实工具读写测试仓库。排障时不要把环境变量值或整个进程环境写入日志。
 - 启动新节点前停止分配新任务，等到所有运行、准备和收尾操作结束，再停止旧进程。除了 AI 作业还要检查协同状态和节点操作，避免最后一份快照仍在写入。新数据根先备份，切换前核对 workspace、task、Git 基线和快照保留计划。
 - 节点在 `node/store.sqlite3` 存放 WAL 状态和操作回执。超过 32 KiB 的回执按摘要共享 Zstd 压缩对象，最后一条引用过期后才回收。默认保留 168 小时，参数为 `WORKSPACE_AGENT_RECEIPT_TTL_HOURS`。不要在运行中单独拷贝数据库主文件。
-- 生产身份与沙箱的检查应在部署机执行。Linux XFS 测量命令如下，使用未承载业务的独立临时父目录，以普通服务账号启动并确保 Git 可用。
+- 生产身份与沙箱的检查应在部署机执行。下面两个命令需沿用上文的测试挂载环境及启动器，以独立服务账号执行。
 
 ```sh
 python3 tools/acceptance/startup.py --root "$TEST_XFS_ROOT" --agent "$WORKSPACE_AGENT_BINARY" --runs 5
