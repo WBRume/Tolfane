@@ -66,9 +66,14 @@ export function useTaskStartActions(options: {
   const initSelectedSkillIds = ref<string[]>([])
   const showDeletedRuntimeSkillConfirm = ref(false)
 
-  const isStartActionVisible = computed(() => Boolean(options.getCurrentTask()) && options.isTaskPreStart.value)
+  const waitingForFiles = computed(() => options.isTaskProvisioning.value && options.getCurrentTask()?.task_meta_json?.early_session === true)
+  const acceptedStart = ref('')
+  const isStartActionVisible = computed(() => {
+    const task = options.getCurrentTask()
+    return Boolean(task && (options.isTaskPreStart.value || (waitingForFiles.value && !task.start_queued && acceptedStart.value !== task.id)))
+  })
   const canClickStartAction = computed(() => (
-    options.isTaskPreStart.value && options.canStartTask.value && !startingTask.value && !options.collaborationBlocked?.()
+    isStartActionVisible.value && options.canStartTask.value && !startingTask.value && !options.collaborationBlocked?.()
   ))
   const canInitializeAction = computed(() => (
     Boolean(options.getCurrentTask()) && !options.isTaskPreStart.value && !options.isTaskProvisioning.value && !['COMPLETED', 'FAILED'].includes(options.getCurrentTask()?.status) && options.canManageTaskStatus.value && !initializingTask.value
@@ -90,7 +95,7 @@ export function useTaskStartActions(options: {
   const handleStartClick = () => {
     if (!options.getCurrentTask()) return
     if (!isStartActionVisible.value) return
-    if (options.isTaskProvisioning.value) {
+    if (options.isTaskProvisioning.value && !waitingForFiles.value) {
       ElMessage.warning(t('chat.task_provisioning_hint'))
       return
     }
@@ -109,7 +114,7 @@ export function useTaskStartActions(options: {
     const task = options.getCurrentTask()
     if (!task) return false
     if (!isStartActionVisible.value) return false
-    if (options.isTaskProvisioning.value) {
+    if (options.isTaskProvisioning.value && !waitingForFiles.value) {
       ElMessage.warning(t('chat.task_provisioning_hint'))
       return false
     }
@@ -135,8 +140,9 @@ export function useTaskStartActions(options: {
       noteTaskRunInitiated(task.id, undefined, started.data?.job?.id)
 
       if (options.getCurrentTask()?.id !== task.id) return true
+      if (started.data?.start_queued) acceptedStart.value = task.id
       options.applyTaskSessionPayload(started.data)
-      options.engineRunning.value = !started.data?.submission
+      options.engineRunning.value = !started.data?.submission && !started.data?.start_queued
       showStartConfirm.value = false
       options.specDrawerClose()
 

@@ -134,7 +134,9 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
       branchOverrides: { ...repos.branchOverrides },
       skillIds: [...selectedSkillIds.value],
     })
-    const res = await api.post(`/workspaces/${props.wsId}/tasks`, payload)
+    const openSession = draft.taskType === 'DEVELOPMENT' && draft.execution?.location !== 'LOCAL'
+      && !draft.specFile && !draft.diagnosisFiles.length
+    const res = await api.post(`/workspaces/${props.wsId}/tasks`, openSession ? { ...payload, open_session: true } : payload)
 
     const jobId = String(res.data?.job_id || '').trim()
     const taskId = String(res.data?.task_id || '').trim()
@@ -162,6 +164,7 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
     }
 
     emit('created', {
+      openSession,
       jobId,
       taskId,
       workspaceId: props.wsId,

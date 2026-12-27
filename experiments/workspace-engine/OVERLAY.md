@@ -4,6 +4,8 @@
 
 [打开完整截图集](../../output/overlay-review/gallery.html)　[查看逐任务原始计时](evidence/overlay/measurements.json)　[查看基线切换和异步启动记录](evidence/overlay/other-flows.json)
 
+[后续实测从初始化开始，包含进入会话、首字和首次接收](FIRST_SESSION.md)
+
 ## 结论
 
 **三路开发时，需求进入 OpenCode 的时间明显缩短。Windows 首次接收几乎没有改善，基线推进仍存在一分钟以上等待。** 不能按快速首接验收通过。

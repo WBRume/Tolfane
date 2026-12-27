@@ -139,7 +139,6 @@ onBeforeUnmount(() => {
         class="start-task-btn start-btn"
         :class="{ 'is-disabled': !props.vm.canClickStartAction, 'is-ready': props.vm.canClickStartAction }"
         :disabled="!props.vm.canClickStartAction"
-        :title="props.vm.isTaskProvisioning ? t('chat.task_provisioning_hint') : ''"
         data-testid="start-task-btn"
         @click="props.vm.handleStartClick"
       >

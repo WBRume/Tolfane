@@ -620,6 +620,7 @@ fn end(node: &Node, a: &mut Author, data: &Value, abort: bool) -> Result<Value> 
 pub(super) fn invoke(node: &Node, action: &str, data: &Value) -> Result<Value> {
     let sid = id(field(data, "sid")?)?;
     let binding = node.get(SESSION, sid)?.context("Unbound session")?;
+    ensure!(binding["pending"] != true, "Session not approved");
     let task = id(field(&binding, "task")?)?;
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();

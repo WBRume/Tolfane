@@ -1,3 +1,5 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { useProvisioningStore } from '@/stores/provisioning'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, reactive, shallowRef, watch } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -35,6 +37,7 @@ function setup(task: () => Record<string, any> = () => ({ id: manifest.task_id, 
   return wrapper
 }
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.useFakeTimers(); vi.clearAllMocks()
   mocks.desktop = true
   mocks.changed.mockReturnValue(mocks.unsubscribe)
@@ -87,6 +90,17 @@ afterEach(async () => {
 })
 
 describe('local collaboration coordinator', () => {
+  it('lets a running chat finish provisioning before connecting the active window', async () => {
+    const provision = useProvisioningStore()
+    provision.jobs.init = { kind: 'provision', taskId: manifest.task_id, terminal: false } as typeof provision.jobs[string]
+    const task = { id: manifest.task_id, execution_location: 'SERVER', status: 'RUNNING', task_meta_json: { early_session: true } }
+    setup(() => task)
+    await flushPromises()
+    expect(mocks.api.state).not.toHaveBeenCalled()
+    delete provision.jobs.init
+    await flushPromises()
+    expect(mocks.api.state).toHaveBeenCalledTimes(1)
+  })
   it('reuses the operation ID when the first attach races an Agent capture', async () => {
     setup(); await flushPromises()
     mocks.api.enable.mockRejectedValueOnce({ response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } })

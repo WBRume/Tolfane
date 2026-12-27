@@ -94,7 +94,7 @@ impl Lab {
         a.repositories = vec![repo];
         let inventory = trees::installed(&self.node, &a)?;
         Ok(
-            json!({"job":job,"epoch":1,"workspace":"space","repositories":a.repositories,"inventory":digest(&inventory),"input_id":"input","generation":1}),
+            json!({"job":job,"epoch":1,"workspace":"space","workspace_path":self.node.root.join("workspaces/space"),"repositories":a.repositories,"inventory":digest(&inventory),"input_id":"input","generation":1}),
         )
     }
     fn prepare(&self, name: &str, job: &str, rules: &[Value]) -> Result<()> {
@@ -338,5 +338,86 @@ fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes
     release(&lab.node, "a")?;
     assert!(!lab.work("a").exists());
     assert!(lab.work("b").exists());
+    Ok(())
+}
+
+#[test]
+fn empty_launch_defers_tools_until_verified_binding() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    let data = lab.input("a", "first")?;
+    let cmd = |action: &str, p: &Value| dispatch(&lab.node, "a", action, p);
+    let sid = json!({"job":"first","epoch":1,"session":"waiting"});
+    let call = json!({"sid":"waiting","call":"one","tool":"read","input":{"filePath":FILE}});
+    let mut bad = data.clone();
+    bad["workspace"] = json!("wrong");
+    assert!(cmd("reserve", &bad).is_err());
+    cmd("reserve", &data)?;
+    assert!(fs::read_dir(lab.work("a"))?.next().is_none());
+    assert!(cmd(
+        "hold",
+        &json!({"job":"other","epoch":1,"session":"waiting"})
+    )
+    .is_err());
+    cmd("hold", &sid)?;
+    assert!(tool(&lab.node, "begin", &call).is_err());
+    assert!(cmd("bind", &sid).is_err());
+    bad = data.clone();
+    bad["inventory"] = json!("invalid");
+    assert!(cmd("prepare", &bad).is_err());
+    assert!(tool(&lab.node, "begin", &call).is_err());
+    cmd("prepare", &data)?;
+    assert!(tool(&lab.node, "begin", &call).is_err());
+    assert!(cmd("bind", &json!({"job":"first","epoch":1,"session":"other"})).is_err());
+    cmd("bind", &sid)?;
+    assert!(lab.node.get(SESSION, "waiting")?.unwrap()["pending"].is_null());
+    assert_eq!(lab.read("a", FILE)?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn provider_can_start_before_registration_but_never_read_a_different_ref() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    let mut request = lab.input("a", "first")?;
+    request["repositories"][0]["task_repository_id"] = json!("rb");
+    request["repositories"][0]["base_commit_sha"] = json!("");
+    let cmd = |action: &str, p: &Value| dispatch(&lab.node, "b", action, p);
+    assert!(lab.node.get("tasks", "b")?.is_none());
+    cmd("reserve", &request)?;
+    let sid = json!({"job":"first","epoch":1,"session":"early"});
+    cmd("hold", &sid)?;
+    assert!(cmd("bind", &sid).is_err());
+    let data = lab.input("b", "first")?;
+    let mut changed = data.clone();
+    changed["repositories"][0]["task_repository_id"] = json!("another");
+    assert!(cmd("prepare", &changed).is_err());
+    changed = data.clone();
+    changed["repositories"][0]["branch_name"] = json!("other");
+    assert!(cmd("prepare", &changed).is_err());
+    cmd("prepare", &data)?;
+    cmd("bind", &sid)?;
+    assert_eq!(lab.read("b", FILE)?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn withdrawing_empty_launch_revokes_session() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    let input = lab.input("a", "job")?;
+    dispatch(&lab.node, "a", "reserve", &input)?;
+    dispatch(
+        &lab.node,
+        "a",
+        "hold",
+        &json!({"job":"job","epoch":1,"session":"waiting"}),
+    )?;
+    dispatch(&lab.node, "a", "withdraw", &json!({}))?;
+    assert!(lab.node.get(SESSION, "waiting")?.is_none());
+    assert!(dispatch(
+        &lab.node,
+        "a",
+        "hold",
+        &json!({"job":"job","epoch":1,"session":"waiting"})
+    )
+    .is_err());
     Ok(())
 }

@@ -432,7 +432,8 @@ export const useProvisioningStore = defineStore('provisioning', () => {
       }
     }
     clearPendingUploads(job.jobId)
-    taskListRefreshToken.value += 1
+    if (taskReady && openSessions.has(job.jobId)) dismiss(job.jobId)
+    else taskListRefreshToken.value += 1
   }
 
   const fetchJob = async (jobId: string) => {
@@ -495,7 +496,8 @@ export const useProvisioningStore = defineStore('provisioning', () => {
   }
 
   /** 任务创建成功后接入浮窗跟踪（展开面板） */
-  const startWatching = (payload: { jobId: string; taskId: string; workspaceId: string; taskName?: string }) => {
+  const openSessions = new Set<string>()
+  const startWatching = (payload: { jobId: string; taskId: string; workspaceId: string; taskName?: string; openSession?: boolean }) => {
     const jobId = asJobId(payload?.jobId)
     if (!jobId) return
     jobs.value = {
@@ -521,7 +523,8 @@ export const useProvisioningStore = defineStore('provisioning', () => {
         handedOver: true,
       },
     }
-    expanded.value = true
+    if (payload.openSession) openSessions.add(jobId)
+    else expanded.value = true
     ensureTimer()
     void fetchJob(jobId)
   }
@@ -884,6 +887,7 @@ export const useProvisioningStore = defineStore('provisioning', () => {
   const dismiss = (jobId: string) => {
     const normalizedJobId = asJobId(jobId)
     if (!normalizedJobId) return
+    openSessions.delete(normalizedJobId)
     const dismissed = jobs.value[normalizedJobId]
     const next = { ...jobs.value }
     delete next[normalizedJobId]

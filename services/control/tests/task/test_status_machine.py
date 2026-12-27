@@ -17,6 +17,8 @@ from tests.workspace_asset.test_workspace_asset_boundary import _seed_workspace
 # Independent expected contract: changing the implementation table alone cannot
 # make an illegal edge pass. Every state x trigger pair is exercised below.
 LEGAL = {
+    sm.Trigger.CONFIRM_START: ({S.PROVISIONING}, S.PROVISIONING),
+    sm.Trigger.START_EARLY: ({S.PROVISIONING}, S.RUNNING),
     sm.Trigger.RESOURCES_READY: ({S.PROVISIONING}, S.INITIALIZED),
     sm.Trigger.START: ({S.INITIALIZED}, S.RUNNING),
     sm.Trigger.INPUT_SUBMITTED: ({S.ROUND_COMPLETED, S.AWAITING_INPUT}, S.RUNNING),

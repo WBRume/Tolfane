@@ -41,9 +41,12 @@ def filtered_task_query(
             )
         )
 
-    # 准备中的任务不在任务列表展示：进度由创建人的全局浮窗跟踪，
-    # 任务就绪（INITIALIZED）后才会出现在列表中。
-    query = query.filter(Task.status != TaskStatus.PROVISIONING)
+    visible = Task.status != TaskStatus.PROVISIONING
+    if current_user_id:
+        visible = or_(
+            visible, (Task.creator_id == current_user_id) & Task.task_meta_json["early_session"].as_boolean().is_(True)
+        )
+    query = query.filter(visible)
 
     if status_filter:
         query = query.filter(Task.status == status_filter)

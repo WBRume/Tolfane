@@ -184,6 +184,8 @@ def _settle_job(db, job_id: str) -> None:
         return
     task = db.get(Task, job.task_id)
     current = joint.context(task) or {}
+    if current.get("pending") and current["job"] == job.id:
+        joint.withdraw(task)
     if current.get("document") and current["job"] == job.id:
         if job.status in STOPPED_STATUSES:
             documents.settle(db, task, job, current)

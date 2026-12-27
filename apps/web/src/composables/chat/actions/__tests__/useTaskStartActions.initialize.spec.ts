@@ -6,12 +6,12 @@ vi.mock('@/utils/api', () => ({ default: api }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/utils/taskAwarenessIntent', () => ({ noteTaskRunInitiated: vi.fn() }))
-function setup(reset: (command: any) => Promise<unknown>, preStart = ref(false)) {
-  const task = { id: 'task', description: 'new round', skill_ids: [] }
+function setup(reset: (command: any) => Promise<unknown>, preStart = ref(false), preparing = false) {
+  const task = { id: 'task', description: 'new round', skill_ids: [], task_meta_json: { early_session: preparing } }
   const noop = vi.fn(), done = vi.fn().mockResolvedValue(undefined)
   const actions = useTaskStartActions({
     getCurrentTask: () => task, getWorkspaceId: () => 'workspace',
-    isTaskPreStart: preStart, isTaskProvisioning: { value: false }, canStartTask: { value: true },
+    isTaskPreStart: preStart, isTaskProvisioning: { value: preparing }, canStartTask: { value: true },
     canManageTaskStatus: { value: true }, engineRunning: { value: false }, submissionsClear: noop,
     loadHistory: done, refreshActiveJobs: vi.fn().mockResolvedValue(false), resetConversationView: noop,
     applyTaskSessionPayload: noop, patchTask: noop, specDrawerClose: noop, scrollIfNotAnchored: noop,
@@ -63,4 +63,18 @@ it('closes a confirmed start when the server status arrives before the HTTP resp
   complete({ data: { job: { id: 'job' } } })
   expect(await pending).toBe(true)
   expect(api.post).toHaveBeenCalledTimes(1)
+})
+
+it('accepts a single confirmed prompt during provisioning and never resubmits on readiness', async () => {
+  api.post.mockReset().mockResolvedValueOnce({ data: { start_queued: true, status: 'PROVISIONING' } })
+  const actions = setup(vi.fn(), ref(false), true)
+  expect(actions.canClickStartAction.value).toBe(true)
+  actions.handleStartClick()
+  expect(actions.showStartConfirm.value).toBe(true)
+  expect(await actions.startTask()).toBe(true)
+  expect(actions.isStartActionVisible.value).toBe(false)
+  expect(await actions.startTask()).toBe(false)
+  expect(api.post).toHaveBeenCalledTimes(1)
+  expect(api.post).toHaveBeenCalledWith('/workspaces/workspace/tasks/task/start',
+    expect.objectContaining({ prompt: 'new round' }))
 })

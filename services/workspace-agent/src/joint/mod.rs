@@ -5,6 +5,7 @@ mod delivery;
 mod document;
 mod editorial;
 mod inspection;
+pub(crate) mod launch;
 mod opinion;
 mod ownership;
 mod proof;
@@ -297,6 +298,7 @@ impl Plan {
 fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
     id(&p.workspace)?;
     id(&p.job)?;
+    launch::verify_scope(node, task, &p)?;
     let previous = node
         .get(AUTHOR, task)?
         .map(serde_json::from_value::<Author>)
@@ -432,6 +434,7 @@ fn bind(node: &Node, task: &str, data: &Value) -> Result<Value> {
         a.open && a.session.as_deref().is_none_or(|s| s == session),
         "Session fenced"
     );
+    launch::check(node, task, session, data)?;
     let gate = node.lock(&format!("joint.session.{session}"));
     let _guard = gate.lock();
     if let Some(prev) = node.get(SESSION, session)? {
@@ -444,6 +447,8 @@ fn bind(node: &Node, task: &str, data: &Value) -> Result<Value> {
         session,
         &json!({"task":task,"job":a.job,"epoch":a.epoch}),
     )?;
+    drop(_guard);
+    launch::clear(node, task)?;
     Ok(json!(true))
 }
 fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
@@ -491,6 +496,7 @@ fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
     Ok(result)
 }
 fn withdraw(node: &Node, task: &str) -> Result<Value> {
+    launch::clear(node, task)?;
     if node.get(AUTHOR, task)?.is_some() {
         let mut a = Author::lookup(node, task)?;
         let lock = node.lock(&format!("joint.work.{}", a.workspace));
@@ -506,6 +512,7 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     id(task)?;
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();
+    launch::clear(node, task)?;
     withdraw(node, task)?;
     #[cfg(target_os = "linux")]
     watch::forget(node, task);
@@ -558,6 +565,8 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
             trees::layers::prime(node, &author)?;
             Ok(Value::Null)
         }
+        "reserve" => launch::reserve(node, task, data),
+        "hold" => launch::hold(node, task, data),
         "prepare" => prepare(node, task, serde_json::from_value(data.clone())?),
         "bind" => bind(node, task, data),
         "checkpoint" => checkpoint(node, task, data),

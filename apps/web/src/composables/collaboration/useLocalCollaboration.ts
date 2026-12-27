@@ -1,3 +1,4 @@
+import { useProvisioningStore } from '@/stores/provisioning'
 import type { CheckoutIntent } from '@/components/task-create/lib/localCollaborationIntent'
 import { connectionFailed, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
@@ -1109,9 +1110,17 @@ function ensureController(workspaceId: string, task: Record<string, any>, t: Ret
 export function useLocalCollaboration(options: { workspaceId: () => string; task: () => Record<string, any> | null }) {
   const { t } = useI18n(), auth = useAuthStore()
   const active = shallowRef<Controller | null>(null)
-  watch(() => [options.workspaceId(), options.task()?.id, options.task()?.execution_location, options.task()?.task_type, auth.user?.id], (_, __, onCleanup) => {
+  const provision = useProvisioningStore()
+  // Chat may already be RUNNING before Git has resolved a commit. Keep the
+  // speculative checkout alive and claim it only after provisioning succeeds.
+  const preparing = computed(() => {
+    const task = options.task()
+    return task?.status === 'PROVISIONING' || (task?.task_meta_json?.early_session === true &&
+      provision.jobList.some(job => job.kind === 'provision' && job.taskId === task.id && !job.terminal))
+  })
+  watch(() => [options.workspaceId(), options.task()?.id, options.task()?.execution_location, options.task()?.task_type, preparing.value, auth.user?.id], (_, __, onCleanup) => {
     const task = options.task(), workspaceId = options.workspaceId(), userId = auth.user?.id
-    if (!task?.id || task.execution_location !== 'SERVER' || task.task_type === 'DIAGNOSIS' || !userId) { active.value = null; return }
+    if (!task?.id || preparing.value || task.execution_location !== 'SERVER' || task.task_type === 'DIAGNOSIS' || !userId) { active.value = null; return }
     const retained = ensureController(workspaceId, task, t, auth)
     active.value = retained.controller
     onCleanup(retained.release)

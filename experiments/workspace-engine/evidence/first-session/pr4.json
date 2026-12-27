@@ -1,0 +1,502 @@
+{
+  "samples": 227,
+  "median_cpu": 71.9,
+  "rounds": [
+    {
+      "seconds": {
+        "tag": "pr4-a",
+        "open": 1.432,
+        "confirmed": 1.868,
+        "queued": 3.214,
+        "prepared": 28.684,
+        "dispatched": 2.048,
+        "opencode": 30.789,
+        "text": 93.031,
+        "visible": null,
+        "local": null,
+        "finish": 118.401,
+        "registered": 2.324,
+        "mounted": 3.126,
+        "held": 30.626,
+        "bound": 49.117,
+        "first_tool": 31.922,
+        "first_reasoning": 31.465,
+        "first_result": 87.396
+      },
+      "client_ms": {
+        "form": 1798383150618,
+        "toggle": 1798383153970,
+        "start": 1798383153984,
+        "accepted": 1798383154835,
+        "opened": 1798383155416,
+        "startVisible": 1798383155448,
+        "confirm": 1798383155852,
+        "submitted": 1798383157198
+      },
+      "prepare": {
+        "tag": "pr4-a",
+        "task": "09c1d370-e7a3-45c4-9eec-8ee7e169ee28",
+        "status": "SUCCESS",
+        "created": 1798383157374,
+        "started": 1798383157869,
+        "ended": 1798383185945
+      },
+      "backend": {
+        "name": "启动实测 · PR4-A · 小时输入",
+        "task": "09c1d370-e7a3-45c4-9eec-8ee7e169ee28",
+        "job": "424f7ac8-60a0-4a7f-a67e-6d558e327650",
+        "status": "SUCCESS",
+        "start": 1798383159309,
+        "begin": 1798383161163,
+        "end": 1798383275662,
+        "events": {
+          "user": 1798383188050,
+          "assistant": 1798383188097,
+          "synthetic": 1798383246077,
+          "idle": 1798383274612,
+          "reasoning": 1798383188726,
+          "tool": 1798383189183,
+          "text": 1798383250292
+        },
+        "users": 1,
+        "tools": [
+          [
+            "shell",
+            "completed",
+            false,
+            1798383189183,
+            1798383189347,
+            1798383244657
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798383245308,
+            1798383245796,
+            1798383246310
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383245551,
+            1798383245817,
+            1798383247082
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383250489,
+            1798383250987,
+            1798383251751
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383250739,
+            1798383250992,
+            1798383252409
+          ],
+          [
+            "edit",
+            "completed",
+            false,
+            1798383256628,
+            1798383258073,
+            1798383258499
+          ],
+          [
+            "edit",
+            "completed",
+            false,
+            1798383257207,
+            1798383258079,
+            1798383258852
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798383260454,
+            1798383260914,
+            1798383261209
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383260637,
+            1798383260918,
+            1798383269180
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383270729,
+            1798383271525,
+            1798383273200
+          ]
+        ]
+      },
+      "node": [
+        {
+          "at": 1798383159585,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798383160387,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798383187887,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798383206378,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798383188097
+            ],
+            [
+              "user",
+              1798383188050
+            ]
+          ]
+        }
+      ],
+      "proof": {
+        "id": "09c1d370-e7a3-45c4-9eec-8ee7e169ee28",
+        "branch": "measure-pr4-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "dee77c9e02f2cf43bc2d3d417d35e9204cae7c692f070ae9db0a90ef0945e9d5",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "dee77c9e02f2cf43bc2d3d417d35e9204cae7c692f070ae9db0a90ef0945e9d5",
+            "features": [
+              "fromHours("
+            ]
+          },
+          {
+            "sha256": "af992d7e95036427e9fcc0f51b0ae5f216c035238db49cc9671da22bd24e0da1",
+            "features": [
+              "fromHours(",
+              "toMinutes("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": true
+    },
+    {
+      "seconds": {
+        "tag": "pr4-b",
+        "open": 0.985,
+        "confirmed": 1.4,
+        "queued": 2.787,
+        "prepared": 39.824,
+        "dispatched": 1.592,
+        "opencode": 8.597,
+        "text": 10.163,
+        "visible": null,
+        "local": null,
+        "finish": 148.867,
+        "registered": 1.924,
+        "mounted": 5.136,
+        "held": 8.377,
+        "bound": 49.056,
+        "first_tool": 10.278,
+        "first_reasoning": 9.483,
+        "first_result": 80.278
+      },
+      "client_ms": {
+        "form": 1798383157953,
+        "toggle": 1798383160907,
+        "start": 1798383160918,
+        "accepted": 1798383161259,
+        "opened": 1798383161903,
+        "startVisible": 1798383161927,
+        "confirm": 1798383162318,
+        "submitted": 1798383163705
+      },
+      "prepare": {
+        "tag": "pr4-b",
+        "task": "503fcade-1467-4ddf-b184-8a648b28dd23",
+        "status": "SUCCESS",
+        "created": 1798383164267,
+        "started": 1798383164717,
+        "ended": 1798383204019
+      },
+      "backend": {
+        "name": "启动实测 · PR4-B · 分钟输出",
+        "task": "503fcade-1467-4ddf-b184-8a648b28dd23",
+        "job": "43e0e519-33bf-4400-a1b4-bd1cf168f124",
+        "status": "SUCCESS",
+        "start": 1798383165787,
+        "begin": 1798383166871,
+        "end": 1798383313062,
+        "events": {
+          "user": 1798383172792,
+          "assistant": 1798383172876,
+          "synthetic": 1798383248466,
+          "idle": 1798383312345,
+          "reasoning": 1798383173678,
+          "text": 1798383174358,
+          "tool": 1798383174473
+        },
+        "users": 1,
+        "tools": [
+          [
+            "shell",
+            "completed",
+            false,
+            1798383174473,
+            1798383174771,
+            1798383244473
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383245412,
+            1798383245844,
+            1798383246562
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798383247727,
+            1798383248286,
+            1798383248653
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383247928,
+            1798383248293,
+            1798383259619
+          ],
+          [
+            "shell",
+            "completed",
+            true,
+            1798383263027,
+            1798383263946,
+            1798383266717
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383267618,
+            1798383268441,
+            1798383283672
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383267990,
+            1798383268445,
+            1798383284475
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383287644,
+            1798383288311,
+            1798383289488
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798383291022,
+            1798383291806,
+            1798383309449
+          ]
+        ]
+      },
+      "node": [
+        {
+          "at": 1798383166119,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798383169331,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798383172572,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798383213251,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798383172876
+            ],
+            [
+              "user",
+              1798383172792
+            ]
+          ]
+        }
+      ],
+      "proof": {
+        "id": "503fcade-1467-4ddf-b184-8a648b28dd23",
+        "branch": "measure-pr4-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "75a07a2e4a4fdadb1dd7459ae667986a78ebf24d8500dd3c49c87a0527ae5b76",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "75a07a2e4a4fdadb1dd7459ae667986a78ebf24d8500dd3c49c87a0527ae5b76",
+            "features": [
+              "toMinutes("
+            ]
+          },
+          {
+            "sha256": "af992d7e95036427e9fcc0f51b0ae5f216c035238db49cc9671da22bd24e0da1",
+            "features": [
+              "fromHours(",
+              "toMinutes("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": true
+    },
+    {
+      "seconds": {
+        "tag": "pr4-c",
+        "open": 0.939,
+        "confirmed": 1.384,
+        "queued": 2.215,
+        "prepared": 29.721,
+        "dispatched": 1.739,
+        "opencode": null,
+        "text": null,
+        "visible": null,
+        "local": null,
+        "finish": 2.888,
+        "registered": 15.99,
+        "mounted": 17.202,
+        "first_tool": null,
+        "first_reasoning": null
+      },
+      "client_ms": {
+        "form": 1798383164609,
+        "toggle": 1798383167727,
+        "start": 1798383167809,
+        "accepted": 1798383168169,
+        "opened": 1798383168748,
+        "startVisible": 1798383168771,
+        "confirm": 1798383169193,
+        "submitted": 1798383170024
+      },
+      "prepare": {
+        "tag": "pr4-c",
+        "task": "1cb4609d-3180-49d2-abdc-f00db9e24930",
+        "status": "SUCCESS",
+        "created": 1798383171195,
+        "started": 1798383172303,
+        "ended": 1798383200807
+      },
+      "backend": {
+        "name": "启动实测 · PR4-C · 时长相减",
+        "task": "1cb4609d-3180-49d2-abdc-f00db9e24930",
+        "job": "6ed27b5f-f22a-40d0-912a-06e6cee90ff7",
+        "status": "INTERRUPTED",
+        "start": 1798383172825,
+        "begin": 1798383173141,
+        "end": 1798383173974,
+        "events": {},
+        "users": 0,
+        "tools": []
+      },
+      "node": [
+        {
+          "at": 1798383187076,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798383188288,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        }
+      ],
+      "proof": {},
+      "native": [],
+      "independent": false
+    }
+  ]
+}

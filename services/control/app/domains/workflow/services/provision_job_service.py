@@ -829,6 +829,7 @@ def _prepare_task_sync(*, workspace_id: str, task_id: str, job_id: str = "") -> 
             "workspace_id": task.workspace_id,
             "task_id": task.id,
             "task_name": task.name,
+            **({"first_turn_job": task.first_turn_job} if getattr(task, "first_turn_job", None) else {}),
         }
     finally:
         db.close()
@@ -1167,6 +1168,19 @@ async def run_create_task_job(job_id: str) -> None:
         task_logger.warning("Task creation already owned or lock lost: job_id={}", job_id)
 
 
+async def _publish_first_turn(job_id):
+    # The user message and job are already committed. Queue recovery can
+    # publish again without provisioning or dispatching a new first turn.
+    if not job_id:
+        return
+    from app.domains.ai.services.jobs.publishing import enqueue_task_chat_job
+
+    try:
+        await enqueue_task_chat_job(job_id)
+    except Exception:
+        logger.exception("First turn awaiting queue recovery: job={}", job_id)
+
+
 async def _run_create_task_job(job_id: str) -> None:
     payload = _get_job_payload(job_id)
     if not payload:
@@ -1244,6 +1258,7 @@ async def _run_create_task_job(job_id: str) -> None:
                 workspace_id=workspace_id,
                 task_id=task_id,
             )
+            await _publish_first_turn(result.get("first_turn_job"))
             audit_log(
                 action="create_task",
                 outcome="success",

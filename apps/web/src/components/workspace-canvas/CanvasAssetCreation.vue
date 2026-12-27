@@ -54,7 +54,7 @@ async function createLinkedTask(requirementId: string) {
 
 function taskCreated(event: TaskCreatedEvent) {
   taskOpen.value = false
-  jobs.startWatching(event)
+  jobs.startWatching({ ...event, openSession: false })
   emit('changed')
 }
 

@@ -885,8 +885,7 @@ export function useChatViewModel() {
       if (getWorkspaceId() !== workspaceId || String(route.params.taskId || '') !== routeTaskId) return
       const routeTask = taskRes.data
       if (!routeTask?.id) return
-      // 准备中的任务不出现在任务列表（进度由全局浮窗跟踪），也不自动选中
-      if (String(routeTask.status || '') === 'PROVISIONING') return
+      if (routeTask.status === 'PROVISIONING' && !routeTask.task_meta_json?.early_session) return
       if (taskState.getTaskId() !== String(routeTask.id)) {
         await selectTask(routeTask)
       }
@@ -978,7 +977,7 @@ export function useChatViewModel() {
     }
   }
 
-  async function onTaskCreated(payload: string | { taskId: string; assetId?: string | null; jobId?: string; workspaceId?: string | null; expectSpecUpload?: boolean; expectDiagnosisDocs?: boolean }) {
+  async function onTaskCreated(payload: string | { taskId: string; assetId?: string | null; jobId?: string; workspaceId?: string | null; openSession?: boolean; expectSpecUpload?: boolean; expectDiagnosisDocs?: boolean }) {
     taskList.showTaskModal.value = false
     const taskId = typeof payload === 'string' ? payload : payload.taskId
     const jobId = typeof payload === 'string' ? '' : String(payload.jobId || '').trim()
@@ -986,20 +985,28 @@ export function useChatViewModel() {
 
     specDrawer.preferredSpecTaskId.value = taskId
     specDrawer.preferredSpecAssetId.value = typeof payload === 'string' ? '' : (payload.assetId || '')
-    await loadTasks({ reset: true, trySelectRouteTask: false })
-
     if (jobId) {
-      // 准备中的任务不进入会话也不出现在任务列表：进度由全局浮窗跟踪，
-      // 就绪（PENDING）后任务才会出现在列表中，由用户主动进入。
-      provisioningStore.startWatching({ jobId, taskId, workspaceId })
+      const openSession = typeof payload !== 'string' && payload.openSession
+      provisioningStore.startWatching({ jobId, taskId, workspaceId, openSession })
+      if (openSession && workspaceId === getWorkspaceId()) {
+        const currentId = taskState.getTaskId()
+        try {
+          const { data: task } = await api.get(`/workspaces/${workspaceId}/tasks/${taskId}`)
+          if (workspaceId === getWorkspaceId() && currentId === taskState.getTaskId()) await selectTask(task)
+        } catch (error) {
+          if (workspaceId === getWorkspaceId()) ElMessage.error(resolveActionError(error, 'chat.open_created_task_failed', 'chat.errors.no_permission_start_task'))
+        }
+      }
+      void loadTasks({ reset: true, trySelectRouteTask: false })
       return
     }
+    await loadTasks({ reset: true, trySelectRouteTask: false })
     void openTaskSession(taskId)
   }
 
   const provisioningStore = useProvisioningStore()
 
-  // 准备浮窗终态变化（成功就绪/取消/失败）后刷新任务列表：任务此时才会出现（或已被回滚删除）
+  // 资源就绪或创建失败时刷新会话状态。
   watch(() => provisioningStore.taskListRefreshToken, () => {
     void loadTasks({ reset: true, trySelectRouteTask: true })
   })

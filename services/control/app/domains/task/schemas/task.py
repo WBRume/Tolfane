@@ -21,6 +21,7 @@ class TaskRepositoryBranchInput(BaseModel):
 
 
 class TaskCreate(BaseModel):
+    open_session: bool = False
     requirement_id: str | None = Field(default=None, min_length=1, max_length=36)
     agent_model: ModelSelection | None = None
     execution: TaskExecutionInput = Field(default_factory=TaskExecutionInput)
@@ -78,6 +79,7 @@ class TaskRequirementSummary(BaseModel):
 
 
 class TaskResponse(BaseModel):
+    start_queued: bool = False
     business_state: Literal["TASK_IN_PROGRESS", "TASK_COMPLETED", "TASK_FAILED"] = "TASK_IN_PROGRESS"
     id: str
     workspace_id: str

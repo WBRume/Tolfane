@@ -515,6 +515,10 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     # A racing cloud start can still own the initial capture. Roll back
     # immediately with TASK_BUSY so the same operation id can retry.
     state = _state(db, task.id, nowait=True)
+    from app.domains.task.services.provisioning.first_turn import input_pending, launching
+
+    if input_pending(task) or (not managed(state) and launching(task) and task.status == "RUNNING"):
+        _fail("TASK_BUSY", "Preparing first cloud input")
     previous = _operation(db, task.id, request.operation_id, "ENABLE", request.model_dump())
     if previous:
         if not state or not state.enabled or previous["binding_id"] != state.binding_id:

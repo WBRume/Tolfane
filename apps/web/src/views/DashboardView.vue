@@ -15,6 +15,8 @@ import api, { getApiServerUrl } from '@/utils/api'
 import { dioramaScope } from '@/utils/dioramaCache'
 import DioramaWorkbench from '@/components/dashboard/DioramaWorkbench.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useProvisioningStore } from '@/stores/provisioning'
+import type { TaskCreatedEvent } from '@/components/task-create/types'
 
 const NewTaskModal = defineAsyncComponent(() => import('@/components/task-create/NewTaskModal.vue'))
 const route = useRoute()
@@ -93,10 +95,16 @@ const openNewTaskModal = () => {
   showTaskModal.value = true
 }
 
-const onTaskCreated = (payload: { jobId: string; taskId: string; workspaceId: string; expectSpecUpload: boolean }) => {
+const provisioning = useProvisioningStore()
+const onTaskCreated = (payload: TaskCreatedEvent) => {
   const jobId = String(payload?.jobId || '').trim()
   showTaskModal.value = false
   if (!jobId) return
+  if (payload.openSession) {
+    provisioning.startWatching(payload)
+    void router.push(`/workspaces/${payload.workspaceId}/chat/${payload.taskId}`)
+    return
+  }
   const expectSpec = payload.expectSpecUpload ? '?expectSpec=1' : ''
   router.push(`/ops/queue/provision/${jobId}${expectSpec}`)
 }

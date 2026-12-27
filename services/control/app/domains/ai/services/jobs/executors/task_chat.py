@@ -256,7 +256,10 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
     from app.domains.workspace_collaboration import joint
 
     recovery = dict(job.provider_execution_json or {})
-    moved = joint.prepare(db, task, job, task_backend, run_token)
+    from app.domains.workspace_collaboration import launch
+
+    reserved = launch.reserve(db, task, job, task_backend, run_token)
+    moved = reserved or joint.prepare(db, task, job, task_backend, run_token)
     document = (joint.context(task) or {}).get("document")
     if run_token and ((job.context_json or {}).get("collaboration") or document):
         # Materializing a large repository can outlive the original lease.
@@ -272,6 +275,7 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
         or bool((job.context_json if isinstance(job.context_json, dict) else {}).get("fresh_session")),
         "task_backend": task_backend,
         "project_path": joint.directory(task),
+        "reserved": reserved,
         "document": document,
         "job_session_id": job.session_id,
         "session_turn_id": getattr(job, "session_turn_id", None),
@@ -406,7 +410,13 @@ async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool =
             await state.update_job_state(job_id, status=AiJobStatus.RUNNING, progress=55, message="AI is processing")
 
         image_kwargs = {"images": state_row["images"]} if state_row["images"] else {}
-        if recovery:
+        if state_row.get("reserved"):
+            from app.domains.workspace_collaboration.launch import during_inference
+
+            async with during_inference(engine, job_id, token) as verified:
+                await engine.run(prompt, fresh_session=True, **image_kwargs)
+                await verified()
+        elif recovery:
             engine.session_id = recovery["session_id"]
             await engine.run(prompt, recovery=recovery, **image_kwargs)
         elif fresh_session:
@@ -452,6 +462,9 @@ async def execute_task_chat_job(job_id: str, dispatch: dict[str, Any]) -> bool |
                     message="Dispatching user prompt to AI engine",
                     context_patch={"source": "task_chat_user_input"},
                 )
+
+            if dispatch.get("parallel_start"):
+                return await _run_task_chat_turn(job_id, prompt, collaboration=True)
 
             if dispatch.get("job_kind") == "TASK_REPOSITORY_ADAPT":
                 return await _run_task_chat_turn(job_id, prompt)

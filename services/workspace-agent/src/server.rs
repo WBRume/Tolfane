@@ -98,6 +98,9 @@ async fn tool(
 ) -> Reply<Json<Value>> {
     // A slow prepare or another author waiting for a concurrent shell must
     // never consume the slots needed to complete that shell or close its call.
+    if action == "begin" && input["sid"].is_string() {
+        joint::launch::wait(&node, &input).await?;
+    }
     let lane = match action.as_str() {
         "begin" => &node.tool_starts,
         "exec" => &node.scripts,
@@ -129,6 +132,13 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
         .as_str()
         .ok_or_else(|| fault(400, "TASK_REQUIRED", "缺少任务标识。"))?;
     segment(task)?;
+    // Session reservations and revocation use only the author/session locks, never
+    // activate a task or wait for repository checkout. No other operation
+    // may bypass the storage lifecycle lock.
+    let action = p["action"].as_str().unwrap_or_default();
+    if op == "task.joint" && matches!(action, "reserve" | "hold" | "withdraw") {
+        return joint_request(n, task, action, &p["data"]);
+    }
     let gate = n.lock(&format!("task:{task}"));
     let _guard = loop {
         ensure!(!n.cancelled(), "cancelled");
@@ -173,21 +183,19 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
         _ => storage::activate(n, task)?,
     }
     if op == "task.joint" {
-        if n.cfg.joint_token.is_empty() || n.strategy != "xfs_reflink" {
-            return Err(fault(
-                409,
-                "JOINT_UNAVAILABLE",
-                "联合执行需要已配置的 XFS 节点。",
-            ));
-        }
-        return joint::dispatch(
-            n,
-            task,
-            p["action"].as_str().unwrap_or_default(),
-            &p["data"],
-        );
+        return joint_request(n, task, action, &p["data"]);
     }
     crate::disk::dispatch(n, op, p)
+}
+fn joint_request(n: &Node, task: &str, action: &str, data: &Value) -> Result<Value> {
+    if n.cfg.joint_token.is_empty() || n.strategy != "xfs_reflink" {
+        return Err(fault(
+            409,
+            "JOINT_UNAVAILABLE",
+            "联合执行需要已配置的 XFS 节点。",
+        ));
+    }
+    joint::dispatch(n, task, action, data)
 }
 mod receipts;
 use receipts::{lookup, Receipt};

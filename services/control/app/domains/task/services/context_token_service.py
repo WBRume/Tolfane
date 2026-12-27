@@ -850,7 +850,9 @@ def seed_snapshot_for_job(
     record_existing_history(db, snapshot=snapshot, exclude_chat_message_id=chat_message_id)
     if task:
         record_spec_docs_from_task(db, snapshot=snapshot, task=task)
-        record_superpowers_rules_from_task(db, snapshot=snapshot, task=task)
+        # Project files are accounted for after the immutable input is ready.
+        if not (job.context_json or {}).get("parallel_start"):
+            record_superpowers_rules_from_task(db, snapshot=snapshot, task=task)
     return snapshot
 
 

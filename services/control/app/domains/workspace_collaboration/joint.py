@@ -114,7 +114,8 @@ def bind(task, job, session):
     if current and current["running"]:
         if current["job"] != job.id:
             raise ValueError("Author job changed")
-        call(task, "bind", job=job.id, epoch=current["epoch"], session=session)
+        action = "hold" if current.get("pending") else "bind"
+        call(task, action, job=job.id, epoch=current["epoch"], session=session)
 
 
 def withdraw(task):

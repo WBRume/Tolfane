@@ -16,6 +16,8 @@ from app.domains.task.services.task_repository_details import (
 from app.domains.task.services.task_workspace import repositories
 from app.workspace_node import client as workspace_host
 
+from .first_turn import launching
+
 REGISTRATION_KEY = "provision_worktrees"
 
 
@@ -62,7 +64,7 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
         raise ValueError("Workspace not found")
     if task.status == TaskStatus.INITIALIZED:
         return  # Re-delivery after readiness was committed, before job success.
-    if task.status != TaskStatus.PROVISIONING:
+    if task.status != TaskStatus.PROVISIONING and not launching(task):
         raise ValueError("Task no longer provisioning")
     if (task.task_meta_json or {}).get(REGISTRATION_KEY):
         return  # Resume the original pinned commits, never fetch again.
@@ -97,6 +99,9 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
             workspace_path=workspace.project_path,
             repositories=specs,
         )
+        # Registration may overlap a confirmed first turn. Merge only into
+        # the current metadata under the task lock after the remote operation.
+        db.refresh(task, with_for_update=True)
         by_path = {entry["relative"]: entry for entry in entries}
         for repo in task_repos:
             entry = by_path[repo.rel_path]
@@ -159,6 +164,7 @@ def materialize_worktrees(db: Session, task: Task, checkpoint) -> bool:
                 repo_path=entry["base"], task_path=entry["path"], task_id=task.id, sha=entry["sha"]
             )
     checkpoint()
+    db.refresh(task, with_for_update=True)
     for repo in repositories.get_task_repositories(db, task.id):
         repo.state = TaskRepositoryState.READY
         repo.error_message = None
