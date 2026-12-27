@@ -124,18 +124,41 @@ impl Collaboration {
     fn bindings(&self) -> Result<Vec<DirectoryOwner>> {
         let _span = metrics::phase("ownership");
         let dir = self.dir.join("bindings");
-        let mut rows = vec![];
+        let mut paths = vec![];
         if dir.exists() {
             for e in fs::read_dir(dir)? {
                 let path = e?.path();
                 if path.extension().is_some_and(|x| x == "json") {
-                    let data = fs::read(absolute(&path)?)?;
-                    rows.push(serde_json::from_slice(
-                        data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data),
-                    )?)
+                    paths.push(path);
                 }
             }
         }
+        metrics::count("n_owner_files", paths.len() as u64);
+        // A binding can contain an entire repository manifest. Read the live
+        // files on every check, with at most three being parsed at a time.
+        let read_owners = |batch: &[PathBuf]| -> Result<Vec<DirectoryOwner>> {
+            batch
+                .iter()
+                .map(|path| {
+                    let data = fs::read(absolute(path)?)?;
+                    Ok(serde_json::from_slice(
+                        data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data),
+                    )?)
+                })
+                .collect()
+        };
+        if paths.len() < 6 {
+            return read_owners(&paths);
+        }
+        let size = paths.len().div_ceil(3);
+        let (a, rest) = paths.split_at(size);
+        let (b, c) = rest.split_at(size);
+        let (mut rows, (second, third)) = metrics::parallel(
+            || read_owners(a),
+            || metrics::parallel(|| read_owners(b), || read_owners(c)),
+        )?;
+        rows.extend(second);
+        rows.extend(third);
         Ok(rows)
     }
     fn managed(&self) -> Result<Value> {

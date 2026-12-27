@@ -119,6 +119,23 @@ fn binding(p: &Value, root: &Path, repos: Vec<Value>) -> Value {
     }
     b
 }
+fn occupied(owners: &[DirectoryOwner], t: &str, root: &Path) -> bool {
+    owners.iter().any(|v| {
+        v.task_id != t
+            && (!v.released || v.suspended)
+            && v.repositories
+                .iter()
+                .any(|r| overlaps(root, &r.local_worktree_path))
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MappingMode {
+    Plan,
+    Inspect,
+    Stage,
+}
+
 impl Collaboration {
     pub(super) fn dedicate(&self, p: &Value) -> Result<Value> {
         let t = identifier(s(&p["task_id"]))?;
@@ -141,18 +158,27 @@ impl Collaboration {
         Ok(json!(root))
     }
     pub(super) fn mapping(&mut self, p: &Value, stage: bool) -> Result<Value> {
-        self.mapping_in(p, stage, &self.roots()?)
+        self.mapping_in(
+            p,
+            if stage {
+                MappingMode::Stage
+            } else {
+                MappingMode::Inspect
+            },
+            &self.roots()?,
+        )
     }
     pub(super) fn mapping_in(
         &mut self,
         p: &Value,
-        stage: bool,
+        mode: MappingMode,
         roots: &[PathBuf],
     ) -> Result<Value> {
         let t = s(&p["task_id"]);
         let rows = inputs(p)?;
         let mut checks = vec![];
         let mut repos = vec![];
+        let mut destinations = vec![];
         for (i, r) in rows.iter().enumerate() {
             let mut c = json!({"task_repository_id":rid(r),"local_path":r["local_path"],"expected_head":r["base_commit_sha"],"changes":[],"errors":[]});
             let mut errors = vec![];
@@ -160,38 +186,55 @@ impl Collaboration {
                 unique(r, &rows[..i])?;
                 let meta = repository_identity(Path::new(s(&r["local_path"])), url(r), roots)?;
                 let root = Path::new(s(&meta["repo_root"]));
-                let detail = git(
-                    root,
-                    &[
-                        "rev-parse",
-                        "--path-format=absolute",
-                        "--absolute-git-dir",
-                        "--git-path",
-                        "index",
-                        "--git-path",
-                        "objects",
-                        "HEAD^{tree}",
-                        "--abbrev-ref",
-                        "HEAD",
-                    ],
+                // An incompatible HEAD can only be a source of Git objects.
+                // Don't walk an unrelated IDE checkout to decide whether to use it.
+                if mode == MappingMode::Plan && meta["head_sha"] != r["base_commit_sha"] {
+                    ensure!(
+                        !repos.iter().any(|v| overlaps(root, path(v))),
+                        "COLLABORATION_REPOSITORY_OVERLAP"
+                    );
+                    c["local_path"] = json!(root);
+                    errors.push("HEAD_MISMATCH".into());
+                    repos.push(json!({"local_worktree_path":root}));
+                    return Ok(());
+                }
+                let (detail, status) = metrics::parallel(
+                    || {
+                        git(
+                            root,
+                            &[
+                                "rev-parse",
+                                "--path-format=absolute",
+                                "--absolute-git-dir",
+                                "--git-path",
+                                "index",
+                                "--git-path",
+                                "objects",
+                                "HEAD^{tree}",
+                                "--abbrev-ref",
+                                "HEAD",
+                            ],
+                        )
+                    },
+                    || {
+                        let _timer = metrics::phase("mapping_status");
+                        Ok(String::from_utf8(raw(
+                            root,
+                            &[
+                                "-c",
+                                "core.fsmonitor=false",
+                                "status",
+                                "--porcelain",
+                                "--untracked-files=all",
+                                "--ignore-submodules=none",
+                            ],
+                            &[("GIT_OPTIONAL_LOCKS", "0")],
+                            None,
+                        )?)?)
+                    },
                 )?;
                 let v: Vec<_> = detail.lines().collect();
                 ensure!(v.len() == 5, "INVALID_REPOSITORY");
-                let _timer = metrics::phase("mapping_status");
-                let status = String::from_utf8(raw(
-                    root,
-                    &[
-                        "-c",
-                        "core.fsmonitor=false",
-                        "status",
-                        "--porcelain",
-                        "--untracked-files=all",
-                        "--ignore-submodules=none",
-                    ],
-                    &[("GIT_OPTIONAL_LOCKS", "0")],
-                    None,
-                )?)?;
-                drop(_timer);
                 c["local_path"] = json!(root);
                 c["local_head"] = meta["head_sha"].clone();
                 c["local_branch"] = json!(v[4]);
@@ -218,9 +261,7 @@ impl Collaboration {
                 mapped["common_git_dir"] = meta["common_git_dir"].clone();
                 mapped["directory_mode"] = json!("MAPPED");
                 mapped["files"] = json!([]);
-                if self.unoccupied(t, std::slice::from_ref(&mapped)).is_err() {
-                    errors.push("DIRECTORY_BUSY".into());
-                }
+                destinations.push((i, repos.len()));
                 repos.push(mapped);
                 Ok(())
             })();
@@ -230,9 +271,21 @@ impl Collaboration {
             c["errors"] = json!(errors);
             checks.push(c);
         }
+        // Check all actual destinations against one fresh read at the end
+        // of mapping. Source-only entries have no claim on their directory.
+        if !destinations.is_empty() {
+            let owners = self.bindings()?;
+            for (check, repo) in destinations {
+                if occupied(&owners, t, path(&repos[repo])) {
+                    checks[check]["errors"]
+                        .as_array_mut()
+                        .context("INVALID_MAPPING_CHECK")?
+                        .push(json!("DIRECTORY_BUSY"));
+                }
+            }
+        }
         let ready = checks.iter().all(|v| arr(&v["errors"]).is_empty());
-        if stage && ready {
-            self.unoccupied(t, &repos)?;
+        if mode == MappingMode::Stage && ready {
             let start = Instant::now();
             let started_at = chrono::Utc::now().timestamp_millis();
             let mut draft = binding(p, &self.dir.join("mapped-tasks").join(t), repos);
@@ -245,20 +298,13 @@ impl Collaboration {
         Ok(json!({"ready":ready,"checks":checks}))
     }
     pub(super) fn unoccupied(&self, t: &str, repos: &[Value]) -> Result<()> {
-        for other in self.bindings()? {
-            if other.task_id == t || other.released && !other.suspended {
-                continue;
-            }
-            for r in repos {
-                ensure!(
-                    !other
-                        .repositories
-                        .iter()
-                        .any(|v| overlaps(path(r), &v.local_worktree_path)),
-                    "COLLABORATION_DIRECTORY_IN_USE: {}",
-                    path(r).display()
-                )
-            }
+        let owners = self.bindings()?;
+        for r in repos {
+            ensure!(
+                !occupied(&owners, t, path(r)),
+                "COLLABORATION_DIRECTORY_IN_USE: {}",
+                path(r).display()
+            );
         }
         Ok(())
     }

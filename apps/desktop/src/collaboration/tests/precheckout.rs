@@ -76,3 +76,83 @@ fn discard_removes_only_owned_unmodified_tree() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn different_head_only_supplies_objects_and_partial_index_is_untouched() -> Result<()> {
+    use crate::git::git;
+    let t = tempfile::tempdir()?;
+    let (mut c, p) = fixture(t.path())?;
+    let root = t.path().join("api");
+    let file = root.join("a.txt");
+    git(&root, &["commit", "--allow-empty", "-m", "local history"])?;
+    let head = git(&root, &["rev-parse", "HEAD"])?;
+    fs::write(&file, "staged\n")?;
+    git(&root, &["add", "a.txt"])?;
+    fs::write(&file, "unstaged\n")?;
+    let mut ticket = warm(&mut c, &p)?;
+    let rows = run(&mut c, "claim_precheckout", &ticket)?["repositories"].clone();
+    let task_root = PathBuf::from(s(&rows[0]["local_path"]));
+    assert_ne!(task_root, root);
+    assert_eq!(
+        git(&task_root, &["rev-parse", "HEAD"])?,
+        p["repositories"][0]["base_commit_sha"]
+    );
+    ticket["repositories"] = rows;
+    assert_eq!(run(&mut c, "prepare", &ticket)?["state"], "PREPARED");
+    assert_eq!(git(&root, &["rev-parse", "HEAD"])?, head);
+    assert_eq!(git(&root, &["show", ":a.txt"])?, "staged");
+    assert_eq!(fs::read_to_string(file)?, "unstaged\n");
+    Ok(())
+}
+
+#[test]
+fn remote_repointed_during_clean_checkout_invalidates_ticket() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let (mut c, p) = fixture(t.path())?;
+    let ticket = warm(&mut c, &p)?;
+    crate::git::git(
+        &t.path().join("api"),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/wrong",
+        ],
+    )?;
+    assert!(run(&mut c, "claim_precheckout", &ticket).is_err());
+    assert!(c.load("task")?.is_null());
+    run(&mut c, "discard_precheckout", &ticket)?;
+    Ok(())
+}
+
+#[test]
+fn parallel_owner_reads_reject_new_suspended_and_invalid_bindings() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let (mut c, p) = fixture(t.path())?;
+    let row = |i: usize, suspended: bool| {
+        json!({
+            "task_id":format!("other{i}"),
+            "task_root":t.path(),
+            "released":true,
+            "suspended":suspended,
+            "repositories":[{"local_worktree_path":p["repositories"][0]["local_path"]}]
+        })
+    };
+    for i in 0..9 {
+        c.persist(&row(i, false))?;
+    }
+    let ticket = warm(&mut c, &p)?;
+    for i in [0, 4, 8] {
+        c.persist(&row(i, true))?;
+        assert!(run(&mut c, "claim_precheckout", &ticket).is_err());
+        c.persist(&row(i, false))?;
+    }
+    fs::write(c.file("other3")?, b"{")?;
+    assert!(run(&mut c, "claim_precheckout", &ticket).is_err());
+    c.persist(&row(3, false))?;
+    assert_eq!(
+        run(&mut c, "claim_precheckout", &ticket)?["repositories"],
+        p["repositories"]
+    );
+    Ok(())
+}

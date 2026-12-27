@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from contextlib import nullcontext
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -18,7 +19,7 @@ from app.domains.task.models.task import Task
 from app.domains.workspace.services import workspace_service
 from app.workspace_node import binary
 
-from . import content, expert, export, history, joint, permit, review_knowledge, service, session
+from . import content, expert, export, history, joint, permit, permit_timing, review_knowledge, service, session
 from .parallel_review import ParallelReview, compare
 from .schemas import (
     DeliveryReceipt,
@@ -82,13 +83,26 @@ async def _locked(
     db.close()
 
     def execute():
+        permit_timing.mark("pool")
         with Session(bind=bind) as transaction:
             task = _task(transaction, ws_id, task_id, user_id, write=write, allow_baselined=allow_baselined)
-            return _invoke(transaction, function, task, user_id, *args)
+            permit_timing.mark("access")
+            result = _invoke(transaction, function, task, user_id, *args)
+            permit_timing.mark("commit")
+            return result
 
+    trace = (
+        permit_timing.measure(task_id, function.__name__)
+        if function in (permit.issue, permit.finalize)
+        else nullcontext()
+    )
     try:
-        async with lock_task(task_id):
-            return await run_in_threadpool(execute)
+        with trace:
+            async with lock_task(task_id):
+                permit_timing.mark("lock")
+                result = await run_in_threadpool(execute)
+            permit_timing.mark("unlock")
+            return result
     except LockAcquireTimeout as exc:
         raise HTTPException(409, {"code": "TASK_BUSY", "message": "Task is being updated; retry shortly"}) from exc
 

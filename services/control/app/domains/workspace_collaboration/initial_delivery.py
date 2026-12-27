@@ -1,11 +1,12 @@
 """Publish the initial cloud cut relative to the canonical Git checkout."""
 
 import hashlib
-import json
 from base64 import b64encode
+from operator import itemgetter
 from time import perf_counter
 
 from loguru import logger
+from pydantic_core import to_json
 
 
 def response(snapshot_header: dict, delivery: dict) -> dict:
@@ -27,11 +28,11 @@ def read(db, task_id: str, snapshot_id: str) -> dict:
 
 
 def files_digest(files: list[dict]) -> str:
-    rows = [
-        [entry["path"], entry["sha256"], entry["content_sha256"], entry["size"], entry["mode"]]
-        for entry in sorted(files, key=lambda entry: entry["path"])
-    ]
-    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    # Same canonical JSON arrays as the desktop. A tuple projection and direct
+    # UTF-8 encoding avoid a second manifest-sized Python string.
+    fields = itemgetter("path", "sha256", "content_sha256", "size", "mode")
+    rows = list(map(fields, sorted(files, key=itemgetter("path"))))
+    return hashlib.sha256(to_json(rows)).hexdigest()
 
 
 def between(base: list[dict], target: list[dict]) -> tuple[list[dict], list[dict]]:

@@ -10,10 +10,11 @@ from threading import Lock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pydantic_core import from_json
 
 from app.config import settings
 
-from . import initial_delivery, joint, manifest_store
+from . import initial_delivery, joint, manifest_store, permit_timing
 
 
 @lru_cache
@@ -49,12 +50,16 @@ _proof_lock = Lock()
 
 def _verified_repositories(db, snapshot):
     raw = manifest_store.verified_inventory(db, snapshot)
+    permit_timing.mark("inventory")
     key = (snapshot.task_id, snapshot.content_digest)
     with _proof_lock:
         found = _proofs.get(key)
     if found is not None:
         return found
-    rows = tuple(tuple(r) for r in _repositories(json.loads(raw)))
+    # Intern only repeated field names. Paths and hashes are high-cardinality.
+    repositories = from_json(raw, cache_strings="keys", allow_inf_nan=False)
+    permit_timing.mark("parse")
+    rows = tuple(tuple(r) for r in _repositories(repositories))
     with _proof_lock:
         if len(_proofs) >= 128:
             _proofs.pop(next(iter(_proofs)))
@@ -135,7 +140,9 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
     state = service._state(db, task.id, nowait=True)
     snapshot = service.snapshot_record(db, task.id, request.snapshot_id)
     target = snapshot.manifest_json
+    permit_timing.mark("snapshot")
     repositories = _verified_repositories(db, snapshot)
+    permit_timing.mark("proof")
     version = ""
     projections = []
     managed = service.managed(state)
@@ -184,7 +191,10 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
     if prepared is not None and (not stage or prepared != version):
         service._fail("JOINT_CHANGED", "Prepared delivery no longer matches the branch or review")
     purpose = "stage" if stage and prepared is None else "apply"
-    return _sign(target, request.binding_id, purpose, version, projections, repositories)
+    permit_timing.mark("review")
+    grant = _sign(target, request.binding_id, purpose, version, projections, repositories)
+    permit_timing.mark("sign")
+    return grant
 
 
 def _sign(target, binding_id, purpose, version, projections, repositories):

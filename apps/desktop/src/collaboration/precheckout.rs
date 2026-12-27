@@ -159,7 +159,14 @@ impl Collaboration {
             self.load(t)?.is_null() && !self.candidates.contains_key(t),
             "任务已有工作目录"
         );
-        let inspected = self.execute(&json!({"kind":"inspect_mappings","payload":p}))?;
+        let inspected = metrics::measure(&self.dir.clone(), "plan_precheckout", || {
+            let sources = binding::inputs(p)?
+                .iter()
+                .map(|r| s(&r["local_path"]).to_owned())
+                .collect::<Vec<_>>();
+            let roots = resources::grant(self.dir.parent().unwrap(), &sources, false)?;
+            self.mapping_in(p, binding::MappingMode::Plan, &roots)
+        })?;
         let mut pending = vec![];
         for (i, check) in arr(&inspected["checks"]).iter().enumerate() {
             let errors = arr(&check["errors"]);
@@ -198,7 +205,7 @@ impl Collaboration {
         let p = json!({"task_id":t,"repositories":plan.mapped});
         self.index.metrics.clear();
         let checked = metrics::measure(&self.dir.clone(), "precheckout_scan", || {
-            let checks = self.mapping_in(&p, true, &roots)?;
+            let checks = self.mapping_in(&p, binding::MappingMode::Stage, &roots)?;
             ensure!(
                 checks["ready"] == true,
                 "COLLABORATION_MAPPING_CHECK_FAILED"
@@ -237,14 +244,25 @@ impl Collaboration {
         );
         let roots = self.roots()?;
         let mut rows = p["repositories"].clone();
-        for (i, source) in &plan.pending {
-            let r = &mut rows[*i];
+        for (i, r) in rows
+            .as_array_mut()
+            .context("COLLABORATION_REPOSITORIES_REQUIRED")?
+            .iter_mut()
+            .enumerate()
+        {
             let meta = repository_identity(Path::new(s(&r["local_path"])), url(r), &roots)?;
-            ensure!(
-                meta["repo_root"] == json!(source),
-                "COLLABORATION_CHECKOUT_CHANGED"
-            );
-            r["local_path"] = plan.mapped[*i]["local_path"].clone();
+            if let Some((_, source)) = plan.pending.iter().find(|(j, _)| *j == i) {
+                ensure!(
+                    meta["repo_root"] == json!(source),
+                    "COLLABORATION_CHECKOUT_CHANGED"
+                );
+                r["local_path"] = plan.mapped[i]["local_path"].clone();
+            } else {
+                ensure!(
+                    meta["head_sha"] == r["base_commit_sha"],
+                    "COLLABORATION_CHECKOUT_CHANGED"
+                );
+            }
         }
         ensure!(
             !self.cuts.contains_key(&t),

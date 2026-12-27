@@ -153,7 +153,13 @@ function handleReviewDecided() {
   void refreshReviewSummary()
 }
 
-const updates = useRepositoryUpdates(() => props, () => !repositoryFree.value)
+// Opening the creation drawer must not contend with the initial checkout.
+// Once loaded, keep the version panel and user edits alive across reconnects.
+const waitForFirstBinding = shallowRef(c.value.establishing)
+watch(() => c.value.establishing, establishing => {
+  if (!establishing) waitForFirstBinding.value = false
+})
+const updates = useRepositoryUpdates(() => props, () => !repositoryFree.value && !waitForFirstBinding.value)
 const diffScope = shallowRef<CollaborationReviewScope>('cumulative')
 function showRemoteChanges() {
   c.value.view.page = 'updates'

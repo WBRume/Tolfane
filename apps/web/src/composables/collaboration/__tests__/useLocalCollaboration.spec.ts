@@ -14,6 +14,7 @@ vi.mock('@/services/collaborationApi', async importOriginal => ({ ...await impor
 vi.mock('@/components/collaboration/CodeComparison.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/utils/api', () => ({ default: { get:vi.fn().mockResolvedValue({ data:{ repositories:[], plan:null } }) } }))
 vi.mock('../useTaskFileExport', async original => ({ ...await original<typeof import('../useTaskFileExport')>(), downloadTaskExport: download }))
+import apiClient from '@/utils/api'
 import { useLocalCollaboration, type LocalCollaboration } from '../useLocalCollaboration'
 import type { CollaborationReview } from '../useCollaborationReview'
 import { readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
@@ -229,6 +230,34 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.snapshot).not.toHaveBeenCalled()
     expect(controller.phase.value).toBe('READY')
     expect(controller.error.value).toBe('')
+  })
+  it('defers the repository version query until the initial connection settles', async () => {
+    setup(); await flushPromises()
+    let resume!: () => void
+    const hold = new Promise<void>(resolve => { resume = resolve })
+    const connecting = controller.enableForCreation({
+      claim: async rows => { await hold; return rows },
+      dispose: vi.fn(),
+    })
+    await flushPromises()
+    expect(controller.establishing.value).toBe(true)
+    const panel = mount(LocalCollaborationPanel, {
+      props: { controller, reviewQuery, workspaceId: 'ws', taskId: 'task' },
+      global: {
+        plugins: [
+          createI18n({ legacy: false, locale: 'zh', messages: { zh } }),
+          createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] }),
+        ],
+        stubs: { CodeComparison: true, CollaborationBackups: true },
+      },
+    })
+    wrappers.push(panel)
+    const updates = () => vi.mocked(apiClient.get).mock.calls.filter(([url]) => url.endsWith('/repository-updates'))
+    await flushPromises()
+    expect(updates()).toHaveLength(0)
+    resume()
+    await connecting; await flushPromises()
+    expect(updates()).toHaveLength(1)
   })
   it('claims a prepared folder once and keeps the permit and final receipt on the normal path', async () => {
     setup(); await flushPromises()
