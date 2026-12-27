@@ -89,4 +89,5 @@ node_modules/
 /services/control/data/
 /services/workspace-agent/.state/
 /docs/*
-!/docs/architecture/
+/start.bat
+/close.bat
