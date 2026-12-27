@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "workspace-engine-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+rust-version = "1.95"
+
+[dependencies]
+anyhow = "1"
+gix = { version = "=0.91.0", default-features = false, features = ["worktree-mutation", "max-performance", "sha1", "sha256", "basic"] }
+serde_json = "1"
+sha2 = "0.10"
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3

@@ -1,0 +1,222 @@
+[
+  {
+    "sample": "hi-a",
+    "server": {
+      "dispatch": 2.699,
+      "register": 0.842,
+      "cloudGit": 6.154,
+      "snapshot": 8.674,
+      "publish": 0.18,
+      "total": 18.549
+    },
+    "markers": {
+      "start": 0.0,
+      "provision": 6.688,
+      "snapshot": 12.549,
+      "ready": 20.941,
+      "enter": 21.874,
+      "opened": 22.862,
+      "connected": 49.143
+    },
+    "ops": {
+      "inspect_mappings": 1.432,
+      "describe": 0.001,
+      "binding": 0.0,
+      "precheckout": 21.859,
+      "precheckout_scan": 8.734,
+      "claim_precheckout": 0.729,
+      "missing_objects": 0.199,
+      "prepare": 4.842,
+      "cancel_checkout": 0.128
+    },
+    "localCPU": 85.6,
+    "otherCores": 6.7,
+    "gitStart": 7.927,
+    "gitEnd": 29.786,
+    "uiOverlap": 13.014,
+    "requests": {
+      "repositories": 0.036,
+      "enable": 3.728,
+      "permit": 0.296,
+      "receipt": 0.081
+    },
+    "client": {
+      "precheckout": 32.062,
+      "mapping": 16.643,
+      "total": 26.402,
+      "native-capture": 6.543,
+      "server": 3.862,
+      "local-wait": 5.646,
+      "cache": 0.204,
+      "permit": 0.434,
+      "install": 4.986,
+      "delivery": 0.252
+    }
+  },
+  {
+    "sample": "hi-i",
+    "server": {
+      "dispatch": 1.489,
+      "register": 0.323,
+      "cloudGit": 2.762,
+      "snapshot": 5.747,
+      "publish": 0.174,
+      "total": 10.495
+    },
+    "markers": {
+      "start": 0.0,
+      "provision": 3.936,
+      "snapshot": 6.137,
+      "ready": 12.407,
+      "enter": 12.85,
+      "opened": 13.37,
+      "connected": 32.919
+    },
+    "ops": {
+      "plan_precheckout": 0.329,
+      "describe": 0.0,
+      "binding": 0.0,
+      "precheckout": 13.402,
+      "precheckout_scan": 5.88,
+      "claim_precheckout": 0.46,
+      "missing_objects": 0.13,
+      "prepare": 3.081,
+      "cancel_checkout": 0.128
+    },
+    "localCPU": 50.9,
+    "otherCores": 0.0,
+    "gitStart": 4.117,
+    "gitEnd": 17.519,
+    "uiOverlap": 8.29,
+    "requests": {
+      "repositories": 0.027,
+      "enable": 4.853,
+      "permit": 0.199,
+      "receipt": 0.045
+    },
+    "client": {
+      "precheckout": 19.674,
+      "mapping": 10.705,
+      "total": 19.546,
+      "native-capture": 4.622,
+      "server": 4.995,
+      "local-wait": 3.661,
+      "cache": 0.136,
+      "permit": 0.32,
+      "install": 3.193,
+      "delivery": 0.184
+    },
+    "mask_cpu": 93.9
+  },
+  {
+    "sample": "hi-j",
+    "server": {
+      "dispatch": 0.806,
+      "register": 1.111,
+      "cloudGit": 2.709,
+      "snapshot": 6.624,
+      "publish": 0.138,
+      "total": 11.388
+    },
+    "markers": {
+      "start": 0.0,
+      "provision": 3.459,
+      "snapshot": 5.65,
+      "ready": 12.964,
+      "enter": 13.253,
+      "opened": 14.006,
+      "connected": 34.082
+    },
+    "ops": {
+      "inspect_mappings": 0.975,
+      "describe": 0.001,
+      "binding": 0.0,
+      "precheckout": 13.777,
+      "precheckout_scan": 6.25,
+      "claim_precheckout": 0.576,
+      "missing_objects": 0.103,
+      "prepare": 3.471,
+      "cancel_checkout": 0.109
+    },
+    "localCPU": 50.5,
+    "otherCores": 0.0,
+    "gitStart": 4.15,
+    "gitEnd": 17.927,
+    "uiOverlap": 8.814,
+    "requests": {
+      "repositories": 0.059,
+      "enable": 4.677,
+      "permit": 0.387,
+      "receipt": 0.067
+    },
+    "client": {
+      "precheckout": 21.029,
+      "mapping": 11.235,
+      "total": 20.448,
+      "native-capture": 4.817,
+      "server": 4.797,
+      "local-wait": 4.211,
+      "cache": 0.107,
+      "permit": 0.508,
+      "install": 3.584,
+      "delivery": 0.206
+    },
+    "mask_cpu": 94.2
+  },
+  {
+    "sample": "hi-k",
+    "server": {
+      "dispatch": 1.501,
+      "register": 0.338,
+      "cloudGit": 3.851,
+      "snapshot": 6.762,
+      "publish": 0.193,
+      "total": 12.645
+    },
+    "markers": {
+      "start": 0.0,
+      "provision": 2.887,
+      "snapshot": 7.828,
+      "ready": 14.984,
+      "enter": 15.391,
+      "opened": 16.195,
+      "connected": 32.631
+    },
+    "ops": {
+      "plan_precheckout": 0.357,
+      "describe": 0.001,
+      "binding": 0.0,
+      "precheckout": 14.466,
+      "precheckout_scan": 5.683,
+      "claim_precheckout": 0.405,
+      "missing_objects": 0.11,
+      "prepare": 2.917,
+      "cancel_checkout": 0.092,
+      "status": 1.625
+    },
+    "localCPU": 46.8,
+    "otherCores": 0.0,
+    "gitStart": 3.076,
+    "gitEnd": 17.542,
+    "uiOverlap": 11.908,
+    "requests": {
+      "repositories": 0.013,
+      "enable": 4.339,
+      "permit": 0.738,
+      "receipt": 0.029
+    },
+    "client": {
+      "precheckout": 20.539,
+      "mapping": 7.695,
+      "total": 16.287,
+      "native-capture": 4.616,
+      "server": 4.424,
+      "local-wait": 4.01,
+      "cache": 0.114,
+      "permit": 0.868,
+      "install": 3.016,
+      "delivery": 0.158
+    },
+    "mask_cpu": 92.6
+  }
+]

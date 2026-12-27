@@ -156,3 +156,42 @@ fn parallel_owner_reads_reject_new_suspended_and_invalid_bindings() -> Result<()
     );
     Ok(())
 }
+
+// Run only against a disposable lab checkout, never a user's directory.
+#[test]
+#[ignore = "requires the isolated workspace-engine fixture"]
+fn external_engine_uses_production_checks() -> Result<()> {
+    let root = PathBuf::from(std::env::var("LAB_SLOT")?);
+    let name = root.file_name().unwrap().to_str().unwrap();
+    ensure!(name.starts_with("slot-") && root.parent().unwrap().ends_with("bench"));
+    let t = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(t.path())?;
+    resources::grant(
+        c.dir.parent().unwrap(),
+        &[root.with_file_name("source").to_string_lossy().to_string()],
+        false,
+    )?;
+    p["task_id"] = json!(id());
+    let row = &mut p["repositories"][0];
+    row["local_path"] = json!(root);
+    row["base_commit_sha"] = json!(std::env::var("LAB_SHA")?);
+    row["branch_name"] = json!(format!("workspace/checkout/{}", &name[5..]));
+    let start = std::time::Instant::now();
+    let plan = c.plan_precheckout(&p)?;
+    // Materialization is external. A rejected checkout must never be
+    // substituted with a second worktree created by the built-in CLI.
+    p["ticket"] = c.stage_precheckout(plan)?["ticket"].clone();
+    let scanned = start.elapsed().as_secs_f64();
+    let rows = run(&mut c, "claim_precheckout", &p)?["repositories"].clone();
+    ensure!(run(&mut c, "claim_precheckout", &p).is_err());
+    ensure!(dunce::canonicalize(s(&rows[0]["local_path"]))? == root);
+    p["repositories"] = rows;
+    let claimed = start.elapsed().as_secs_f64();
+    ensure!(run(&mut c, "prepare", &p)?["state"] == "PREPARED");
+    println!(
+        "slot={name} scan={scanned} claim={} prepare={}",
+        claimed - scanned,
+        start.elapsed().as_secs_f64() - claimed
+    );
+    Ok(())
+}
