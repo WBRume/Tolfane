@@ -317,3 +317,36 @@ fn expert_preserves_nested_rounding_and_count_for_either_choice() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn last_writer_refreshes_earlier_closed_and_idle_views_without_reopening() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    lab.start("abc")?;
+    lab.edit("b", "+ 0", "+ 7")?;
+    lab.cut("b")?;
+    lab.edit("c", "* 1", "* 2")?;
+    let last = lab.read("c", FILE)?;
+    assert!(last.contains("x * 2 + 7"));
+    let early = Author::lookup(&lab.node, "b")?;
+    lab.edit("a", "x *", "(x - 3) *")?;
+    lab.cut("c")?;
+    lab.cut("a")?;
+    let expect = SOURCE.replace("x * 1 + 0", "(x - 3) * 2 + 7");
+    for (name, old, new) in [
+        ("b", "+ 0", "+ 7"),
+        ("c", "* 1", "* 2"),
+        ("a", "x *", "(x - 3) *"),
+    ] {
+        assert_eq!(fs::read_to_string(lab.work(name).join(FILE))?, expect);
+        assert_eq!(
+            fs::read_to_string(lab.task(name).join(FILE))?,
+            SOURCE.replace(old, new)
+        );
+        assert!(lab.read(name, FILE).is_err());
+    }
+    let closed = Author::lookup(&lab.node, "b")?;
+    assert!(closed.seen.keys().eq(early.seen.keys()));
+    assert_eq!(early.head, closed.head);
+    assert_eq!(early.installed_delta, closed.installed_delta);
+    Ok(())
+}

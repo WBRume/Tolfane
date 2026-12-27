@@ -50,6 +50,20 @@ def reserve(db, task, job, backend, token):
         job=job.id,
         epoch=epoch,
     )
+    # Registration and snapshot capture can both commit while the RPC is
+    # in flight. Merge into the locked current row, never the pre-RPC JSON.
+    db.refresh(task, with_for_update=True)
+    db.refresh(job)
+    if (
+        (task.task_meta_json or {}).get("launch_job") != job.id
+        or joint.context(task) != current
+        or task.status != TaskStatus.RUNNING
+        or task.status_run_id != job.id
+        or job.attempt_count != epoch
+        or not task_session_matches_job(task, job)
+        or not attempt_is_current_sync(db, job_id=job.id, run_token=token)
+    ):
+        raise ValueError("Launch changed during reservation")
     joint.save(task, {"job": job.id, "directory": path, "epoch": epoch, "running": True, "pending": True})
     return True
 
@@ -74,23 +88,42 @@ def _owner(db, job_id, token, sid):
     return task, job
 
 
-def _ready(job_id, token, sid):
+def _ready(job_id, token, sid, offered: bool) -> tuple[bool, bool]:
+    """Return full input readiness separately from the single-read offer."""
     from app.domains.auth.models.user import WorkspacePermission
     from app.domains.workspace.services.workspace_service import user_has_permission
 
     with SessionLocal() as db:
-        task, _ = _owner(db, job_id, token, sid)
+        task, job = _owner(db, job_id, token, sid)
         if task.current_phase == "PREPARE_FAILED":
             raise ValueError("Workspace setup failed")
-        if not task.task_meta_json.get("launch_ready"):
-            return False
+        meta = task.task_meta_json
+        ready = meta.get("launch_ready")
+        registration = meta.get("provision_worktrees") or {}
+        if not ready and (offered or not registration.get("files_ready")):
+            return False, offered
         if task.skill_links:
             raise ValueError("Task skills changed during launch")
-        if not task.task_meta_json.get("initial_workspace_checkpoint") or not user_has_permission(
-            db, task.workspace_id, task.creator_id, WorkspacePermission.START_TASK
-        ):
-            raise ValueError("Missing initial checkpoint or permission")
-        return True
+        if not user_has_permission(db, task.workspace_id, task.creator_id, WorkspacePermission.START_TASK):
+            raise ValueError("Workspace permission revoked")
+        if ready:
+            if not meta.get("initial_workspace_checkpoint"):
+                raise ValueError("Missing initial checkpoint")
+            return True, offered
+        # Only a newly materialized, pinned single Git repository can offer
+        # one read. This never authorizes a driver, a write or a local checkout.
+        repos = service.repository_metadata(db, task)
+        if len(repos) == 1 and repos[0]["repository_id"] and meta.get("launch_job") == job_id:
+            joint.call(
+                task,
+                "grant_read",
+                job=job_id,
+                epoch=job.attempt_count,
+                workspace=task.workspace_id,
+                session=sid,
+                repositories=repos,
+            )
+        return False, True
 
 
 def _account_for_rules(job_id):
@@ -212,7 +245,11 @@ async def during_inference(engine, job_id, token):
 
 async def _wait_for_input(job_id, token, sid, stopped):
     delay = 0.12
-    while not await run_git_job(_ready, job_id, token, sid):
+    offered = False
+    while True:
+        ready, offered = await run_git_job(_ready, job_id, token, sid, offered)
+        if ready:
+            return
         if stopped.is_set():
             raise ValueError("Launch stopped")
         await asyncio.sleep(delay)

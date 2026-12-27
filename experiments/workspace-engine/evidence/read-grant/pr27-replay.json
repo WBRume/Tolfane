@@ -1,0 +1,14 @@
+{
+  "task": "ea0534b3-b5b8-491e-82c4-298e5fd236b0",
+  "base": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+  "visible_before": "cdfdbae15cc375a6dc2b0510336153aa5ae14ba1477c3f1a08ccd523c66b5eff",
+  "isolated_draft": "745b4a252beac0a0faf36606567f7cd5c796b80e52f581bb45e95f10246ab907",
+  "original_proof": "Joint change cannot be attributed to its author",
+  "inserted_block_proof": "passed",
+  "private_sha256": {
+    "A": "0592f01586cd2465cf0d208501fae4d0001c83f6252e1f17f7ab96849e9b4cef",
+    "B_replayed_only": "0739024e47b7f0a309590068e8ba468565bec5bf31d87e507dc99d4517a0328e",
+    "C": "b3bdfb15f8ac9d3dcafcf05e8b4552913ea00af7881516eef7d74f66bcde4707"
+  },
+  "history_rewritten": false
+}

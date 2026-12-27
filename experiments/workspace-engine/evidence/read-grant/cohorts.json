@@ -1,0 +1,31 @@
+{
+  "before": [
+    "pr20",
+    "pr21",
+    "pr22"
+  ],
+  "diagnostic": [
+    "pr24",
+    "pr25",
+    "pr26",
+    "pr27",
+    "pr28",
+    "pr30"
+  ],
+  "race_cold": [
+    "pr31"
+  ],
+  "race": [
+    "pr32",
+    "pr33",
+    "pr34"
+  ],
+  "cold": [
+    "pr35"
+  ],
+  "after": [
+    "pr36",
+    "pr37",
+    "pr38"
+  ]
+}

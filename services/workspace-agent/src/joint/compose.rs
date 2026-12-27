@@ -290,6 +290,38 @@ impl Layer {
             positions: Some(result.keys().copied().collect()),
         })
     }
+    // Two adjacent insertions may start with the same blank line and comment.
+    // A textual diff can rotate that prefix across authors. In that case
+    // require a *single* new block of immutable row IDs. Removing it must
+    // reproduce the peer file, and adding it to base must reproduce the
+    // author's exact bytes AND recorded row IDs, without editing any peer.
+    fn inserted_block(&self, before: &Self, positions: Option<&[u64]>) -> Option<Body> {
+        let positions = positions?;
+        let mode = self.base.as_ref()?.1;
+        if self.rows.len() <= before.rows.len()
+            || self.value != rendered(&self.rows, mode)
+            || before.value != rendered(&before.rows, mode)
+        {
+            return None;
+        }
+        let mut peers = before.rows.iter().peekable();
+        let mut independent = self.original.clone();
+        let mut ended = false;
+        for (&k, line) in &self.rows {
+            if peers.peek().is_some_and(|(key, _)| **key == k) {
+                if peers.next()?.1 != line {
+                    return None;
+                }
+                ended = independent.len() != self.original.len();
+            } else if ended || independent.insert(k, line.clone()).is_some() {
+                return None;
+            }
+        }
+        if peers.next().is_some() || !independent.keys().eq(positions) {
+            return None;
+        }
+        Some(rendered(&independent, mode))
+    }
     fn prove(&self, sources: &Sources) -> Result<()> {
         if self.owners.len() < 2 {
             return Ok(());
@@ -309,7 +341,9 @@ impl Layer {
                         };
                         let projected = replay.extract(&mut target, &self.base, &self.value)?;
                         ensure!(
-                            projected.body == *body,
+                            projected.body == *body
+                                || self.inserted_block(&replay, pos.as_deref()).as_ref()
+                                    == Some(body),
                             "Joint change cannot be attributed to its author"
                         );
                     }
@@ -377,6 +411,54 @@ pub(super) fn view(node: &Node, a: &Author, base: &Inventory, layers: &Layers) -
 #[cfg(test)]
 mod row_tests {
     use super::*;
+    #[test]
+    fn adjacent_insertions_with_equal_comment_prefix_keep_their_owners() -> Result<()> {
+        let body = |s: &str| Some((s.as_bytes().to_vec(), false));
+        let base = body("class Example {\n  root() {\n    return 0\n  }\n}\n");
+        let mut layer = Layer::new("example.ts", base.clone())?;
+        let mut sources = Sources::new();
+        for (name, value) in [("z", 1), ("a", 2)] {
+            let insert = format!("\n  /**\n   * Value {value}\n   */\n  method{value}() {{\n    return {value}\n  }}\n");
+            let append = |file: &Body| {
+                body(&format!(
+                    "{}{insert}}}\n",
+                    text(file).unwrap().strip_suffix("}\n").unwrap()
+                ))
+            };
+            let output = append(&layer.value);
+            let mut author = Author {
+                id: name.into(),
+                ..Default::default()
+            };
+            let own = layer.extract(&mut author, &base, &output)?;
+            assert_eq!(own.body, append(&base));
+            layer.apply(name, &own.body, own.positions.as_ref())?;
+            sources.insert(name.to_string(), (own.body, own.positions));
+            assert_eq!(layer.value, output);
+        }
+        layer.prove(&sources)?;
+        let mut peers = Layer::new("example.ts", base)?;
+        let (other, pos) = &sources["a"];
+        peers.apply("a", other, pos.as_ref())?;
+        let (original, ids) = &sources["z"];
+        assert_eq!(
+            layer.inserted_block(&peers, ids.as_deref()).as_ref(),
+            Some(original)
+        );
+        assert!(layer.inserted_block(&peers, pos.as_deref()).is_none());
+        let mut tampered = ids.clone().unwrap();
+        tampered[4] += 1;
+        assert!(layer.inserted_block(&peers, Some(&tampered)).is_none());
+        // A peer changed, even though the inserted author's positions are intact.
+        *peers
+            .rows
+            .values_mut()
+            .find(|s| s.contains("return 2"))
+            .unwrap() = "    return 3\n".into();
+        peers.value = rendered(&peers.rows, false);
+        assert!(layer.inserted_block(&peers, ids.as_deref()).is_none());
+        Ok(())
+    }
     #[test]
     fn independent_declaration_and_wrapped_return() -> Result<()> {
         let body = |s: &str| Some((s.as_bytes().to_vec(), false));

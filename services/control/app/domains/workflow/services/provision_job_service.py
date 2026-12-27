@@ -843,6 +843,18 @@ def _register_task_sync(*, workspace_id: str, task_id: str, job_id: str) -> None
         register_worktrees(db, workspace_id=workspace_id, task_id=task_id)
 
 
+def _materialize_task_sync(*, workspace_id: str, task_id: str, job_id: str) -> None:
+    from app.domains.task.models.task import TaskStatus
+    from app.domains.task.services.provisioning.worktrees import materialize_worktrees
+
+    with domain_jobs.business_session(SessionLocal) as db:
+        task = task_provisioning_resources._load_provision_task(db, workspace_id, task_id)
+        if task.status == TaskStatus.INITIALIZED:
+            return
+        if not materialize_worktrees(db, task, lambda: _ensure_not_cancelled(job_id)):
+            raise ValueError("Missing registered worktree")
+
+
 def _task_is_local(task_id: str) -> bool:
     from app.domains.local_resource.service import is_local
     from app.domains.task.models.task import Task
@@ -1181,6 +1193,29 @@ async def _publish_first_turn(job_id):
         logger.exception("First turn awaiting queue recovery: job={}", job_id)
 
 
+async def _checkout_for_task(params: dict[str, str], cancel_check) -> None:
+    job_id, workspace_id = params["job_id"], params["workspace_id"]
+    async with queue_provision_jobs(queue_tag="task_checkout", cancel_check=cancel_check):
+        _ensure_not_cancelled(job_id)
+        mark_running(job_id, stage="PREPARING_TASK", progress=5, message="Task request accepted")
+        mark_progress(job_id, stage="WAITING_TASK_QUEUE", progress=10, message="Waiting in create task queue")
+        async with queue_workspace_task_creation(workspace_id, cancel_check=cancel_check):
+            _ensure_not_cancelled(job_id)
+            mark_progress(job_id, stage="WAITING_REPO_LOCK", progress=20, message="Waiting for repository lock")
+            async with lock_workspace_repo(workspace_id):
+                _ensure_not_cancelled(job_id)
+                mark_progress(
+                    job_id,
+                    stage="PREPARING_WORKTREE",
+                    progress=40,
+                    message="检查远端提交并登记任务目录",
+                )
+                await run_provision_io(_register_task_sync, **params)
+        _ensure_not_cancelled(job_id)
+        mark_progress(job_id, stage="PREPARING_WORKTREE", progress=55, message="准备独立任务目录")
+        await run_provision_io(_materialize_task_sync, **params)
+
+
 async def _run_create_task_job(job_id: str) -> None:
     payload = _get_job_payload(job_id)
     if not payload:
@@ -1204,50 +1239,23 @@ async def _run_create_task_job(job_id: str) -> None:
                 progress=1,
                 message="Waiting for provision execution slot",
             )
+            # A long snapshot must not keep the next immutable Git checkout
+            # from becoming readable. Never hold both capacity leases together.
+            params = {"workspace_id": workspace_id, "task_id": task_id, "job_id": job_id}
+            if use_repo_lock:
+                await _checkout_for_task(params, cancel_check)
+
             async with queue_provision_jobs(queue_tag="create_task", cancel_check=cancel_check):
                 _ensure_not_cancelled(job_id)
-                mark_running(job_id, stage="PREPARING_TASK", progress=5, message="Task request accepted")
-                if use_repo_lock:
-                    mark_progress(
-                        job_id, stage="WAITING_TASK_QUEUE", progress=10, message="Waiting in create task queue"
-                    )
-                    async with queue_workspace_task_creation(workspace_id, cancel_check=cancel_check):
-                        _ensure_not_cancelled(job_id)
-                        mark_progress(
-                            job_id, stage="WAITING_REPO_LOCK", progress=20, message="Waiting for repository lock"
-                        )
-                        async with lock_workspace_repo(workspace_id):
-                            _ensure_not_cancelled(job_id)
-                            mark_progress(
-                                job_id,
-                                stage="PREPARING_WORKTREE",
-                                progress=40,
-                                message="检查远端提交并登记任务目录",
-                            )
-                            await run_provision_io(
-                                _register_task_sync,
-                                workspace_id=workspace_id,
-                                task_id=task_id,
-                                job_id=job_id,
-                            )
-                    _ensure_not_cancelled(job_id)
-                    mark_progress(job_id, stage="PREPARING_WORKTREE", progress=55, message="准备独立任务目录")
-                    result = await run_provision_io(
-                        _prepare_task_sync, workspace_id=workspace_id, task_id=task_id, job_id=job_id
-                    )
-                else:
+                if not use_repo_lock:
+                    mark_running(job_id, stage="PREPARING_TASK", progress=5, message="Task request accepted")
                     mark_progress(
                         job_id,
                         stage="PREPARING_LOCAL_WORKSPACE",
                         progress=35,
                         message="Preparing local workspace",
                     )
-                    result = await run_provision_io(
-                        _prepare_task_sync,
-                        workspace_id=workspace_id,
-                        task_id=task_id,
-                        job_id=job_id,
-                    )
+                result = await run_provision_io(_prepare_task_sync, **params)
 
             _ensure_not_cancelled(job_id)
             mark_success(

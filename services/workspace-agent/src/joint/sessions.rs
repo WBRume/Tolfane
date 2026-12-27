@@ -109,7 +109,7 @@ pub(super) fn wait_script(node: &Node, a: &Author) -> Result<()> {
     Ok(())
 }
 
-fn key(a: &Author, data: &Value) -> Result<String> {
+pub(super) fn key(a: &Author, data: &Value) -> Result<String> {
     Ok(digest(&(a.session.as_deref(), field(data, "call")?)))
 }
 

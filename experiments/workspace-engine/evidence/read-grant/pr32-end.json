@@ -1,0 +1,131 @@
+[
+  {
+    "at": 1798392614290,
+    "view_key": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+    "adds": 12,
+    "drops": 0,
+    "id": "2655d051-935e-4afb-9df6-0e08a04eefa1",
+    "branch": "measure-pr32-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": false,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "ff651d3d5dd6aa327ac4c67d0c25a90b8a0942d05bfdd9e14340140a0e51615f",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "ff651d3d5dd6aa327ac4c67d0c25a90b8a0942d05bfdd9e14340140a0e51615f",
+        "features": [
+          "minus("
+        ]
+      },
+      {
+        "sha256": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+        "features": [
+          "fromHours(",
+          "toMinutes(",
+          "minus("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  },
+  {
+    "at": 1798392614292,
+    "view_key": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+    "adds": 12,
+    "drops": 0,
+    "id": "8e543b10-283b-491e-983b-9144f093995b",
+    "branch": "measure-pr32-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": false,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "11a8f2539e823fb18b3ec9159b6c0db3dbeaa341550917710e80d664c73a2579",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "11a8f2539e823fb18b3ec9159b6c0db3dbeaa341550917710e80d664c73a2579",
+        "features": [
+          "fromHours("
+        ]
+      },
+      {
+        "sha256": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+        "features": [
+          "fromHours(",
+          "toMinutes(",
+          "minus("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  },
+  {
+    "at": 1798392614295,
+    "view_key": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+    "adds": 11,
+    "drops": 0,
+    "id": "dbeed5b6-4909-4e68-9ebe-a85427effc7f",
+    "branch": "measure-pr32-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": false,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "6775c3447146ce684d1d6cf856b4420758b71c0269cf790c382b2b7477b399f7",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "6775c3447146ce684d1d6cf856b4420758b71c0269cf790c382b2b7477b399f7",
+        "features": [
+          "toMinutes("
+        ]
+      },
+      {
+        "sha256": "7ae64519d09913a9b369120c673a1b3754c83a2ad1d4a070ab063c83fdbc951d",
+        "features": [
+          "fromHours(",
+          "toMinutes(",
+          "minus("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  }
+]

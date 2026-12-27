@@ -8,6 +8,8 @@ mod documents;
 mod first_read;
 mod permissions;
 mod projections;
+#[cfg(target_os = "linux")]
+mod read_grant;
 mod recovery;
 mod workflow;
 fn body(text: &str) -> Body {

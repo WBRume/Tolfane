@@ -401,3 +401,53 @@ def test_creation_batch_timing(scenario):
                 assert jobs.get_job(db, job.id).status == ProvisionJobStatus.SUCCESS
                 assert db.get(Task, task.id).status == TaskStatus.INITIALIZED
     print("CREATION_BATCH_TIMING", json.dumps(measurements))
+
+
+def test_third_checkout_progresses_while_both_snapshot_slots_are_held(scenario, monkeypatch):
+    from app.domains.task.services.provisioning import worktrees
+
+    factory, _, _, _, create, run = scenario
+    first, second, third = [create() for _ in range(3)]
+    ready = threading.Event()
+    release = threading.Event()
+    mounted = threading.Event()
+    held = set()
+    lock = threading.Lock()
+    checkpoint = resources._prepare_initial_workspace_checkpoint
+    materialize = worktrees.materialize_worktrees
+
+    def hold_snapshots(db, ws, task):
+        if task.id in {first[0].id, second[0].id}:
+            with lock:
+                held.add(task.id)
+                if len(held) == 2:
+                    ready.set()
+            assert release.wait(30)
+        checkpoint(db, ws, task)
+
+    def observe_mount(db, task, check):
+        result = materialize(db, task, check)
+        if task.id == third[0].id:
+            mounted.set()
+        return result
+
+    monkeypatch.setattr(worktrees, "materialize_worktrees", observe_mount)
+    monkeypatch.setattr(resources, "_prepare_initial_workspace_checkpoint", hold_snapshots)
+
+    async def last():
+        try:
+            assert await asyncio.to_thread(ready.wait, 30)
+            job = asyncio.create_task(run_provision_job(jobs, third[1].id))
+            assert await asyncio.to_thread(mounted.wait, 15)
+            with factory() as db:
+                pending = db.get(Task, third[0].id)
+                assert pending.task_meta_json["provision_worktrees"]["files_ready"]
+                assert not pending.task_meta_json.get("initial_workspace_checkpoint")
+                assert pending.status == TaskStatus.PROVISIONING
+        finally:
+            release.set()
+        await job
+
+    run(run_provision_job(jobs, first[1].id), run_provision_job(jobs, second[1].id), last())
+    with factory() as db:
+        assert all(jobs.get_job(db, pair[1].id).status == ProvisionJobStatus.SUCCESS for pair in (first, second, third))

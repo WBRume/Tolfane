@@ -155,7 +155,7 @@ async def test_inference_is_live_while_files_are_blocked(monkeypatch):
             reached.set()
             await blocked.wait()
         sequence.append(fn.__name__)
-        return True
+        return (True, False) if fn is launch._ready else True
 
     @asynccontextmanager
     async def input_cut(_):
@@ -188,3 +188,86 @@ async def test_missing_checkpoint_interrupts_pending_engine(monkeypatch):
             await engine.on_session("sid", "job")
             await ready()
     engine.interrupt.assert_awaited_once()
+
+
+def test_initial_read_is_scoped_and_never_arms_a_driver(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.domains.workspace.services import workspace_service
+
+    meta = {"launch_job": "j", "provision_worktrees": {}}
+    task = SimpleNamespace(
+        task_meta_json=meta, skill_links=[], workspace_id="w", creator_id="u", current_phase="PREPARING"
+    )
+    job = SimpleNamespace(attempt_count=2)
+    repo = {"repository_id": "r", "base_commit_sha": "c"}
+    sent = []
+    monkeypatch.setattr(launch, "SessionLocal", nullcontext)
+    monkeypatch.setattr(launch, "_owner", lambda *_: (task, job))
+    monkeypatch.setattr(launch.service, "repository_metadata", lambda *_: [repo])
+    monkeypatch.setattr(launch.joint, "call", lambda t, action, **kw: sent.append((action, kw)))
+    monkeypatch.setattr(workspace_service, "user_has_permission", lambda *_: True)
+    args = ("j", "token", "sid")
+    assert launch._ready(*args, False) == (False, False)
+    assert not sent
+    meta["provision_worktrees"]["files_ready"] = True
+    assert launch._ready(*args, False) == (False, True)
+    assert launch._ready(*args, True) == (False, True)
+    assert sent == [
+        ("grant_read", {"job": "j", "epoch": 2, "workspace": "w", "session": "sid", "repositories": [repo]})
+    ]
+    meta["launch_ready"] = True
+    with pytest.raises(ValueError, match="checkpoint"):
+        launch._ready(*args, True)
+    meta["initial_workspace_checkpoint"] = "pinned"
+    assert launch._ready(*args, True) == (True, True)
+    monkeypatch.setattr(workspace_service, "user_has_permission", lambda *_: False)
+    with pytest.raises(ValueError, match="permission"):
+        launch._ready(*args, True)
+    meta.pop("launch_ready")
+    with pytest.raises(ValueError, match="permission"):
+        launch._ready(*args, False)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_registration_committed_during_reservation_is_not_lost(db, preparing, monkeypatch, superseded):
+    from sqlalchemy import update
+
+    monkeypatch.setattr(first_turn, "supports_inference", lambda *_: True)
+    job = db.get(AiJob, confirm(db)["job_id"])
+    job.attempt_count = 1
+    db.commit()
+    monkeypatch.setattr(launch, "attempt_is_current_sync", lambda *a, **kw: True)
+    registered = {
+        **preparing.task_meta_json,
+        "repository_checkout_commits": {"repo": {"sha": "fixed"}},
+        "provision_worktrees": {"entries": [{"sha": "fixed"}], "files_ready": True},
+    }
+    if superseded:
+        registered["launch_job"] = "next"
+
+    def reserve(task, action, **_):
+        assert action == "reserve"
+        # The caller's ORM instance still predates the other writer's UPDATE.
+        db.execute(
+            update(Task)
+            .where(Task.id == task.id)
+            .values(task_meta_json=registered)
+            .execution_options(synchronize_session=False)
+        )
+        assert "provision_worktrees" not in task.task_meta_json
+        return "/joint"
+
+    monkeypatch.setattr(launch.joint, "call", reserve)
+    if superseded:
+        with pytest.raises(ValueError, match="changed during reservation"):
+            launch.reserve(db, preparing, job, "opencode", "token")
+    else:
+        assert launch.reserve(db, preparing, job, "opencode", "token")
+    db.flush()
+    db.refresh(preparing)
+    meta = dict(preparing.task_meta_json)
+    pending = meta.pop("joint", None)
+    assert meta == registered
+    assert (pending is None) if superseded else pending["pending"]

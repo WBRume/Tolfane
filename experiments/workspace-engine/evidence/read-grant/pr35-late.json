@@ -1,0 +1,128 @@
+[
+  {
+    "at": 1798393408175,
+    "view_key": "ba7d6b8eac1341a6c0bccec70456347b2803a2b431ac260aaf6ec7f5d12e8a90",
+    "adds": 8,
+    "drops": 0,
+    "id": "2fed4fa6-9fbc-4e7a-bf7c-9492bd98f76c",
+    "branch": "measure-pr35-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": true,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "25e1a44e08be60d38fc408c438717a8c1de9c6d78be76ec77c2dc717a6855435",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "25e1a44e08be60d38fc408c438717a8c1de9c6d78be76ec77c2dc717a6855435",
+        "features": [
+          "toMinutes("
+        ]
+      },
+      {
+        "sha256": "ba7d6b8eac1341a6c0bccec70456347b2803a2b431ac260aaf6ec7f5d12e8a90",
+        "features": [
+          "fromHours(",
+          "toMinutes(",
+          "minus("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  },
+  {
+    "at": 1798393408180,
+    "view_key": "85b2944512743dcaae8ba14b99d9e617320b9d44d898bb15a478204bff0da435",
+    "adds": 13,
+    "drops": 0,
+    "id": "7749a44e-2a18-44ba-83c4-22c0e2cabf4a",
+    "branch": "measure-pr35-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": false,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "85b2944512743dcaae8ba14b99d9e617320b9d44d898bb15a478204bff0da435",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "85b2944512743dcaae8ba14b99d9e617320b9d44d898bb15a478204bff0da435",
+        "features": [
+          "fromHours("
+        ]
+      },
+      {
+        "sha256": "85b2944512743dcaae8ba14b99d9e617320b9d44d898bb15a478204bff0da435",
+        "features": [
+          "fromHours("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  },
+  {
+    "at": 1798393408183,
+    "view_key": "957212087e737a675205632ebce26382c0ecb41e09ef8872f6afd3e5dfac167b",
+    "adds": 11,
+    "drops": 0,
+    "id": "af373f62-707b-45bc-a37d-0e76289ede06",
+    "branch": "measure-pr35-1227",
+    "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+    "open": false,
+    "sealed": true,
+    "failed": [],
+    "keys": [
+      "deepseek-harness-1226/packages/util/time/src/duration.ts"
+    ],
+    "delta": [
+      "6fb8d51265c0c175fe41df55a206c6a6ea527ebc173758c88c33ec766c843b8e",
+      false
+    ],
+    "mounts": [
+      true,
+      true
+    ],
+    "files": [
+      {
+        "sha256": "6fb8d51265c0c175fe41df55a206c6a6ea527ebc173758c88c33ec766c843b8e",
+        "features": [
+          "minus("
+        ]
+      },
+      {
+        "sha256": "957212087e737a675205632ebce26382c0ecb41e09ef8872f6afd3e5dfac167b",
+        "features": [
+          "fromHours(",
+          "minus("
+        ]
+      },
+      {
+        "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+        "features": []
+      }
+    ]
+  }
+]

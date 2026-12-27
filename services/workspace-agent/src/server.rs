@@ -99,7 +99,9 @@ async fn tool(
     // A slow prepare or another author waiting for a concurrent shell must
     // never consume the slots needed to complete that shell or close its call.
     if action == "begin" && input["sid"].is_string() {
-        joint::launch::wait(&node, &input).await?;
+        if let Some(grant) = joint::launch::wait(&node, &input).await? {
+            return Ok(Json(grant));
+        }
     }
     let lane = match action.as_str() {
         "begin" => &node.tool_starts,
@@ -145,7 +147,7 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
     // activate a task or wait for repository checkout. No other operation
     // may bypass the storage lifecycle lock.
     let action = p["action"].as_str().unwrap_or_default();
-    if op == "task.joint" && matches!(action, "reserve" | "hold" | "withdraw") {
+    if op == "task.joint" && matches!(action, "reserve" | "hold" | "withdraw" | "grant_read") {
         return joint_request(n, task, action, &p["data"]);
     }
     let gate = n.lock(&format!("task:{task}"));

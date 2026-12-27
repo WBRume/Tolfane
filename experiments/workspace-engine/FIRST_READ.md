@@ -164,3 +164,5 @@
 | [离线复算](verify_first_read.py) | 核对时钟、并发、工具次序、任务内容、基线与本机摘要 |
 
 在仓库根目录运行 `python experiments/workspace-engine/verify_first_read.py`。下载审阅包后，在解压目录运行 `python verify_first_read.py`。原始秒数、各节点时间戳、交付摘要和本机状态在 [证据目录](evidence/first-read/results.json) 中。仅报告中位数和实际最长值，每轮的截图可在[客户端图集](../../output/first-read-review/gallery.html)按任务查看。
+
+后续实测见[首次 Read 授权与联合版本收尾](READ_GRANT.md)，包含 PR17-C 时序复盘、同负载新旧对照、逐字节交付核验与客户端原图。

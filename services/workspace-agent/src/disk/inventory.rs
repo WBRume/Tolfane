@@ -308,11 +308,13 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
         None
     };
     #[cfg(target_os = "linux")]
+    // Pin the immutable file descriptor under the builder lock. Reflink
+    // and verify each independent clone without serializing cache hits.
+    let builder = guard.filter(|_| !source.as_mut().is_some_and(|src| src.select(t)));
+    #[cfg(target_os = "linux")]
     if let Some(src) = &mut source {
         src.prime(t, &batch)?;
     }
-    #[cfg(target_os = "linux")]
-    let builder = guard.filter(|_| !source.as_ref().is_some_and(seed::Source::hit));
     let mut next = json!({});
     let mut files = json!({});
     let mut changed = false;

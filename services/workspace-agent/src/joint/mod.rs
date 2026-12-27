@@ -1,6 +1,7 @@
 //! Immutable per-author deltas over a pinned Git inventory. Only a checked
 //! author delta can be installed; the disposable joint view is never exported.
 mod compose;
+mod converge;
 mod delivery;
 mod document;
 mod editorial;
@@ -8,6 +9,8 @@ mod inspection;
 pub(crate) mod launch;
 mod opinion;
 mod ownership;
+#[cfg(target_os = "linux")]
+mod preview;
 mod proof;
 mod review;
 mod sessions;
@@ -380,6 +383,8 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
             Some(digest(&input)) == p.inventory,
             "Unauthorized execution input"
         );
+        #[cfg(target_os = "linux")]
+        preview::adopt(node, &mut a, &base, &input)?;
         a.delta = trees::diff(&base, &input);
         base
     };
@@ -459,8 +464,8 @@ fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
     let cancel = data["cancel"] == true;
     let base = a.baseline(node)?;
     if (data["stop"] == true && a.open) || cancel {
-        #[cfg(target_os = "linux")]
-        watch::forget(node, &a.id);
+        // Keep the bounded journal until the last participant reconciles.
+        // The seal itself still requires an independent full scan.
         if a.call.is_some() || trees::full_scan(node, &a, None)? != trees::inventory(&base, &a.view)
         {
             a.failed.insert("unsealed".into());
@@ -554,8 +559,13 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
 pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<Value> {
     id(task)?;
     let lock = node.lock(&format!("joint.author.{task}"));
+    #[cfg(target_os = "linux")]
+    let _guard = preview::acquire(node, task, action, &lock)?;
+    #[cfg(not(target_os = "linux"))]
     let _guard = lock.lock();
     match action {
+        #[cfg(target_os = "linux")]
+        "grant_read" => preview::grant(node, task, data),
         #[cfg(target_os = "linux")]
         "prime" => {
             let workspace = id(field(data, "workspace")?)?;
@@ -572,7 +582,15 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
         "hold" => launch::hold(node, task, data),
         "prepare" => prepare(node, task, serde_json::from_value(data.clone())?),
         "bind" => bind(node, task, data),
-        "checkpoint" => checkpoint(node, task, data),
+        "checkpoint" => {
+            let result = checkpoint(node, task, data)?;
+            if data["stop"] == true || data["cancel"] == true {
+                let closed = Author::checked(node, task, data)?;
+                drop(_guard);
+                converge::close(node, &closed)?;
+            }
+            Ok(result)
+        }
         "withdraw" => withdraw(node, task),
         "evidence" => proof::evidence(node, &Author::lookup(node, task)?),
         "document" => editorial::preview(node, &Author::lookup(node, task)?.plan(node)?, data),

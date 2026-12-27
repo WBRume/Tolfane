@@ -21,7 +21,7 @@ mod inventory;
 #[cfg(target_os = "linux")]
 mod seed;
 #[cfg(target_os = "linux")]
-pub(crate) use inventory::{small::checked_open, stamp};
+pub(crate) use inventory::{safe as safe_delivery, secret, small::checked_open, stamp};
 #[cfg(target_os = "linux")]
 pub(crate) use seed::SeedCache;
 pub(crate) mod pack;

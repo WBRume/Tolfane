@@ -191,7 +191,7 @@
   },
   "task.joint": {
     "task_id": "str",
-    "action": "reserve|hold|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
+    "action": "reserve|hold|grant_read|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
     "data": "dict"
   }
 }

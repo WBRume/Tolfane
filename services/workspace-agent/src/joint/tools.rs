@@ -7,7 +7,7 @@ use trees::Body;
 
 const STALE: &str =
     "SOURCE_CHANGED: read the latest joint source before editing; no changes were published";
-fn relative(root: &Path, argument: &str) -> Result<String> {
+pub(super) fn relative(root: &Path, argument: &str) -> Result<String> {
     if argument.is_empty() || argument == "." {
         return Ok(".".into());
     }
@@ -218,17 +218,23 @@ fn exec(node: &Node, a: &mut Author, data: &Value) -> Result<Value> {
         "Command does not match the active tool"
     );
     call.outputs = Some(Set::new());
+    // Building the sandbox Git index touches only the immutable anchor. Do
+    // not make editors wait for pack-objects or pin a script against a view
+    // that can expire while the inspection repository is being prepared.
+    call.started = 0;
+    a.call = Some(call.clone());
+    a.save(node)?;
+    let base = sessions::anchor(node, a)?;
+    let inspection = inspection::prepare(node, a, &base)?;
     call.started = chrono::Utc::now().timestamp_millis();
     a.call = Some(call.clone());
     a.save(node)?;
     let plan = a.plan(node)?;
-    let base = sessions::anchor(node, a)?;
     let inventory = pin(node, a, &plan, &base)?;
     if call.vector != plan.key {
         call.vector = plan.key;
         call.advanced = true;
     }
-    let inspection = inspection::prepare(node, a, &base)?;
     let output = crate::sandbox::run(node, &a.work(node)?, cmd, &call.cwd, inspection)?;
     call.exit = Some(output["exit"].as_i64().context("Missing shell exit")?);
     let after = trees::scan(node, a, Some(&inventory))?;
@@ -620,10 +626,14 @@ fn end(node: &Node, a: &mut Author, data: &Value, abort: bool) -> Result<Value> 
 pub(super) fn invoke(node: &Node, action: &str, data: &Value) -> Result<Value> {
     let sid = id(field(data, "sid")?)?;
     let binding = node.get(SESSION, sid)?.context("Unbound session")?;
-    ensure!(binding["pending"] != true, "Session not approved");
     let task = id(field(&binding, "task")?)?;
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();
+    #[cfg(target_os = "linux")]
+    if binding["pending"] == true {
+        return preview::settle(node, task, &binding, action, data);
+    }
+    ensure!(binding["pending"] != true, "Session not approved");
     let mut a = Author::checked(node, task, &binding)?;
     ensure!(
         a.open && a.session.as_deref() == Some(sid),

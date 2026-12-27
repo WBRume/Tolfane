@@ -1,11 +1,12 @@
 //! A reservation can host a provider session, but never grants tool access.
+//! A separate grant may expose one proven file to a single Read.
 //! Only bind() on the verified author replaces a pending session record.
 use super::*;
-const RESERVED: &str = "joint.reserved";
+pub(super) const RESERVED: &str = "joint.reserved";
 
 // Pin the requested repository identities before Git resolves immutable
 // commits. A reservation grants no repository access, even for a warm SHA.
-fn identity(repos: &[Repo]) -> Value {
+pub(super) fn identity(repos: &[Repo]) -> Value {
     let mut keys: Vec<_> = repos
         .iter()
         .map(|r| {
@@ -100,7 +101,10 @@ pub(super) fn hold(node: &Node, task: &str, data: &Value) -> Result<Value> {
             && node.get(AUTHOR, task)?.is_none(),
         "Launch fenced"
     );
-    let pending = json!({"task":task,"job":data["job"],"epoch":data["epoch"],"pending":true});
+    let mut pending = json!({"task":task,"job":data["job"],"epoch":data["epoch"],"pending":true});
+    if !gate["read_repos"].is_null() {
+        pending["read"] = json!(true);
+    }
     ensure!(
         node.get(SESSION, session)?.is_none_or(|v| v == pending),
         "Session bound"
@@ -135,22 +139,52 @@ pub(super) fn clear(node: &Node, task: &str) -> Result<()> {
                 node.delete(SESSION, sid)?;
             }
         }
+        #[cfg(target_os = "linux")]
+        preview::revoke(node, task, &gate)?;
         node.delete(RESERVED, task)?;
     }
     Ok(())
 }
 
 // Never occupy a tool worker, task mutex or a SQL transaction while waiting.
-pub(crate) async fn wait(node: &Node, data: &Value) -> Result<()> {
+pub(crate) async fn wait(node: &Node, data: &Value) -> Result<Option<Value>> {
+    #[cfg(target_os = "linux")]
+    let mut offered = false;
+    #[cfg(target_os = "linux")]
+    let arrival = chrono::Utc::now().timestamp_millis();
+    #[cfg(target_os = "linux")]
+    let start = std::time::Instant::now();
     let sid = id(field(data, "sid")?)?.to_owned();
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let n = node.clone();
         let key = sid.clone();
         let row = crate::server::blocking(move || n.get(SESSION, &key)).await?;
-        if !row.is_some_and(|v| v["pending"] == true) {
-            return Ok(());
+        let Some(binding) = row.filter(|v| v["pending"] == true) else {
+            return Ok(None);
+        };
+        #[cfg(target_os = "linux")]
+        if !offered && data["tool"] == "read" && binding["read"] == true {
+            offered = true;
+            let task = id(field(&binding, "task")?)?.to_owned();
+            let lookup_ms = start.elapsed().as_millis();
+            let slot = node.tool_starts.clone().acquire_owned().await?;
+            let slot_ms = start.elapsed().as_millis() - lookup_ms;
+            let n = node.clone();
+            let request = data.clone();
+            let result = crate::server::blocking(move || {
+                let _slot = slot;
+                let worker_ms = start.elapsed().as_millis() - lookup_ms - slot_ms;
+                eprintln!("workspace-phase task={task} first_read=arrival at={arrival} lookup_ms={lookup_ms} slot_ms={slot_ms} worker_ms={worker_ms}");
+                preview::begin(&n, &binding, &request)
+            })
+            .await?;
+            if result.is_some() {
+                return Ok(result);
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = binding;
         if tokio::time::Instant::now() >= until {
             return Err(crate::fault(
                 503,

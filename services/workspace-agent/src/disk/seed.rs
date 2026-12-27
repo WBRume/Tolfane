@@ -26,7 +26,14 @@ pub(super) struct Source {
 }
 
 impl Source {
-    pub(super) fn hit(&self) -> bool {
+    pub(super) fn select(&mut self, t: &Task) -> bool {
+        self.seed = t
+            .node
+            .seed
+            .current
+            .lock()
+            .clone()
+            .filter(|s| s.key == self.key);
         self.seed.is_some()
     }
     pub(super) fn candidate(t: &Task, tracked: &inventory::Modes) -> Result<Option<Self>> {
@@ -45,10 +52,9 @@ impl Source {
         }))
     }
     pub(super) fn prime(&mut self, t: &Task, batch: &batch::Batch) -> Result<()> {
-        let candidate = t.node.seed.current.lock().clone();
-        if let Some(seed) = candidate.filter(|s| s.key == self.key) {
-            if batch.seed(t, &seed.frozen, &seed.sizes)? {
-                self.seed = Some(seed);
+        if let Some(seed) = &self.seed {
+            if !batch.seed(t, &seed.frozen, &seed.sizes)? {
+                self.seed = None;
             }
         }
         Ok(())
