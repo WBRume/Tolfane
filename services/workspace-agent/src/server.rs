@@ -107,6 +107,7 @@ async fn tool(
         "end" | "abort" => &node.tool_finishes,
         _ => return Err(fault(404, "UNKNOWN_TOOL_ACTION", "工具操作不存在。").into()),
     };
+    let ready = std::time::Instant::now();
     let permit = lane
         .clone()
         .acquire_owned()
@@ -114,7 +115,15 @@ async fn tool(
         .map_err(anyhow::Error::from)?;
     let result = blocking(move || {
         let _slot = permit;
-        joint::tool(&node, &action, &input)
+        let out = joint::tool(&node, &action, &input);
+        if ready.elapsed().as_millis() >= 200 {
+            eprintln!(
+                "workspace-phase tool={action} ok={} ms={}",
+                out.is_ok(),
+                ready.elapsed().as_millis()
+            );
+        }
+        out
     })
     .await?;
     Ok(Json(result))
@@ -260,11 +269,24 @@ fn submit(n: &Node, req: Request) -> Result<watch::Receiver<Value>> {
         let output = blocking(move || {
             let _slot = permit.ok_or_else(|| anyhow::anyhow!("cancelled"))?;
             ensure!(!execution.cancelled(), "cancelled");
-            dispatch(
+            let started = std::time::Instant::now();
+            let out = dispatch(
                 &execution,
                 value["op"].as_str().unwrap_or_default(),
                 &value["params"],
-            )
+            );
+            if started.elapsed().as_millis() >= 200 {
+                let params = &value["params"];
+                eprintln!(
+                    "workspace-phase task={} op={} action={} ok={} ms={}",
+                    params["task_id"],
+                    value["op"],
+                    params["action"],
+                    out.is_ok(),
+                    started.elapsed().as_millis()
+                );
+            }
+            out
         })
         .await;
         let mut response = match output {

@@ -172,3 +172,7 @@ python -m pytest -n 0 -q tests/task/test_context_token_service.py tests/task/tes
 [打开全部 175 张客户端截图](../../output/first-session-review/gallery.html)　[复算脚本](verify_first_session.py)
 
 [PR0 记录](evidence/first-session/pr0.json)　[PR1 记录](evidence/first-session/pr1.json)　[PR2 记录](evidence/first-session/pr2.json)　[PR3 记录](evidence/first-session/pr3.json)　[PR4 记录](evidence/first-session/pr4.json)　[PR5 记录](evidence/first-session/pr5.json)　[PR6 记录](evidence/first-session/pr6.json)　[PR7 记录](evidence/first-session/pr7.json)　[PR8 记录](evidence/first-session/pr8.json)　[PR9 记录](evidence/first-session/pr9.json)
+
+## 后续验证
+
+[模型先读文件时的专项对照与截图](FIRST_READ.md)覆盖三轮改造前、三轮改造后、三轮排障与一轮部署复测，保留逐任务计时和独立交付核对记录。

@@ -37,6 +37,10 @@ pub struct Inner {
     pub(crate) shutdown: watch::Sender<bool>,
     #[cfg(target_os = "linux")]
     pub(crate) last_pack: Mutex<Option<String>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) fresh: crate::overlay::Fresh,
+    #[cfg(target_os = "linux")]
+    pub(crate) seed: crate::disk::SeedCache,
     gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     // Fields drop in declaration order. Keep ownership through SQLite close.
     _owner: Owner,
@@ -97,6 +101,10 @@ impl Node {
                 jobs: Mutex::default(),
                 #[cfg(target_os = "linux")]
                 last_pack: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                fresh: Default::default(),
+                #[cfg(target_os = "linux")]
+                seed: Default::default(),
                 gates: Mutex::default(),
                 workers: Arc::new(Semaphore::new(cfg.workers)),
                 tool_starts: Arc::new(Semaphore::new(cfg.workers)),

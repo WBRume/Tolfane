@@ -124,7 +124,14 @@ fn attach(t: &Task, key: &str, id: &str) -> Result<()> {
     Ok(())
 }
 fn capture(t: &Task, d: &Value, repos: &[Value], initial: bool) -> Result<Value> {
-    let cut = inventory::scan(t, false)?;
+    #[cfg(target_os = "linux")]
+    let prior = if initial { seed::captured(t)? } else { None };
+    #[cfg(not(target_os = "linux"))]
+    let prior: Option<Value> = None;
+    let cut = match prior {
+        Some(cut) => cut,
+        None => inventory::scan(t, false)?,
+    };
     let current = project(t, repos, &cut)?;
     let output = Value::Array(current);
     if !initial && d["stable"] != true {

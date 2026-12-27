@@ -54,7 +54,7 @@ fn sync_parents(t: &Task, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn load(t: &Task, selector: &Value) -> Result<Value> {
+pub(super) fn load(t: &Task, selector: &Value) -> Result<Value> {
     let key = required(selector, "key")?;
     ensure!(
         selector["task_root"] == portable(&t.root)?,
@@ -114,6 +114,10 @@ pub fn create(t: &Task, p: &Value) -> Result<Value> {
         workspace_core::save(path.join("worktree.json"), &descriptor)?;
         let provider = provider::backup(t, &path, p, false)?;
         sync_parents(t, &path.join("worktree.json"))?;
+        #[cfg(target_os = "linux")]
+        if p["seed_initial"] == true && p["pinned"].is_null() {
+            seed::remember(t, &descriptor)?;
+        }
         Ok(json!({"root":portable(&path)?,"worktree":descriptor,"provider":provider}))
     })();
     if result.is_err() {
@@ -321,6 +325,8 @@ fn expired(path: &Path, key: &str, fallback: u64) -> Result<bool> {
         > Duration::from_secs(3600_u64.saturating_mul(ttl)))
 }
 pub fn prune(t: &Task, p: &Value, archive: bool) -> Result<Value> {
+    #[cfg(target_os = "linux")]
+    seed::forget(t);
     let mut keep = BTreeSet::new();
     if !archive {
         for name in strings(&p["keep"])? {

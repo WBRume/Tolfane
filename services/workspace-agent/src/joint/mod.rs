@@ -384,7 +384,10 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         base
     };
     a.base = digest(&baseline);
-    if old.is_none() || a.document.is_some() {
+    // A shared Git anchor is already persisted before publishing its binding.
+    if a.document.is_some()
+        || (old.is_none() && !(cfg!(target_os = "linux") && node.strategy == "xfs_reflink"))
+    {
         node.put("joint.anchor", &a.base, &json!(baseline))?;
     }
     if let Some(prev) = old {

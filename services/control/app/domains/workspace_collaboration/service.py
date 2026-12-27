@@ -443,27 +443,7 @@ def _open_workspace(db, task, state, repos):
     if state is None:
         state = CollaborationState(task_id=task.id, state_version=1, workspace_revision=0, lease_epoch=0)
         db.add(state)
-    state.enabled = False
-    state.binding_id = state.lease_expires_at = None
-    state.driver_user_id = state.client_id = state.instance_id = None
-    state.input_cut_seq = None
-    state.sync_phase = "READY"
-    state.session_generation = task.session_generation or 0
-    state.session_revision = task.session_revision or 0
-    state.repository_set_digest = content.digest(repos)
-    state.conflicts_json = []
-    state.pending_local_changes_json = []
-    state.pending_submission_id = None
-    state.input_submission_id = None
-    state.run_id = None
-    state.progress_seq = 0
-    state.progress_snapshot_id = None
-    state.final_progress_seq = None
-    state.execution_epoch = 0
-    state.reconciled_revision = 0
-    state.recovery_kind = None
-    state.recovery_message = None
-    state.recovery_operation_id = None
+    state.reset_for_input(task, content.digest(repos))
     store = _ensure_store(db, task)
     snapshot_id = str(uuid4())
     cut = store.capture_initial(task.project_path, repos, snapshot_id)

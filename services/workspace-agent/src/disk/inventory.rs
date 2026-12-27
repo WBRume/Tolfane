@@ -286,6 +286,33 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
             )?);
         }
     }
+    #[cfg(target_os = "linux")]
+    let mut source = if !review && cache.is_null() {
+        seed::Source::candidate(t, &tracked)?
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    let gate = source
+        .as_ref()
+        .map(|s| t.node.lock(&format!("snapshot-seed:{}", s.key)));
+    #[cfg(target_os = "linux")]
+    let guard = if let Some(gate) = &gate {
+        loop {
+            t.check()?;
+            if let Some(lock) = gate.try_lock_for(std::time::Duration::from_millis(80)) {
+                break Some(lock);
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(src) = &mut source {
+        src.prime(t, &batch)?;
+    }
+    #[cfg(target_os = "linux")]
+    let builder = guard.filter(|_| !source.as_ref().is_some_and(seed::Source::hit));
     let mut next = json!({});
     let mut files = json!({});
     let mut changed = false;
@@ -372,6 +399,13 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
                         );
                         visible.insert(full.clone());
                     }
+                    if let Some(src) = &source {
+                        if let Some(item) = src.lookup(&full, path, &meta)? {
+                            next[&full] = json!([meta, item]);
+                            files[&full] = item;
+                            continue;
+                        }
+                    }
                     pending.push((full, path.to_owned(), meta));
                     if pending.len() >= small::LIMIT {
                         small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
@@ -404,7 +438,19 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
     }
     #[cfg(target_os = "linux")]
     small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
+    #[cfg(target_os = "linux")]
+    let prepared = source
+        .map(|s| s.finish(t, &files, &tracked))
+        .transpose()?
+        .flatten();
     batch.finish(t)?;
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(p) = prepared {
+            p.publish(t);
+        }
+        drop(builder);
+    }
     if !review && cfg!(unix) && (changed || cache.as_object().is_some_and(|v| !v.is_empty())) {
         t.node.put(&t.namespace("inventory"), "stamp", &next)?;
     }

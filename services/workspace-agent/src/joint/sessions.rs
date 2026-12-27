@@ -41,16 +41,24 @@ pub(super) fn peers(node: &Node, owner: &Author) -> Result<Vec<Author>> {
 // The inventory is content-addressed. Keep only a few anchors, shared across
 // authors; per-author blob access continues to use their own private root.
 pub(super) fn anchor(node: &Node, author: &Author) -> Result<Arc<Inventory>> {
+    by_hash(node, &author.base)
+}
+
+pub(super) fn by_hash(node: &Node, hash: &str) -> Result<Arc<Inventory>> {
     let cache = &node.checks.sessions.anchors;
-    if let Some(rows) = cache.lock().get(&author.base).cloned() {
+    if let Some(rows) = cache.lock().get(hash).cloned() {
         return Ok(rows);
     }
-    let rows = Arc::new(author.baseline(node)?);
+    let raw = node
+        .get("joint.anchor", hash)?
+        .context("Missing pinned anchor")?;
+    ensure!(digest(&raw) == hash, "Corrupt anchor");
+    let rows = Arc::new(serde_json::from_value::<Inventory>(raw)?);
     let mut current = cache.lock();
-    if current.len() >= 4 && !current.contains_key(&author.base) {
+    if current.len() >= 4 && !current.contains_key(hash) {
         current.pop_first();
     }
-    current.insert(author.base.clone(), rows.clone());
+    current.insert(hash.to_owned(), rows.clone());
     Ok(rows)
 }
 

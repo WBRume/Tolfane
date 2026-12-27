@@ -165,7 +165,26 @@ pub(super) fn inventory(node: &Node, a: &Author, before: Option<&Inventory>) -> 
         let Ok(mut w) = Watcher::start(&root) else {
             return trees::full_scan(node, a, before);
         };
-        w.known = trees::full_scan(node, a, before)?;
+        // Install the journal first. A new, still untouched mount exposes
+        // exactly the signed, sanitised layer. Its private view has no edits.
+        // Never infer tool outputs or final checkpoints from this shortcut.
+        let layer = child(&node.root, &format!("node/layers/{}/tree", a.base))?;
+        w.known = if before.is_none()
+            && a.document.is_none()
+            && a.view.is_empty()
+            && node.strategy == "xfs_reflink"
+            && crate::overlay::untouched(node, &root, &layer)
+        {
+            crate::overlay::verify_layer(node, &layer)?;
+            let base = sessions::anchor(node, a)?;
+            ensure!(
+                crate::overlay::untouched(node, &root, &layer),
+                "Concurrent copy-up"
+            );
+            (*base).clone()
+        } else {
+            trees::full_scan(node, a, before)?
+        };
         if !w.dirty().is_ok_and(|s| s.is_empty()) {
             return trees::full_scan(node, a, before);
         }

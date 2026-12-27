@@ -41,13 +41,14 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
         let hash = field(&binding, "digest")?;
         let tree = lower(node, hash)?;
         if tree.is_dir() {
-            let raw = node.get("joint.anchor", hash)?.context("Missing anchor")?;
-            ensure!(digest(&raw) == hash, "Anchor changed");
-            let base: Inventory = serde_json::from_value(raw)?;
+            // Once the layer exists, private pack validation for independent
+            // authors no longer owns the shared build lock.
+            let base = sessions::by_hash(node, hash)?;
+            drop(_guard);
             let packed = pack::catalog(node, &a.id)?;
             // The pack and visibility index are private to this task. If a
             // base blob is missing pin it from the proven, sanitised lower.
-            for (key, blob) in &base {
+            for (key, blob) in base.iter() {
                 if packed.get(&blob.0).is_some_and(|v| v.1) {
                     continue;
                 }
@@ -57,7 +58,10 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
                     "Unexpected baseline blob"
                 );
             }
-            return Ok((base, serde_json::from_value(binding["links"].clone())?));
+            return Ok((
+                (*base).clone(),
+                serde_json::from_value(binding["links"].clone())?,
+            ));
         }
     }
     let (base, links) = compute_anchor(node, a)?;

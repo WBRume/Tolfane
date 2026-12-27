@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use trees::Body;
 mod delivery_trials;
 mod documents;
+#[cfg(target_os = "linux")]
+mod first_read;
 mod permissions;
 mod projections;
 mod recovery;

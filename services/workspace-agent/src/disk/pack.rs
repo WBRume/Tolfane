@@ -6,6 +6,8 @@ pub(super) mod delta;
 #[cfg(target_os = "linux")]
 mod shared;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
+#[cfg(target_os = "linux")]
+pub(super) use shared::Frozen;
 use std::io::{Seek, SeekFrom};
 // Keep the common source and generated metadata files in one bounded
 // batch. Larger payloads continue to use independent XFS extents.
@@ -28,6 +30,7 @@ pub(super) struct Writer {
     file: std::io::BufWriter<fs::File>,
     entries: BTreeMap<String, (u64, u64)>,
     end: u64,
+    cloned: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -43,26 +46,57 @@ impl Writer {
             file: std::io::BufWriter::with_capacity(256 * 1024, file),
             entries: BTreeMap::new(),
             end: 0,
+            cloned: false,
         })
     }
     pub fn append(&mut self, key: &str, bytes: &[u8]) -> Result<()> {
         let len = bytes.len() as u64;
-        ensure!(len <= LIMIT, "snapshot entry too large");
+        ensure!(!self.cloned && len <= LIMIT, "invalid pack append");
         self.file.write_all(bytes)?;
         self.entries.insert(key.to_owned(), (self.end, len));
         self.end = self.end.checked_add(len).context("snapshot offset")?;
         Ok(())
     }
+    // Only the expected hashes come from the verified layer. The donor
+    // supplies no index, visibility, file names or Git administration data.
+    pub(super) fn seed(
+        &mut self,
+        dir: &Path,
+        t: &Task,
+        frozen: &Frozen,
+        sizes: &BTreeMap<String, u64>,
+    ) -> Result<bool> {
+        ensure!(
+            self.entries.is_empty() && self.end == 0,
+            "Pack already started"
+        );
+        for (hash, size) in sizes {
+            blobs::check_hash(hash)?;
+            ensure!(*size <= LIMIT, "Oversized entry");
+            self.entries.insert(hash.clone(), (0, *size));
+            self.end = self.end.checked_add(*size).context("Pack size overflow")?;
+        }
+        if !frozen.copy_into(self, dir, t)? {
+            self.entries.clear();
+            self.end = 0;
+            return Ok(false);
+        }
+        self.cloned = true;
+        Ok(true)
+    }
     pub fn seal(&mut self, dir: &Path, t: &Task) -> Result<()> {
         self.file.flush()?;
         let path = dir.join("initial.sqlite3");
         ensure!(
-            self.file.get_ref().metadata()?.len() == self.end && !path.try_exists()?,
+            blobs::open(&dir.join("initial.data"))?.metadata()?.len() == self.end
+                && !path.try_exists()?,
             "invalid initial payload"
         );
         // The candidate has not been published. Only sync the exact
         // verified object that will become this task's private pack.
-        if !(t.node.strategy == "xfs_reflink" && self.end > 0 && self.reuse_layout(dir, t)?) {
+        if !(self.cloned
+            || t.node.strategy == "xfs_reflink" && self.end > 0 && self.reuse_layout(dir, t)?)
+        {
             self.file.get_ref().sync_all()?;
         }
         let mut conn = Connection::open_with_flags(

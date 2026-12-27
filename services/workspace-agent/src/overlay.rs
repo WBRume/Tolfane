@@ -18,6 +18,9 @@ use std::{
 };
 use workspace_core::{absolute, child, sha};
 
+mod fresh;
+pub(crate) use fresh::{untouched, Fresh};
+
 const VIEWS: &str = "overlay";
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -265,10 +268,13 @@ pub fn attach(node: &Node, path: &Path, source: &Path) -> Result<()> {
         fs::copy(entry.path(), upper.join(".git"))?;
     }
     node.put(VIEWS, &v.path, &serde_json::to_value(&v)?)?;
-    request(node, &v, true)
+    request(node, &v, true)?;
+    fresh::remember(node, &v);
+    Ok(())
 }
 pub fn detach(node: &Node, path: &Path) -> Result<()> {
     let key = relative(node, path)?;
+    fresh::forget(node, &key);
     if let Some(raw) = node.get(VIEWS, &key)? {
         let v: View = serde_json::from_value(raw)?;
         ensure!(v.path == key, "View binding mismatch");

@@ -1,0 +1,209 @@
+{
+  "pr13-a": {
+    "register": 841,
+    "materialize": 952,
+    "seed": "fill",
+    "small_files": 25178,
+    "snapshot_create": 21556,
+    "capture_initial": 7164,
+    "prepare": 8304
+  },
+  "pr13-b": {
+    "register": 337,
+    "materialize": 1107,
+    "seed": "fill",
+    "small_files": 25178,
+    "snapshot_create": 19896,
+    "capture_initial": 5288,
+    "prepare": 7193
+  },
+  "pr13-c": {
+    "register": 1595,
+    "materialize": 920,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 7665,
+    "capture_initial": 6167,
+    "prepare": 2465
+  },
+  "pr14-a": {
+    "register": 704,
+    "materialize": 790,
+    "seed": "fill",
+    "small_files": 25178,
+    "snapshot_create": 23092,
+    "reused_cut": true,
+    "capture_initial": 5196,
+    "prepare": 8530
+  },
+  "pr14-b": {
+    "register": 1097,
+    "materialize": 834,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 19596,
+    "reused_cut": true,
+    "capture_initial": 6040,
+    "prepare": 6645
+  },
+  "pr14-c": {
+    "register": 1070,
+    "materialize": 946,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 9635,
+    "reused_cut": true,
+    "capture_initial": 5912,
+    "prepare": 1959
+  },
+  "pr15-a": {
+    "register": 715,
+    "materialize": 914,
+    "seed": "fill",
+    "small_files": 25178,
+    "snapshot_create": 25149,
+    "reused_cut": true,
+    "capture_initial": 11763,
+    "prepare": 3247
+  },
+  "pr15-b": {
+    "register": 567,
+    "materialize": 1147,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 21633,
+    "reused_cut": true,
+    "capture_initial": 9081,
+    "prepare": 3594
+  },
+  "pr15-c": {
+    "register": 864,
+    "materialize": 584,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 11886,
+    "reused_cut": true,
+    "capture_initial": 2924,
+    "prepare": 2059
+  },
+  "pr16-a": {
+    "register": 730,
+    "materialize": 656,
+    "seed": "fill",
+    "small_files": 25178,
+    "snapshot_create": 17196,
+    "reused_cut": true,
+    "capture_initial": 5283,
+    "prepare": 6051
+  },
+  "pr16-b": {
+    "register": 779,
+    "materialize": 533,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 16810,
+    "reused_cut": true,
+    "capture_initial": 2881,
+    "prepare": 2025
+  },
+  "pr16-c": {
+    "register": 842,
+    "materialize": 690,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 7139,
+    "reused_cut": true,
+    "capture_initial": 3138,
+    "prepare": 1596
+  },
+  "pr17-a": {
+    "register": 637,
+    "materialize": 534,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 10111,
+    "reused_cut": true,
+    "capture_initial": 5639,
+    "prepare": 4307
+  },
+  "pr17-b": {
+    "register": 985,
+    "materialize": 757,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 8308,
+    "reused_cut": true,
+    "capture_initial": 5243,
+    "prepare": 2321
+  },
+  "pr17-c": {
+    "register": 2741,
+    "materialize": 1199,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 7319,
+    "reused_cut": true,
+    "capture_initial": 3204,
+    "prepare": 1868
+  },
+  "pr18-a": {
+    "register": 770,
+    "materialize": 618,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 13525,
+    "reused_cut": true,
+    "capture_initial": 4028,
+    "prepare": 4182
+  },
+  "pr18-b": {
+    "register": 256,
+    "materialize": 748,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 10374,
+    "reused_cut": true,
+    "capture_initial": 5353,
+    "prepare": 4080
+  },
+  "pr18-c": {
+    "register": 1515,
+    "materialize": 544,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 7268,
+    "reused_cut": true,
+    "capture_initial": 2785,
+    "prepare": 2344
+  },
+  "pr19-a": {
+    "register": 801,
+    "materialize": 757,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 10827,
+    "reused_cut": true,
+    "capture_initial": 4477,
+    "prepare": 3697
+  },
+  "pr19-b": {
+    "register": 210,
+    "materialize": 569,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 7153,
+    "reused_cut": true,
+    "capture_initial": 4655,
+    "prepare": 3346
+  },
+  "pr19-c": {
+    "register": 343,
+    "materialize": 616,
+    "seed": "hit",
+    "small_files": 25178,
+    "snapshot_create": 9123,
+    "reused_cut": true,
+    "capture_initial": 2429,
+    "prepare": 1554
+  }
+}

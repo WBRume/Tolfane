@@ -61,6 +61,17 @@ impl Initial {
     }
 }
 impl Batch {
+    pub(in crate::disk) fn seed(
+        &self,
+        t: &Task,
+        frozen: &pack::Frozen,
+        sizes: &BTreeMap<String, u64>,
+    ) -> Result<bool> {
+        let Some(tree) = &self.initial else {
+            return Ok(false);
+        };
+        tree.writer.lock().seed(&tree.root, t, frozen, sizes)
+    }
     pub(in crate::disk) fn start_initial(&mut self, t: &Task) -> Result<()> {
         let Some(volume) = &self.volume else {
             return Ok(());
