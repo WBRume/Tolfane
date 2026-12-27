@@ -36,18 +36,20 @@ pub struct Inner {
     pub(crate) scripts: Arc<Semaphore>,
     pub(crate) shutdown: watch::Sender<bool>,
     gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    _owner: fs::File,
+    // Fields drop in declaration order. Keep ownership through SQLite close.
+    _owner: Owner,
 }
 pub(crate) struct Job {
     pub cancel: AtomicBool,
     pub events: watch::Sender<Value>,
 }
-impl Drop for Inner {
+struct Owner(fs::File);
+impl Drop for Owner {
     fn drop(&mut self) {
         // Explicitly release the open file description lock before close(),
         // avoiding transient EAGAIN on Linux if a concurrent child fork still
         // holds an inherited fd prior to execve().
-        let _ = fs2::FileExt::unlock(&self._owner);
+        let _ = fs2::FileExt::unlock(&self.0);
     }
 }
 impl Deref for Node {
@@ -74,6 +76,7 @@ impl Node {
             .truncate(false)
             .open(workspace_core::child(&meta, "owner")?)?;
         fs2::FileExt::try_lock_exclusive(&owner)?;
+        let owner = Owner(owner);
         let db = Connection::open(workspace_core::child(&meta, "store.sqlite3")?)?;
         db.execute_batch("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS state(ns TEXT NOT NULL,k TEXT NOT NULL,v TEXT NOT NULL,PRIMARY KEY(ns,k)) WITHOUT ROWID;
@@ -174,4 +177,21 @@ impl Node {
                 .send_replace(json!({"status":"ACTIVE","repository":[current,total,name,""]}));
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn owner_lock_released_even_with_inherited_descriptor() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("owner");
+    let file = fs::File::create(&path)?;
+    fs2::FileExt::try_lock_exclusive(&file)?;
+    let guard = Owner(file);
+    let inherited = guard.0.try_clone()?;
+    let contender = fs::OpenOptions::new().write(true).open(path)?;
+    assert!(fs2::FileExt::try_lock_exclusive(&contender).is_err());
+    drop(guard);
+    fs2::FileExt::try_lock_exclusive(&contender)?;
+    drop(inherited);
+    Ok(())
 }

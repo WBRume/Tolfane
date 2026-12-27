@@ -133,6 +133,26 @@ pub fn info(root: &Path, sha: &str) -> Result<Value> {
     )
 }
 pub fn inspect(root: &Path, url: &str, roots: &[PathBuf]) -> Result<Value> {
+    let mut value = repository_identity(root, url, roots)?;
+    let top = Path::new(s(&value["repo_root"]));
+    let dirty = !raw(
+        top,
+        &[
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+        &[("GIT_OPTIONAL_LOCKS", "0")],
+        None,
+    )?
+    .is_empty();
+    value["dirty"] = json!(dirty);
+    Ok(value)
+}
+pub(crate) fn repository_identity(root: &Path, url: &str, roots: &[PathBuf]) -> Result<Value> {
     let text = git(
         &inside(root, roots)?,
         &[
@@ -171,20 +191,8 @@ pub fn inspect(root: &Path, url: &str, roots: &[PathBuf]) -> Result<Value> {
         .any(|m| dir.join(m).exists()),
         "REPOSITORY_BUSY"
     );
-    let dirty = !raw(
-        &top,
-        &[
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-        ],
-        &[("GIT_OPTIONAL_LOCKS", "0")],
-        None,
-    )?
-    .is_empty();
     Ok(
-        json!({"repo_root":top,"common_git_dir":common,"matched_remote":matched,"remotes":list.iter().map(|(n,u)|json!({"name":n,"fetch_url":u})).collect::<Vec<_>>(),"head_sha":f[3],"dirty":dirty}),
+        json!({"repo_root":top,"common_git_dir":common,"matched_remote":matched,"remotes":list.iter().map(|(n,u)|json!({"name":n,"fetch_url":u})).collect::<Vec<_>>(),"head_sha":f[3]}),
     )
 }
 fn prepare(root: &Path, p: &Value) -> Result<Value> {

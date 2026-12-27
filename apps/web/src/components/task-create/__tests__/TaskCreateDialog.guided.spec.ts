@@ -207,7 +207,8 @@ describe('guided task creation', () => {
     const getRepoMapping = vi.fn(async ({ remoteUrl }: { remoteUrl: string }) => ({
       localPath: remoteUrl === repos[0]!.repo_url ? 'G:/web' : '  ',
     }))
-    vi.stubGlobal('desktopApi', { config: { getRepoMapping } })
+    const execute = vi.fn()
+    vi.stubGlobal('desktopApi', { config: { getRepoMapping }, collaboration: { execute } })
     await open()
     useAuthStore().setUser({ id: 'developer', email: 'developer@example.com', display_name: 'Developer' })
     await fillContent()
@@ -243,7 +244,8 @@ describe('guided task creation', () => {
 
     await advance(); await advance(); await advance()
     expect(api.post).toHaveBeenCalledOnce()
-    expect(consumeCollaborationIntent('ws', 'task-guided')).toBe(false)
+    expect(consumeCollaborationIntent('ws', 'task-guided')).toBeUndefined()
+    expect(execute).not.toHaveBeenCalled()
   })
 
   it('keeps a local execution resource mounted across steps and mode switches', async () => {

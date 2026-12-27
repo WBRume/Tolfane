@@ -48,7 +48,7 @@ from app.domains.task.services import (
     task_session_control_service,
     task_session_service,
 )
-from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
+from tests.ai.jobs.ai_job_test_utils import use_manual_job_queue
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
 
 
@@ -171,8 +171,7 @@ def _patch_executor_common(monkeypatch, SessionLocal, *, run_impl):
         calls["upsert"] += 1
         raise AssertionError("cancelled summary must not upsert diagnosis card")
 
-    patch_ai_job_db(monkeypatch, SessionLocal)
-    monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
+    use_manual_job_queue(monkeypatch, SessionLocal)
     monkeypatch.setattr(ai_provider_turn, "run_cli_single_turn", run_impl)
     monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _ignore_broadcast)
     monkeypatch.setattr(

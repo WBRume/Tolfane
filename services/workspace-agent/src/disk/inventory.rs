@@ -364,7 +364,7 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
                 batch.ingest(t, bytes.as_bytes())?
             } else {
                 #[cfg(target_os = "linux")]
-                if t.node.strategy == "xfs_reflink" && m.is_file() && m.len() <= 65536 {
+                if t.node.strategy == "xfs_reflink" && m.is_file() && m.len() <= pack::LIMIT {
                     if public.contains(&full) && !private(&full) {
                         ensure!(
                             !matches!(mode, Some("120000" | "unsafe")),

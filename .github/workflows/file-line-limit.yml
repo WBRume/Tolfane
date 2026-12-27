@@ -48,6 +48,7 @@ jobs:
 
   task-status-machine:
     name: Task transition matrix and event ordering
+    timeout-minutes: 20
     runs-on: windows-latest
     env:
       DB_PASSWORD: isolated-test-password
@@ -65,4 +66,5 @@ jobs:
       - name: Install control test dependencies
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Test every transition, duplicate, stale event, rollback and ordered delivery
-        run: python -m pytest tests/task/test_status_machine.py tests/websocket/test_ws_room_hub_replay.py -q
+        timeout-minutes: 10
+        run: python -m pytest tests/task/test_status_machine.py tests/websocket/test_ws_room_hub_replay.py tests/task/test_pre_input_ws_flow.py -n 2 --dist=loadfile -q "--basetemp=$env:RUNNER_TEMP/ws"

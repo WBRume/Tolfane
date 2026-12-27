@@ -126,7 +126,7 @@ export type LocalCollaborationStatus = {
   preview_conflicts?: CollaborationConflict[]
   local_changes?: Array<{ task_repository_id: string; path: string; base: CollaborationFile | null; local: CollaborationFile | null }>
   state?: string; errors?: string[]
-  initial_capture?: { elapsed_ms: number; commit_repositories: number; scans: Array<Record<string, unknown>> }
+  initial_capture?: { started_at: number; elapsed_ms: number; commit_repositories: number; scans: Array<Record<string, unknown>> }
   workspace_root?: string; applied_snapshot_id?: string
 }
 export type CollaborationCapture = {

@@ -18,6 +18,7 @@ mod committed;
 mod documents;
 mod handoff;
 mod inventory;
+pub(crate) mod pack;
 mod provider;
 mod repository;
 mod snapshot;

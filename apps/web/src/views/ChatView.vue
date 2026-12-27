@@ -119,10 +119,16 @@ watch(collaborationPopoverOpen, (open) => {
   if (open) revealHeader()
 })
 watch(() => vm.currentTask?.id, () => { showApplyPatchDrawer.value = false })
-watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.value?.repositories], () => {
+watch(() => [vm.currentTask?.id, vm.isTaskProvisioning, vm.collaboration?.state.value?.repositories, vm.collaboration?.loading.value, vm.collaboration?.busy.value], () => {
   const repositories = vm.collaboration?.state.value?.repositories
   if (vm.currentTask?.execution_location !== 'SERVER' || vm.isTaskProvisioning || !repositories?.length || repositories.some(repo => !repo.base_commit_sha)) return
-  if (consumeCollaborationIntent(String(vm.route.params.wsId || ''), vm.currentTask.id)) showApplyPatchDrawer.value = true
+  const controller = vm.collaboration
+  if (!controller || controller.loading.value || controller.busy.value) return
+  const intent = consumeCollaborationIntent(String(vm.route.params.wsId || ''), vm.currentTask.id)
+  if (!intent) return
+  controller.view.value.page = 'settings'
+  showApplyPatchDrawer.value = true
+  void controller.enableForCreation(intent).finally(intent.dispose)
 })
 
 const openCollaborationReviewDrawer = (target: 'review' | 'workspace-reviews' | 'files', version?: string) => {

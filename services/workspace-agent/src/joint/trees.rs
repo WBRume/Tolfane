@@ -1,6 +1,7 @@
 //! Private immutable blobs. Published checkpoints are flat deltas against
 //! one Git tree, so pinning a tool never walks historical revisions.
 use super::*;
+use crate::disk::pack;
 use crate::storage::{git, git_bytes};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -95,14 +96,30 @@ pub(super) fn read(node: &Node, task: &str, blob: Option<&Blob>) -> Result<Body>
     let Some(Blob(hash, x)) = blob else {
         return Ok(None);
     };
-    let mut f = open(&store(node, task, hash)?)?;
+    let path = store(node, task, hash)?;
+    if !path.try_exists()? {
+        if let Some(mut reader) = pack::Reader::open(node, task)? {
+            if let Some(bytes) = reader.read(hash, true)? {
+                ensure!(bytes.len() <= MAX_WRITE, "File too large");
+                return Ok(Some((bytes, *x)));
+            }
+        }
+    }
+    let mut f = open(&path)?;
     ensure!(f.metadata()?.len() <= MAX_WRITE as u64, "File too large");
     let mut data = vec![];
     f.read_to_end(&mut data)?;
     ensure!(sha(&data) == *hash, "Corrupt immutable blob");
     Ok(Some((data, *x)))
 }
-fn snap(node: &Node, task: &str, p: &Path, oid: Option<&str>) -> Result<(Blob, bool)> {
+type Catalog = Map<String, (u64, bool)>;
+fn snap(
+    node: &Node,
+    task: &str,
+    p: &Path,
+    oid: Option<&str>,
+    packed: Option<&Catalog>,
+) -> Result<(Blob, bool)> {
     let mut f = open(p)?;
     let m = f.metadata()?;
     let mut hash = Sha256::new();
@@ -132,14 +149,18 @@ fn snap(node: &Node, task: &str, p: &Path, oid: Option<&str>) -> Result<(Blob, b
         }
     }
     let hash = hex::encode(hash.finalize());
-    let dest = store(node, task, &hash)?;
-    if !dest.try_exists()? {
-        let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
-        clone_file(node, &mut f, tmp.as_file_mut())?;
-        let moved = f.metadata()?;
-        ensure!(stamp(&m) == stamp(&moved), "Changing owner input");
-        tmp.persist(&dest)?;
+    // Always hash the live checkout (and Git object header for the
+    // anchor). A public exact-length match needs no second immutable copy.
+    if !packed.is_some_and(|entries| entries.get(&hash) == Some(&(m.len(), true))) {
+        let dest = store(node, task, &hash)?;
+        if !dest.try_exists()? {
+            let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
+            clone_file(node, &mut f, tmp.as_file_mut())?;
+            ensure!(stamp(&m) == stamp(&f.metadata()?), "Changing owner input");
+            tmp.persist_noclobber(&dest)?;
+        }
     }
+    ensure!(stamp(&m) == stamp(&f.metadata()?), "Changing owner input");
     Ok((
         Blob(hash, mode(&m)),
         oid.is_none_or(|s| {
@@ -174,7 +195,7 @@ pub(super) fn read_blob(node: &Node, task: &str, root: &Path, key: &str) -> Resu
     if !p.try_exists()? {
         return Ok(None);
     }
-    Ok(Some(snap(node, task, &p, None)?.0))
+    Ok(Some(snap(node, task, &p, None, None)?.0))
 }
 pub(super) fn validate_scope(node: &Node, a: &Author) -> Result<()> {
     let task = node.get("tasks", &a.id)?.context("Unregistered task")?;
@@ -240,6 +261,7 @@ fn link_bytes(_: &Path) -> Result<Vec<u8>> {
     bail!("Untrusted link")
 }
 pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
+    let packed = pack::catalog(node, &a.id)?;
     let mut base = Inventory::new();
     let mut links = Set::new();
     for repo in &a.repositories {
@@ -282,7 +304,7 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
                 links.insert(key.clone());
                 known = seal(node, &a.id, &Some((data, false)))?;
             } else if absolute(&path)?.try_exists()? {
-                let (mut blob, matches) = snap(node, &a.id, &path, Some(oid))?;
+                let (mut blob, matches) = snap(node, &a.id, &path, Some(oid), Some(&packed))?;
                 if matches {
                     blob.1 = executable;
                     known = Some(blob);
@@ -314,6 +336,7 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
     Ok((base, links))
 }
 pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
+    let packed = pack::catalog(node, &a.id)?;
     let mut rows = Inventory::new();
     for repo in &a.repositories {
         let root = checkout(node, a, repo)?;
@@ -341,8 +364,12 @@ pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
                 let p = root.join(name);
                 absolute(p.parent().unwrap())?;
                 rows.insert(key, Blob(sha(link_bytes(&p)?), false));
-            } else if let Some(entry) = read_blob(node, &a.id, &root, name)? {
-                ensure!(rows.insert(key, entry).is_none(), "Duplicate path");
+            } else {
+                let p = child(&root, name)?;
+                if p.try_exists()? {
+                    let entry = snap(node, &a.id, &p, None, Some(&packed))?.0;
+                    ensure!(rows.insert(key, entry).is_none(), "Duplicate path");
+                }
             }
         }
     }
@@ -421,6 +448,7 @@ fn put_file(
     }
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     let source = store(node, &a.id, &blob.0)?;
+    pack::materialize(node, &a.id, &blob.0, &source, true)?;
     let mut sealed = open(&source)?;
     let metadata = sealed.metadata()?;
     ensure!(
@@ -451,8 +479,35 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
         fs::set_permissions(parent, fs::Permissions::from_mode(0o711))?;
     }
     let next = tempfile::tempdir_in(parent)?;
+    let mut reader = pack::Reader::open(node, &a.id)?;
+    if let Some(pack) = reader.as_ref() {
+        pack.begin_read()?;
+    }
+    let mut dirs = Set::new();
     for (key, blob) in inventory(base, &a.view) {
         ensure!(!node.cancelled(), "Cancelled");
+        // The temp root is private until the final rename. Exclusive
+        // creation plus checked paths prevents aliases and case collisions.
+        if let Some(pack) = reader.as_mut() {
+            if let Some(bytes) = pack.read(&blob.0, true)? {
+                use std::io::Write;
+                check(&key)?;
+                let file = child(next.path(), &key)?;
+                let mut dir = file.parent().context("Missing parent")?;
+                while dir != next.path() && dirs.insert(dir.to_owned()) {
+                    fs::create_dir_all(dir)?;
+                    permission(dir, true)?;
+                    dir = dir.parent().context("Invalid path")?;
+                }
+                let mut target = fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&file)?;
+                target.write_all(&bytes)?;
+                permission(&file, blob.1)?;
+                continue;
+            }
+        }
         put_file(node, a, next.path(), &key, Some(&blob), true)?;
     }
     permission(next.path(), true)?;
@@ -598,7 +653,7 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
                 "Tool write limit exceeded"
             );
             ensure!(
-                snap(node, &a.id, path, None)?.0 == blob,
+                snap(node, &a.id, path, None, None)?.0 == blob,
                 "Unstable tool output"
             );
         }

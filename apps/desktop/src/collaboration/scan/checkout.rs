@@ -12,11 +12,35 @@ impl Index {
                 .filter(|v| v.sealed)
                 .context("COLLABORATION_CHECKOUT_REQUIRED")?;
             let root = path(r);
-            identity(r)?;
-            ensure!(
-                inventory(root, cache.files.keys())? == cache.stamps,
-                CHANGED
-            );
+            let (clean, _) = metrics::parallel(
+                || {
+                    let _timer = metrics::phase("verify_status");
+                    Ok(raw(
+                        root,
+                        &[
+                            "--no-optional-locks",
+                            "-c",
+                            "core.fsmonitor=false",
+                            "status",
+                            "--porcelain",
+                            "--untracked-files=all",
+                            "--ignore-submodules=none",
+                        ],
+                        &[],
+                        None,
+                    )?
+                    .is_empty())
+                },
+                || {
+                    let _timer = metrics::phase("verify_stamps");
+                    identity(r)?;
+                    ensure!(
+                        inventory(root, cache.files.keys())? == cache.stamps,
+                        CHANGED
+                    );
+                    Ok(())
+                },
+            )?;
             // Index refreshes are common in IDEs. Check flags and stages
             // again, but only rehash contents if the filters, a tracked file
             // or the completeness of watcher notifications are in doubt.
@@ -39,21 +63,7 @@ impl Index {
                     );
                 }
             }
-            Ok(raw(
-                root,
-                &[
-                    "--no-optional-locks",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=all",
-                    "--ignore-submodules=none",
-                ],
-                &[],
-                None,
-            )?
-            .is_empty())
+            Ok(clean)
         })
     }
 

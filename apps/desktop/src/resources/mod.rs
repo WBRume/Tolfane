@@ -260,6 +260,18 @@ impl Services {
             configure(home, "collaboration")?;
             *state = Some(Collaboration::new(home, Some(app.clone()))?)
         }
+        if p["kind"] == "precheckout" {
+            let mut plan = state.as_mut().unwrap().plan_precheckout(&p["payload"])?;
+            // A large checkout must not block other windows or lease heartbeats.
+            drop(state);
+            plan.materialize()?;
+            let mut state = self.collaboration.lock();
+            active()?;
+            return state
+                .as_mut()
+                .context("COLLABORATION_CLOSED")?
+                .stage_precheckout(plan);
+        }
         state.as_mut().unwrap().execute(p)
     }
     pub fn execute(&self, home: &Path, name: &str, p: &Value) -> Result<Value> {

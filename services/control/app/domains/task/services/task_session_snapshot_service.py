@@ -23,6 +23,7 @@ from typing import Any
 from loguru import logger
 
 from app.config import settings
+from app.core.filesystem import path_key
 from app.domains.task.services import task_git_snapshot_store
 from app.domains.task.services import task_snapshot_store as store
 
@@ -106,18 +107,8 @@ def _file_manifest(root: str) -> dict[str, dict[str, Any]]:
     return dict(sorted(result.items()))
 
 
-def _windows_long_path(path: str) -> str:
-    """Expand Windows 8.3 short names without resolving symlinks or junctions."""
-    if os.name != "nt":
-        return path
-    import ctypes
-
-    buf = ctypes.create_unicode_buffer(32768)
-    length = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
-    return buf.value if 0 < length < len(buf) else path
-
-
 def _candidate_repo_paths(task_root: str, repo_rel_paths: Iterable[str]) -> list[str]:
+    root_key = path_key(task_root)
     values = [task_root]
     for rel in repo_rel_paths:
         raw = str(rel or "").strip()
@@ -126,17 +117,20 @@ def _candidate_repo_paths(task_root: str, repo_rel_paths: Iterable[str]) -> list
     output: list[str] = []
     seen: set[str] = set()
     for candidate in values:
-        normalized = os.path.normcase(os.path.abspath(candidate))
-        if os.path.commonpath([os.path.normcase(task_root), normalized]) != os.path.normcase(task_root):
+        normalized = path_key(candidate)
+        if (
+            os.path.splitdrive(normalized)[0] != os.path.splitdrive(root_key)[0]
+            or os.path.commonpath([root_key, normalized]) != root_key
+        ):
             raise TaskSessionSnapshotError("Repository escapes task root", code="WORKTREE_PATH_INVALID")
         if normalized in seen or not os.path.isdir(candidate):
             continue
+        if os.name == "nt" and os.path.normcase(os.path.realpath(candidate)) != normalized:
+            raise TaskSessionSnapshotError("Repository traverses a link", code="WORKTREE_PATH_INVALID")
         top = _run_git(candidate, ["rev-parse", "--show-toplevel"], check=False)
         if top.returncode < 0:
             raise TaskSessionSnapshotError("Repository discovery failed", code="SNAPSHOT_GIT_ERROR")
-        top_path = os.path.normcase(_windows_long_path(os.path.abspath(top.stdout.strip())))
-        candidate_long = os.path.normcase(_windows_long_path(os.path.abspath(candidate)))
-        if top.returncode != 0 or top_path != candidate_long:
+        if top.returncode != 0 or path_key(top.stdout.strip()) != normalized:
             continue
         seen.add(normalized)
         output.append(os.path.abspath(candidate))

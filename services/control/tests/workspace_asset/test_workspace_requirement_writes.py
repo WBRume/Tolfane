@@ -20,7 +20,7 @@ from app.domains.workspace_asset.models.workspace_asset import (
 )
 from app.domains.workspace_asset.services.requirements.preview import job_service as preview_job_service
 from app.domains.workspace_asset.services.requirements.preview import runner as preview_runner
-from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
+from tests.ai.jobs.ai_job_test_utils import use_manual_job_queue
 from tests.workspace_asset.test_workspace_asset_boundary import (
     _build_app,
     _build_db,
@@ -43,8 +43,7 @@ def _capture_schedule_and_drive_queue(monkeypatch, SessionLocal, workspace_id):
         "schedule_requirement_preview_queue",
         lambda ws_id: scheduled.append(ws_id),
     )
-    patch_ai_job_db(monkeypatch, SessionLocal)
-    monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
+    use_manual_job_queue(monkeypatch, SessionLocal)
 
     def _drive():
         assert scheduled == [workspace_id]

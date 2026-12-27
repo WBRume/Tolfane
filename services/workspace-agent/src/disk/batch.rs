@@ -58,8 +58,8 @@ impl Batch {
     }
     fn destination(&self, t: &Task, digest: &str) -> Result<PathBuf> {
         match self.store {
-            Store::Private => blobs::private(t, digest),
-            Store::Public => blobs::public(t, digest),
+            Store::Private => blobs::loose(t, digest),
+            Store::Public => binary::object(t.node, t.id, digest),
         }
     }
     // Git reads its index before the rest of the cut can be staged.
@@ -70,6 +70,7 @@ impl Batch {
         }
         match self.pending.get(digest) {
             Some((path, _)) => absolute(path),
+            None if matches!(self.store, Store::Private) => blobs::private(t, digest),
             None => self.destination(t, digest),
         }
     }
@@ -128,6 +129,7 @@ impl Batch {
         t.check()?;
         #[cfg(target_os = "linux")]
         if let Some(tree) = &self.initial {
+            tree.seal(t)?;
             self.barrier()?;
             t.check()?;
             tree.publish(t)?;

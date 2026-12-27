@@ -46,13 +46,14 @@ mod linux {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW)
             .open(source)?;
+        let meta = input.metadata()?;
+        ensure!(meta.is_file(), "Invalid template");
         let output = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
+            .mode(meta.mode() & 0o777)
             .open(target)?;
-        let meta = input.metadata()?;
-        ensure!(meta.is_file(), "Invalid template");
         // FICLONE needs a new extent mapping even for one short text file.
         // Copy up to two pages into a fresh private inode. Those bytes are
         // then hot for the independent initial snapshot reader.
@@ -63,16 +64,33 @@ mod linux {
             (&output).write_all(bytes)?;
         } else {
             crate::storage::reflink(&input, &output)?;
+            // A reflink has a private page cache. Submit bounded asynchronous
+            // readahead during checkout for files the cut will immediately
+            // hash. This is only a hint: never treat residency as evidence.
+            if meta.len() <= crate::disk::pack::LIMIT {
+                // SAFETY: output owns the open fd for the entire call.
+                let _ = unsafe {
+                    libc::posix_fadvise(
+                        output.as_raw_fd(),
+                        0,
+                        meta.len() as _,
+                        libc::POSIX_FADV_WILLNEED,
+                    )
+                };
+            }
         }
         let after = input.metadata()?;
+        let installed = output.metadata()?;
         ensure!(
-            output.metadata()?.len() == meta.len()
+            installed.len() == meta.len()
                 && after.len() == meta.len()
                 && after.ctime() == meta.ctime()
                 && after.ctime_nsec() == meta.ctime_nsec(),
             "Template changed during checkout"
         );
-        output.set_permissions(meta.permissions())?;
+        if installed.mode() != meta.mode() {
+            output.set_permissions(meta.permissions())?;
+        }
         Ok(())
     }
     use std::os::unix::fs::OpenOptionsExt;

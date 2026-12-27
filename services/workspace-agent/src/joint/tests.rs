@@ -32,6 +32,9 @@ struct Lab {
 impl Lab {
     fn new(content: &str) -> Result<Self> {
         let (dir, node) = setup()?;
+        Self::with_node(content, dir, node)
+    }
+    fn with_node(content: &str, dir: tempfile::TempDir, node: Node) -> Result<Self> {
         let source = node.root.join("imports/shop");
         fs::create_dir_all(&source)?;
         git(&node, &source, &["init", "-b", "main"])?;
@@ -227,5 +230,50 @@ fn shell_inspection_is_a_parentless_projection_of_the_pinned_tree() -> Result<()
         inspection::prepare(&lab.node, &a, &base)?.as_ref(),
         Some(&view)
     );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packed_initial_cut_stays_pinned_through_joint_edit_and_corruption() -> Result<()> {
+    let Some(path) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir_in(path)?;
+    let node = Node::open(Settings::testing(dir.path().to_owned(), "xfs_reflink"))?;
+    let lab = Lab::with_node(SOURCE, dir, node)?;
+    lab.register(
+        "a",
+        json!([{"relative":"shop","url":lab.source,"ref":"main"}]),
+    )?;
+    let repo = lab.task("a").join("shop");
+    let head = git(&lab.node, &repo, &["rev-parse", "HEAD"])?;
+    crate::disk::dispatch(
+        &lab.node,
+        "task.snapshot_create",
+        &json!({"task_id":"a","workspace_id":"space","provider":"none","seed_initial":true}),
+    )?;
+    crate::disk::dispatch(
+        &lab.node,
+        "task.collaboration",
+        &json!({"task_id":"a","action":"capture_initial","data":{"repositories":[{"task_repository_id":"ra","base_commit_sha":head,"rel_path":"shop"}],"snapshot_id":"one"}}),
+    )?;
+    lab.start("a")?;
+    let a = Author::lookup(&lab.node, "a")?;
+    let base = a.baseline(&lab.node)?;
+    assert_eq!(lab.read("a", FILE)?, SOURCE);
+    assert_eq!(trees::read(&lab.node, "a", base.get(FILE))?, body(SOURCE));
+    let pinned = lab.node.root.join("node/joint/a").join(sha(SOURCE));
+    assert!(!pinned.exists());
+    fs::write(lab.work("a").join(FILE), "unexpected")?;
+    assert_eq!(fs::read_to_string(repo.join("price.py"))?, SOURCE);
+    trees::reset(&lab.node, &a, &base)?;
+    assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, SOURCE);
+    fs::write(
+        lab.node.root.join("snapshots/blobs/a/initial.data"),
+        "broken",
+    )?;
+    assert!(trees::reset(&lab.node, &a, &base).is_err());
+    assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, SOURCE);
     Ok(())
 }

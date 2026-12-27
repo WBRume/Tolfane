@@ -1,11 +1,14 @@
 """协作预输入 WebSocket 全链路集成测试：发起 → 框选 → 手动提交 / 非发起人提交报错。"""
 
 import asyncio
+import time
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from starlette.testclient import WebSocketTestSession
 
 import app.domains.ai.models.ai_job
 import app.domains.api_mock.models.api_mock
@@ -32,10 +35,22 @@ from app.domains.websocket.ws import task_handler
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 
 
-def _receive_business(websocket):
-    while True:
+async def _receive_frame(stream, timeout=10.0):
+    # Bound the actual blocking read in the TestClient portal. A timeout in
+    # a separate waiter would leave a live reader stealing the next event.
+    with anyio.fail_after(timeout):
+        return await stream.receive()
+
+
+def _receive_business(websocket, *, skip_job_updates=False):
+    deadline = time.monotonic() + 10
+    observed = []
+    for _ in range(64):
+        if time.monotonic() > deadline:
+            break
         frame = websocket.receive_json()
         frame_type = frame.get("type")
+        observed.append(frame.get("event_type", frame_type))
         if frame_type == "resync_required":
             websocket.send_json(
                 {
@@ -50,8 +65,11 @@ def _receive_business(websocket):
         if frame_type in {"resync_ok", "resume_ok"}:
             continue
         if frame_type == "event":
-            return {"type": frame["event_type"], "payload": frame.get("payload")}
+            frame = {"type": frame["event_type"], "payload": frame.get("payload")}
+        if skip_job_updates and frame["type"] in {"task_status_changed", "chat_job_update"}:
+            continue
         return frame
+    pytest.fail(f"No business event after frames {observed!r}")
 
 
 def _complete_initial_sync(websocket):
@@ -97,6 +115,8 @@ def _seed(db, project_path: str):
 
 @pytest.fixture()
 def ws_env(monkeypatch, tmp_path):
+    # Also cover handshake, initial replay and direct error frames.
+    monkeypatch.setattr(WebSocketTestSession, "receive", lambda ws: ws.portal.call(_receive_frame, ws._send_rx))
     # These room tests use in-memory task fixtures, with no external services.
     monkeypatch.setattr("app.workspace_node.client.verify_startup", lambda: None)
     monkeypatch.setattr("app.workspace_node.maintenance.run_worker", asyncio.Event().wait)
@@ -127,8 +147,10 @@ def ws_env(monkeypatch, tmp_path):
 
     # outbox 发布器：测试不跑后台循环，wake 即同步补发一轮
     async def _publish_on_wake():
-        while await task_event_publisher.publish_once():
-            pass
+        for _ in range(64):
+            if not await task_event_publisher.publish_once():
+                return
+        raise AssertionError("Test outbox did not drain")
 
     monkeypatch.setattr(task_event_publisher, "start", lambda: None)
     monkeypatch.setattr(chat_submission_service, "wake_event_publisher", _publish_on_wake)
@@ -196,16 +218,14 @@ def test_ws_pre_input_full_flow(ws_env):
             # 3) 立即提交（发起人）
             pre_input_id = evt["payload"]["id"]
             owner_ws.send_json({"type": "pre_input_submit", "payload": {"pre_input_id": pre_input_id}})
-            accepted = _receive_business(owner_ws)
+            accepted = _receive_business(owner_ws, skip_job_updates=True)
             assert accepted["type"] == "chat_submission_update"
             assert accepted["payload"]["receipt"]["status"] == "PREPARING"
             assert accepted["payload"]["receipt"]["client_message_id"] == f"pre-input:{pre_input_id}"
-            done_evt = _receive_business(owner_ws)
+            done_evt = _receive_business(owner_ws, skip_job_updates=True)
             assert done_evt["type"] == "pre_input_submitted"
             assert done_evt["payload"]["status"] == "SUBMITTED"
-            chat_evt = _receive_business(owner_ws)
-            while chat_evt["type"] in {"task_status_changed", "chat_job_update"}:
-                chat_evt = _receive_business(owner_ws)
+            chat_evt = _receive_business(owner_ws, skip_job_updates=True)
             assert chat_evt["type"] == "chat_submission_update"
             assert chat_evt["payload"]["receipt"]["status"] == "EXECUTING"
             message = chat_evt["payload"]["message"]
@@ -215,20 +235,14 @@ def test_ws_pre_input_full_flow(ws_env):
             # Retrying the original submit while the next document is open
             # must leave the new document editable.
             owner_ws.send_json({"type": "pre_input_create", "payload": {"main_text": "next document"}})
-            next_event = _receive_business(owner_ws)
-            # The previous job's status or job updates can be published after
-            # the execution receipt, before the new document event reaches the same socket.
-            while next_event["type"] in {"task_status_changed", "chat_job_update"}:
-                next_event = _receive_business(owner_ws)
+            next_event = _receive_business(owner_ws, skip_job_updates=True)
             assert next_event["type"] == "pre_input_update", next_event
             next_input = next_event["payload"]
             assert next_input["main_text"] == "next document"
             assert next_input["id"] != pre_input_id
             owner_ws.send_json({"type": "pre_input_submit", "payload": {"pre_input_id": pre_input_id}})
             owner_ws.send_json({"type": "pre_input_edit_document", "payload": {"text": "next document edited"}})
-            next_update = _receive_business(owner_ws)
-            while next_update["type"] in {"task_status_changed", "chat_job_update"}:
-                next_update = _receive_business(owner_ws)
+            next_update = _receive_business(owner_ws, skip_job_updates=True)
             assert next_update["type"] == "pre_input_update"
             assert next_update["payload"]["id"] == next_input["id"]
             assert next_update["payload"]["status"] == "COLLECTING"
@@ -401,3 +415,22 @@ def test_ws_pre_input_edit_document_flow(ws_env):
             assert evt["type"] == "pre_input_update"
             joined = "".join(s["text"] for s in evt["payload"]["document_segments"])
             assert joined == "hello brave world"
+
+
+@pytest.mark.asyncio
+async def test_missing_frame_times_out_without_leaving_a_receiver():
+    tx, rx = anyio.create_memory_object_stream(1)
+    async with tx, rx:
+        with pytest.raises(TimeoutError):
+            await _receive_frame(rx, timeout=0.02)
+        await tx.send("next")
+        assert await _receive_frame(rx) == "next"
+
+
+def test_unbounded_job_updates_fail_instead_of_masking_missing_receipt():
+    class OnlyProgress:
+        def receive_json(self):
+            return {"type": "event", "event_type": "chat_job_update"}
+
+    with pytest.raises(pytest.fail.Exception, match="No business event"):
+        _receive_business(OnlyProgress(), skip_job_updates=True)

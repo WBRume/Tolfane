@@ -600,11 +600,23 @@ fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
         &[],
         Some(input.as_bytes()),
     )?;
-    for row in std::str::from_utf8(&attrs)?
+    let fields = std::str::from_utf8(&attrs)?
         .split_terminator('\0')
-        .collect::<Vec<_>>()
-        .chunks_exact(3)
+        .collect::<Vec<_>>();
+    let keys = ["filter", "ident", "working-tree-encoding"];
+    ensure!(
+        fields.len() == list.len() * 9,
+        "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+    );
+    for ((name, attr), row) in list
+        .keys()
+        .flat_map(|name| keys.map(|k| (name, k)))
+        .zip(fields.chunks_exact(3))
     {
+        ensure!(
+            row[0] == name && row[1] == attr,
+            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+        );
         ensure!(
             matches!(row[2], "unset" | "unspecified"),
             "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
@@ -620,7 +632,7 @@ fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
         }
         // One independent Git reader per shard. Never accept a shortened,
         // reordered or mismatched stream, even when a worker fails.
-        let width = names.len().div_ceil(4).max(1024);
+        let width = names.len().div_ceil(6).max(1024);
         std::thread::scope(|scope| -> Result<()> {
             let mut jobs = Vec::new();
             for chunk in names.chunks(width) {

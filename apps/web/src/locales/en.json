@@ -5385,7 +5385,7 @@
     "busy": "The task is being updated. Try again shortly.",
     "timeout": "Connection timed out. Check your network and retry.",
     "createIntent": "Enable local collaboration after creation",
-    "createIntentHint": "Review mappings after repositories and branches are ready. Every local HEAD must match its task base commit and every repository must be clean before enabling.",
+    "createIntentHint": "Check local repositories during cloud setup. If a folder is dirty, in use or on a different commit, create a separate task worktree beside it.",
     "backups": "Local backups",
     "noBackups": "No local backups",
     "noBackupsHint": "Local files are backed up here before cloud code or conflict resolutions replace them.",

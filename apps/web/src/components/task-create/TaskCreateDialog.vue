@@ -9,6 +9,7 @@ import { ElMessage } from 'element-plus'
 import { Hammer, Plus, BugAntIcon, X } from '@/components/icons'
 import api from '@/utils/api'
 import { formatApiError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
 import { useProvisioningStore } from '@/stores/provisioning'
 import TaskCreateForm from './TaskCreateForm.vue'
 import TaskCreateModeSwitch from './TaskCreateModeSwitch.vue'
@@ -36,6 +37,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const provisioningStore = useProvisioningStore()
+const auth = useAuthStore()
 
 // ── 弹窗内状态 ──
 const taskType = shallowRef<TaskTypeValue>(props.initialTaskType ?? 'DEVELOPMENT')
@@ -131,7 +133,7 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
       throw new Error(t('provisioning.invalid_job_id'))
     }
     if (draft.enableLocalCollaboration && repos.localRepoMappingsReady) {
-      rememberCollaborationIntent(props.wsId, taskId)
+      rememberCollaborationIntent(props.wsId, taskId, () => provisioningStore.jobs[jobId], () => String(auth.user?.id || ''))
     }
 
     // 附件暂存到 provision 浮窗：作业成功后统一上传

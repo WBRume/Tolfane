@@ -1,3 +1,4 @@
+import type { CheckoutIntent } from '@/components/task-create/lib/localCollaborationIntent'
 import { connectionFailed, localErrorKey, taskBusy, timedOut } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -83,8 +84,10 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       : kind === 'accept_input' || (kind === 'reconcile' && (!payload.preview || payload.progressive)) ? target?.snapshot_id : null
     const token = generation
     const request = { ...(kind === 'accept_input' ? { input_receipt: true } : {}), snapshot_id: snapshotId, binding_id: payload.binding_id || local.value?.binding_id || state.value?.binding_id }
+    const permitStart = performance.now()
     let permit = snapshotId ? approved ?? await remote().post<Grant>('permit', request) : undefined
     check(token)
+    if (kind === 'prepare' && snapshotId) performance.measure('collaboration.first-connect.permit', { start: permitStart })
     const baseline = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? local.value.baseline : null
     const wireTarget = target && baseline
       ? download?.base === baseline ? download.wire : manifestDelta(baseline, target)
@@ -100,12 +103,14 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       permit = await remote().post<Grant>('permit/apply', { ...request, version: permit.version })
       check(token)
     }
+    const ipcStart = performance.now()
     const response = await desktop.collaboration.execute({ kind, payload: { ...payload, permit,
       json_transport: true,
       ...(wireTarget ? { target: wireTarget } : {}),
       delta_transport: true, status_token: transportStatus?.transport?.token,
       large_manifest: state.value?.capabilities?.large_manifest === 1,
     } }) as any
+    if (kind === 'prepare') performance.measure('collaboration.first-connect.install', { start: ipcStart })
     const result = typeof response === 'string' ? JSON.parse(response) : response
     const incoming = kind === 'capture' ? result.status : result
     if (incoming?.state && incoming.task_id) {
@@ -217,8 +222,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const path = await native<string>('dedicate', { task_id: String(options.task()?.id), repositories: [row] })
       check(token)
       dedicated.set(repositoryId, path)
+      // A new path has no checkout proof. Validate it once at activation
+      // together with all the other repositories, before acquiring a lease.
+      mappingChecks.value = mappingChecks.value.filter(check => check.task_repository_id !== repositoryId)
       await loadMappings()
-      await inspectMappings(token)
+      check(token)
       error.value = ''
     } catch (reason) { if (token === generation) error.value = describeError(reason) }
     finally { if (token === generation) busy.value = false }
@@ -317,9 +325,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       directory_mode: 'MAPPED', previous_binding_id: previousBindingId, repositories, initial_delivery: delivery })
     check(token); local.value = prepared
     if (prepared.initial_capture) {
-      const end = performance.now()
+      const start = Math.max(0, prepared.initial_capture.started_at - performance.timeOrigin)
       performance.measure('collaboration.first-connect.native-capture', {
-        start: Math.max(0, end - prepared.initial_capture.elapsed_ms), end, detail: prepared.initial_capture,
+        start, end: start + prepared.initial_capture.elapsed_ms, detail: prepared.initial_capture,
       })
     }
     if (!bindingPrepared(prepared)) throw new Error(prepared.errors?.join('\n') || t('collaboration.preparationRequired'))
@@ -376,7 +384,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     } else {
       const repositories = inspected ?? await inspectMappings(token, true)
       setStage('downloadingChanges')
+      const cacheStart = performance.now()
       await cacheManifest(delivery.target, token, true)
+      performance.measure('collaboration.first-connect.cache', { start: cacheStart })
       await prepareCurrentBinding(token, previousBindingId, repositories, delivery)
     }
     const target = local.value?.target || local.value?.baseline
@@ -669,8 +679,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
   }
 
-  async function enable() {
+  async function enable(intent?: CheckoutIntent) {
     if (busy.value || !available || !state.value || state.value.repository_configured === false) return
+    if (state.value.enabled && intent) return
     if (state.value.enabled) { if (!participating.value) await claimDriver(); else await recover(); return }
     establishing.value = true
     busy.value = true; error.value = ''
@@ -682,7 +693,21 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       if (state.value.repositories.some(repo => !mappings.value[repo.task_repository_id])) throw new Error(t('collaboration.mappingRequired'))
       local.value = await readBinding()
       check(token)
-      const inspected = !local.value?.suspended || !local.value.baseline ? await inspectMappings(token, true) : undefined
+      let inspected: ReturnType<typeof mappedRepositories> | undefined
+      if (intent && !local.value) {
+        setStage('checkingMappings')
+        const before = mappedRepositories()
+        const rows = await intent.claim(before, () => check(token))
+        check(token)
+        if (mappingsDirty || JSON.stringify(before) !== JSON.stringify(mappedRepositories())) throw new Error('COLLABORATION_CONTEXT_CHANGED')
+        for (const row of rows) {
+          const mapping = mappings.value[row.task_repository_id]
+          if (!row.local_path || !mapping || mapping.local_path === row.local_path) continue
+          dedicated.set(row.task_repository_id, row.local_path)
+          mapping.local_path = row.local_path
+        }
+        inspected = mappedRepositories()
+      } else if (!local.value?.suspended || !local.value.baseline) inspected = await inspectMappings(token, true)
       const checked = performance.now()
       setStage('enablingCloud')
       // Only retries of this exact attach may replay the operation. On restart
@@ -1093,6 +1118,7 @@ export function useLocalCollaboration(options: { workspaceId: () => string; task
     initializationIdentity: async () => active.value?.initializationIdentity(),
     resetForInitialization: async (command: Record<string, any>) => { if (!active.value) throw new Error('COLLABORATION_CONTEXT_CHANGED'); return active.value.resetForInitialization(command) },
     finishInitialization: async () => { await active.value?.finishInitialization() },
+    enableForCreation: async (intent: CheckoutIntent) => { await active.value?.enable(intent) },
     refresh: async () => { await active.value?.refresh() }, enable: async () => { await active.value?.enable() },
     restore: async (selected: CollaborationConflict[], id: string, decision: 'accept' | 'keep' = 'accept') => { await active.value?.restore(selected, id, decision) },
     readText: async (hash: string) => { if (!active.value) throw new Error('COLLABORATION_CONTEXT_CHANGED'); return active.value.readText(hash) },

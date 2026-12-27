@@ -13,3 +13,6 @@ base64.workspace = true
 uuid.workspace = true
 regex = "1"
 zstd = "0.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

@@ -10,6 +10,7 @@ struct BatchFile<'a> {
     size: usize,
 }
 pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Value>> {
+    let packed = pack::catalog(t.node, t.id)?;
     let mut output = vec![];
     let mut count = 0;
     for item in request {
@@ -64,7 +65,13 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
             let id = path.key(&forms);
             let prior = &cached[&id];
             if let Some(digest) = prior["sha256"].as_str() {
-                let file = blobs::public(t, digest)?;
+                if packed
+                    .get(digest)
+                    .is_some_and(|(size, public)| *public && prior["size"] == *size)
+                {
+                    continue;
+                }
+                let file = binary::object(t.node, t.id, digest)?;
                 if file
                     .metadata()
                     .is_ok_and(|m| m.is_file() && prior["size"] == m.len())
@@ -76,7 +83,7 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
         }
         if !pending.is_empty() {
             let missing: Vec<_> = pending.into_iter().collect();
-            import(t, &repo, &missing, &mut known)?;
+            import(t, &repo, &missing, &mut known, &packed)?;
         }
         // Bound retained identities when a long-running task changes bases.
         if known.as_object().is_some_and(|o| o.len() > 200_000) {
@@ -116,8 +123,10 @@ fn import(
     repo: &Repo,
     mut paths: &[(String, &BatchFile)],
     known: &mut Value,
+    packed: &BTreeMap<String, (u64, bool)>,
 ) -> Result<()> {
     let mut batch = batch::Batch::new(t, batch::Store::Public)?;
+    let mut verified = Vec::new();
     while !paths.is_empty() {
         t.check()?;
         let mut input = String::new();
@@ -155,6 +164,22 @@ fn import(
                 blobs::process(&mut data, &mut converted, "crlf", blobs::MAX)?;
                 converted.rewind()?;
                 batch.ingest(t, converted)?
+            } else if !packed.is_empty() && path.size <= pack::LIMIT as usize {
+                // A matching digest is publishable only after an independent
+                // read from the validated commit. Do not expose the private
+                // index or any untracked content when opening a preview.
+                let mut bytes = vec![0; path.size];
+                data.read_exact(&mut bytes)?;
+                let hash = blobs::small_hash(&bytes)?;
+                if let Some(&(len, visible)) = packed.get(&hash.raw) {
+                    ensure!(len == hash.size, "inconsistent Git object length");
+                    if !visible {
+                        verified.push(json!({"sha256":hash.raw,"size":len}));
+                    }
+                    hash
+                } else {
+                    batch.ingest(t, bytes.as_slice())?
+                }
             } else {
                 batch.ingest(t, &mut data)?
             };
@@ -167,5 +192,12 @@ fn import(
         ensure!(reader.fill_buf()?.is_empty(), "unexpected Git output");
         paths = &paths[n..];
     }
-    batch.finish(t)
+    batch.finish(t)?;
+    if !verified.is_empty() {
+        ensure!(
+            pack::publish(t, &verified)?.is_empty(),
+            "snapshot pack changed during import"
+        );
+    }
+    Ok(())
 }

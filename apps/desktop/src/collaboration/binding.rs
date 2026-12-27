@@ -1,5 +1,5 @@
 use super::*;
-use crate::git::{common, git, inspect, is_sha, raw, run};
+use crate::git::{common, git, inspect, is_sha, raw, repository_identity, run};
 pub fn create(r: &Value, p: &Value) -> Result<()> {
     let base = Path::new(s(&r["mapped_repo_root"]));
     let target = path(r);
@@ -125,36 +125,14 @@ impl Collaboration {
         ensure!(self.load(t)?.is_null(), "任务已有工作目录");
         let r = &inputs(p)?[0];
         unique(r, &[])?;
-        let meta = inspect(Path::new(s(&r["local_path"])), url(r), &self.roots()?)?;
+        let meta = repository_identity(Path::new(s(&r["local_path"])), url(r), &self.roots()?)?;
         let source = Path::new(s(&meta["repo_root"]));
-        let code = sha(json!([t, rid(r)]).to_string());
-        let root = absolute(&source.with_file_name(format!(
-            "{}-task-{}",
-            source.file_name().unwrap().to_string_lossy(),
-            &code[..12]
-        )))?;
-        ensure!(!root.try_exists()?, "任务目录已存在，请先核对");
-        let commit = s(&r["base_commit_sha"]);
-        let branch = format!("workspace/checkout/{}", &code[..12]);
-        git(
+        let root = super::precheckout::Worktree::create(
             source,
-            &[
-                "-c",
-                projection::hooks(),
-                "-c",
-                "checkout.workers=6",
-                "-c",
-                "checkout.thresholdForParallelism=1000",
-                "worktree",
-                "add",
-                "--no-track",
-                "-b",
-                &branch,
-                "--",
-                &root.to_string_lossy(),
-                commit,
-            ],
-        )?;
+            r,
+            &sha(json!([t, rid(r)]).to_string())[..12],
+        )?
+        .publish();
         resources::grant(
             self.dir.parent().unwrap(),
             &[root.to_string_lossy().into_owned()],
@@ -163,8 +141,15 @@ impl Collaboration {
         Ok(json!(root))
     }
     pub(super) fn mapping(&mut self, p: &Value, stage: bool) -> Result<Value> {
+        self.mapping_in(p, stage, &self.roots()?)
+    }
+    pub(super) fn mapping_in(
+        &mut self,
+        p: &Value,
+        stage: bool,
+        roots: &[PathBuf],
+    ) -> Result<Value> {
         let t = s(&p["task_id"]);
-        let roots = self.roots()?;
         let rows = inputs(p)?;
         let mut checks = vec![];
         let mut repos = vec![];
@@ -173,7 +158,7 @@ impl Collaboration {
             let mut errors = vec![];
             let check = (|| -> Result<()> {
                 unique(r, &rows[..i])?;
-                let meta = inspect(Path::new(s(&r["local_path"])), url(r), &roots)?;
+                let meta = repository_identity(Path::new(s(&r["local_path"])), url(r), roots)?;
                 let root = Path::new(s(&meta["repo_root"]));
                 let detail = git(
                     root,
@@ -192,6 +177,7 @@ impl Collaboration {
                 )?;
                 let v: Vec<_> = detail.lines().collect();
                 ensure!(v.len() == 5, "INVALID_REPOSITORY");
+                let _timer = metrics::phase("mapping_status");
                 let status = String::from_utf8(raw(
                     root,
                     &[
@@ -205,6 +191,7 @@ impl Collaboration {
                     &[("GIT_OPTIONAL_LOCKS", "0")],
                     None,
                 )?)?;
+                drop(_timer);
                 c["local_path"] = json!(root);
                 c["local_head"] = meta["head_sha"].clone();
                 c["local_branch"] = json!(v[4]);
@@ -247,16 +234,17 @@ impl Collaboration {
         if stage && ready {
             self.unoccupied(t, &repos)?;
             let start = Instant::now();
+            let started_at = chrono::Utc::now().timestamp_millis();
             let mut draft = binding(p, &self.dir.join("mapped-tasks").join(t), repos);
             let manifest = self.index.scan(&draft, &mut self.objects, true, false)?;
             draft["baseline"] = manifest;
-            let stats = json!({"elapsed_ms":start.elapsed().as_millis(),"commit_repositories":rows.len(),"scans":self.index.metrics});
+            let stats = json!({"started_at":started_at,"elapsed_ms":start.elapsed().as_millis(),"commit_repositories":rows.len(),"scans":self.index.metrics});
             self.cuts
                 .insert(t.into(), (p["repositories"].clone(), draft, stats));
         }
         Ok(json!({"ready":ready,"checks":checks}))
     }
-    fn unoccupied(&self, t: &str, repos: &[Value]) -> Result<()> {
+    pub(super) fn unoccupied(&self, t: &str, repos: &[Value]) -> Result<()> {
         for other in self.bindings()? {
             if other.task_id == t || other.released && !other.suspended {
                 continue;
@@ -335,7 +323,10 @@ impl Collaboration {
                 .cuts
                 .remove(t)
                 .context("COLLABORATION_CHECKOUT_REQUIRED")?;
-            self.index.verify_cut(&cut)?;
+            {
+                let _timer = metrics::phase("verify_cut");
+                self.index.verify_cut(&cut)?;
+            }
             self.unoccupied(t, arr(&cut["repositories"]))?;
             ensure!(
                 previous["target"].is_null()
@@ -399,7 +390,10 @@ impl Collaboration {
                     &previous,
                 )?
             }
-            projection::initialize(&mut b)?;
+            {
+                let _timer = metrics::phase("task_branch");
+                projection::initialize(&mut b)?;
+            }
             self.index.seed_checkout(&self.dir, &b);
             self.persist(&b)?;
             let mut result = if changed {
@@ -409,7 +403,6 @@ impl Collaboration {
                 let local = b["baseline"].clone();
                 self.reconcile(&mut b, &request, Some(local))?
             } else {
-                self.persist(&b)?;
                 self.status(&b, Some(b["baseline"].clone()), false)?
             };
             result["initial_capture"] = metrics;

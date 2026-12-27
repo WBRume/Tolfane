@@ -500,7 +500,11 @@ fn batched_snapshot_deduplicates_and_restores() -> Result<()> {
                 .into_iter()
                 .filter(|e| e.as_ref().is_ok_and(|f| f.file_type().is_file()))
                 .count(),
-            48
+            if f.node.strategy == "xfs_reflink" {
+                2
+            } else {
+                48
+            }
         );
         fs::write(dir.join("1.md"), b"changed")?;
         fs::remove_file(dir.join("49.md"))?;
@@ -568,9 +572,10 @@ fn initial_store_is_all_or_nothing_and_never_clobbers_a_racing_directory() -> Re
     let build = || -> Result<batch::Batch> {
         let mut pending = batch::Batch::new(&t, batch::Store::Private)?;
         pending.start_initial(&t)?;
-        let (tmp, hash) = pending.small(&fs::File::open(&file)?)?;
+        let (tmp, hash) = pending.small(&fs::File::open(&file)?, 5)?;
         assert!(tmp.is_none());
-        assert_eq!(fs::read(pending.staged(&t, &hash.raw)?)?, b"alpha");
+        assert_eq!(hash.raw, sha(b"alpha"));
+        assert!(!pending.staged(&t, &hash.raw)?.exists());
         pending.ingest(&t, &b"alpha"[..])?;
         pending.ingest(&t, &b"beta"[..])?;
         assert!(!root.exists());
@@ -585,7 +590,58 @@ fn initial_store_is_all_or_nothing_and_never_clobbers_a_racing_directory() -> Re
     fs::remove_dir(&root)?;
     build()?.finish(&t)?;
     fs::write(&file, b"new")?;
-    assert_eq!(fs::read(blobs::private(&t, &sha(b"alpha"))?)?, b"alpha");
+    let key = sha(b"alpha");
+    let mut pack = pack::Reader::open(t.node, t.id)?.unwrap();
+    assert!(pack.read(&key, true)?.is_none());
+    assert_eq!(pack.read(&key, false)?.unwrap(), b"alpha");
+    assert!(!blobs::public(&t, &key)?.exists());
+    let files = [json!({"sha256":key,"size":5})];
+    assert!(super::pack::publish(&t, &files)?.is_empty());
+    assert_eq!(pack.read(&key, true)?.unwrap(), b"alpha");
+    assert_eq!(fs::read(blobs::public(&t, &key)?)?, b"alpha");
+    assert_eq!(fs::read(blobs::private(&t, &key)?)?, b"alpha");
+    fs::write(root.join("initial.data"), b"other")?;
+    assert!(pack.read(&key, true).is_err());
     assert_eq!(fs::read(blobs::private(&t, &sha(b"beta"))?)?, b"beta");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn committed_preview_authorizes_only_matching_git_bytes_in_the_initial_pack() -> Result<()> {
+    let Some(path) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let f = Fixture::open(tempfile::tempdir_in(path)?, "xfs_reflink", true)?;
+    atomic(f.repo.join(".env.local"), "secret")?;
+    atomic(f.repo.join(".gitignore"), "private change")?;
+    let boundary = vec![b'x'; pack::LIMIT as usize];
+    atomic(f.repo.join("boundary.txt"), &boundary)?;
+    let mut larger = boundary.clone();
+    larger.push(b'x');
+    atomic(f.repo.join("large.txt"), &larger)?;
+    f.snapshot()?;
+    let t = Task {
+        id: "task",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("task")?,
+    };
+    let public = sha(b"baseline\n");
+    let mut reader = pack::Reader::open(&f.node, "task")?.context("no pack")?;
+    assert_eq!(reader.read(&sha(&boundary), false)?.unwrap(), boundary);
+    assert!(reader.read(&sha(&larger), false)?.is_none());
+    assert_eq!(fs::read(blobs::private(&t, &sha(&larger))?)?, larger);
+    assert!(reader.read(&public, true)?.is_none());
+    for _ in 0..2 {
+        let result = committed::inventory(&t, f.repositories().as_array().unwrap(), true)?;
+        assert_eq!(result[0]["files"].as_array().unwrap().len(), 3);
+        assert_eq!(reader.read(&public, true)?.unwrap(), b"baseline\n");
+        assert!(!binary::object(&f.node, "task", &public)?.exists());
+        for bytes in ["secret", "private change"] {
+            assert_eq!(reader.read(&sha(bytes), false)?.unwrap(), bytes.as_bytes());
+            assert!(reader.read(&sha(bytes), true)?.is_none());
+        }
+    }
     Ok(())
 }

@@ -230,6 +230,30 @@ describe('local collaboration coordinator', () => {
     expect(controller.phase.value).toBe('READY')
     expect(controller.error.value).toBe('')
   })
+  it('claims a prepared folder once and keeps the permit and final receipt on the normal path', async () => {
+    setup(); await flushPromises()
+    await controller.enableForCreation({
+      claim: async rows => rows.map(row => ({ ...row, local_path: 'G:/api-task' })),
+      dispose: vi.fn(),
+    })
+    const calls = mocks.native.mock.calls.map(([request]) => request)
+    expect(calls.some(request => request.kind === 'stage_mappings')).toBe(false)
+    const prepare = calls.find(request => request.kind === 'prepare')
+    expect(prepare.payload.repositories[0].local_path).toBe('G:/api-task')
+    expect(mocks.api.post.mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['permit', 'receipt']))
+    expect(controller.phase.value).toBe('READY')
+  })
+  it('never requests a lease or applies the target when the provisional checkout no longer matches', async () => {
+    setup(); await flushPromises()
+    await controller.enableForCreation({
+      claim: async () => { throw new Error('COLLABORATION_CHECKOUT_CHANGED') },
+      dispose: vi.fn(),
+    })
+    expect(mocks.api.enable).not.toHaveBeenCalled()
+    expect(mocks.native.mock.calls.some(([request]) => request.kind === 'prepare')).toBe(false)
+    expect(controller.participating.value).toBe(false)
+    expect(controller.busy.value).toBe(false)
+  })
   it('retries an interrupted checkout delivery using its retained delta', async () => {
     const native = mocks.native.getMockImplementation()!
     const post = mocks.api.post.getMockImplementation()!
@@ -746,6 +770,29 @@ describe('local collaboration coordinator', () => {
     expect(controller.error.value).toBe('')
     expect(controller.phase.value).toBe('RUNNING')
     expect(mocks.api.upload).not.toHaveBeenCalled()
+  })
+  it('discards the old check and verifies the dedicated directory before requesting a lease', async () => {
+    const native = mocks.native.getMockImplementation()!
+    mocks.native.mockImplementation(async request => {
+      if (request.kind === 'dedicate') return JSON.stringify('G:/task-copy')
+      if (request.kind === 'stage_mappings') return {
+        ready: false, checks: [{ task_repository_id: 'repo1', local_path: request.payload.repositories[0].local_path,
+          clean: false, changes: [' M auth.py'], errors: ['WORKTREE_DIRTY'] }],
+      }
+      return native(request)
+    })
+    setup(); await flushPromises()
+    await controller.enable()
+    expect(controller.mappingChecks.value[0].local_path).toBe('G:/api')
+    mocks.native.mockClear()
+    await controller.dedicate('repo1')
+    expect(controller.error.value).toBe('')
+    expect(controller.mappingChecks.value).toEqual([])
+    expect(mocks.native.mock.calls.map(([request]) => request.kind)).toEqual(['dedicate'])
+    await controller.enable()
+    expect(controller.mappingChecks.value[0].local_path).toBe('G:/task-copy')
+    expect(controller.mappingChecks.value[0].errors).toEqual(['WORKTREE_DIRTY'])
+    expect(mocks.api.post).not.toHaveBeenCalled()
   })
   it('refuses cloud enable when either repository fails HEAD or cleanliness checks', async () => {
     const nativeImplementation = mocks.native.getMockImplementation()!

@@ -6,6 +6,7 @@ mod merge;
 mod metadata;
 mod metrics;
 mod objects;
+mod precheckout;
 mod projection;
 mod scan;
 mod transport;
@@ -79,6 +80,7 @@ pub struct Collaboration {
     index: scan::Index,
     transports: HashMap<String, Value>,
     overlay: Option<(String, Value)>,
+    candidates: HashMap<String, precheckout::Candidate>,
     cuts: HashMap<String, (Value, Value, Value)>,
 }
 impl Collaboration {
@@ -94,6 +96,7 @@ impl Collaboration {
             index,
             transports: HashMap::new(),
             overlay: None,
+            candidates: HashMap::new(),
             cuts: HashMap::new(),
         })
     }
@@ -225,7 +228,7 @@ impl Collaboration {
         }
         let _lock = matches!(
             kind,
-            "dedicate" | "prepare" | "initialize" | "release" | "suspend"
+            "claim_precheckout" | "dedicate" | "prepare" | "initialize" | "release" | "suspend"
         )
         .then(|| resources::REGISTRATION.lock());
         if matches!(
@@ -296,6 +299,8 @@ impl Collaboration {
             "missing_objects" => {
                 return Ok(json!({"missing":self.objects.missing(arr(&p["sha256"]))?}))
             }
+            "claim_precheckout" => return self.claim_precheckout(p),
+            "discard_precheckout" => return self.discard_precheckout(p),
             "dedicate" => return self.dedicate(p),
             "stage_mappings" | "inspect_mappings" => {
                 return self.mapping(p, kind == "stage_mappings")

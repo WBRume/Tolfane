@@ -77,6 +77,27 @@ fn macos_system_root_alias(path: &Path) -> Option<PathBuf> {
     (fs::read_link(path).ok().as_deref() == Some(Path::new(expected_target)))
         .then(|| PathBuf::from(canonical))
 }
+#[cfg(windows)]
+fn win32_name(
+    path: &Path,
+    convert: unsafe extern "system" fn(*const u16, *mut u16, u32) -> u32,
+) -> Result<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let source: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0u16; source.len() + 64];
+    loop {
+        // SAFETY: source is nul-terminated and buf owns the declared capacity.
+        let len = unsafe { convert(source.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if len == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if len < buf.len() {
+            return Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])));
+        }
+        ensure!(len <= 32768, "INVALID_RELATIVE_PATH");
+        buf.resize(len + 1, 0);
+    }
+}
 pub fn absolute(p: &Path) -> Result<PathBuf> {
     ensure!(p.is_absolute(), "ABSOLUTE_PATH_REQUIRED");
     let mut out = PathBuf::new();
@@ -103,13 +124,13 @@ pub fn absolute(p: &Path) -> Result<PathBuf> {
                     }
                     #[cfg(windows)]
                     if _name.to_string_lossy().contains('~') {
-                        // Safe: every component up to `out` has been verified not to be a link.
-                        if let Ok(canon) = fs::canonicalize(&out) {
-                            if let Some(long_name) = canon.file_name() {
-                                out.pop();
-                                out.push(long_name);
-                            }
-                        }
+                        // Preserve the checked parent, including UNC prefixes. A failed
+                        // lookup must not silently treat an 8.3 alias as a different root.
+                        let long = win32_name(
+                            &out,
+                            windows_sys::Win32::Storage::FileSystem::GetLongPathNameW,
+                        )?;
+                        out.set_file_name(long.file_name().context("INVALID_RELATIVE_PATH")?);
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -197,25 +218,23 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_short_paths_expand_while_junctions_are_rejected() -> Result<()> {
-        use std::os::windows::process::CommandExt;
-
         let dir = tempfile::tempdir()?;
         let long_dir = dir.path().join("runneradmin_long_name");
         fs::create_dir(&long_dir)?;
-        let out = std::process::Command::new("cmd.exe")
-            .raw_arg(format!(
-                "/d /c for %I in (\"{}\") do @echo %~sI",
-                long_dir.display()
-            ))
-            .output()?;
-        if out.status.success() {
-            let short = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if short.contains('~') {
-                let short_path = PathBuf::from(&short);
-                assert!(same_path(&absolute(&short_path)?, &absolute(&long_dir)?));
-                assert!(inside(short_path.join("a.txt"), std::slice::from_ref(&long_dir)).is_ok());
-            }
-        }
+        let short_path = win32_name(
+            &long_dir,
+            windows_sys::Win32::Storage::FileSystem::GetShortPathNameW,
+        )?;
+        assert!(same_path(&absolute(&short_path)?, &absolute(&long_dir)?));
+        let leaf = long_dir.join("missing").join("中文.txt");
+        assert_eq!(
+            inside(
+                short_path.join("missing").join("中文.txt"),
+                std::slice::from_ref(&long_dir)
+            )?,
+            absolute(&leaf)?
+        );
+        assert!(inside(dir.path().join("other"), std::slice::from_ref(&short_path)).is_err());
         let junction = dir.path().join("alias_junction");
         let mklink = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])

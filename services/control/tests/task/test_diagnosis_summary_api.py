@@ -28,7 +28,7 @@ from app.domains.ai.services.jobs.executors import (
 from app.domains.task.models.task import TaskStatus, TaskType
 from app.domains.task.routers import task as task_router
 from app.domains.task.services import diagnosis_result_service
-from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
+from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db, use_manual_job_queue
 from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed_workspace, _session
 
 
@@ -45,8 +45,7 @@ def _build_app(SessionLocal, user, monkeypatch=None):
     app.dependency_overrides[task_router.get_db] = _override_db
     app.dependency_overrides[task_router.get_current_user] = lambda: user
     if monkeypatch is not None:
-        patch_ai_job_db(monkeypatch, SessionLocal)
-        monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
+        use_manual_job_queue(monkeypatch, SessionLocal)
 
         # 触发总结的入口现在持有 lock_task（与会话创建路径串行化）；
         # 单测环境无 Redis，替换为空锁（模式与 test_agent_api.py 一致）。
@@ -263,8 +262,7 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
         async def _ignore_broadcast(*_args, **_kwargs):
             return None
 
-        patch_ai_job_db(monkeypatch, SessionLocal)
-        monkeypatch.setattr("app.domains.ai.services.jobs.registry.runtime.schedule_queue", lambda *_args: None)
+        use_manual_job_queue(monkeypatch, SessionLocal)
         monkeypatch.setattr(diagnosis_result_service, "SessionLocal", SessionLocal)
         monkeypatch.setattr(ai_diagnosis_summary, "resolve_task_backend", lambda *_args: "opencode")
         monkeypatch.setattr(ai_diagnosis_summary, "backend_supports_fork", lambda *_args: True)

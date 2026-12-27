@@ -228,6 +228,9 @@ async fn stream(n: Node, task: String, path: PathBuf, expected: Option<String>) 
         let gate = n.lock(&format!("task:{task}"));
         let _guard = gate.lock();
         exists(&n, &task)?;
+        if let Some(key) = expected.as_deref() {
+            crate::disk::pack::materialize(&n, &task, key, &path, true)?;
+        }
         let file = fs::File::open(workspace_core::absolute(&path)?)?;
         let meta = file.metadata()?;
         ensure!(meta.is_file() && meta.len() <= LIMIT, "invalid binary");

@@ -19,12 +19,19 @@ pub fn private_root(t: &Task) -> Result<PathBuf> {
     child(&t.snapshots()?, &format!("blobs/{}", t.id))
 }
 pub fn private(t: &Task, digest: &str) -> Result<PathBuf> {
+    let path = loose(t, digest)?;
+    pack::materialize(t.node, t.id, digest, &path, false)?;
+    Ok(path)
+}
+pub fn loose(t: &Task, digest: &str) -> Result<PathBuf> {
     check_hash(digest)?;
     child(&private_root(t)?, &format!("{}/{digest}", &digest[..2]))
 }
 pub fn public(t: &Task, digest: &str) -> Result<PathBuf> {
     check_hash(digest)?;
-    binary::object(t.node, t.id, digest)
+    let path = binary::object(t.node, t.id, digest)?;
+    pack::materialize(t.node, t.id, digest, &path, true)?;
+    Ok(path)
 }
 pub fn open(p: &Path) -> Result<fs::File> {
     let path = absolute(p)?;
@@ -140,6 +147,18 @@ pub fn process(
     let content = lf.map_or_else(|| raw.clone(), |h| hex::encode(h.finalize()));
     Ok(Hashes { raw, content, size })
 }
+pub fn small_hash(bytes: &[u8]) -> Result<Hashes> {
+    ensure!(bytes.len() <= pack::LIMIT as usize, "object too large");
+    if bytes.contains(&b'\r') {
+        return process(bytes, io::sink(), "", pack::LIMIT);
+    }
+    let raw = sha(bytes);
+    Ok(Hashes {
+        content: raw.clone(),
+        raw,
+        size: bytes.len() as u64,
+    })
+}
 pub fn hash(path: &Path) -> Result<Hashes> {
     process(open(path)?, io::sink(), "", PRIVATE_MAX)
 }
@@ -164,7 +183,7 @@ fn publish(tmp: tempfile::NamedTempFile, path: &Path, size: u64) -> Result<()> {
 }
 pub fn expose(t: &Task, item: &Value) -> Result<()> {
     let digest = required(item, "sha256")?;
-    let target = public(t, digest)?;
+    let target = binary::object(t.node, t.id, digest)?;
     let size = item["size"].as_u64().context("size")?;
     ensure!(size <= MAX, "object too large");
     if target.try_exists()? {

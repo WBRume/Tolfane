@@ -23,6 +23,7 @@ from typing import BinaryIO
 
 from loguru import logger
 
+from app.core.filesystem import path_key
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
 from app.domains.task.services import snapshot_restore_capture, snapshot_restore_files
 from app.domains.task.services import task_snapshot_store as files
@@ -681,8 +682,8 @@ def retain_checkpoint(payload: dict, task_root: str, object_store: str, checkpoi
     _validate_manifest(payload)
     if (
         payload["policy"] != policy
-        or os.path.normcase(os.path.abspath(payload["task_root"])) != os.path.normcase(os.path.abspath(task_root))
-        or os.path.normcase(os.path.abspath(payload["object_store"])) != os.path.normcase(os.path.abspath(object_store))
+        or path_key(payload["task_root"]) != path_key(task_root)
+        or path_key(payload["object_store"]) != path_key(object_store)
         or not payload.get("repositories")
     ):
         raise ValueError("Pinned checkpoint identity or rollback scope differs")
@@ -788,15 +789,16 @@ def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs
             os.replace(parked, target)
     for repo in saved["repositories"]:
         actual = git(repo["repo_path"], ["rev-parse", "--absolute-git-dir"]).decode().strip()
-        actual_norm = os.path.normcase(service._windows_long_path(os.path.abspath(actual)))
-        saved_norm = os.path.normcase(service._windows_long_path(os.path.abspath(repo["git_dir"])))
+        actual_norm = path_key(actual)
+        saved_norm = path_key(repo["git_dir"])
         if actual_norm != saved_norm:
             owned_dir = (managed_git_dirs or {}).get(repo["repo_path"])
             previous = (previous_git_dirs or {}).get(repo["repo_path"], set())
             if (
                 not owned_dir
-                or Path(actual).parent != Path(owned_dir)
-                or Path(repo["git_dir"]).parent not in {Path(owned_dir), *(Path(value) for value in previous)}
+                or path_key(Path(actual).parent) != path_key(owned_dir)
+                or path_key(Path(repo["git_dir"]).parent)
+                not in {path_key(owned_dir), *(path_key(value) for value in previous)}
             ):
                 raise ValueError("Repository identity changed")
             # Hydration can allocate a new admin directory for the same worktree.

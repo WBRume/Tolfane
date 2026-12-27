@@ -2,13 +2,11 @@
 //! directory move replaces thousands of individual publications. No checkout
 //! or other task supplies a writable alias for any of these files.
 use super::*;
-use std::os::unix::{
-    ffi::OsStrExt,
-    fs::{MetadataExt, OpenOptionsExt},
-};
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
 pub(super) struct Initial {
     root: PathBuf,
+    pub(super) writer: parking_lot::Mutex<pack::Writer>,
     seen: parking_lot::Mutex<BTreeSet<String>>,
 }
 
@@ -31,15 +29,13 @@ impl Initial {
         Ok(())
     }
     fn write(&self, bytes: &[u8], hash: &blobs::Hashes) -> Result<()> {
-        if let Some(path) = self.reserve(hash)? {
-            let mut out = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(path)?;
-            std::io::Write::write_all(&mut out, bytes)?;
+        if self.seen.lock().insert(hash.raw.clone()) {
+            self.writer.lock().append(&hash.raw, bytes)?;
         }
         Ok(())
+    }
+    pub(super) fn seal(&self, t: &Task) -> Result<()> {
+        self.writer.lock().seal(&self.root, t)
     }
     pub(super) fn publish(&self, t: &Task) -> Result<()> {
         use std::ffi::CString;
@@ -84,6 +80,7 @@ impl Batch {
             fs::create_dir(root.join(format!("{i:02x}")))?;
         }
         self.initial = Some(Initial {
+            writer: parking_lot::Mutex::new(pack::Writer::new(&root)?),
             root,
             seen: Default::default(),
         });
@@ -91,18 +88,22 @@ impl Batch {
     }
     pub(in crate::disk) fn small(
         &self,
-        file: &fs::File,
+        mut file: &fs::File,
+        len: u64,
     ) -> Result<(Option<NamedTempFile>, blobs::Hashes)> {
         if let Some(tree) = &self.initial {
             // A worker holds at most one small payload. If a writer fails,
             // the entire batch is dropped, including any duplicate reservations.
-            let mut bytes = Vec::new();
-            let hash = blobs::process(file, &mut bytes, "", 65536)?;
+            ensure!(len <= pack::LIMIT, "object too large");
+            let mut bytes = vec![0; len as usize];
+            file.read_exact(&mut bytes)?;
+            ensure!(file.read(&mut [0])? == 0, "file grew during capture");
+            let hash = blobs::small_hash(&bytes)?;
             tree.write(&bytes, &hash)?;
             Ok((None, hash))
         } else {
             let mut tmp = NamedTempFile::new_in(&self.staging)?;
-            let hash = blobs::process(file, &mut tmp, "", 65536)?;
+            let hash = blobs::process(file, &mut tmp, "", pack::LIMIT)?;
             Ok((Some(tmp), hash))
         }
     }

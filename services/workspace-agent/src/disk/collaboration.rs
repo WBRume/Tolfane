@@ -42,7 +42,9 @@ fn project(t: &Task, request: &[Value], cut: &Value) -> Result<Vec<Value>> {
 // Only after path/scope validation. Aliases have the same immutable
 // digest, so expose() can safely coalesce their atomic link publication.
 fn expose_files(t: &Task, files: &[Value]) -> Result<()> {
-    let publish = |group: &[Value]| -> Result<()> {
+    let loose = pack::publish(t, files)?;
+    let files = loose.as_slice();
+    let publish = |group: &[&Value]| -> Result<()> {
         for entry in group {
             t.check()?;
             blobs::expose(t, entry)?;
@@ -256,9 +258,18 @@ pub fn execute(t: &Task, action: &str, d: &Value) -> Result<Value> {
         }
         "has" | "describe" => {
             let mut sizes = BTreeMap::new();
+            let mut reader = pack::Reader::open(t.node, t.id)?;
             for name in strings(&d["hashes"])? {
-                let path = blobs::public(t, name)?;
-                if path.try_exists()? {
+                let path = binary::object(t.node, t.id, name)?;
+                if !path.try_exists()? {
+                    if let Some(r) = &mut reader {
+                        if let Some(bytes) = r.read(name, true)? {
+                            sizes.insert(name, bytes.len() as u64);
+                        }
+                    }
+                    continue;
+                }
+                {
                     let digest = blobs::hash(&path)?;
                     if digest.raw == name {
                         sizes.insert(name, digest.size);

@@ -65,6 +65,18 @@ def patch_ai_job_db(monkeypatch, factory) -> None:
         monkeypatch.setattr(module, "SessionLocal", factory)
 
 
+def use_manual_job_queue(monkeypatch, factory):
+    """For tests driving run_queue or execute_job themselves, never start a second SQLite writer."""
+    patch_ai_job_db(monkeypatch, factory)
+    scheduled = []
+
+    def record(queue_key, *, recovered_job_id=None):
+        scheduled.append((queue_key, recovered_job_id))
+
+    monkeypatch.setattr(ai_registry.runtime, "schedule_queue", record)
+    return scheduled
+
+
 @contextmanager
 def patched_ai_job_db(factory):
     """mock 风格上下文：等价于 :func:`patch_ai_job_db`。"""
