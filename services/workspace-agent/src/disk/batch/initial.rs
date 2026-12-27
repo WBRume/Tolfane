@@ -56,6 +56,7 @@ impl Initial {
         if rc != 0 {
             return Err(io::Error::last_os_error().into());
         }
+        *t.node.last_pack.lock() = Some(t.id.to_owned());
         Ok(())
     }
 }
@@ -91,7 +92,7 @@ impl Batch {
         mut file: &fs::File,
         len: u64,
     ) -> Result<(Option<NamedTempFile>, blobs::Hashes)> {
-        if let Some(tree) = &self.initial {
+        if self.initial.is_some() || self.delta.is_some() {
             // A worker holds at most one small payload. If a writer fails,
             // the entire batch is dropped, including any duplicate reservations.
             ensure!(len <= pack::LIMIT, "object too large");
@@ -99,7 +100,11 @@ impl Batch {
             file.read_exact(&mut bytes)?;
             ensure!(file.read(&mut [0])? == 0, "file grew during capture");
             let hash = blobs::small_hash(&bytes)?;
-            tree.write(&bytes, &hash)?;
+            if let Some(tree) = &self.initial {
+                tree.write(&bytes, &hash)?;
+            } else if let Some(delta) = &self.delta {
+                delta.stage(&hash.raw, &bytes)?;
+            }
             Ok((None, hash))
         } else {
             let mut tmp = NamedTempFile::new_in(&self.staging)?;

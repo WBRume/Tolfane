@@ -35,6 +35,8 @@ pub struct Inner {
     pub(crate) tool_finishes: Arc<Semaphore>,
     pub(crate) scripts: Arc<Semaphore>,
     pub(crate) shutdown: watch::Sender<bool>,
+    #[cfg(target_os = "linux")]
+    pub(crate) last_pack: Mutex<Option<String>>,
     gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     // Fields drop in declaration order. Keep ownership through SQLite close.
     _owner: Owner,
@@ -93,6 +95,8 @@ impl Node {
                 template_limit: cfg.template_limit,
                 db: Mutex::new(db),
                 jobs: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                last_pack: Mutex::default(),
                 gates: Mutex::default(),
                 workers: Arc::new(Semaphore::new(cfg.workers)),
                 tool_starts: Arc::new(Semaphore::new(cfg.workers)),

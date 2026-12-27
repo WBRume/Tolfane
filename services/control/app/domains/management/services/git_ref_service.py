@@ -135,6 +135,7 @@ def list_refs_for_picker(git_url: str) -> dict:
         "git_url": git_url,
         "accessible": True,
         "branches": branches[:200],
+        "branch_heads": {name: sha for kind, name, sha in refs if kind == "BRANCH" and name in branches[:200]},
         "tags": tags[:200],
     }
 

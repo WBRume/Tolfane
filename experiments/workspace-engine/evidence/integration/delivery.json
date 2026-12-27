@@ -1,0 +1,32 @@
+{
+  "a": {
+    "task": "task/c7e5d8d2d7/c26aaaba",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "path": "packages/util/time/src/duration.ts",
+    "method": "fromHours",
+    "sha256": "fa88fff85f722a1da110038910d0b144a13c76ab854a758fbe5380795f6d648b",
+    "diffSha256": "f650a305f667709603926dfb3601ca9e3614b6d24b10db02570d7d1cd69778d9",
+    "stat": "1 file changed, 12 insertions(+)",
+    "appliesToBase": true
+  },
+  "b": {
+    "task": "task/9b14b76fe6/7f621e55",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "path": "packages/util/time/src/duration.ts",
+    "method": "toMinutes",
+    "sha256": "c8c930dc2efeec9c416a91cfa2fb71c4c4ff2bc248096820f763f4d1dc6af515",
+    "diffSha256": "61b988fdd8c65dc199d3bd22903c2ce9714cbcd4a183bdd4922f45a30dddedbd",
+    "stat": "1 file changed, 10 insertions(+)",
+    "appliesToBase": true
+  },
+  "c": {
+    "task": "task/600ec96dbe/5601b152",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "path": "packages/util/time/src/duration.ts",
+    "method": "minus",
+    "sha256": "f21190477a2dc2c82b8c7e52da1dbd376aaf1d16258618096779f991db6d2ac4",
+    "diffSha256": "d7713b658ced46fe62a5f82f1d5d0e3a894fcbfe242b5b9468f9c8e2f0669e54",
+    "stat": "1 file changed, 12 insertions(+)",
+    "appliesToBase": true
+  }
+}

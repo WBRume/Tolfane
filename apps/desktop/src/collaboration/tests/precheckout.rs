@@ -195,3 +195,52 @@ fn external_engine_uses_production_checks() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn reservation_only_transfers_matching_branch_and_runs_full_staging() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(temp.path())?;
+    let root = temp.path().join("api");
+    crate::git::git(&root, &["commit", "--allow-empty", "-m", "my own commit"])?;
+    fs::write(root.join("a.txt"), "mine")?;
+    let mut provisional = c.plan_precheckout(&p)?;
+    let ticket = provisional.reserve()?.unwrap();
+    ensure!(provisional.matches(&ticket["ticket"]));
+    ensure!(!provisional.matches(&json!("foreign")));
+    p["repositories"][0]["branch_name"] = json!("changed");
+    let mut other = c.plan_precheckout(&p)?;
+    ensure!(!other.consume(&mut provisional)?);
+    p["repositories"][0]["branch_name"] = json!("main");
+    let mut actual = c.plan_precheckout(&p)?;
+    ensure!(actual.consume(&mut provisional)?);
+    ensure!(!other.consume(&mut provisional)?);
+    actual.materialize()?;
+    p["ticket"] = c.stage_precheckout(actual)?["ticket"].clone();
+    let mapped = run(&mut c, "claim_precheckout", &p)?;
+    ensure!(run(&mut c, "claim_precheckout", &p).is_err());
+    p["repositories"] = mapped["repositories"].clone();
+    assert_eq!(run(&mut c, "prepare", &p)?["state"], "PREPARED");
+    assert_eq!(fs::read(temp.path().join("api/a.txt"))?, b"mine");
+    Ok(())
+}
+#[test]
+fn dirty_reservation_cannot_be_claimed_or_erased() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(temp.path())?;
+    fs::write(temp.path().join("api/a.txt"), "mine")?;
+    let mut draft = c.plan_precheckout(&p)?;
+    draft.reserve()?;
+    let folder = temp
+        .path()
+        .read_dir()?
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("api-task-"))
+        .unwrap()
+        .path();
+    fs::write(folder.join("a.txt"), "local edit")?;
+    let mut actual = c.plan_precheckout(&p)?;
+    ensure!(actual.consume(&mut draft)?);
+    ensure!(c.stage_precheckout(actual).is_err());
+    assert_eq!(fs::read(folder.join("a.txt"))?, b"local edit");
+    Ok(())
+}

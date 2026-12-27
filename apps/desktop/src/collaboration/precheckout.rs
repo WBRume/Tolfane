@@ -20,28 +20,85 @@ impl Worktree {
         ensure!(!root.try_exists()?, "任务目录已存在，请先核对");
         let head = s(&row["base_commit_sha"]);
         let branch = format!("workspace/checkout/{code}");
+        ensure!(
+            crate::git::is_sha(head),
+            "COLLABORATION_BASE_COMMIT_REQUIRED"
+        );
         let _timer = metrics::phase("create_worktree");
+        let reference = format!("refs/heads/{branch}");
+        let name = gix::refs::FullName::try_from(reference.clone())?;
+        let mut repo = gix::open(source)?;
+        let oid = gix::ObjectId::from_hex(head.as_bytes())?;
+        if repo.find_commit(oid).is_err() {
+            let identity = repository_identity(source, url(row), &[source.to_owned()])?;
+            git(
+                source,
+                &[
+                    "-c",
+                    projection::hooks(),
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-recurse-submodules",
+                    "--no-auto-maintenance",
+                    "--",
+                    s(&identity["matched_remote"]),
+                    head,
+                ],
+            )?;
+            repo = gix::open(source)?;
+            repo.find_commit(oid)?;
+        }
+        let cancel = &crate::process::STOP;
+        // The CLI is used for ref transactions only. No checkout hooks.
         git(
             source,
             &[
                 "-c",
                 projection::hooks(),
-                "-c",
-                "core.longpaths=true",
-                "-c",
-                "checkout.workers=10",
-                "-c",
-                "checkout.thresholdForParallelism=1000",
-                "worktree",
-                "add",
-                "--no-track",
-                "-b",
-                &branch,
-                "--",
-                &root.to_string_lossy(),
+                "update-ref",
+                &reference,
                 head,
+                &"0".repeat(head.len()),
             ],
         )?;
+        let result = (|| -> Result<()> {
+            let prepare =
+                repo.prepare_add_worktree(&root, gix::worktree::add::Head::Attached(name), cancel)?;
+            let (_, outcome) = prepare.checkout(gix::progress::Discard, cancel)?;
+            ensure!(
+                outcome.errors.is_empty() && outcome.collisions.is_empty(),
+                "COLLABORATION_CHECKOUT_INCOMPLETE"
+            );
+            ensure!(
+                dunce::canonicalize(&root)? == root
+                    && git(&root, &["symbolic-ref", "HEAD"])? == reference
+                    && git(&root, &["rev-parse", "HEAD"])? == head,
+                "COLLABORATION_CHECKOUT_CHANGED"
+            );
+            Ok(())
+        })();
+        if let Err(e) = result {
+            // If registration survived an interrupted checkout, keep its ref
+            // and any edits. Delete only the exact ref we created.
+            if !root.try_exists()?
+                && git(source, &["worktree", "list", "--porcelain"])
+                    .is_ok_and(|v| !v.lines().any(|l| l == format!("branch {reference}")))
+            {
+                let _ = git(
+                    source,
+                    &[
+                        "-c",
+                        projection::hooks(),
+                        "update-ref",
+                        "-d",
+                        &reference,
+                        head,
+                    ],
+                );
+            }
+            return Err(e);
+        }
         Ok(Self {
             source: source.into(),
             root,
@@ -125,10 +182,75 @@ pub(crate) struct Candidate {
     proof: Option<(Value, Value, Value)>,
 }
 impl Candidate {
+    // An optional reservation owns at most one unpublished checkout. The
+    // authoritative task inputs always come from plan_precheckout, never
+    // from the picker. All staged checks run even on a hit.
+    pub(crate) fn reserve(&mut self) -> Result<Option<Value>> {
+        if self.pending.len() != 1 || arr(&self.inputs).len() != 1 {
+            return Ok(None);
+        }
+        self.build("reserve_checkout")?;
+        Ok(Some(json!({"ticket":self.ticket})))
+    }
+    pub(crate) fn matches(&self, ticket: &Value) -> bool {
+        ticket.as_str() == Some(self.ticket.as_str())
+    }
+    pub(crate) fn consume(&mut self, warm: &mut Candidate) -> Result<bool> {
+        let (Some((i, source)), Some(tree)) = (self.pending.first(), warm.trees.first()) else {
+            return Ok(false);
+        };
+        let old = &warm.inputs[0];
+        let row = &self.inputs[*i];
+        if self.dir != warm.dir
+            || *source != tree.source
+            || [
+                "repository_id",
+                "repo_url",
+                "branch_name",
+                "local_path",
+                "configured_git_url",
+                "base_commit_sha",
+            ]
+            .iter()
+            .any(|&k| old[k] != row[k])
+        {
+            return Ok(false);
+        }
+        ensure!(
+            dunce::canonicalize(&tree.root)? == tree.root
+                && git(&tree.root, &["symbolic-ref", "HEAD"])?
+                    == format!("refs/heads/{}", tree.branch)
+                && git(&tree.root, &["rev-parse", "HEAD"])? == tree.head
+                && git(
+                    &tree.root,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                )? == git(
+                    source,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                )?,
+            "COLLABORATION_CHECKOUT_CHANGED"
+        );
+        self.mapped[*i]["local_path"] = json!(tree.root);
+        self.trees.push(warm.trees.pop().unwrap());
+        // Keep the authoritative source for claim, even when its HEAD differs.
+        Ok(true)
+    }
+
     pub(crate) fn materialize(&mut self) -> Result<()> {
-        metrics::measure(&self.dir, "precheckout", || {
+        self.build("precheckout")
+    }
+    fn build(&mut self, kind: &str) -> Result<()> {
+        metrics::measure(&self.dir, kind, || {
+            metrics::count("warm_hit", self.trees.len() as u64);
             for (i, source) in &self.pending {
                 let row = &mut self.mapped[*i];
+                if self
+                    .trees
+                    .iter()
+                    .any(|tree| row["local_path"] == json!(tree.root))
+                {
+                    continue;
+                }
                 let tree = Worktree::create(
                     source,
                     row,

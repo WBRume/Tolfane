@@ -1,6 +1,10 @@
-//! One task owns one immutable small-file payload. Its index starts private.
+//! One task owns a pack of immutable small files. Its index starts private.
 //! Only a validated public projection may publish a digest for download.
 use super::*;
+#[cfg(target_os = "linux")]
+pub(super) mod delta;
+#[cfg(target_os = "linux")]
+mod shared;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::io::{Seek, SeekFrom};
 // Keep the common source and generated metadata files in one bounded
@@ -56,6 +60,10 @@ impl Writer {
             self.file.get_ref().metadata()?.len() == self.end && !path.try_exists()?,
             "invalid initial payload"
         );
+        self.file.get_ref().sync_all()?;
+        if t.node.strategy == "xfs_reflink" && self.end > 0 {
+            self.reuse_layout(dir, t)?;
+        }
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE

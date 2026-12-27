@@ -14,6 +14,7 @@ import type { TaskCreateFormProps, TaskCreateSidebarName, TaskCreateStep, TaskDr
 
 const props = defineProps<TaskCreateFormProps>()
 const emit = defineEmits<{
+  'checkout-intent': [enabled: boolean]
   submit: [draft: TaskDraftSnapshot]
   cancel: []
   'toggle-sidebar': [name: TaskCreateSidebarName]
@@ -26,6 +27,9 @@ const { t } = useI18n()
 const { isDiagnosisTask, execution, localCollaborationIntent, models, name, description,
   phenomenon, priority, sopAutoRun, requirementDuration, specFile, diagnosisFiles, snapshot, reset } =
   useTaskCreateDraft(props, context => emit('playbook-context', context))
+watch(() => localCollaborationIntent.value && !isDiagnosisTask.value &&
+  execution.value.location === 'SERVER' && props.localRepoMappingsReady === true,
+  value => emit('checkout-intent', value))
 const guided = computed(() => props.mode === 'guided')
 const steps: TaskCreateStep[] = ['content', 'environment', 'options', 'review']
 const step = shallowRef<TaskCreateStep>('content')

@@ -6,7 +6,7 @@ mod merge;
 mod metadata;
 mod metrics;
 mod objects;
-mod precheckout;
+pub(crate) mod precheckout;
 mod projection;
 mod scan;
 mod transport;

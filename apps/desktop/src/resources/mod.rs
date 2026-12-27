@@ -22,6 +22,7 @@ struct Profile {
 pub struct Services {
     profiles: Mutex<HashMap<String, Arc<Mutex<Profile>>>>,
     collaboration: Mutex<Option<Collaboration>>,
+    checkout: Mutex<Option<crate::collaboration::precheckout::Candidate>>,
 }
 pub fn state(home: &Path, backend: &str) -> PathBuf {
     home.join("local-resources")
@@ -251,6 +252,7 @@ fn agent(
 impl Services {
     pub fn close(&self) {
         self.collaboration.lock().take();
+        self.checkout.lock().take();
         self.profiles.lock().clear()
     }
     pub fn collaborate(&self, app: &tauri::AppHandle, home: &Path, p: &Value) -> Result<Value> {
@@ -260,10 +262,47 @@ impl Services {
             configure(home, "collaboration")?;
             *state = Some(Collaboration::new(home, Some(app.clone()))?)
         }
+        if p["kind"] == "discard_reservation" {
+            drop(state);
+            let mut slot = self.checkout.lock();
+            if slot
+                .as_ref()
+                .is_some_and(|s| s.matches(&p["payload"]["ticket"]))
+            {
+                let expired = slot.take();
+                drop(slot);
+                drop(expired);
+            }
+            return Ok(Value::Null);
+        }
+        if p["kind"] == "reserve_checkout" {
+            let mut plan = state.as_mut().unwrap().plan_precheckout(&p["payload"])?;
+            drop(state);
+            let Some(mut slot) = self.checkout.try_lock() else {
+                return Ok(Value::Null);
+            };
+            if slot.is_some() {
+                return Ok(Value::Null);
+            }
+            let Some(result) = plan.reserve()? else {
+                return Ok(Value::Null);
+            };
+            active()?;
+            *slot = Some(plan);
+            return Ok(result);
+        }
         if p["kind"] == "precheckout" {
             let mut plan = state.as_mut().unwrap().plan_precheckout(&p["payload"])?;
             // A large checkout must not block other windows or lease heartbeats.
             drop(state);
+            if let Some(ticket) = p["payload"]["reservation"].as_str() {
+                let mut slot = self.checkout.lock();
+                if let Some(warm) = slot.as_mut() {
+                    if warm.matches(&Value::String(ticket.to_owned())) && plan.consume(warm)? {
+                        slot.take();
+                    }
+                }
+            }
             plan.materialize()?;
             let mut state = self.collaboration.lock();
             active()?;

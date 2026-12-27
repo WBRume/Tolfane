@@ -22,6 +22,8 @@ pub struct Batch {
     volume: Option<fs::File>,
     #[cfg(target_os = "linux")]
     initial: Option<initial::Initial>,
+    #[cfg(target_os = "linux")]
+    delta: Option<pack::delta::Delta>,
 }
 
 impl Batch {
@@ -35,7 +37,18 @@ impl Batch {
         let volume = (t.node.strategy == "xfs_reflink")
             .then(|| fs::File::open(&staging))
             .transpose()?;
+        #[cfg(target_os = "linux")]
+        let delta = if volume.is_some()
+            && matches!(store, Store::Private)
+            && child(&blobs::private_root(t)?, "initial.sqlite3")?.try_exists()?
+        {
+            Some(pack::delta::Delta::new(&staging))
+        } else {
+            None
+        };
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            delta,
             store,
             staging,
             pending: BTreeMap::new(),
@@ -135,6 +148,10 @@ impl Batch {
             tree.publish(t)?;
             return self.barrier();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(delta) = &self.delta {
+            delta.commit(t)?;
+        }
         if self.shards.is_empty() {
             return Ok(());
         }
@@ -207,7 +224,7 @@ impl Drop for Batch {
     fn drop(&mut self) {
         self.pending.clear();
         #[cfg(target_os = "linux")]
-        if self.initial.is_some() {
+        if self.initial.is_some() || self.delta.is_some() {
             let _ = remove(&self.staging);
             return;
         }
