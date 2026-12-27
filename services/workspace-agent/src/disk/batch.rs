@@ -2,6 +2,8 @@
 //! cache may refer to staged names. A crash leaves at most unreferenced blobs
 //! and a staging directory reclaimed by the next scan or archive.
 use super::*;
+#[cfg(target_os = "linux")]
+mod initial;
 use std::io;
 use tempfile::{NamedTempFile, TempPath};
 
@@ -18,6 +20,8 @@ pub struct Batch {
     shards: BTreeSet<PathBuf>,
     #[cfg(target_os = "linux")]
     volume: Option<fs::File>,
+    #[cfg(target_os = "linux")]
+    initial: Option<initial::Initial>,
 }
 
 impl Batch {
@@ -38,16 +42,14 @@ impl Batch {
             shards: BTreeSet::new(),
             #[cfg(target_os = "linux")]
             volume,
+            #[cfg(target_os = "linux")]
+            initial: None,
         })
     }
     pub fn capture(&mut self, t: &Task, path: &Path) -> Result<blobs::Hashes> {
         let mut tmp = NamedTempFile::new_in(&self.staging)?;
         let hash = blobs::copy(t, path, &mut tmp, "")?;
         self.stage(t, tmp, hash)
-    }
-    #[cfg(target_os = "linux")]
-    pub(super) fn temporary(&self) -> Result<NamedTempFile> {
-        Ok(NamedTempFile::new_in(&self.staging)?)
     }
     pub fn ingest(&mut self, t: &Task, data: impl Read) -> Result<blobs::Hashes> {
         let mut tmp = NamedTempFile::new_in(&self.staging)?;
@@ -62,6 +64,10 @@ impl Batch {
     }
     // Git reads its index before the rest of the cut can be staged.
     pub fn staged(&self, t: &Task, digest: &str) -> Result<PathBuf> {
+        #[cfg(target_os = "linux")]
+        if let Some(tree) = &self.initial {
+            return tree.path(digest);
+        }
         match self.pending.get(digest) {
             Some((path, _)) => absolute(path),
             None => self.destination(t, digest),
@@ -73,6 +79,11 @@ impl Batch {
         tmp: NamedTempFile,
         hash: blobs::Hashes,
     ) -> Result<blobs::Hashes> {
+        #[cfg(target_os = "linux")]
+        if let Some(tree) = &self.initial {
+            tree.place(tmp, &hash)?;
+            return Ok(hash);
+        }
         if self.pending.contains_key(&hash.raw) {
             return Ok(hash);
         }
@@ -115,6 +126,13 @@ impl Batch {
     }
     pub fn finish(mut self, t: &Task) -> Result<()> {
         t.check()?;
+        #[cfg(target_os = "linux")]
+        if let Some(tree) = &self.initial {
+            self.barrier()?;
+            t.check()?;
+            tree.publish(t)?;
+            return self.barrier();
+        }
         if self.shards.is_empty() {
             return Ok(());
         }
@@ -124,7 +142,8 @@ impl Batch {
         if !self.pending.is_empty() {
             self.barrier()?;
         }
-        for (digest, (tmp, size)) in std::mem::take(&mut self.pending) {
+        let pending = std::mem::take(&mut self.pending);
+        let publish = |(digest, (tmp, size)): (String, (TempPath, u64))| -> Result<()> {
             t.check()?;
             let dest = self.destination(t, &digest)?;
             if let Err(e) = tmp.persist_noclobber(&dest) {
@@ -136,6 +155,26 @@ impl Batch {
                     "object size differs"
                 );
             }
+            Ok(())
+        };
+        // Disjoint names under the task lock. Join every publisher before
+        // the directory durability barrier or manifest publication.
+        if t.node.strategy == "xfs_reflink" && pending.len() >= 512 {
+            let mut shards = std::array::from_fn::<_, 4, _>(|_| Vec::new());
+            for (i, obj) in pending.into_iter().enumerate() {
+                shards[i % 4].push(obj);
+            }
+            std::thread::scope(|scope| -> Result<()> {
+                let jobs = shards
+                    .map(|shard| scope.spawn(move || shard.into_iter().try_for_each(publish)));
+                for job in jobs {
+                    job.join()
+                        .map_err(|_| anyhow::anyhow!("snapshot publisher stopped"))??;
+                }
+                Ok(())
+            })?;
+        } else {
+            pending.into_iter().try_for_each(publish)?;
         }
         // Then persist the final directory entries, including objects
         // reused after an interrupted previous publication.
@@ -165,6 +204,11 @@ impl Batch {
 impl Drop for Batch {
     fn drop(&mut self) {
         self.pending.clear();
+        #[cfg(target_os = "linux")]
+        if self.initial.is_some() {
+            let _ = remove(&self.staging);
+            return;
+        }
         let _ = fs::remove_dir(&self.staging);
     }
 }

@@ -31,6 +31,7 @@ struct Plan {
     command: String,
     group: PathBuf,
     tools: Option<PathBuf>,
+    inspection: Option<PathBuf>,
 }
 fn check(code: i32) -> Result<()> {
     if code < 0 {
@@ -125,14 +126,29 @@ fn enter(plan: Plan) -> Result<()> {
     })?;
     mount("", Path::new("/"), "", libc::MS_REC | libc::MS_PRIVATE, "")?;
     // This bootstrap never starts Tokio and runs no other threads.
+    // CLOEXEC control channel. The namespace parent writes the result
+    // outside the jail only after setup, exec and normal exit all succeeded.
+    let (mut reader, mut child) = std::os::unix::net::UnixStream::pair()?;
     let pid = unsafe { libc::fork() };
     check(pid)?;
     if pid != 0 {
+        drop(child);
         let mut status = 0;
         check(unsafe { libc::waitpid(pid, &mut status, 0) })?;
         ensure!(libc::WIFEXITED(status), "sandbox child killed");
-        std::process::exit(libc::WEXITSTATUS(status))
+        let mut ready = Vec::new();
+        reader.read_to_end(&mut ready)?;
+        ensure!(ready == [1], "sandbox setup or exec failed");
+        let code = libc::WEXITSTATUS(status);
+        fs::write(plan.box_dir.join("completed"), code.to_string())?;
+        std::process::exit(code)
     }
+    drop(reader);
+    let result = execute(plan, &mut child);
+    let _ = child.write_all(&[0]);
+    result
+}
+fn execute(plan: Plan, ready: &mut std::os::unix::net::UnixStream) -> Result<()> {
     let root = plan.box_dir.join("root");
     ensure!(
         unsafe { libc::getpid() } == 1 && unsafe { libc::geteuid() } == 65534,
@@ -147,8 +163,13 @@ fn enter(plan: Plan) -> Result<()> {
     }
     let dir = root.join(plan.directory.strip_prefix("/")?);
     env::set_current_dir(&plan.box_dir)?;
+    let first = if plan.inspection.is_some() {
+        "points:"
+    } else {
+        ""
+    };
     let opts = format!(
-        "userxattr,redirect_dir=nofollow,metacopy=off,lowerdir={},upperdir=upper,workdir=work",
+        "userxattr,redirect_dir=nofollow,metacopy=off,lowerdir={first}{},upperdir=upper,workdir=work",
         plan.lower.display()
     );
     mount(
@@ -158,6 +179,9 @@ fn enter(plan: Plan) -> Result<()> {
         libc::MS_NOSUID | libc::MS_NODEV,
         &opts,
     )?;
+    if let Some(view) = plan.inspection {
+        bind(&absolute(&view)?, &absolute(&dir.join(".git"))?, false)?;
+    }
     mount(
         "tmpfs",
         &root.join("tmp"),
@@ -168,7 +192,6 @@ fn enter(plan: Plan) -> Result<()> {
     rlimit(libc::RLIMIT_CORE as _, 0)?;
     rlimit(libc::RLIMIT_FSIZE as _, 8 << 20)?;
     rlimit(libc::RLIMIT_NOFILE as _, 128)?;
-    fs::write(plan.box_dir.join("prepared"), b"1")?;
     check(unsafe { libc::chroot(cpath(&root)?.as_ptr()) })?;
     env::set_current_dir(plan.directory.join(&plan.cwd))?;
     unsafe {
@@ -202,6 +225,9 @@ fn enter(plan: Plan) -> Result<()> {
         .env("PATH", "/tools/bin:/usr/bin:/bin")
         .env("HOME", "/tmp")
         .env("TMPDIR", "/tmp")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .env("LANG", "C.UTF-8")
         .env("TZ", "UTC")
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -211,6 +237,7 @@ fn enter(plan: Plan) -> Result<()> {
         "-c",
         &format!("function python() {{ python3 \"$@\"; }}\n{}", plan.command),
     ]);
+    ready.write_all(&[1])?;
     Err(cmd.exec().into())
 }
 pub fn isolate() -> Result<()> {
@@ -341,7 +368,27 @@ fn apply(upper: &Path, lower: &Path) -> Result<Vec<String>> {
     }
     Ok(names)
 }
-pub fn run(n: &Node, work: &Path, command: &str, cwd: &str) -> Result<Value> {
+// OverlayFS creates an inaccessible work/work directory (mode 000).
+// Only unlock that kernel-owned path after the namespace/group has gone.
+// Never traverse the untrusted upper layer when changing permissions.
+struct OverlayWork(PathBuf);
+impl Drop for OverlayWork {
+    fn drop(&mut self) {
+        if let Ok(path) = absolute(&self.0) {
+            if path.is_dir() {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+}
+
+pub fn run(
+    n: &Node,
+    work: &Path,
+    command: &str,
+    cwd: &str,
+    inspection: Option<PathBuf>,
+) -> Result<Value> {
     let lower = absolute(work)?;
     ensure!(
         lower.starts_with(&n.root)
@@ -392,6 +439,10 @@ pub fn run(n: &Node, work: &Path, command: &str, cwd: &str) -> Result<Value> {
     for name in ["null", "urandom"] {
         fs::File::create(root.join("dev").join(name))?;
     }
+    if inspection.is_some() {
+        fs::create_dir_all(dir.join("points/.git"))?;
+    }
+    let _work = OverlayWork(dir.join("work/work"));
     let c = Group::create()?;
     let plan = Plan {
         box_dir: dir.into(),
@@ -401,6 +452,7 @@ pub fn run(n: &Node, work: &Path, command: &str, cwd: &str) -> Result<Value> {
         command: command.to_owned(),
         group: c.0.clone(),
         tools: tools_path,
+        inspection,
     };
     let mut log = tempfile::tempfile_in(dir)?;
     let mut process = Command::new(env::current_exe()?)
@@ -429,15 +481,15 @@ pub fn run(n: &Node, work: &Path, command: &str, cwd: &str) -> Result<Value> {
     };
     c.drain()?;
     ensure!(
-        dir.join("prepared").is_file() && exit <= 128,
+        fs::read_to_string(dir.join("completed")).is_ok_and(|code| code == exit.to_string()),
         "sandbox setup failed"
     );
     let len = log.metadata()?.len();
     log.seek(SeekFrom::Start(len.saturating_sub(48000)))?;
     let mut data = Vec::new();
     log.read_to_end(&mut data)?;
-    // Git can legitimately return 128 outside a repository. Keep the exit
-    // status and the validated write set: publication rejects nonzero writes.
+    // The command owns the full 0..255 range. A nonzero write is still
+    // rejected by the checked publication transaction.
     let paths = apply(&dir.join("upper"), &lower)?;
     Ok(json!({"exit":exit,"stdout":String::from_utf8_lossy(&data),"paths":paths}))
 }

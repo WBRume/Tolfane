@@ -266,6 +266,14 @@ mod small;
 pub fn scan(t: &Task, review: bool) -> Result<Value> {
     ensure!(absolute(&t.root)?.is_dir(), "task root missing");
     let mut batch = batch::Batch::new(t, batch::Store::Private)?;
+    let mut cache = t
+        .node
+        .get(&t.namespace("inventory"), "stamp")?
+        .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if !review && cache.is_null() {
+        batch.start_initial(t)?;
+    }
     let (mut tracked, mut public, mut repositories) = (Modes::new(), BTreeSet::new(), vec![]);
     if !review {
         for e in t.entries()? {
@@ -278,10 +286,6 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
             )?);
         }
     }
-    let mut cache = t
-        .node
-        .get(&t.namespace("inventory"), "stamp")?
-        .unwrap_or_default();
     let mut next = json!({});
     let mut files = json!({});
     let mut changed = false;

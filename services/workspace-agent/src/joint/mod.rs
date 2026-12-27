@@ -4,6 +4,7 @@ mod compose;
 mod delivery;
 mod document;
 mod editorial;
+mod inspection;
 mod opinion;
 mod ownership;
 mod proof;

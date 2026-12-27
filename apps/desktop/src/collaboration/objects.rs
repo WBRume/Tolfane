@@ -170,6 +170,10 @@ impl Objects {
     pub fn missing(&self, keys: &[Value]) -> Result<Vec<String>> {
         let _span = metrics::phase("missing");
         metrics::count("n_objects", keys.len() as u64);
+        let indexed = self.locations(
+            keys.iter()
+                .map(|v| v.as_str().unwrap_or_else(|| s(&v["sha256"]))),
+        )?;
         let mut missing = vec![];
         let mut groups: BTreeMap<PathBuf, BTreeMap<String, (&str, u64)>> = BTreeMap::new();
         for v in keys {
@@ -177,7 +181,7 @@ impl Objects {
             if self.pending.contains_key(key) {
                 continue;
             }
-            if let Some((dir, oid, len)) = self.lookup(key)? {
+            if let Some((dir, oid, len)) = indexed.get(key).cloned() {
                 ensure!(
                     v.get("size")
                         .and_then(Value::as_u64)

@@ -941,7 +941,45 @@ describe('local collaboration coordinator', () => {
     expect(mocks.api.post).toHaveBeenCalledWith('release-driver', expect.objectContaining({lease_epoch: 1}))
     expect(mocks.native).toHaveBeenCalledWith(expect.objectContaining({ kind: 'suspend' }))
   })
-  it('retries an explicitly busy lease after ten seconds without claiming success or hiding lease failures', async () => {
+  it('blocks delivery during a reserved checkout and resumes only after the same lease is confirmed', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    const post = mocks.api.post.getMockImplementation()!
+    mocks.native.mockClear()
+    state = { ...state, driver_connected: false, sync_phase: 'RUNNING' }
+    let locked = true
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action === 'lease') {
+        if (locked) throw { response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } }
+        state = { ...state, driver_connected: true, sync_phase: 'READY' }
+      }
+      return post(action, body)
+    })
+    await controller.refresh()
+    expect(controller.blocked.value).toBe(true)
+    expect(controller.submissionMetadata()).toEqual({})
+    expect(mocks.native).not.toHaveBeenCalled()
+    locked = false
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(controller.participating.value).toBe(true)
+    expect(controller.blocked.value).toBe(false)
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'claim-driver')).toBe(false)
+  })
+  it.each(['expired', 'replaced'])('suspends when an apparently stale lease is %s', async mode => {
+    setup(); await flushPromises(); await controller.enable()
+    state = { ...state, driver_connected: false, sync_phase: 'RUNNING' }
+    mocks.native.mockClear()
+    const post = mocks.api.post.getMockImplementation()!
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action !== 'lease') return post(action, body)
+      if (mode === 'expired') throw { response: { status: 409, data: { detail: { code: 'LEASE_EXPIRED' } } } }
+      return { ...state, driver_connected: true, lease_epoch: state.lease_epoch + 1 }
+    })
+    await controller.refresh()
+    expect(controller.participating.value).toBe(false)
+    expect(mocks.native).toHaveBeenCalledWith(expect.objectContaining({ kind: 'suspend' }))
+    expect(mocks.api.post.mock.calls.some(([action]) => action === 'claim-driver')).toBe(false)
+  })
+  it('retries an explicitly busy lease between regular heartbeats without claiming success or hiding lease failures', async () => {
     setup(); await flushPromises(); await controller.enable()
     const postImplementation = mocks.api.post.getMockImplementation()!
     let attempts = 0, failure: unknown
@@ -957,7 +995,7 @@ describe('local collaboration coordinator', () => {
     expect(attempts).toBe(1)
     expect(controller.error.value).toBe('')
     expect(controller.blocked.value).toBe(false)
-    await vi.advanceTimersByTimeAsync(9999)
+    await vi.advanceTimersByTimeAsync(1499)
     expect(attempts).toBe(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(attempts).toBe(2) // Advancing lastLease on TASK_BUSY would suppress this retry.
@@ -970,6 +1008,23 @@ describe('local collaboration coordinator', () => {
     failure = { response: { status: 500, data: { detail: { code: 'TASK_BUSY', message: 'Unexpected server failure' } } } }
     await controller.refresh()
     expect(controller.error.value).toContain('Unexpected server failure')
+  })
+  it('uses the first available gap between locks and drops queued retries on leave', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    const post = mocks.api.post.getMockImplementation()!
+    let attempts = 0
+    mocks.api.post.mockImplementation(async (action, body) => {
+      if (action === 'lease' && ++attempts !== 3) throw { response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } }
+      return post(action, body)
+    })
+    await controller.refresh()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(attempts).toBe(3)
+    await vi.advanceTimersByTimeAsync(27000)
+    expect(attempts).toBe(4)
+    await controller.leave()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(attempts).toBe(4)
   })
   it('retries one dropped native heartbeat without leaking the request URL or swallowing persistent failure', async () => {
     setup(); await flushPromises(); await controller.enable()

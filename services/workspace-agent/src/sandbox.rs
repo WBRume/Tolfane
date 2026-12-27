@@ -9,6 +9,7 @@ pub fn run(
     _: &std::path::Path,
     _: &str,
     _: &str,
+    _: Option<std::path::PathBuf>,
 ) -> anyhow::Result<serde_json::Value> {
     Err(crate::fault(
         409,

@@ -53,6 +53,24 @@ fn identifier(id: &str) -> Result<&str> {
 fn idle(b: &Value) -> bool {
     b["target"].is_null() && arr(&b["errors"]).is_empty() && arr(&b["conflicts"]).is_empty()
 }
+// Occupancy must be checked against every live or suspended binding.
+// Deserialize just the ownership fields, never cache a stale list of roots.
+#[derive(serde::Deserialize)]
+struct DirectoryOwner {
+    task_id: String,
+    task_root: PathBuf,
+    directory_mode: Option<String>,
+    #[serde(default)]
+    released: bool,
+    #[serde(default)]
+    suspended: bool,
+    repositories: Vec<DirectoryRepo>,
+}
+#[derive(serde::Deserialize)]
+struct DirectoryRepo {
+    local_worktree_path: PathBuf,
+}
+
 pub struct Collaboration {
     home: PathBuf,
     dir: PathBuf,
@@ -100,14 +118,18 @@ impl Collaboration {
         let _span = metrics::phase("persist");
         save(self.file(s(&b["task_id"]))?, b)
     }
-    fn bindings(&self) -> Result<Vec<Value>> {
+    fn bindings(&self) -> Result<Vec<DirectoryOwner>> {
+        let _span = metrics::phase("ownership");
         let dir = self.dir.join("bindings");
         let mut rows = vec![];
         if dir.exists() {
             for e in fs::read_dir(dir)? {
                 let path = e?.path();
                 if path.extension().is_some_and(|x| x == "json") {
-                    rows.push(read(absolute(&path)?)?)
+                    let data = fs::read(absolute(&path)?)?;
+                    rows.push(serde_json::from_slice(
+                        data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data),
+                    )?)
                 }
             }
         }
@@ -116,13 +138,13 @@ impl Collaboration {
     fn managed(&self) -> Result<Value> {
         let mut roots = BTreeSet::new();
         for v in self.bindings()? {
-            if v["released"] == true {
+            if v.released {
                 continue;
             }
-            if v["directory_mode"] == "MAPPED" {
-                roots.extend(arr(&v["repositories"]).iter().map(|r| path(r).to_owned()))
+            if v.directory_mode.as_deref() == Some("MAPPED") {
+                roots.extend(v.repositories.into_iter().map(|r| r.local_worktree_path))
             } else {
-                roots.insert(PathBuf::from(s(&v["task_root"])));
+                roots.insert(v.task_root);
             }
         }
         save(registry(&self.home), &json!(roots))?;

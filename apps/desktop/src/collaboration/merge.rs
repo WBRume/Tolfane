@@ -62,7 +62,10 @@ fn errors(b: &mut Value, e: anyhow::Error) {
         .unwrap()
         .push(json!(e.to_string()))
 }
-fn update(m: &mut Value, key: &str, name: &str, v: Value) {
+fn update(m: &mut Value, key: &str, mut changed: BTreeMap<&str, Value>) {
+    if changed.is_empty() {
+        return;
+    }
     let Some(r) = m["repositories"]
         .as_array_mut()
         .and_then(|list| list.iter_mut().find(|x| rid(x) == key))
@@ -70,15 +73,16 @@ fn update(m: &mut Value, key: &str, name: &str, v: Value) {
         return;
     };
     let files = r["files"].as_array_mut().unwrap();
-    if let Some(i) = files.iter().position(|x| x["path"] == name) {
-        if v.is_null() {
-            files.remove(i);
-        } else {
-            files[i] = v
+    files.retain_mut(|file| {
+        if let Some(v) = changed.remove(s(&file["path"])) {
+            if v.is_null() {
+                return false;
+            }
+            *file = v;
         }
-    } else if !v.is_null() {
-        files.push(v)
-    }
+        true
+    });
+    files.extend(changed.into_values().filter(|v| !v.is_null()));
 }
 impl Collaboration {
     pub(super) fn validate(&self, b: &Value, m: &Value, base: &Value) -> Result<()> {
@@ -206,6 +210,7 @@ impl Collaboration {
                     .or_else(|| base.get(name).copied())
                     .unwrap_or(&Value::Null)
             };
+            let mut updates = BTreeMap::new();
             for name in base
                 .keys()
                 .chain(cloud.keys())
@@ -217,9 +222,10 @@ impl Collaboration {
                 if !same(old, right) {
                     let mode = old["mode"].as_str().unwrap_or_else(|| s(&right["mode"]));
                     let actual = scan::observe(path(bound), name, mode, &mut self.objects)?;
-                    update(local, key, name, actual)
+                    updates.insert(name, actual);
                 }
             }
+            update(local, key, updates);
             let current = files_of(repo(local, key));
             let groups = paths(&current, &cloud);
             for name in base
@@ -301,26 +307,32 @@ impl Collaboration {
             let (group, tail) = pending.split_at(write::Batch::limit(pending));
             pending = tail;
             let batch = write::Batch::prepare(&self.objects, path(repo(b, &group[0].key)), group)?;
-            for row in group {
-                let r = repo(b, &row.key);
-                let name = &row.name;
-                let result = row.apply(
-                    &mut self.objects,
-                    b,
-                    op,
-                    &context(m, r, if restore { "restore" } else { "receive" }),
-                    &batch,
-                );
+            let ctx = context(
+                m,
+                repo(b, &group[0].key),
+                if restore { "restore" } else { "receive" },
+            );
+            // Drain all in-flight successes before publishing any error.
+            let results = batch.install(group, &mut self.objects, b, op, &ctx)?;
+            let mut failed = false;
+            for (index, result) in results {
+                let row = &group[index];
                 if let Err(e) = result {
                     errors(b, e);
-                    break 'groups;
+                    failed = true;
+                } else {
+                    b["applied"][format!("{}:{}", row.key, row.name)] = row.cloud.clone();
                 }
-                b["applied"][format!("{}:{name}", row.key)] = row.cloud.clone();
+            }
+            if failed {
+                break 'groups;
             }
         }
         b.as_object_mut().unwrap().remove("writing");
         self.persist(b)?;
         if arr(&b["errors"]).is_empty() {
+            let _span = metrics::phase("verify_installed");
+            let mut updates = BTreeMap::new();
             for row in rows {
                 let actual = scan::observe(
                     path(repo(b, &row.key)),
@@ -338,7 +350,13 @@ impl Collaboration {
                         ),
                     )
                 }
-                update(local, &row.key, &row.name, actual)
+                updates
+                    .entry(row.key.as_str())
+                    .or_insert_with(BTreeMap::new)
+                    .insert(row.name.as_str(), actual);
+            }
+            for (key, values) in updates {
+                update(local, key, values);
             }
         }
         self.objects.flush()?;

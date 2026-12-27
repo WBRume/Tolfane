@@ -159,6 +159,13 @@ pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, Str
     Ok(index)
 }
 pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
+    let (v, data) = sample(root, name, mode)?;
+    if !v.is_null() {
+        objects.put(&v, data)?;
+    }
+    Ok(v)
+}
+pub fn sample(root: &Path, name: &str, mode: &str) -> Result<(Value, Vec<u8>)> {
     safe(name)?;
     let path = match child(root, name) {
         Ok(path) => path,
@@ -166,15 +173,22 @@ pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Re
             if e.downcast_ref::<std::io::Error>()
                 .is_some_and(|x| x.kind() == std::io::ErrorKind::NotADirectory) =>
         {
-            return Ok(Value::Null)
+            return Ok((Value::Null, vec![]))
         }
         Err(e) => return Err(e),
     };
-    observe_path(&path, name, mode, objects)
+    sample_path(&path, name, mode)
 }
 fn observe_path(path: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
+    let (v, data) = sample_path(path, name, mode)?;
+    if !v.is_null() {
+        objects.put(&v, data)?;
+    }
+    Ok(v)
+}
+fn sample_path(path: &Path, name: &str, mode: &str) -> Result<(Value, Vec<u8>)> {
     if !path.is_file() {
-        return Ok(Value::Null);
+        return Ok((Value::Null, vec![]));
     }
     let mut open = fs::OpenOptions::new();
     open.read(true);
@@ -221,8 +235,7 @@ fn observe_path(path: &Path, name: &str, mode: &str, objects: &mut Objects) -> R
         }
     };
     let v = file(name, mode, &data)?;
-    objects.put(&v, data)?;
-    Ok(v)
+    Ok((v, data))
 }
 #[derive(Default)]
 struct Cache {
@@ -605,19 +618,39 @@ fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
         if names.is_empty() {
             continue;
         }
-        let input = names
-            .iter()
-            .map(|(x, _)| format!("./{x}\n"))
-            .collect::<String>();
-        let mut args = vec!["hash-object", "--stdin-paths"];
-        if links {
-            args.push("--no-filters")
-        }
-        let out = String::from_utf8(raw(root, &args, &[], Some(input.as_bytes()))?)?;
-        ensure!(
-            out.lines().eq(names.iter().map(|(_, v)| v.1.as_str())),
-            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
-        );
+        // One independent Git reader per shard. Never accept a shortened,
+        // reordered or mismatched stream, even when a worker fails.
+        let width = names.len().div_ceil(4).max(1024);
+        std::thread::scope(|scope| -> Result<()> {
+            let mut jobs = Vec::new();
+            for chunk in names.chunks(width) {
+                jobs.push(std::thread::Builder::new().spawn_scoped(
+                    scope,
+                    move || -> Result<()> {
+                        let input = chunk
+                            .iter()
+                            .map(|(x, _)| format!("./{x}\n"))
+                            .collect::<String>();
+                        let mut args = vec!["hash-object", "--stdin-paths"];
+                        if links {
+                            args.push("--no-filters")
+                        }
+                        let out =
+                            String::from_utf8(raw(root, &args, &[], Some(input.as_bytes()))?)?;
+                        ensure!(
+                            out.lines().eq(chunk.iter().map(|(_, v)| v.1.as_str())),
+                            "COLLABORATION_COMMIT_CHECKOUT_REQUIRED"
+                        );
+                        Ok(())
+                    },
+                )?);
+            }
+            for job in jobs {
+                job.join()
+                    .map_err(|_| anyhow!("COLLABORATION_CHECKOUT_FAILED"))??;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }

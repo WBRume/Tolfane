@@ -46,21 +46,46 @@ mod linux {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW)
             .open(source)?;
-        let output = File::create_new(target)?;
-        crate::storage::reflink(&input, &output)?;
-        output.set_permissions(input.metadata()?.permissions())?;
+        let output = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        let meta = input.metadata()?;
+        ensure!(meta.is_file(), "Invalid template");
+        // FICLONE needs a new extent mapping even for one short text file.
+        // Copy up to two pages into a fresh private inode. Those bytes are
+        // then hot for the independent initial snapshot reader.
+        if meta.len() <= 8192 {
+            let mut buf = [0u8; 8192];
+            let bytes = &mut buf[..meta.len() as usize];
+            (&input).read_exact(bytes)?;
+            (&output).write_all(bytes)?;
+        } else {
+            crate::storage::reflink(&input, &output)?;
+        }
+        let after = input.metadata()?;
+        ensure!(
+            output.metadata()?.len() == meta.len()
+                && after.len() == meta.len()
+                && after.ctime() == meta.ctime()
+                && after.ctime_nsec() == meta.ctime_nsec(),
+            "Template changed during checkout"
+        );
+        output.set_permissions(meta.permissions())?;
         Ok(())
     }
     use std::os::unix::fs::OpenOptionsExt;
     pub(super) fn tree(node: &Node, from: &Path, to: &Path) -> Result<()> {
         ensure!(mount(from)? == mount(to)?, "Cross-volume template");
         let root_dev = from.metadata()?.dev();
-        // The producer creates parents in order. Both readers must finish
+        // The producer creates parents in order. All readers must finish
         // before the new index is stamped or the template can be published.
         let (send, recv) = std::sync::mpsc::sync_channel::<(PathBuf, PathBuf)>(64);
         let queue = std::sync::Arc::new(parking_lot::Mutex::new(recv));
         std::thread::scope(move |scope| -> Result<()> {
-            let readers = [queue.clone(), queue].map(|queue| {
+            let readers = std::array::from_fn::<_, 4, _>(|_| {
+                let queue = queue.clone();
                 scope.spawn(move || -> Result<()> {
                     loop {
                         let job = queue.lock().recv();
@@ -70,6 +95,7 @@ mod linux {
                     }
                 })
             });
+            drop(queue);
             for entry in walkdir::WalkDir::new(from).min_depth(1).follow_links(false) {
                 checkpoint(node)?;
                 let entry = entry?;

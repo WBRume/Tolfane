@@ -142,7 +142,7 @@ impl Collaboration {
                 "-c",
                 projection::hooks(),
                 "-c",
-                "checkout.workers=4",
+                "checkout.workers=6",
                 "-c",
                 "checkout.thresholdForParallelism=1000",
                 "worktree",
@@ -258,14 +258,15 @@ impl Collaboration {
     }
     fn unoccupied(&self, t: &str, repos: &[Value]) -> Result<()> {
         for other in self.bindings()? {
-            if other["task_id"] == t || other["released"] == true && other["suspended"] != true {
+            if other.task_id == t || other.released && !other.suspended {
                 continue;
             }
             for r in repos {
                 ensure!(
-                    !arr(&other["repositories"])
+                    !other
+                        .repositories
                         .iter()
-                        .any(|v| overlaps(path(r), path(v))),
+                        .any(|v| overlaps(path(r), &v.local_worktree_path)),
                     "COLLABORATION_DIRECTORY_IN_USE: {}",
                     path(r).display()
                 )

@@ -228,7 +228,8 @@ fn exec(node: &Node, a: &mut Author, data: &Value) -> Result<Value> {
         call.vector = plan.key;
         call.advanced = true;
     }
-    let output = crate::sandbox::run(node, &a.work(node)?, cmd, &call.cwd)?;
+    let inspection = inspection::prepare(node, a, &base)?;
+    let output = crate::sandbox::run(node, &a.work(node)?, cmd, &call.cwd, inspection)?;
     call.exit = Some(output["exit"].as_i64().context("Missing shell exit")?);
     let after = trees::scan(node, a, Some(&inventory))?;
     let allowed: Set<String> = serde_json::from_value(output["paths"].clone())?;
@@ -482,7 +483,14 @@ fn complete(
     let allowed = match call.tool.as_str() {
         "edit" | "write" => Set::from([call.path.clone()]),
         "shell" => {
-            ensure!(call.exit.is_some(), "Uncontained shell");
+            ensure!(
+                call.outputs.is_some(),
+                "Shell did not enter the controlled runner"
+            );
+            ensure!(
+                call.exit.is_some(),
+                "Sandbox execution or output verification failed; no changes accepted"
+            );
             call.outputs.clone().context("Missing command outputs")?
         }
         _ => Set::new(),

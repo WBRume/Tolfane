@@ -208,7 +208,7 @@ pub(super) fn validate_scope(node: &Node, a: &Author) -> Result<()> {
     }
     Ok(())
 }
-fn checkout(node: &Node, a: &Author, repo: &Repo) -> Result<PathBuf> {
+pub(super) fn checkout(node: &Node, a: &Author, repo: &Repo) -> Result<PathBuf> {
     let root = if repo.rel_path == "." {
         a.task(node)?
     } else {

@@ -23,8 +23,7 @@ pub(super) fn drain(
             let file = blobs::open(path)?;
             let before = file.metadata()?;
             ensure!(stamp(&before) == *meta, "file changed before capture");
-            let mut tmp = source.temporary()?;
-            let hash = blobs::process(&file, &mut tmp, "", 65536)?;
+            let (tmp, hash) = source.small(&file)?;
             ensure!(
                 hash.size == before.len() && stamp(&file.metadata()?) == *meta,
                 "file changed during capture"
@@ -38,7 +37,7 @@ pub(super) fn drain(
     } else {
         std::thread::scope(|scope| -> Result<Vec<_>> {
             let jobs: Vec<_> = pending
-                .chunks(pending.len().div_ceil(4))
+                .chunks(pending.len().div_ceil(8))
                 .map(|chunk| scope.spawn(move || prepare(chunk)))
                 .collect();
             let mut out = Vec::with_capacity(pending.len());
@@ -54,7 +53,11 @@ pub(super) fn drain(
     ensure!(prepared.len() == pending.len(), "incomplete snapshot batch");
     for ((key, path, meta), (tmp, hash, mode)) in pending.drain(..).zip(prepared) {
         t.check()?;
-        let hash = batch.stage(t, tmp, hash)?;
+        let hash = if let Some(tmp) = tmp {
+            batch.stage(t, tmp, hash)?
+        } else {
+            hash
+        };
         ensure!(
             stamp(&absolute(&path)?.symlink_metadata()?) == meta,
             "file changed during capture"

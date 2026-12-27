@@ -51,6 +51,7 @@ pub fn history(dir: &Path, b: &Value) -> Result<Value> {
     Ok(out)
 }
 mod batch;
+mod install;
 pub use batch::{recover, Batch};
 fn prune(dir: &Path) -> Result<()> {
     for e in fs::read_dir(dir)? {
@@ -78,7 +79,7 @@ pub struct Change {
 impl Change {
     pub fn apply(
         &self,
-        objects: &mut objects::Objects,
+        objects: &parking_lot::Mutex<&mut objects::Objects>,
         b: &Value,
         op: &str,
         context: &Value,
@@ -91,7 +92,7 @@ impl Change {
         let root = path(r);
         let dest = child(root, name)?;
         let scratch = scratch(b, r)?;
-        let journal = batch::journal(objects.directory(), op, &self.key, name)?;
+        let journal = batch::journal(objects.lock().directory(), op, &self.key, name)?;
         let placeholder = || -> Result<()> {
             if expected["mode"] == "120000" || target["mode"] == "120000" {
                 ensure!(
@@ -129,15 +130,15 @@ impl Change {
         };
         let displaced = inside(s(&rec["displaced"]), std::slice::from_ref(&scratch))?;
         let staged = inside(s(&rec["staged"]), std::slice::from_ref(&scratch))?;
-        let observe = |objects: &mut objects::Objects| {
-            scan::observe(
+        let observe = || {
+            scan::sample(
                 root,
                 name,
                 expected["mode"]
                     .as_str()
                     .unwrap_or_else(|| s(&target["mode"])),
-                objects,
             )
+            .map(|v| v.0)
         };
         let result = (|| -> Result<()> {
             if rec["state"] == "PLANNED" {
@@ -147,10 +148,7 @@ impl Change {
                 if expected.is_null() && target.is_object() && dest.is_dir() {
                     prune(&dest)?
                 }
-                ensure!(
-                    same(&observe(objects)?, expected),
-                    "LOCAL_FILE_CHANGED_RECONFIRM"
-                );
+                ensure!(same(&observe()?, expected), "LOCAL_FILE_CHANGED_RECONFIRM");
                 if target.is_object() {
                     let data = batch.get(s(&target["sha256"]))?;
                     ensure!(
@@ -181,15 +179,15 @@ impl Change {
                 record(&journal, &mut rec, "STAGED")?
             }
             if rec["state"] == "STAGED" && !displaced.exists() {
-                ensure!(
-                    same(&observe(objects)?, expected),
-                    "LOCAL_FILE_CHANGED_RECONFIRM"
-                );
+                ensure!(same(&observe()?, expected), "LOCAL_FILE_CHANGED_RECONFIRM");
                 placeholder()?;
                 if expected.is_object() {
                     fs::rename(&dest, &displaced)?
+                    // STAGED plus the displaced file is a recoverable state.
+                    // Publish MOVED with its verified backup hash below.
+                } else {
+                    record(&journal, &mut rec, "MOVED")?
                 }
-                record(&journal, &mut rec, "MOVED")?
             }
             if displaced.exists() {
                 let meta = displaced.symlink_metadata()?;
@@ -199,10 +197,12 @@ impl Change {
                 );
                 let data = fs::read(&displaced)?;
                 let v = objects::file(name, s(&expected["mode"]), &data)?;
-                objects.put(&v, data)?;
-                objects.flush()?;
+                {
+                    let mut store = objects.lock();
+                    store.put(&v, data)?;
+                    store.flush()?;
+                }
                 rec["actual_backup_sha256"] = v["sha256"].clone();
-                save(&journal, &rec)?;
                 if v["sha256"] != expected["sha256"] {
                     let _ = fs::hard_link(&displaced, &dest);
                     bail!("LOCAL_FILE_CHANGED_AT_REPLACEMENT_BOUNDARY")
@@ -216,7 +216,7 @@ impl Change {
                     "LOCAL_FILE_CHANGED_AT_REPLACEMENT_BOUNDARY"
                 )
             }
-            if rec["state"] == "MOVED" && !same(&observe(objects)?, target) {
+            if rec["state"] == "MOVED" && !same(&observe()?, target) {
                 ensure!(
                     !dest.exists() && child(root, name)? == dest,
                     "LOCAL_FILE_CHANGED_AT_REPLACEMENT_BOUNDARY"
@@ -231,7 +231,7 @@ impl Change {
             if staged.exists() {
                 fs::remove_file(&staged)?
             }
-            let actual = scan::observe(root, name, s(&target["mode"]), objects)?;
+            let (actual, _) = scan::sample(root, name, s(&target["mode"]))?;
             ensure!(
                 same(&actual, target),
                 "LOCAL_FILE_CHANGED_AFTER_REPLACEMENT"

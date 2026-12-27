@@ -510,7 +510,7 @@ fn staged_files_edited_during_recovery_are_never_replaced() -> Result<()> {
             cloud: target,
         };
         let reply = job.apply(
-            &mut c.objects,
+            &parking_lot::Mutex::new(&mut c.objects),
             &b,
             op,
             &Value::Null,
@@ -718,3 +718,55 @@ fn cancelled_checkout_does_not_claim_the_repository_or_mutate_its_index() -> Res
 mod advance;
 
 mod incremental;
+
+#[test]
+fn concurrent_install_drains_successes_and_preserves_a_late_edit() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(tmp.path())?;
+    let mut b = run(&mut c, "prepare", &p)?;
+    let root = path(repo(&b, "api")).to_owned();
+    let mut rows = Vec::new();
+    for i in 0..24 {
+        let name = format!("item-{i}");
+        let local = objects::file(&name, "100644", b"old")?;
+        let cloud = objects::file(&name, "100644", b"new")?;
+        c.objects.put(&local, b"old".to_vec())?;
+        c.objects.put(&cloud, b"new".to_vec())?;
+        fs::write(root.join(&name), b"old")?;
+        rows.push(write::Change {
+            key: "api".into(),
+            name,
+            local,
+            cloud,
+        });
+    }
+    c.objects.flush()?;
+    let batch = write::Batch::prepare(&c.objects, &root, &rows)?;
+    fs::write(root.join("item-18"), b"draft")?;
+    let results = batch.install(&rows, &mut c.objects, &b, "many", &Value::Null)?;
+    assert!(results.iter().any(|(i, r)| *i == 18 && r.is_err()));
+    assert!(results.iter().any(|(_, r)| r.is_ok()));
+    b["writing"] = json!({"op":"many","rows":rows.iter().map(|r|json!([r.key,r.name,r.local,r.cloud])).collect::<Vec<_>>()});
+    write::recover(&c.dir, &mut b)?;
+    for (i, r) in rows.iter().enumerate() {
+        let installed = results
+            .iter()
+            .any(|(index, result)| *index == i && result.is_ok());
+        let file = fs::read(root.join(&r.name))?;
+        if installed {
+            assert_eq!(file, b"new");
+            assert_eq!(b["applied"][format!("api:{}", r.name)], r.cloud);
+            let j = read(
+                c.dir
+                    .join("operations/many")
+                    .join(format!("{}.json", sha(format!("api:{}", r.name)))),
+            )?;
+            assert_eq!(fs::read(s(&j["displaced"]))?, b"old");
+            assert_eq!(j["actual_backup_sha256"], r.local["sha256"]);
+        } else {
+            assert_eq!(file, if i == 18 { "draft" } else { "old" }.as_bytes());
+            assert!(b["applied"][format!("api:{}", r.name)].is_null());
+        }
+    }
+    Ok(())
+}

@@ -548,3 +548,44 @@ fn reject_redirected_blob_shard_at_publication() -> Result<()> {
     assert!(!f.root.join(hash.raw).exists());
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn initial_store_is_all_or_nothing_and_never_clobbers_a_racing_directory() -> Result<()> {
+    let Some(path) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let f = Fixture::open(tempfile::tempdir_in(path)?, "xfs_reflink", false)?;
+    let t = Task {
+        id: "task",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("task")?,
+    };
+    let root = blobs::private_root(&t)?;
+    let file = t.root.join("draft");
+    fs::write(&file, b"alpha")?;
+    let build = || -> Result<batch::Batch> {
+        let mut pending = batch::Batch::new(&t, batch::Store::Private)?;
+        pending.start_initial(&t)?;
+        let (tmp, hash) = pending.small(&fs::File::open(&file)?)?;
+        assert!(tmp.is_none());
+        assert_eq!(fs::read(pending.staged(&t, &hash.raw)?)?, b"alpha");
+        pending.ingest(&t, &b"alpha"[..])?;
+        pending.ingest(&t, &b"beta"[..])?;
+        assert!(!root.exists());
+        Ok(pending)
+    };
+    drop(build()?);
+    assert!(!root.exists() && !t.snapshots()?.join("pending/task").exists());
+    let batch = build()?;
+    fs::create_dir(&root)?;
+    assert!(batch.finish(&t).is_err());
+    assert_eq!(fs::read_dir(&root)?.count(), 0);
+    fs::remove_dir(&root)?;
+    build()?.finish(&t)?;
+    fs::write(&file, b"new")?;
+    assert_eq!(fs::read(blobs::private(&t, &sha(b"alpha"))?)?, b"alpha");
+    assert_eq!(fs::read(blobs::private(&t, &sha(b"beta"))?)?, b"beta");
+    Ok(())
+}

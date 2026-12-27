@@ -117,6 +117,13 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const fence = () => ({ ...identity, lease_epoch: state.value!.lease_epoch, expected_state_version: state.value!.state_version, expected_workspace_revision: state.value!.workspace_revision, session_generation: state.value!.session_generation, session_revision: state.value!.session_revision })
   const check = (token: number) => { if (generation !== token || disposed) throw new Error('COLLABORATION_CONTEXT_CHANGED') }
   let renewing = false
+  let contentionTimer: ReturnType<typeof setTimeout> | undefined
+  const heartbeatLease = () => {
+    void renew().catch(reason => {
+      error.value = describeError(reason)
+      void refresh()
+    })
+  }
   const renew = async () => {
     const current = state.value
     if (renewing || !(participating.value || establishing.value) || leaving.value || !enabled.value ||
@@ -135,7 +142,16 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       // A dropped heartbeat during a long checkout must not mask its outcome.
       // Retry a transport failure only once. Never extend the lease locally.
       if (!taskBusy(reason) && !(leaseRetryAt === 0 && (timedOut(reason) || connectionFailed(reason)))) throw reason
-      leaseRetryAt = Date.now() + 10000
+      if (!taskBusy(reason)) { leaseRetryAt = Date.now() + 10000; return }
+      // A response just after a periodic tick used to skip the next tick.
+      // Retry independently so short gaps between workspace locks are usable.
+      const retry = Date.now() + 1500
+      leaseRetryAt = retry
+      clearTimeout(contentionTimer)
+      contentionTimer = setTimeout(() => {
+        if (stale() || leaseRetryAt !== retry || state.value?.binding_id !== current.binding_id) return
+        heartbeatLease()
+      }, 1500)
     } finally {
       renewing = false
     }
@@ -177,10 +193,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       void refresh()
       return
     }
-    void renew().catch(reason => {
-      error.value = describeError(reason)
-      void refresh()
-    })
+    heartbeatLease()
   }, 10000)
 
   function missingBinding(reason: unknown, taskId: string) {
@@ -493,9 +506,31 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     let acknowledgingInput = false
     let preparingId: string | null | undefined
     try {
-      const next = await remote().state(); check(token)
+      const before = state.value
+      let next = await remote().state(); check(token)
       state.value = next; observedVersion = next.state_version
-      if (participating.value && (next.driver_connected === false || !driver.value)) {
+      const sameBinding = (row: CollaborationState) => before?.binding_id === row.binding_id && before?.lease_epoch === row.lease_epoch
+      // During author checkout the server holds the row lock. The read-only
+      // view can still report an expired timestamp. Only the locked endpoint
+      // may confirm this exact lease. TASK_BUSY keeps writes blocked and
+      // schedules another state read, never a takeover or a local extension.
+      if (participating.value && next.enabled && next.driver_connected === false && driver.value && sameBinding(next)) {
+        try {
+          const confirmed = await remote().post<CollaborationState>('lease', { ...identity, lease_epoch: next.lease_epoch })
+          check(token)
+          if (leaving.value || !participating.value || state.value !== next) return
+          if (confirmed?.driver_connected === true && confirmed.enabled && sameBinding(confirmed)) {
+            next = confirmed
+            state.value = next; observedVersion = next.state_version
+            lastLease = Date.now(); leaseRetryAt = 0
+          }
+        } catch (reason) {
+          check(token)
+          if (taskBusy(reason)) throw reason
+          // Unconfirmed or revoked leases must go through normal suspension.
+        }
+      }
+      if (participating.value && (next.driver_connected === false || !driver.value || !sameBinding(next))) {
         await suspendLocal()
         check(token)
         participating.value = false
@@ -953,7 +988,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   const submissionMetadata = () => {
     // Only a persisted PREPARING state or explicit handoff may upload local input.
-    return !held.value && enabled.value && (participating.value || remoteSender.value) ? { collaboration: { ...(remoteSender.value ? { request_driver_input: true } : identity), binding_id: state.value?.binding_id, lease_epoch: state.value?.lease_epoch } } : {}
+    return !held.value && enabled.value && state.value?.driver_connected !== false && (participating.value || remoteSender.value) ? { collaboration: { ...(remoteSender.value ? { request_driver_input: true } : identity), binding_id: state.value?.binding_id, lease_epoch: state.value?.lease_epoch } } : {}
   }
   async function initializationIdentity() {
     if (!available || !supported.value) return undefined
@@ -991,6 +1026,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   onScopeDispose(() => {
     document.removeEventListener('visibilitychange', refreshDelivery)
     window.removeEventListener('focus', refreshDelivery)
+    clearTimeout(contentionTimer)
     clearInterval(branchClock)
     disposed = true; generation++; clearInterval(heartbeat); clearInterval(stageClock); stopMappingUpdates(); stopLocalUpdates?.()
   })

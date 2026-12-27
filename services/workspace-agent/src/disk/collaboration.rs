@@ -26,17 +26,44 @@ fn project(t: &Task, request: &[Value], cut: &Value) -> Result<Vec<Value>> {
             inventory::safe(relative)?;
             ensure!(folded.insert(relative.to_lowercase()), "case collision");
             let mut entry = cut["files"][path].clone();
-            blobs::expose(t, &entry)?;
             entry["path"] = json!(relative);
             files.insert(relative, entry);
             count += 1;
             ensure!(count <= FILE_LIMIT, "manifest file limit");
         }
+        let files: Vec<_> = files.into_values().collect();
+        expose_files(t, &files)?;
         let mut row = item.clone();
-        row["files"] = Value::Array(files.into_values().collect());
+        row["files"] = Value::Array(files);
         results.push(row);
     }
     Ok(results)
+}
+// Only after path/scope validation. Aliases have the same immutable
+// digest, so expose() can safely coalesce their atomic link publication.
+fn expose_files(t: &Task, files: &[Value]) -> Result<()> {
+    let publish = |group: &[Value]| -> Result<()> {
+        for entry in group {
+            t.check()?;
+            blobs::expose(t, entry)?;
+        }
+        Ok(())
+    };
+    if files.len() < 512 || t.node.strategy != "xfs_reflink" {
+        return publish(files);
+    }
+    std::thread::scope(|scope| {
+        let workers = files
+            .chunks(files.len().div_ceil(4))
+            .map(|part| scope.spawn(move || publish(part)))
+            .collect::<Vec<_>>();
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("inventory publication failed"))??;
+        }
+        Ok(())
+    })
 }
 fn files_map(r: &Value) -> Result<BTreeMap<&str, &Value>> {
     r["files"]

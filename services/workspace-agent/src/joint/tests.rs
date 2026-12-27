@@ -193,3 +193,39 @@ fn benchmark() {
     assert_eq!(done, count);
     println!("2 workers, {done} three-way merges, {} tree-sitter parses, {elapsed:.3} seconds, {:.0} merges/s, {:.0} parses/s",done*4,done as f64/elapsed,(done*4) as f64/elapsed);
 }
+
+#[test]
+fn shell_inspection_is_a_parentless_projection_of_the_pinned_tree() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    // Neither the source repository nor a historical deleted file belongs
+    // in the shell's Git metadata.
+    git(
+        &lab.node,
+        &lab.source,
+        &["remote", "add", "example", "https://example.invalid/shop"],
+    )?;
+    fs::write(lab.source.join("gone"), "old")?;
+    git(&lab.node, &lab.source, &["add", "gone"])?;
+    git(&lab.node, &lab.source, &["commit", "-m", "old"])?;
+    let gone = git(&lab.node, &lab.source, &["rev-parse", "HEAD:gone"])?;
+    git(&lab.node, &lab.source, &["rm", "gone"])?;
+    git(&lab.node, &lab.source, &["commit", "-m", "removed"])?;
+    lab.start("a")?;
+    let a = Author::lookup(&lab.node, "a")?;
+    let base = sessions::anchor(&lab.node, &a)?;
+    let view = inspection::prepare(&lab.node, &a, &base)?.unwrap();
+    let root = view.parent().unwrap();
+    assert_eq!(
+        git(&lab.node, root, &["show", "HEAD:shop/price.py"])?,
+        SOURCE.trim_end()
+    );
+    assert_eq!(git(&lab.node, root, &["remote", "-v"])?, "");
+    assert_eq!(git(&lab.node, root, &["rev-list", "--count", "HEAD"])?, "1");
+    assert!(git(&lab.node, root, &["cat-file", "-e", &gone]).is_err());
+    assert!(!view.join("objects/info/alternates").exists());
+    assert_eq!(
+        inspection::prepare(&lab.node, &a, &base)?.as_ref(),
+        Some(&view)
+    );
+    Ok(())
+}

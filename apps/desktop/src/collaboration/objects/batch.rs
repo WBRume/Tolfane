@@ -66,15 +66,60 @@ pub(crate) fn read_blobs(
     Ok(())
 }
 impl Objects {
+    // Reuse directory probes only for this request. A location is not a
+    // cache hit until Git independently verifies the object below.
+    pub(super) fn locations<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a str>,
+    ) -> Result<HashMap<String, (PathBuf, String, u64)>> {
+        let keys = keys
+            .filter(|key| !self.pending.contains_key(*key))
+            .collect::<Vec<_>>();
+        let mut dirs = HashMap::new();
+        let mut found = HashMap::new();
+        for chunk in keys.chunks(400) {
+            for key in chunk {
+                digest(key)?;
+            }
+            let slots = vec!["?"; chunk.len()].join(",");
+            let mut cmd=self.db.prepare_cached(&format!(
+                "SELECT sha256,git_dir,oid,size FROM identities JOIN locations USING(oid) WHERE sha256 IN ({slots}) ORDER BY sha256,oid,git_dir"
+            ))?;
+            let mut rows = cmd.query(rusqlite::params_from_iter(chunk))?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                let dir = PathBuf::from(row.get::<_, String>(1)?);
+                if *dirs
+                    .entry(dir.clone())
+                    .or_insert_with(|| dir.join("objects").exists())
+                {
+                    found.entry(key).or_insert((dir, row.get(2)?, row.get(3)?));
+                }
+            }
+            // Also honor commit-backed locations and reject dangling records.
+            for key in chunk {
+                if !found.contains_key(*key) {
+                    if let Some(v) = self.lookup(key)? {
+                        found.insert((*key).to_owned(), v);
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
     pub fn verified(&self, keys: &[&str]) -> Result<HashMap<String, Vec<u8>>> {
         let mut groups: BTreeMap<PathBuf, BTreeMap<String, (&str, u64)>> = BTreeMap::new();
         let mut out = HashMap::new();
+        let indexed = self.locations(keys.iter().copied())?;
         for &key in keys {
             if let Some((_, data)) = self.pending.get(key) {
                 ensure!(sha(data) == key, "CORRUPT_LOCAL_CONTENT_OBJECT");
                 out.insert(key.into(), data.clone());
             } else {
-                let (dir, id, n) = self.lookup(key)?.context("LOCAL_CONTENT_OBJECT_MISSING")?;
+                let (dir, id, n) = indexed
+                    .get(key)
+                    .cloned()
+                    .context("LOCAL_CONTENT_OBJECT_MISSING")?;
                 groups.entry(dir).or_default().insert(id, (key, n));
             }
         }
