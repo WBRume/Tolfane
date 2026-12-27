@@ -637,7 +637,9 @@ def test_monitor_inspection_keeps_event_loop_responsive(monkeypatch):
         for index in range(1, 5):
             managed_items.append(_FakeManaged(999999 - index))
         tasks = [asyncio.create_task(supervision_managed.monitor_tree(item)) for item in managed_items]
+        executor = supervision_inspection._inspection_executor()
         max_gap = 0.0
+        max_queue_size = 0
         last_beat = asyncio.get_running_loop().time()
         deadline = last_beat + 0.8
         try:
@@ -646,10 +648,10 @@ def test_monitor_inspection_keeps_event_loop_responsive(monkeypatch):
                 now = asyncio.get_running_loop().time()
                 max_gap = max(max_gap, now - last_beat)
                 last_beat = now
-            # inspection executor 队列不得随时间增长（worker 数为上界）。
-            executor = supervision_inspection._inspection_executor()
-            queue_size = executor._work_queue.qsize()
-            assert queue_size <= supervision_inspection._inspection_executor()._max_workers + 1
+                max_queue_size = max(max_queue_size, executor._work_queue.qsize())
+            # 每个受管进程同一时刻最多 1 个在飞 inspection：队列不得随采样轮次累积，
+            # 理论严格上界是受管进程数（而非线程池 worker 数）。
+            assert max_queue_size <= len(managed_items)
         finally:
             for item in managed_items:
                 item.stop_monitor = True
