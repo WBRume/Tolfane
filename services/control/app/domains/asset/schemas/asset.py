@@ -411,6 +411,7 @@ class WorkspaceAgentBackendOption(BaseModel):
     supports_fork: bool = False
     supports_tool_binding: bool = False
     preferred_mode: str
+    status: str | None = None
 
 
 class WorkspaceAgentBackendResponse(BaseModel):

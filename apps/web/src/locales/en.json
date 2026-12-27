@@ -365,7 +365,7 @@
     "showcase_bottom": {
       "items": [
         { "kicker": "CROSS-PLATFORM", "value": "Web · Tauri 2" },
-        { "kicker": "MULTI-ENGINE", "value": "Claude Code · OpenCode · DSH" },
+        { "kicker": "MULTI-ENGINE", "value": "OpenCode v2 · DSH (Pending)" },
         { "kicker": "LOCAL RUNTIME", "value": "Pure IPC · Zero Port Binding" },
         { "kicker": "TOOLCHAIN", "value": "MCP · OpenAPI · SenseVoice" }
       ]
@@ -707,9 +707,11 @@
       "default_tag": "Global default",
       "no_resume_tag": "No session resume",
       "loading": "Loading agent settings…",
-      "desc_claude_code": "Claude Code CLI subprocess mode with session resume and local context snapshot copy.",
-      "desc_opencode": "OpenCode server mode; session context lives on the server, supports resume.",
-      "desc_dsh": "DSH (DeepSeek Harness) JSON-RPC / Web Host mode with session resume, tool events, token usage, and multi-turn sessions.",
+      "desc_claude_code": "[Deprecated] Claude Code CLI local subprocess mode, kept for legacy compatibility only and no longer the default. Not recommended for new deployments.",
+      "desc_opencode": "Default & recommended. Requires OpenCode v2.x (latest v2.x.x release; v1.x is not compatible) in Server mode. All new platform features (domain tools, live forms, mid-turn steering, recovery, and joint parallel development) are built on OpenCode v2.x.",
+      "desc_dsh": "[Pending Adaptation] DSH (DeepSeek Harness) Web Host mode currently supports basic multi-turn sessions, tool events, and token usage; domain tools and recent features are planned for later adaptation.",
+      "deprecated_warning": "This backend is deprecated and no longer receives new feature support. Use OpenCode v2.x for new deployments and workspaces.",
+      "pending_warning": "This backend has not yet been adapted for recent features such as domain tools and parallel development (planned later). Use OpenCode v2.x for full capabilities.",
       "sticky_note": "Switching the engine only affects new tasks and new document baselines. Running tasks, existing baselines and review threads keep their original engine to preserve context.",
       "no_resume_warning": "This engine does not support session resume: each turn re-reads the context, which may cost more time and tokens.",
       "save": "Save",
@@ -5335,8 +5337,8 @@
       "github": "GitHub authentication",
       "callbacks": "Callbacks and authorization",
       "engine": "Default engine",
-      "opencode": "OpenCode Server",
-      "dsh": "DSH Web Host"
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH Web Host (Pending)"
     },
     "empty_secret": "No credential configured",
     "secret_keep": "Keep current credential",
@@ -5374,9 +5376,9 @@
       "semantic": "Semantic / vector search",
       "lexical": "Remote keyword search",
       "github": "GitHub",
-      "claude-code": "Claude Code",
-      "opencode": "OpenCode Server",
-      "dsh": "DSH Web Host",
+      "claude-code": "Claude Code CLI (Deprecated)",
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH Web Host (Pending)",
       "mock": "Mock engine",
       "unavailable": "Unavailable"
     }

@@ -21,7 +21,7 @@ Copy-Item .env.example .env
 - 为 `WORKSPACE_AGENT_TOKEN` 填写至少 32 字节的独立随机凭证。使用私有 Git 时配置 `WORKSPACE_GIT_HOSTS` 和节点账号的 SSH 凭据。
 - 按需配置 Redis 密码。
 - 本机默认 `WEB_PORT=8080`。同一宿主机运行多套部署时，为每套部署设置不同的 `COMPOSE_PROJECT_NAME` 和 `WEB_PORT`，并使用独立的 `volumes/` 目录。远程部署时，把 `FRONTEND_BASE_URL` 和 `CORS_ORIGINS` 改为实际访问地址。
-- 配置准备使用的 [Agent](../../services/control/README.md#配置-agent)。远端地址必须能从 API 容器访问；访问宿主机服务时使用部署环境可达的宿主机地址。
+- 默认 `AGENT_BACKEND=opencode`，需准备外部可访问的 **OpenCode v2.x（最新 `v2.x.x` 版本，不兼容 `v1.x`）** 服务，并修改 `OPENCODE_SERVER_URL` 与认证凭据；详见[Agent 配置](../../services/control/README.md#配置-agent)。远端地址必须能从 API 容器访问；访问宿主机服务时使用部署环境可达的宿主机地址。
 
 ```powershell
 docker compose up -d --build
@@ -33,15 +33,11 @@ docker compose logs --tail=100 migrate api
 
 ## Agent 连接
 
-后端镜像默认安装 Claude Code CLI，但安装 CLI 不等于已完成授权。使用 Claude Code 时，按其授权方式配置 API Key，或在容器中交互式完成登录：
+- **OpenCode v2.x（默认 / 推荐）**：当前全部新特性均基于 **OpenCode v2.x（请安装最新 `v2.x.x` 版本，勿使用 `v1.x`）** 构建。OpenCode 服务在容器外独立部署或宿主机运行，在 `.env` 或系统配置填写容器可达的 `OPENCODE_SERVER_URL`、`OPENCODE_SERVER_USERNAME`、`OPENCODE_SERVER_PASSWORD`。容器内的 `127.0.0.1` 指向容器自身，连接宿主机服务需填写宿主机内网地址。
+- **DSH（待适配）**：基础会话可用，领域工具与近期新特性计划后期适配；服务同样在容器外单独准备，并在系统配置或 `.env` 中填写 `DSH_SERVER_URL` 与认证信息。
+- **Claude Code CLI（已废弃）**：仅保留历史兼容，不再作为默认引擎。后端镜像默认**不再预装** Claude Code CLI（`INSTALL_CLAUDE_CLI=false`），Compose 中也默认关闭了 `/root/.claude` 挂载。若存量部署仍需兼容，构建时传入 `--build-arg INSTALL_CLAUDE_CLI=true`，在 [Compose 文件](docker-compose.yml) 中取消 `./volumes/claude:/root/.claude` 注释，并按其授权方式配置 API Key 或执行 `docker compose exec api claude` 完成登录。
 
-```powershell
-docker compose exec api claude
-```
-
-Compose 将 `/root/.claude` 挂载到本地 `volumes/claude/`。需要其他凭据或配置文件时，应根据实际认证方式补充环境变量或挂载。
-
-OpenCode 与 DSH 服务需另外准备；在系统配置或 `.env` 中填写地址与认证信息。工作区克隆私有仓库需要为执行节点提供 Git 凭据。控制面单独执行的 Skill 导入使用 API 容器凭据，SSH 挂载示例见 [Compose 文件](docker-compose.yml)。
+工作区克隆私有仓库需要为执行节点提供 Git 凭据。控制面单独执行的 Skill 导入使用 API 容器凭据，SSH 挂载示例见 [Compose 文件](docker-compose.yml)。
 
 ## Git SSH 主机密钥
 

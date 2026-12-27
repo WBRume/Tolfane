@@ -144,7 +144,11 @@ def row_execution_kind(job: AiJob) -> str:
 
 def resolve_execution_kind_for_backend(backend_name: str | None) -> str:
     """Map a backend name to its declared execution kind."""
-    name = str(backend_name or "").strip() or "claude-code"
+    name = str(backend_name or "").strip()
+    if not name:
+        from app.agents.selection import default_backend_name
+
+        name = default_backend_name()
     if name in ("claude-code", "mock"):
         return EXECUTION_KIND_LOCAL_PROCESS
     try:

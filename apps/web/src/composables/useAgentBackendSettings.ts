@@ -11,6 +11,7 @@ export type AgentBackendOption = {
   supports_resume: boolean
   supports_fork?: boolean
   preferred_mode: string
+  status?: 'active' | 'pending' | 'deprecated' | null
 }
 
 export type AgentBackendPayload = {
@@ -49,6 +50,9 @@ export function useAgentBackendSettings() {
   ))
   const supportsFork = computed(() => (
     options.value.find((option) => option.value === selected.value)?.supports_fork !== false
+  ))
+  const selectedStatus = computed(() => (
+    options.value.find((option) => option.value === selected.value)?.status ?? null
   ))
 
   const load = async () => {
@@ -120,6 +124,7 @@ export function useAgentBackendSettings() {
     isOverridden,
     supportsResume,
     supportsFork,
+    selectedStatus,
     loading,
     saving,
     testing,

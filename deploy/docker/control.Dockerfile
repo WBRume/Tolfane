@@ -16,16 +16,16 @@ RUN sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g' /etc/apt/sources.list.
 
 # 运行时依赖：
 #  - git / openssh-client : 控制面 Skill 导入等 Git 操作，可挂载独立 SSH 凭据
-#  - nodejs  : Claude CLI 运行依赖
-#  - curl/ps : 诊断与进程树回收（process_supervisor 用 psutil）
+#  - nodejs / npm         : 控制面 MockJS 运行依赖
+#  - curl/ps              : 诊断与进程树回收（process_supervisor 用 psutil）
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git openssh-client ca-certificates curl procps nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 
-# Claude CLI（Agent 编排要 spawn 本地子进程）
-# 内网构建无外网时可加 --build-arg INSTALL_CLAUDE_CLI=false，改为运行时挂载
-ARG INSTALL_CLAUDE_CLI=true
+# Claude Code CLI（已废弃，默认不再安装；新部署请使用外部 OpenCode v2.x 服务）
+# 仅兼容存量环境时可传 --build-arg INSTALL_CLAUDE_CLI=true
+ARG INSTALL_CLAUDE_CLI=false
 RUN npm config set registry https://registry.npmmirror.com && \
     if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
         npm install -g @anthropic-ai/claude-code \
@@ -54,6 +54,6 @@ RUN mkdir -p ${APP_HOME}/storage/skills \
 
 EXPOSE 8000
 
-# 单 worker 是硬性约束：进程内运行态 + CLI 会话状态不可跨副本共享
-# （README「部署说明」第 1 条）。不要改成 --workers > 1，也不要靠 compose 扩副本。
+# 单 worker 是硬性约束：进程内运行态 + Agent 会话状态不可跨副本共享
+# （README「当前边界」）。不要改成 --workers > 1，也不要靠 compose 扩副本。
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 常规托管任务、独立 Git 工作树 | `worktree` | Windows、macOS 或 Linux |
 | 大仓库快速创建任务、共享只读模板 | `xfs_reflink` | Linux，启用 reflink 的 XFS，支持纳秒时间比较的 Git |
-| 多个 OpenCode 任务轮内对齐与独立交付 | `xfs_reflink` 和独立工具凭证 | 另需本机 OpenCode 插件、用户命名空间、OverlayFS、委派的 cgroup v2 |
+| 多个 OpenCode v2.x 任务轮内对齐与独立交付 | `xfs_reflink` 和独立工具凭证 | 另需本机 OpenCode v2.x 插件、用户命名空间、OverlayFS、委派的 cgroup v2 |
 
 ## 构建和检查
 
@@ -100,6 +100,8 @@ cat "/proc/$pid/cgroup"
 联合模式的进程应位于 `0::/.../workspace-agent.service/host`。父组需要允许委派 `cpu`、`memory`、`pids` 和 `cgroup.kill`。服务以非 root UID/GID 运行。不要给服务添加全局挂载权限，也不要通过特权容器绕过隔离检查。
 
 ## OpenCode 联合开发
+
+> 当前并发协同仅已适配 **OpenCode v2.x（最新 `v2.x.x` 版本，不兼容 `v1.x`）** 的插件接口与会话协议。节点侧 `/joint/*` 协议与 `joint-bash` 沙箱本身与具体 Agent 解耦，后续计划通过 `codex-rs`（OpenAI Codex）薄拦截层扩展支持，并视适配进度评估 DSH。
 
 1. 将数据根放在独立 XFS 路径，如 `/data/workspace-agent`，避免 `/tmp`、`/usr`、空格、逗号和冒号。运行 `findmnt -T /data/workspace-agent` 和 `xfs_info /data/workspace-agent` 核实卷和 `reflink=1`。启动时节点逐项验证挂载 ID、文件系统类型、`FICLONE` 与 Git 的 `USE_NSEC` 行为。失败会阻止启动。
 2. 节点设置 `WORKSPACE_STORAGE_STRATEGY=xfs_reflink` 和独立的 `WORKSPACE_JOINT_TOKEN`。令牌至少 32 字节，与管理凭证不同。绑定具体内网 IP 时，节点在同一端口额外监听 `127.0.0.1` 的 `/joint/*`，私网监听器只处理管理和工具中继接口。禁止通配监听。仅同机部署可直接绑定 `127.0.0.1`。

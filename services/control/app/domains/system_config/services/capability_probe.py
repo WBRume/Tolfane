@@ -266,7 +266,7 @@ async def probe_agent(values, app, draft):
             "DEGRADED",
             values["backend"],
             f"{entry.label} 可用，模型认证与会话连通尚未验证",
-            "完成 CLI 登录或配置服务端模型凭据，再通过实际任务验证",
+            "该后端已废弃，建议切换至 OpenCode v2.x；若仍需兼容使用，请先完成 CLI 登录并通过实际任务验证",
             binary_available=True,
             authentication_verified=False,
         )

@@ -24,6 +24,7 @@ def register_backend(
     runtime_factory: Callable[[], Any] | None = None,
     probe_scope: Literal["connection", "binary", "simulation"] = "connection",
     model_format: Literal["opaque", "provider/model"] = "opaque",
+    status: Literal["active", "pending", "deprecated"] | None = None,
 ) -> None:
     """Register an adapter and its configuration once, before serving requests."""
     if not name or name != name.strip() or backend_cls.name != name:
@@ -39,6 +40,7 @@ def register_backend(
         runtime_factory=runtime_factory,
         probe_scope=probe_scope,
         model_format=model_format,
+        status=status,
     )
     if name in AGENT_BACKENDS:
         if AGENT_BACKENDS[name] == entry:
@@ -95,7 +97,7 @@ def create_agent_backend(name: str, **kwargs: Any) -> AgentBackend:
 def get_agent_backend(name: str | None = None, **kwargs: Any) -> AgentBackend:
     from app.core.feature_settings import feature_settings
 
-    name = name or feature_settings.AGENT_BACKEND or "claude-code"
+    name = name or feature_settings.AGENT_BACKEND or "opencode"
     return create_agent_backend(name, **(backend_config_kwargs(name) | kwargs))
 
 

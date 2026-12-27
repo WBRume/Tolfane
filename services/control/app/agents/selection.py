@@ -32,7 +32,7 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__, category="agent")
 
-DEFAULT_AGENT_BACKEND = "claude-code"
+DEFAULT_AGENT_BACKEND = "opencode"
 
 
 def default_backend_name() -> str:
@@ -66,6 +66,7 @@ def list_agent_backends() -> list[dict[str, Any]]:
             "supports_fork": backend_supports_fork(name),
             "supports_tool_binding": entry.backend_cls.capabilities.supports_tool_binding,
             "preferred_mode": entry.backend_cls.capabilities.preferred_mode,
+            "status": entry.status,
         }
         for name, entry in registered_backends().items()
         if entry.selectable

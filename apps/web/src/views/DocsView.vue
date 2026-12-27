@@ -248,7 +248,7 @@ watch(activeTab, async (newTab) => {
                 <div class="step-num">3.3</div>
                 <div class="step-content">
                   <h3>多 Agent 引擎注册表与可插拔插件适配</h3>
-                  <p>底层通过统一 Agent 注册表支持 <strong>Claude Code CLI、OpenCode Server 与 DSH (DeepSeek Harness)</strong>，可按工作区独立覆写默认引擎并验证服务版本与会话代次；语音 ASR 支持百炼流式 WebSocket、OpenAI 兼容 HTTP 与桌面端离线 <strong>SenseVoice-Small INT8</strong>；Embedding 向量协议支持可插拔扩展与在线探针检测。</p>
+                  <p>底层通过统一 Agent 注册表默认驱动 <strong>OpenCode v2 Server</strong>（需 v2.x 最新版，不兼容 v1.x；<strong>DSH Web Host</strong> 待适配新特性，<strong>Claude Code CLI</strong> 已废弃），可按工作区独立覆写默认引擎并验证服务版本与会话代次；语音 ASR 支持百炼流式 WebSocket、OpenAI 兼容 HTTP 与桌面端离线 <strong>SenseVoice-Small INT8</strong>；Embedding 向量协议支持可插拔扩展与在线探针检测。</p>
                 </div>
               </div>
             </div>

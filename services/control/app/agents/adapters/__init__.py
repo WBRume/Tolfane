@@ -14,18 +14,12 @@ def register_all() -> None:
     from app.engine.claude_bridge import create_cli_bridge
 
     register_backend(
-        "claude-code",
-        ClaudeCodeAdapter,
-        label="Claude Code CLI",
-        runtime_factory=create_cli_bridge,
-        probe_scope="binary",
-    )
-    register_backend(
         "opencode",
         OpenCodeAdapter,
-        label="OpenCode (Server)",
+        label="OpenCode v2 (Server)",
         runtime_kwargs={"runtime_credentials": True},
         model_format="provider/model",
+        status="active",
         settings=(
             AgentSetting(
                 "server_url",
@@ -35,7 +29,7 @@ def register_all() -> None:
                     "OPENCODE_SERVER_URL",
                     "url",
                     maximum=500,
-                    hint="作用：连接 OpenCode Server。前提：服务已启动且后端可访问，地址需包含协议与端口。",
+                    hint="作用：连接 OpenCode v2.x Server（需当前 v2.x.x 最新版，不兼容 v1.x）。前提：服务已启动且后端可访问，地址需包含协议与端口。",
                 ),
             ),
             AgentSetting(
@@ -49,9 +43,10 @@ def register_all() -> None:
     register_backend(
         "dsh",
         DshServerAdapter,
-        label="DSH (Web Host)",
+        label="DSH (Web Host · 待适配)",
         runtime_kwargs={"runtime_credentials": True},
         model_format="provider/model",
+        status="pending",
         settings=(
             AgentSetting(
                 "server_url",
@@ -61,7 +56,7 @@ def register_all() -> None:
                     "DSH_SERVER_URL",
                     "url",
                     maximum=500,
-                    hint="作用：连接 DSH Web Host。前提：服务已启动且后端可访问，地址需包含协议与端口。",
+                    hint="作用：连接 DSH Web Host（领域工具与近期新特性待适配，计划后期补充）。前提：服务已启动且后端可访问，地址需包含协议与端口。",
                 ),
             ),
             AgentSetting(
@@ -71,6 +66,14 @@ def register_all() -> None:
                 "browser_cookie", ConfigField("dsh_browser_cookie", "DSH 会话 Cookie", "DSH_BROWSER_COOKIE", "secret")
             ),
         ),
+    )
+    register_backend(
+        "claude-code",
+        ClaudeCodeAdapter,
+        label="Claude Code CLI（已废弃）",
+        runtime_factory=create_cli_bridge,
+        probe_scope="binary",
+        status="deprecated",
     )
     register_backend(
         "mock", MockAdapter, label="Mock", selectable=False, runtime_factory=create_cli_bridge, probe_scope="simulation"
