@@ -64,10 +64,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 | Agent | 状态 | 并发协同支持 | 准备工作 | 环境配置 |
 | --- | --- | --- | --- | --- |
-| **OpenCode** | **默认 / 推荐** | ✅ **已支持**（需 `workspace-joint` 插件） | 安装并启动 **OpenCode v2.x（最新 `v2.x.x` 版本，不兼容 `v1.x`）** 服务（如 `opencode serve`）并配置可用模型；启用多人并行开发协同时还需部署 `workspace-joint` 插件，见[并行开发协同与 OpenCode 插件部署](#并行开发协同与-opencode-插件部署) | `AGENT_BACKEND=opencode`（默认）、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
-| **DSH** | **待适配** | ❌ 暂不支持（待适配） | 准备可访问的 DSH Web Host 服务与可用模型；当前仅支持基础多轮会话，领域工具绑定、并发协同与近期新特性尚未适配，计划后期适配 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
-| **OpenAI Codex（`codex-rs`）** | **规划中** | 🗓️ 计划通过 `codex-rs` 薄拦截层适配 | 尚未合入当前版本；规划先对接官方 `codex app-server` 支持常规远端任务，再基于开源 `codex-rs` 适配并发协同（见下文计划） | 规划中 |
-| **Claude Code CLI** | **已废弃** | ❌ 不支持 | 仅保留历史兼容，不再作为默认引擎且不再适配新特性；若旧环境仍需兼容，需在运行 Tolfane 后端的机器安装并完成 CLI 登录或 API 授权 | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
+| **OpenCode** | **默认 / 推荐** | **已支持**（需 `workspace-joint` 插件） | 安装并启动 **OpenCode v2.x（最新 `v2.x.x` 版本，不兼容 `v1.x`）** 服务（如 `opencode serve`）并配置可用模型；启用多人并行开发协同时还需部署 `workspace-joint` 插件，见[并行开发协同与 OpenCode 插件部署](#并行开发协同与-opencode-插件部署) | `AGENT_BACKEND=opencode`（默认）、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
+| **DSH** | **待适配** | 暂不支持（待适配） | 准备可访问的 DSH Web Host 服务与可用模型；当前仅支持基础多轮会话，领域工具绑定、并发协同与近期新特性尚未适配，计划后期适配 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
+| **OpenAI Codex（`codex-rs`）** | **规划中** | 计划通过 `codex-rs` 薄拦截层适配 | 尚未合入当前版本；规划先对接官方 `codex app-server` 支持常规远端任务，再基于开源 `codex-rs` 适配并发协同（见下文计划） | 规划中 |
+| **Claude Code CLI** | **已废弃** | 不支持 | 仅保留历史兼容，不再作为默认引擎且不再适配新特性；若旧环境仍需兼容，需在运行 Tolfane 后端的机器安装并完成 CLI 登录或 API 授权 | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
 
 > **OpenCode 版本要求**：后端连接探针会访问 `GET /api/info` 并校验返回版本以 `2.` 开头；使用 `v1.x` 会直接校验失败并报 `OpenCode 2.x is required`。请务必安装当前最新的 `v2.x.x` 版本（例如 `npm i -g @opencode/cli` 或 `curl -fsSL https://opencode.ai/v2/install | bash`）。
 
