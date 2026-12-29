@@ -143,7 +143,7 @@ def test_permission_revoked_before_release(db, preparing, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_inference_is_live_while_files_are_blocked(monkeypatch):
+async def test_session_waits_for_authorized_input_before_prompt(monkeypatch):
     from contextlib import asynccontextmanager
 
     blocked = asyncio.Event()
@@ -155,7 +155,7 @@ async def test_inference_is_live_while_files_are_blocked(monkeypatch):
             reached.set()
             await blocked.wait()
         sequence.append(fn.__name__)
-        return (True, False) if fn is launch._ready else True
+        return True
 
     @asynccontextmanager
     async def input_cut(_):
@@ -166,12 +166,17 @@ async def test_inference_is_live_while_files_are_blocked(monkeypatch):
     original = AsyncMock()
     engine = SimpleNamespace(on_session=original, running=True, interrupt=AsyncMock())
     async with launch.during_inference(engine, "job", "token") as ready:
-        await engine.on_session("sid", "job")
-        await asyncio.wait_for(reached.wait(), 2)
-        assert sequence == []
-        await engine.on_session("sid", "job")
-        blocked.set()
-        await ready()
+        opening = asyncio.create_task(engine.on_session("sid", "job"))
+        try:
+            await asyncio.wait_for(reached.wait(), 2)
+            original.assert_awaited_once_with("sid", "job")
+            assert not opening.done()
+            assert sequence == []
+        finally:
+            blocked.set()
+            await asyncio.wait_for(opening, 2)
+        await asyncio.wait_for(engine.on_session("sid", "job"), 2)
+        await asyncio.wait_for(ready(), 2)
     assert engine.on_session is original and original.await_count == 1
     assert sequence == ["_ready", "_account_for_rules", "_publish"]
 
@@ -184,9 +189,8 @@ async def test_missing_checkpoint_interrupts_pending_engine(monkeypatch):
     monkeypatch.setattr(launch, "run_git_job", fail)
     engine = SimpleNamespace(on_session=AsyncMock(), running=True, interrupt=AsyncMock())
     with pytest.raises(ValueError, match="capture failed"):
-        async with launch.during_inference(engine, "job", "token") as ready:
-            await engine.on_session("sid", "job")
-            await ready()
+        async with launch.during_inference(engine, "job", "token"):
+            await asyncio.wait_for(engine.on_session("sid", "job"), 2)
     engine.interrupt.assert_awaited_once()
 
 
@@ -211,7 +215,7 @@ def test_initial_read_is_scoped_and_never_arms_a_driver(monkeypatch):
     assert launch._ready(*args) is False
     assert not sent
     meta["provision_worktrees"]["files_ready"] = True
-    assert launch._ready(*args) is True
+    assert launch._ready(*args) is False
     assert sent == []
     meta["launch_ready"] = True
     # launch_ready and the immutable checkpoint are committed by separate
@@ -226,7 +230,9 @@ def test_initial_read_is_scoped_and_never_arms_a_driver(monkeypatch):
     meta.pop("launch_ready")
     with pytest.raises(ValueError, match="permission"):
         launch._ready(*args)
-    assert len(sent) == 0
+    monkeypatch.setattr(workspace_service, "user_has_permission", lambda *_: True)
+    assert launch._ready(*args) is True
+    assert not sent
 
 
 @pytest.mark.parametrize("superseded", [False, True])
