@@ -181,6 +181,26 @@ describe('ChatExecutionInput', () => {
     expect(wrapper.emitted('submit')).toBeUndefined()
   })
 
+  it('keeps only the Stop spinner when the engine stops before the interrupt request finishes', async () => {
+    const wrapper = mountInput({ running: true, modelValue: '' })
+    await wrapper.get('.stop-btn').trigger('click')
+    expect(wrapper.emitted('interrupt')).toHaveLength(1)
+    await wrapper.setProps({ interrupting: true, canInterrupt: false })
+    await wrapper.setProps({ running: false })
+
+    expect(wrapper.find('.stop-btn .spin').exists()).toBe(true)
+    expect(wrapper.find('.send-btn').exists()).toBe(false)
+    await wrapper.setProps({ modelValue: 'Next message' })
+    await pressEnter(wrapper)
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    await wrapper.setProps({ interrupting: false })
+    expect(wrapper.find('.stop-btn').exists()).toBe(false)
+    await wrapper.get('.send-btn').trigger('click')
+    expect(wrapper.emitted('submit')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('does not start the pre input collection on Enter while the engine is running', async () => {
     const wrapper = mountInput({
       running: true,

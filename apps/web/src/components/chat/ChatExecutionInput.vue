@@ -142,8 +142,9 @@ function onImagePaste(event: ClipboardEvent) {
   emit('add-images', files)
 }
 const primaryAction = computed(() => {
+  if (props.interrupting) return 'stop'
   if (!props.running) return 'send'
-  return props.steeringJobId && hasInput.value && !props.interrupting ? 'steer' : 'stop'
+  return props.steeringJobId && hasInput.value ? 'steer' : 'stop'
 })
 const canSubmit = computed(() => hasInput.value && primaryAction.value !== 'stop'
   && !props.disabled && !props.sendBlocked && !speechBusy.value
@@ -474,17 +475,14 @@ defineExpose({ resetPreInputForm, focusInput })
         <SpeechInputButton v-if="speechAvailable" ref="speechButtonRef" :disabled="props.disabled || props.running"
           :context-key="props.contextKey || ''" @transcript="insertTranscript" @busy="setSpeechBusy" />
         <button
-          v-if="!props.running && (props.canInterrupt || props.interrupting)"
+          v-if="primaryAction === 'send' && props.canInterrupt"
           type="button"
           class="primary-action-btn stop-btn"
-          :class="{ 'is-interrupting': props.interrupting }"
-          :disabled="props.interrupting"
           :aria-label="props.interruptTitle"
           :title="props.interruptTitle"
           @click="emit('interrupt')"
         >
-          <Loader2 v-if="props.interrupting" :size="16" class="spin" />
-          <Square v-else :size="13" class="stop-icon" />
+          <Square :size="13" class="stop-icon" />
         </button>
         <button
           type="button"
