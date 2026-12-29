@@ -38,7 +38,8 @@ Copy-Item .env.example .env
 | `JWT_SECRET_KEY` | 自己生成并持久保存的随机密钥，替换模板值 |
 | `REDIS_URL`、`REDIS_PASSWORD` | Redis 地址和密码；无认证时密码留空 |
 | `DISTRIBUTED_LOCK_BACKEND` | 模板使用 `redis`；消息撤销等操作依赖它 |
-| `AGENT_BACKEND` | `claude-code`、`opencode` 或 `dsh`，连接方式见下文 |
+| `AGENT_BACKEND` | 默认 `opencode`（需 **OpenCode v2.x 最新版，不兼容 v1.x**）；`dsh` 待适配；`claude-code` 已废弃 |
+| `OPENCODE_SERVER_URL`、`OPENCODE_SERVER_USERNAME`、`OPENCODE_SERVER_PASSWORD` | OpenCode v2.x 服务地址与 HTTP Basic 凭据（模板默认 `http://127.0.0.1:4097`；未启认证时密码留空） |
 
 可用 `python -c "import secrets; print(secrets.token_urlsafe(48))"` 生成 JWT 密钥。不要提交 `.env` 或凭据。
 
@@ -59,13 +60,16 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 ## 配置 Agent
 
-只需配置要使用的后端；模型能否使用取决于对应 Agent 服务的配置和授权。
+当前全部新特性（领域工具绑定、实时表单确认、运行中引导、远程断流恢复与并行开发协同等）均基于 **OpenCode v2.x** 构建；平台初始配置默认使用 `opencode`。模型能否使用取决于对应 Agent 服务的配置和授权。
 
-| Agent | 准备工作 | 环境配置 |
-| --- | --- | --- |
-| Claude Code | 在运行 Tolfane 后端的机器安装并完成登录或 API 授权，确认运行账号能执行 CLI | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
-| OpenCode | 启动可访问的 OpenCode 服务并配置模型、MCP、RAG 与网络策略。平台只传入任务工作树路径 | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
-| DSH | 准备可访问的 DSH 服务与可用模型 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
+| Agent | 状态 | 并发协同支持 | 准备工作 | 环境配置 |
+| --- | --- | --- | --- | --- |
+| **OpenCode** | **默认 / 推荐** | [已支持](#并行开发协同) | 启动 OpenCode v2.x 服务并配置模型、MCP、RAG 和网络策略 | `AGENT_BACKEND=opencode`（默认）、`OPENCODE_SERVER_URL`。启用认证时填写 `OPENCODE_SERVER_USERNAME` 和 `OPENCODE_SERVER_PASSWORD` |
+| **DSH** | **待适配** | 暂不支持（待适配） | 准备可访问的 DSH Web Host 服务与可用模型；当前仅支持基础多轮会话，领域工具绑定、并发协同与近期新特性尚未适配，计划后期适配 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
+| **OpenAI Codex（`codex-rs`）** | **规划中** | 计划适配 | 计划先接入官方 `codex app-server`，再验证并行开发 | 规划中 |
+| **Claude Code CLI** | **已废弃** | 不支持 | 仅保留历史兼容，不再作为默认引擎且不再适配新特性；若旧环境仍需兼容，需在运行 Tolfane 后端的机器安装并完成 CLI 登录或 API 授权 | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
+
+> **OpenCode 版本要求**：后端连接探针会访问 `GET /api/info` 并校验返回版本以 `2.` 开头；使用 `v1.x` 会直接校验失败并报 `OpenCode 2.x is required`。请务必安装当前最新的 `v2.x.x` 版本（例如 `npm i -g @opencode/cli` 或 `curl -fsSL https://opencode.ai/v2/install | bash`）。
 
 模板中的 OpenCode / DSH 地址分别为 `http://127.0.0.1:4097`、`http://127.0.0.1:3080`，需改成实际地址。地址必须能从后端进程访问；容器内的 `127.0.0.1` 指向容器自身。
 
@@ -73,7 +77,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 ### OpenCode / DSH 服务切换
 
-系统配置先验证新地址的连接、认证和协议，通过后保存并推进对应 Agent 的地址版本。后续派发使用新配置，已派发的作业继续关联原执行服务。Tolfane 展示已保存的聊天历史、作业结果和产物，Agent 上下文由 OpenCode 或 DSH 管理。备份、恢复和验证由运维人员在 Agent 侧完成。
+系统配置先验证新地址的连接、认证和协议（OpenCode 会校验 `v2.x` 协议版本；DSH 处于待适配状态），通过后保存并推进对应 Agent 的地址版本。后续派发使用新配置，已派发的作业继续关联原执行服务。Tolfane 展示已保存的聊天历史、作业结果和产物，Agent 上下文由 OpenCode 或 DSH 管理。备份、恢复和验证由运维人员在 Agent 侧完成。
 
 1. **清点未结束作业。** 在原服务上等待作业完成，或请求停止并确认结果。队列中心显示「旧服务不可达，执行结果未知」时，作业记录、已知进度和原服务关联会保留。原服务恢复后先核对结果，确认仍在运行时再停止。确认旧作业已结束或已停止前，同一工作区暂停派发替代作业。其他工作区可以使用新服务。
 2. **按 Agent 备份会话数据。** 以旧实例运行账号和实际部署配置为准，容器部署需核对挂载的持久化卷。
@@ -124,7 +128,7 @@ register_backend(
 
 `AgentSetting` 来自 `app.agents.registration`，`ConfigField` 来自 `app.domains.system_config.services.config_fields`。字段同时用于环境默认值、加密保存、脱敏展示、连接测试与构造参数映射；新增字段无需修改全局 `Settings`。`model_format="provider/model"` 可声明模型标识格式，否则由 Adapter 接收不透明模型名。带凭据热更新逻辑的 Adapter 可通过 `runtime_kwargs` 配置运行实例；配置草稿测试使用独立参数，不覆盖运行配置。
 
-工具绑定必须限制在本次调用，隔离会话权限，并在成功、失败、超时及取消时清理；运行结束后的调用由领域执行器拒绝。领域工具只确认业务产物通过校验，现有业务服务负责落库。新 Adapter 默认声明工具绑定能力，未实现 `bind_tools` 会在注册时失败。既有 DSH 与 Mock 明确声明不支持领域工具绑定，普通会话仍可使用；OpenCode 当前采用本机 MCP 与独立目录，保留其同机部署限制。
+工具绑定必须限制在本次调用，隔离会话权限，并在成功、失败、超时及取消时清理；运行结束后的调用由领域执行器拒绝。领域工具只确认业务产物通过校验，现有业务服务负责落库。新 Adapter 默认声明工具绑定能力，未实现 `bind_tools` 会在注册时失败。既有 DSH（待适配）与 Mock 明确声明不支持领域工具绑定，普通会话仍可使用；OpenCode v2.x 当前支持本机直连 MCP 及经 `workspace-agent` 中继的托管目录 MCP 接入。
 
 接入回归可参考 [原生 Adapter 契约测试](tests/agents/test_tool_registration.py)，其中验证了注册后执行现有领域回合、校验修正、重复提交、并发隔离、退出撤销，以及配置保存和连接草稿隔离。
 
@@ -150,7 +154,14 @@ LOCAL_RESOURCES_ALLOWED_NETWORKS=<允许访问的客户端网段>
 
 ### 并行开发协同
 
-[联合开发部署要求](../workspace-agent/README.md#opencode-联合开发)只包括 XFS 工作树和普通管理凭证。平台不安装或检查 OpenCode 插件，不接管 Agent 工具，也不控制 Agent 网络或容器网络。用户在同一工作区启动多个任务后，节点为每个任务准备独立工作树，在轮次结束时核对写集、基线和交付许可。本地协同只接收该任务获准交付的版本。
+参照[执行节点部署要求](../workspace-agent/README.md#opencode-联合开发)准备 Linux XFS 工作树。OpenCode 使用自己的网络和容器配置，平台不安装插件或拦截工具。普通云端任务在各自的目录中运行，节点在轮次结束或显式检查点核对写集和基线。开启本地协同后，当前窗口只接收该任务获准交付的版本。
+
+#### 后续 `codex-rs`（OpenAI Codex）支持计划
+
+计划分两阶段接入 OpenAI Codex。
+
+1. **阶段 1：常规远端任务接入（`codex app-server`）** — 以 `codex app-server --listen ws://`（远端 `wss://` + 令牌鉴权）的双向 JSON-RPC 2.0 协议实现 `REMOTE_SESSION` Adapter，支持多会话多目录（`thread/start`）、流式回合（`turn/start`）、运行中引导（`turn/steer`）、中断（`turn/interrupt`）、会话分支（`thread/fork`）与工具审批。
+2. **并行开发**。对接独立工作树，在轮次边界核对任务的实际变更，验证基线同步、冲突验收和独立交付。
 
 普通工作树和 XFS 可分别运行下列控制面集成测试。测试会为每个用例启动临时 Rust 节点，Linux 的 XFS 测试还需指定 `TEST_XFS_ROOT`。
 
@@ -236,7 +247,7 @@ Celery 与计划调度尚未实现，也未安装相应依赖。接入时需要�
 | 现象 | 优先检查 |
 | --- | --- |
 | API 启动或就绪检查失败 | 虚拟环境、依赖、`DB_*` 配置、迁移版本，以及 Redis 是否可访问 |
-| Agent 无法执行 | CLI 是否对服务运行账号可用；远端 URL、认证和模型是否正确 |
+| Agent 无法执行 | 确认 OpenCode 为 `v2.x.x` 最新版（勿用 `v1.x`）、远端 URL、HTTP Basic 认证与模型是否正确；若使用历史兼容的 Claude CLI 则核对运行账号权限 |
 | 前端请求失败或 404 | API 是否为当前代码启动；Web 开发代理 `VITE_DEV_API_TARGET`，桌面端的服务器地址配置 |
 | 跨域请求被拒绝 | `CORS_ORIGINS` 是否包含实际前端来源 |
 | 新的环境配置没有生效 | 是否重启服务；Docker 是否重新创建容器；系统配置是否已有覆盖值 |

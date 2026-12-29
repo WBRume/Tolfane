@@ -1,4 +1,4 @@
-<!-- Workspace-level agent backend selection (claude-code / opencode / dsh). -->
+<!-- Workspace-level agent backend selection (opencode default / dsh pending / claude-code deprecated). -->
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -69,6 +69,16 @@ const dirty = computed(() => {
         <div class="info-box mt-4">
           <Info class="w-4 h-4 flex-shrink-0" />
           <span>{{ t('settings.agent.sticky_note') }}</span>
+        </div>
+
+        <div v-if="vm.selectedStatus.value === 'deprecated'" class="warning-box mt-4">
+          <Info class="w-4 h-4 flex-shrink-0" />
+          <span>{{ t('settings.agent.deprecated_warning') }}</span>
+        </div>
+
+        <div v-if="vm.selectedStatus.value === 'pending'" class="warning-box mt-4">
+          <Info class="w-4 h-4 flex-shrink-0" />
+          <span>{{ t('settings.agent.pending_warning') }}</span>
         </div>
 
         <div v-if="!vm.supportsResume.value" class="warning-box mt-4">

@@ -133,7 +133,7 @@ const router = useRouter()
           </div>
           <div class="node-card card-core">
             <div class="card-title"><Terminal class="w-4 h-4 text-sky-600" /> 多引擎会话调度器 (Agent Registry)</div>
-            <div class="card-desc">统一驱动 Claude Code CLI、OpenCode Server 与 DSH · 归一化工具事件与 Token 统计</div>
+            <div class="card-desc">默认驱动 OpenCode v2 Server（DSH 待适配 · Claude Code CLI 已废弃）· 归一化工具事件与 Token 统计</div>
           </div>
           <div class="node-card card-core">
             <div class="card-title"><Plug class="w-4 h-4 text-cyan-600" /> MCP 领域工具执行器 (Domain Tools)</div>

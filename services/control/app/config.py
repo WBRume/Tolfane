@@ -163,15 +163,17 @@ class Settings(BaseSettings):
     FRONTEND_BASE_URL: str = ""
 
     # ── Agent Backend ──
-    AGENT_BACKEND: str = "claude-code"  # claude-code | opencode | dsh | mock
+    # 默认使用 OpenCode v2.x（需 v2.x.x 最新版，不兼容 v1.x）；
+    # dsh 尚未适配近期新特性（待适配）；claude-code 已废弃，仅保留历史兼容。
+    AGENT_BACKEND: str = "opencode"  # opencode | dsh | claude-code | mock
     OPENCODE_SERVER_URL: str = "http://127.0.0.1:4097"
-    # 服务端 OpenCode serve 的 HTTP Basic 认证凭据。启动时设置了
+    # 服务端 OpenCode v2.x serve 的 HTTP Basic 认证凭据。启动时设置了
     # OPENCODE_SERVER_PASSWORD（例如绑定 0.0.0.0 时）就必须在此同步配置；
     # 密码留空表示服务端未启用认证。
     OPENCODE_SERVER_USERNAME: str = "opencode"
     OPENCODE_SERVER_PASSWORD: str = ""
-    # DSH 会话持久化根（空 = 跟随 dsh 默认 ~/.dsh/sessions）；
-    # Web Host fork 读取与写入都指向该目录树
+    # DSH Web Host（待适配：基础会话可用，领域工具与近期新特性计划后期适配）
+    # 会话持久化根（空 = 跟随 dsh 默认 ~/.dsh/sessions）；Web Host fork 读取与写入都指向该目录树
     DSH_SESSION_ROOT: str = ""
     # DSH Web Host 服务地址（`dsh web --no-open --port N` 启动）。
     # dsh 仅支持 Web Host server 模式，不再存在 headless CLI 回退。
@@ -182,10 +184,10 @@ class Settings(BaseSettings):
     DSH_BROWSER_TOKEN: str = ""
     DSH_BROWSER_COOKIE: str = ""
 
-    # ── Claude CLI Bridge ──
+    # ── Agent Execution & Legacy Claude Code CLI（claude-code 已废弃） ──
     AGENT_CLI_MODE: str = "real"  # "mock" or "real"
-    CLAUDE_CLI_PATH: str = "claude"
-    CLAUDE_CLI_TIMEOUT: int = 300  # legacy compatibility only
+    CLAUDE_CLI_PATH: str = "claude"  # deprecated: legacy claude-code CLI compatibility only
+    CLAUDE_CLI_TIMEOUT: int = 300  # deprecated: legacy compatibility only
     AGENT_STARTUP_TIMEOUT_SECONDS: int = 60
     # Supervisor-side attach timeout for on_process_started (real DB attach).
     # Must not exceed the outer startup watchdog; 0 disables it (legacy).

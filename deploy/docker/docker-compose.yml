@@ -4,7 +4,7 @@
 #   docker compose up -d --build
 #
 # 拓扑：PostgreSQL + Redis + API（单副本）+ Web（Nginx）+ 一次性迁移
-# 注意：api 严禁扩副本 —— 依赖进程内运行态与 CLI 会话状态。
+# 注意：api 严禁扩副本 —— 依赖进程内运行态与 Agent 会话状态。
 
 services:
   postgres:
@@ -106,8 +106,8 @@ services:
         target: ${TASK_EVIDENCE_ATTACHMENT_ROOT:-/app/storage/task-evidence-attachments}
       - ./volumes/tmp:/app/tmp
       - ./volumes/logs:/app/logs
-      # Claude CLI 登录态。若改用 API Key，删除此挂载并在 .env 配 ANTHROPIC_API_KEY
-      - ./volumes/claude:/root/.claude
+      # [已废弃] Claude Code CLI 历史兼容登录态挂载（默认使用外部 OpenCode v2.x 服务，无需此挂载）
+      # - ./volumes/claude:/root/.claude
       # 控制面独立的 Skill 导入凭据
       # - ./volumes/ssh:/root/.ssh:ro
     depends_on:

@@ -100,6 +100,8 @@ async def run_provision_job(service, job_id):
     from contextlib import ExitStack
     from unittest.mock import patch
 
+    from sqlalchemy.pool import StaticPool
+
     from app.domains.ai.services.jobs import queue_runner, registry
     from app.domains.workspace_collaboration import prewarm
     from tests.ai.jobs.ai_job_test_utils import patched_ai_job_db
@@ -107,6 +109,8 @@ async def run_provision_job(service, job_id):
     factory = service.SessionLocal
     with factory() as db:
         key = db.get(AiJob, job_id).queue_key
+        bind = db.get_bind()
+        shared_connection = isinstance(getattr(getattr(bind, "engine", bind), "pool", None), StaticPool)
     state = _active_provision_runs.get(factory)
     if state is None:
         stack = ExitStack()
@@ -114,12 +118,17 @@ async def run_provision_job(service, job_id):
         stack.enter_context(patch("app.database.SessionLocal", factory))
         stack.enter_context(patch.object(registry.runtime, "shutting_down", False))
         stack.enter_context(patch.object(registry.runtime, "schedule_queue", lambda *_args: None))
+        deferred_prewarm: list[str] = []
+        if shared_connection:
+            # StaticPool shares one SQLite connection across threads; running
+            # prewarm concurrently can roll back an in-flight job finalizer.
+            stack.enter_context(patch.object(prewarm, "schedule", deferred_prewarm.append))
 
         async def no_broadcast(*_args):
             pass
 
         stack.enter_context(patch("app.domains.ai.services.jobs.publishing.broadcast_job_payload", no_broadcast))
-        state = [stack, 0]
+        state = [stack, 0, deferred_prewarm]
         _active_provision_runs[factory] = state
     state[1] += 1
     try:
@@ -130,6 +139,9 @@ async def run_provision_job(service, job_id):
             # Drain the single review worker while its session factory and
             # temporary object store are still alive, including on failures.
             try:
+                for task_id in state[2]:
+                    if prewarm._pending.acquire(blocking=False):
+                        prewarm._warm(task_id)
                 prewarm._worker.submit(lambda: None).result(timeout=30)
             finally:
                 state[0].close()

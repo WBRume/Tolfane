@@ -24,6 +24,7 @@ class BackendRegistration:
     runtime_factory: Callable[[], Any] | None = None
     probe_scope: Literal["connection", "binary", "simulation"] = "connection"
     model_format: Literal["opaque", "provider/model"] = "opaque"
+    status: Literal["active", "pending", "deprecated"] | None = None
 
 
 def agent_config_fields() -> tuple[ConfigField, ...]:
@@ -38,7 +39,10 @@ def agent_config_fields() -> tuple[ConfigField, ...]:
             "select",
             tuple(registrations),
             option_labels=tuple((name, entry.label) for name, entry in registrations.items()),
-            hint="作用：新会话默认使用的 Agent 引擎。前提：引擎已配置且可连通；工作区可以覆盖此选择。",
+            hint=(
+                "作用：新会话默认使用的 Agent 引擎（默认且推荐 OpenCode v2.x 最新版，不兼容 v1.x）。"
+                "前提：引擎已配置且可连通；工作区可以覆盖此选择。DSH 待适配新特性，Claude Code CLI 已废弃。"
+            ),
         ),
         *(
             setting.field

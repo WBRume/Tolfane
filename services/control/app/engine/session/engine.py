@@ -157,9 +157,8 @@ class TaskAgentEngine:
         """根据配置创建当前任务引擎使用的 Agent backend。
 
         backend_name 由调用方传入（任务粘性/工作区配置）；
-        为空时回退全局 .env AGENT_BACKEND（默认 claude-code）。
-        统一走 selection 工厂：claude-code 双接口、opencode/dsh 走适配层，
-        dsh 在配置 DSH_SERVER_URL 时自动切 Web Host server 模式。
+        为空时回退全局 .env AGENT_BACKEND（默认 opencode）。
+        统一走 selection 工厂：opencode 为默认主力后端，dsh 待适配新特性，claude-code 已废弃仅保留历史兼容。
         """
         from app.agents.selection import create_agent_backend_by_name
 

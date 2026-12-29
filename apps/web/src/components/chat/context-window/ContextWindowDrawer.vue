@@ -104,9 +104,9 @@ const formatDuration = (value?: number | null): string => {
 }
 
 const AGENT_BACKEND_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code CLI',
-  opencode: 'OpenCode (Server)',
-  dsh: 'DSH (JSON-RPC)',
+  opencode: 'OpenCode v2 (Server)',
+  dsh: 'DSH (Web Host · 待适配)',
+  'claude-code': 'Claude Code CLI（已废弃）',
   mock: 'Mock CLI',
 }
 

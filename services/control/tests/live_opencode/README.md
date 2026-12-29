@@ -8,7 +8,7 @@
 python -m tests.live_opencode.verify_recovery --run-live
 ```
 
-默认读取 `services/control/.env` 中的 OpenCode 地址、HTTP 认证，以及服务端默认模型。
+默认读取 `services/control/.env` 中的 OpenCode v2.x（需最新 `v2.x.x` 版本，不兼容 `v1.x`）地址、HTTP 认证，以及服务端默认模型。
 可用 `--model provider/model` 指定模型，或用 `--cases sse_disconnect restart_running` 选择场景。
 普通 pytest 不会自动收集或运行这些脚本。
 

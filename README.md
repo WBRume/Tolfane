@@ -9,11 +9,13 @@
   <img alt="FastAPI 0.115.6" src="https://img.shields.io/badge/FastAPI-0.115.6-009688?logo=fastapi&amp;logoColor=white">
   <img alt="Vue 3.5" src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&amp;logoColor=white">
   <img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&amp;logoColor=white">
+  <img alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-000000?logo=rust&amp;logoColor=white">
   <img alt="Node.js 22.12+" src="https://img.shields.io/badge/Node.js-22.12%2B-5FA04E?logo=nodedotjs&amp;logoColor=white">
   <img alt="PostgreSQL 18" src="https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&amp;logoColor=white">
 </p>
 
 <p align="center">
+  <img alt="Default Agent: OpenCode v2.x" src="https://img.shields.io/badge/Agent-OpenCode%20v2.x-0EA5E9">
   <img alt="Status: internal preview" src="https://img.shields.io/badge/status-internal%20preview-yellow">
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue"></a>
 </p>
@@ -32,11 +34,18 @@
 
 Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平台，将需求审阅、资产白板、多人任务会话、本地 IDE 协同、多人并行验收与排障沉淀整合在同一套工作流中。
 
-支持 **Web 和 Tauri 2 桌面端**；统一接入 **Claude Code、OpenCode、DSH**（支持扩展新 Agent）。
+支持 **Web 和 Tauri 2 桌面端**；默认以 **OpenCode v2.x**（Server 模式）作为主力底层引擎（当前全部新特性均基于 OpenCode v2.x 构建，支持扩展新 Agent）。
+
+| Agent 后端 | 状态 | 版本 / 运行模式 | 常规任务与新特性 | 并行开发 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| **OpenCode** | **默认 / 推荐** | v2.x · Server 模式 | 完整支持 | **已支持** | 每个任务在独立目录开发，执行节点在轮次结束或显式检查点核对变更 |
+| **DSH** | **待适配** | Web Host 模式 | 仅基础多轮会话 | 暂不支持（待适配） | 领域工具绑定、并发协同与近期新特性尚未适配，计划后期补充 |
+| **OpenAI Codex（`codex-rs`）** | **规划中** | `codex app-server` | 计划接入 | 计划适配 | 计划接入常规任务后再验证并行开发 |
+| **Claude Code CLI** | **已废弃** | 本地 CLI 子进程 | 仅历史兼容 | 不支持 | 不再作为默认引擎，不适配新特性，不建议新部署使用 |
 
 > **项目状态**：当前为开发中的内部预览项目，适合小团队试用与功能验证，尚不保证生产环境的完整性和稳定性。
 >
-> **Agentic 实现说明**：当前很多功能直接调用 Claude Code、OpenCode、DSH 等底层编码 Agent，主要通过提示词和流程串联验证业务流程，尚未按完整的 Agent 架构建设。面向真实业务场景，应按业务职责设计独立的专用 Agent，按需调用底层编码 Agent 的执行能力。
+> **Agentic 实现说明**：当前很多功能直接调用 **OpenCode v2.x** 等底层编码 Agent，主要通过领域工具、提示词和流程串联验证业务流程，尚未按完整的 Agent 架构建设。面向真实业务场景，应按业务职责设计独立的专用 Agent，按需调用底层编码 Agent 的执行能力。
 
 ---
 
@@ -49,7 +58,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 ### 本地 IDE 协同与并行开发
 - **本地协同**：桌面端连接服务端任务，继续在本机 IDE 改代码并按需交接、接收结果、备份处理冲突，支持从 Diff 一键跳转 **VS Code / IntelliJ IDEA / PyCharm** 指定行。
-- **并行开发与专家验收**：多人并行改动同一仓库分支时，后台持续联合验证且各自仍只交付独立改动；出现业务互斥或跨文件行为偏差时，路由专家在「冲突验收」中选型或定标，确认后自动续跑对齐。
+- **并行开发与专家验收**。普通云端任务自动参加同仓库、同分支的碰撞检查。各任务在独立目录开发，轮次结束后按封存版本试合。争议可在「冲突验收」中裁决，由相关任务在下一轮按结论继续。跨业务行为仍需研发和项目测试验证。
 
 ### 问题定位与桌面体验
 - **排障与经验沉淀**：匹配诊断规程分阶段推进排查并人工审批，将排障过程归档为结构化案例并提炼可复用规程。
@@ -86,7 +95,6 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 | [services/workspace-agent](services/workspace-agent/README.md) | Rust 执行节点，管理 Git、工作区、联合开发和独立交付 |
 | [crates/workspace-core](crates/workspace-core) | 桌面和节点共用的文件路径、技能与会话处理 |
 | [contracts](contracts) | 跨端数据结构、校验规则和节点命令 |
-| [services/workspace-agent](services/workspace-agent) | 任务工作树、基线核对和独立交付校验 |
 
 [执行节点重构与实机验收](docs/architecture/workspace-agent-delivery.md) 收录模块边界、构建检查、XFS 实测和客户端验收记录。
 
@@ -96,23 +104,24 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 ### 本机开发
 
-准备 **Python 3.10+、Node.js 22.12+、PostgreSQL 18（`pg_jieba`、`pgvector`）、Redis、Git**，以及至少一个可用 Agent（Claude Code / OpenCode / DSH）。
+准备 **Python 3.10+、Rust stable、Node.js 22.12+、PostgreSQL 18（`pg_jieba`、`pgvector`）、Redis、Git**，以及 **OpenCode v2.x（请安装当前最新 `v2.x.x` 版本，勿使用 `v1.x`）**。
 
-1. 按[后端启动指南](services/control/README.md#首次启动)准备数据库与 Redis、执行迁移并启动单进程 API。
-2. 在新终端启动前端：
+1. 启动 **OpenCode v2.x** 服务端（如 `opencode serve`）并配置可用模型。
+2. 按[后端启动指南](services/control/README.md#首次启动)准备数据库与 Redis、配置 `.env`（默认 `AGENT_BACKEND=opencode`，核对 `OPENCODE_SERVER_URL` 与认证凭据）、执行迁移并启动执行节点与单进程 API。
+3. 在新终端启动前端：
 
    ```powershell
    npm ci
    npm run dev
    ```
 
-3. 访问 [http://localhost:5173](http://localhost:5173) 注册登录（首个账号为管理员），在系统配置完成 Agent 连接校验即可使用。
+4. 访问 [http://localhost:5173](http://localhost:5173) 注册登录（首个账号为管理员），在系统配置完成 OpenCode v2.x 连接校验即可使用。
 
 > 使用本机 Agent 资源、本地协同、任务浮窗或绘图板时，将 `npm run dev` 换为 `npm run dev:desktop`。桌面端使用系统 WebView，文件、窗口、Git、离线识别调度和本地协同由 Rust 执行。打包执行 `npm run build:desktop -- --bundles nsis`。构建与验收见[前端与桌面指南](apps/web/README.md)。
 
 ### Docker 部署
 
-按 [Docker 部署指南](deploy/docker/README.md)启动 PostgreSQL 18、Redis、单进程 API 与 Nginx Web，默认访问 [http://localhost:8080](http://localhost:8080)；Agent 连接与远程执行节点按文档单独配置。
+按 [Docker 部署指南](deploy/docker/README.md)启动 PostgreSQL 18、Redis、执行节点、单进程 API 与 Nginx Web，默认访问 [http://localhost:8080](http://localhost:8080)；默认 Agent 为外部 **OpenCode v2.x** 服务，按文档配置可达地址与认证凭据即可。
 
 ---
 
@@ -132,6 +141,11 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 ## 当前边界
 
+- **Agent 后端支持范围**：当前全部新特性均基于 **OpenCode v2.x（最新 v2.x.x 版本，不兼容 v1.x）** 开发；**DSH** 处于**待适配**状态，计划后期适配；**Claude Code CLI** 已**废弃**，仅保留历史兼容，不建议新部署启用。
+- **并行开发支持范围**。当前已验证 OpenCode v2.x。DSH 待适配，Claude Code CLI 已废弃。
+- **后续 `codex-rs`（OpenAI Codex）支持计划**：计划分两阶段接入官方开源 Rust 版 Codex（`openai/codex` / `codex-rs`，Apache-2.0）：
+  1. **常规远端任务接入**：通过 `codex app-server --listen ws://`（双向 JSON-RPC 2.0）以 `REMOTE_SESSION` 模式接入多轮会话、运行中引导（`turn/steer`）、中断、分支（`thread/fork`）与审批。
+  2. **并行开发适配**。使用执行节点提供的独立任务目录，在稳定检查点核对写集、基线和交付版本。
 - **本地协同与本机资源依赖桌面端**：浏览器支持服务端任务、差异审阅与冲突验收；本地协同仅适用于服务器研发任务，本机 Agent 资源需在桌面端配合内网配置启用，见[本机 Agent 资源](services/control/README.md#本机-agent-资源)。
 - **并行开发协同部署要求**：需配置独立的 Linux 执行节点和 XFS Reflink 工作树，详见[并行开发协同](services/control/README.md#并行开发协同)。Agent 的网络、MCP、RAG 与容器策略由 Agent 部署侧配置。
 - **诊断规程仅保留分析指引**：仅提供分析指引与分阶段人工审批，不包含独立物理实验执行器。

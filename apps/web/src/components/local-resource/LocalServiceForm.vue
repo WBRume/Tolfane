@@ -384,7 +384,7 @@ const steps = [
       <AlertTriangle class="w-5 h-5 flex-shrink-0" />
       <div>
         <strong>当前引擎暂不支持本地资源</strong>
-        <p>支持 OpenCode serve 与 DSH web/host 引擎，当前工作区引擎为 {{ engine || '未知' }}，暂不支持本地资源。</p>
+        <p>支持 OpenCode v2 serve 与 DSH Web Host（待适配）引擎，当前工作区引擎为 {{ engine || '未知' }}，暂不支持本地资源。</p>
       </div>
     </div>
 

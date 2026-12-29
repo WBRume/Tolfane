@@ -365,7 +365,7 @@
     "showcase_bottom": {
       "items": [
         { "kicker": "全端支持", "value": "Web · Tauri 2" },
-        { "kicker": "多引擎调度", "value": "Claude Code · OpenCode · DSH" },
+        { "kicker": "多引擎调度", "value": "OpenCode v2 · DSH (待适配)" },
         { "kicker": "桌面运行时", "value": "纯 IPC 通道 · 无端口占用" },
         { "kicker": "可信工具链", "value": "MCP · OpenAPI · SenseVoice" }
       ]
@@ -707,9 +707,11 @@
       "default_tag": "全局默认",
       "no_resume_tag": "不支持会话恢复",
       "loading": "正在加载 Agent 配置…",
-      "desc_claude_code": "Claude Code CLI 子进程模式，支持会话恢复与本地上下文快照复制。",
-      "desc_opencode": "OpenCode Server 模式，会话上下文保存在服务端，支持会话恢复。",
-      "desc_dsh": "DSH（DeepSeek Harness）JSON-RPC / Web Host 模式，支持会话恢复、工具事件、Token 用量统计与多轮会话。",
+      "desc_claude_code": "【已废弃】Claude Code CLI 本地子进程模式，仅保留历史兼容，不再作为默认引擎，不建议新部署使用。",
+      "desc_opencode": "默认推荐。需 OpenCode v2.x（当前最新 v2.x.x 版本，不兼容 v1.x）Server 模式；当前全部新特性（领域工具、实时交互表单、运行中引导、断流恢复与并行开发协同等）均基于此构建。",
+      "desc_dsh": "【待适配】DSH（DeepSeek Harness）Web Host 模式，当前仅支持基础多轮会话、工具事件与 Token 用量统计；领域工具与近期新特性尚未适配，计划后期适配。",
+      "deprecated_warning": "该引擎已废弃，不再适配新特性；新部署与新工作区建议统一使用 OpenCode v2.x。",
+      "pending_warning": "该引擎暂未适配领域工具与并行开发等近期新特性，计划后期适配；如需完整功能，建议使用 OpenCode v2.x。",
       "sticky_note": "切换引擎只对新建任务与新的文档基线生效；已在执行中的任务、已建立的基线及评审线程会继续保持原有引擎，以保证上下文连续。",
       "no_resume_warning": "该引擎不支持会话恢复：多轮对话每轮都会重新读取上下文，可能消耗更多时间与 Token。",
       "save": "保存配置",
@@ -5346,8 +5348,8 @@
       "github": "GitHub 认证",
       "callbacks": "回调与授权",
       "engine": "默认引擎",
-      "opencode": "OpenCode Server",
-      "dsh": "DSH Web Host"
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH Web Host（待适配）"
     },
     "empty_secret": "尚未配置凭据",
     "secret_keep": "保留当前凭据",
@@ -5385,9 +5387,9 @@
       "semantic": "语义 / 向量检索",
       "lexical": "远程关键词检索",
       "github": "GitHub",
-      "claude-code": "Claude Code",
-      "opencode": "OpenCode Server",
-      "dsh": "DSH Web Host",
+      "claude-code": "Claude Code CLI（已废弃）",
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH Web Host（待适配）",
       "mock": "模拟引擎",
       "unavailable": "不可用"
     }

@@ -126,7 +126,7 @@ cat "/proc/$pid/cgroup"
 
 ## OpenCode 联合开发
 
-1. 将数据根放在独立 XFS 路径，如 `/data/workspace-agent`，核实卷启用了 `reflink=1`。节点只验证存储能力、任务路径和输入快照，不创建 Agent 容器，也不修改 Agent 的网络命名空间。
+1. 使用 OpenCode v2.x。将数据根放在启用了 Reflink 的独立 XFS 路径，设置 `WORKSPACE_STORAGE_STRATEGY=xfs_reflink`。可用 `findmnt -T /data/workspace-agent` 和 `xfs_info /data/workspace-agent` 核对实际挂载点与 `reflink=1`。
 2. 控制面为每个任务准备独立的 `joint-work/<task>` 工作树，并在轮次结束或显式检查点扫描实际文件写集。扫描会拒绝符号链接、硬链接、保留控制文件、越界路径和不稳定文件，封存内容哈希后才允许进入交付评估。
 3. OpenCode 按自己的部署配置运行。模型、MCP、RAG、联网搜索、代理和容器网络由 OpenCode 服务或自定义 Agent Runner 决定。平台只向它传入该任务的工作树路径和普通任务权限，不检查插件状态、不注入工具凭证，也不代理工具请求。
 4. 多任务检查基于文件、符号、基线和真实写集建立碰撞子图。无重叠任务可以独立交付，重叠任务进入交付评估和专家裁决。审批只产生版本化结论，后续轮次重新准备该任务自己的工作树，其他任务不会被写入。
@@ -155,7 +155,7 @@ printf 'Authorization: Bearer %s\n' "$WORKSPACE_AGENT_TOKEN" |
 - `/files/{task}/...` 使用流式对象、资产或副本传输。领域中继使用 `/relays/{id}` 和短期 `/tools/{id}` 凭证。管理凭证与领域回调凭证不能混用。
 - Git 支持白名单内的 HTTPS、HTTP、SSH、Git 协议及本机 `imports/` 内仓库。优先使用 SSH 或 HTTPS。SSH 主机指纹需提前通过可信渠道核对并配置到服务账号的 `known_hosts`。使用 SSH 密钥或凭证助手，禁止在仓库地址嵌入密码、HTTP 用户信息或查询令牌。自动重定向、Git 地址重写、越界链接、LFS 和 Git 子模块会被拒绝。
 - 节点将操作回执、任务状态、工作区绑定和仓库代际路由写入 `node/store.sqlite3`，采用 WAL。备份时先停止接入并优雅停止服务，整体保存同一数据根，包括 SQLite 文件、Git 对象、工作树和快照。恢复时保留原绝对路径、策略和节点 ID。切勿在运行中手工删除仓库、索引、锁文件或 WAL。
-- `repos/` 保存共享裸库，`templates/` 保存 XFS 模板，`tasks/` 是各任务独立工作树，`joint-work/` 是联合视图。休眠将 HEAD、暂存树和原始工作区内容分开保存，任务根额外文件压缩到 `cold/`。`snapshots/` 保存撤回与更新候选，`objects/` 和 `assets/` 保存内容对象与原件。
+- `repos/` 保存共享裸库，`templates/` 保存 XFS 模板，`tasks/` 保存各任务的工作树，`joint-work/<task>` 是仅供对应 Agent 使用的开发目录。休眠将 HEAD、暂存树和原始工作区内容分开保存，任务根额外文件压缩到 `cold/`。`snapshots/` 保存撤回与更新候选，`objects/` 和 `assets/` 保存内容对象与原件。
 - 控制面通过 `node.collect` 定期提交绑定仓库、固定提交和资产引用。节点只接受更高版本的引用。引用超过 2 小时未刷新时推迟仓库整理和失效资产清理。轻维护合并小包，重整理校验独立新库后切换路由。活跃工作树继续使用旧库，休眠任务与撤回引用迁移后再次核对，旧库无引用才可回收。
 - `node.stats` 的目录占用通过有时限的后台扫描刷新，首次响应可为 `scanning`。XFS 共享模板和工作树只统计数量，实际剩余容量看 `capacity.free_bytes`。检查 `gc.deferred_reason`、`repositories` 与 `hibernate_retries` 定位让路、旧库保留或休眠失败。`node.purge_expired` 仅清理过期回收站和可释放预览。保留时间、CPU 和 I/O 阈值见环境模板。
 

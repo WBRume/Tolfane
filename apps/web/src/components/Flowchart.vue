@@ -184,7 +184,7 @@ onMounted(() => {
           <div class="flow-line" style="height: 40px;"></div><div class="flow-arrow"></div>
 
           <div class="node-card node-ai bg-ai-half glow-ai">
-            <div class="node-header txt-ai"><Terminal class="w-5 h-5" /> 多引擎 AI (Claude / OpenCode / DSH)：受控协作编码</div>
+            <div class="node-header txt-ai"><Terminal class="w-5 h-5" /> 多引擎 AI (OpenCode v2 默认 / DSH 待适配)：受控协作编码</div>
             <div class="node-desc">MCP 2026 强类型工具 · 运行中追加引导 · 思考胶囊、CLI 悬浮卡与计划快照高亮</div>
           </div>
           <div class="flow-line" style="height: 40px;"></div><div class="flow-arrow"></div>
