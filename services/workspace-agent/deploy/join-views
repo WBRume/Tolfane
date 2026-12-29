@@ -1,0 +1,16 @@
+#!/bin/sh
+# Installed root:root, mode 0755. Only systemd calls this launcher with
+# administrator-supplied absolute executable paths. Drop privileges before
+# exec, including when the unit uses a privileged ExecStart prefix.
+set -eu
+unit=traceforge-views.service
+pid=$(/usr/bin/systemctl show -p MainPID --value "$unit")
+case "$pid" in ''|0|*[!0-9]*) exit 1;; esac
+uid=$(/usr/bin/id -u traceforge)
+gid=$(/usr/bin/id -g traceforge)
+test "$uid" != 0
+test "$gid" != 0
+test "$(/usr/bin/stat -c %u "/proc/$pid")" = "$uid"
+test -S /run/traceforge-views/control
+exec /usr/bin/nsenter --mount="/proc/$pid/ns/mnt" --wdns=/data/traceforge \
+    --setgid "$gid" --setuid "$uid" -- /usr/bin/setpriv --no-new-privs "$@"

@@ -1,19 +1,23 @@
 //! Immutable per-author deltas over a pinned Git inventory. Only a checked
 //! author delta can be installed; the disposable joint view is never exported.
+mod alignment;
 mod compose;
 mod delivery;
 mod document;
 mod editorial;
-mod inspection;
+mod integration;
+pub(crate) mod launch;
 mod opinion;
 mod ownership;
+#[cfg(target_os = "linux")]
+mod private_git;
 mod proof;
 mod review;
 mod sessions;
+mod shadow;
 mod syntax;
 #[cfg(test)]
 mod tests;
-mod tools;
 mod trees;
 mod trial;
 #[cfg(target_os = "linux")]
@@ -44,7 +48,7 @@ fn id(s: &str) -> Result<&str> {
 fn field<'a>(v: &'a Value, name: &str) -> Result<&'a str> {
     v[name].as_str().context("Missing field")
 }
-fn digest<T: Serialize + ?Sized>(value: &T) -> String {
+pub(crate) fn digest<T: Serialize + ?Sized>(value: &T) -> String {
     // Python and Rust sign exactly the same sorted, ASCII-escaped inventory.
     let raw = serde_json::to_string(value).expect("serializable inventory");
     if raw.bytes().all(|x| x < 127) {
@@ -110,30 +114,6 @@ struct Prepare {
     rules: Vec<Value>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
-struct Seen {
-    entry: Option<Blob>,
-    independent: Option<String>,
-}
-#[derive(Clone, Serialize, Deserialize, Default)]
-struct Call {
-    id: String,
-    request: String,
-    replacement: Value,
-    tool: String,
-    path: String,
-    vector: String,
-    base: String,
-    expected: Option<Blob>,
-    previous: Option<Blob>,
-    command: Option<String>,
-    cwd: String,
-    outputs: Option<Set<String>>,
-    output_hash: Option<String>,
-    exit: Option<i64>,
-    started: i64,
-    advanced: bool,
-}
-#[derive(Clone, Serialize, Deserialize, Default)]
 struct Author {
     id: String,
     job: String,
@@ -146,24 +126,28 @@ struct Author {
     base: String,
     head: String,
     installed: String,
-    input: String,
     delta: Delta,
-    view: Delta,
     installed_delta: Delta,
     positions: Positions,
-    private: Set<String>,
     links: Set<String>,
     observed: Set<String>,
-    seen: Map<String, Seen>,
-    clashes: Map<String, Value>,
+    seen: Map<String, Blob>,
     proposals: Map<String, Value>,
+    stacked_parent: Option<StackedParent>,
+    turns: u64,
+    first_seal: i64,
     rules: Vec<Value>,
     failed: Set<String>,
-    conflicts: Map<String, usize>,
-    blocked: bool,
     open: bool,
     participating: bool,
-    call: Option<Call>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+struct StackedParent {
+    task: String,
+    head: String,
+    overlay: Delta,
+    view: Delta,
+    commits: Map<String, String>,
 }
 impl Author {
     fn work(&self, node: &Node) -> Result<PathBuf> {
@@ -174,7 +158,6 @@ impl Author {
     }
     fn save(&self, node: &Node) -> Result<()> {
         node.put(AUTHOR, &self.id, &serde_json::to_value(self)?)?;
-        sessions::notify(node, self);
         Ok(())
     }
     fn lookup(node: &Node, key: &str) -> Result<Self> {
@@ -191,11 +174,7 @@ impl Author {
         Ok(a)
     }
     fn baseline(&self, node: &Node) -> Result<Inventory> {
-        let raw = node
-            .get(&format!("joint.anchor.{}", self.id), &self.base)?
-            .context("Missing pinned anchor")?;
-        ensure!(digest(&raw) == self.base, "Corrupt anchor");
-        Ok(serde_json::from_value(raw)?)
+        Ok((*sessions::anchor(node, self)?).clone())
     }
     fn advance(&mut self, node: &Node, origin: &str) -> Result<()> {
         let record = json!({"owner":self.id,"parent":self.head,"origin":origin,"base":self.base,"delta":self.delta,"positions":self.positions});
@@ -234,24 +213,10 @@ impl Author {
                             .any(|o| r.identity() == o.identity())
                 }))
     }
-    fn plan(&self, node: &Node) -> Result<Plan> {
-        let mut members = vec![self.clone()];
-        for mut m in sessions::peers(node, self)? {
-            if self.related(&m) {
-                if self.open {
-                    let rules: Vec<_> = self
-                        .rules
-                        .iter()
-                        .filter(|r| r["editorial"].is_null() && !r["heads"][&m.id].is_null())
-                        .cloned()
-                        .collect();
-                    if !rules.is_empty() && !rules.iter().all(|r| m.rules.contains(r)) {
-                        review::project(node, &mut m, &rules)?;
-                    }
-                }
-                members.push(m);
-            }
-        }
+    /// Review and delivery use a stable participant snapshot. This plan is
+    /// never used to project content into a live tool worktree.
+    fn review_plan(&self, node: &Node) -> Result<Plan> {
+        let members = integration::component(node, self)?;
         let stamp: Vec<_> = members
             .iter()
             .map(|m| {
@@ -267,36 +232,44 @@ impl Author {
                     m.repositories,
                     m.document,
                     m.rules,
-                    m.clashes,
                     m.proposals,
+                    m.stacked_parent.as_ref().map(|s| (&s.task, &s.head)),
                     m.failed,
                     m.epoch,
-                    m.private,
-                    (!m.rules.is_empty()).then_some(&m.observed)
+                    (!m.rules.is_empty()).then_some(true)
                 ])
             })
             .collect();
-        let key = digest(&("review-projection-v1", &stamp));
-        Ok(Plan { members, key })
+        let key = digest(&("stable-ranges-v3", &stamp));
+        let alignment = alignment::describe(node, &members)?;
+        Ok(Plan {
+            members,
+            key,
+            alignment,
+        })
     }
 }
 #[derive(Clone)]
 struct Plan {
     members: Vec<Author>,
     key: String,
+    alignment: Value,
 }
 impl Plan {
     fn owner(&self) -> &Author {
         &self.members[0]
     }
     fn fresh(&self, node: &Node) -> Result<bool> {
-        Ok(Author::lookup(node, &self.owner().id)?.plan(node)?.key == self.key)
+        let author = Author::lookup(node, &self.owner().id)?;
+        let current = author.review_plan(node)?;
+        Ok(current.key == self.key)
     }
 }
 
 fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
     id(&p.workspace)?;
     id(&p.job)?;
+    launch::verify_scope(node, task, &p)?;
     let previous = node
         .get(AUTHOR, task)?
         .map(serde_json::from_value::<Author>)
@@ -315,9 +288,7 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
             if p.epoch > prev.epoch {
                 let mut updated = prev.clone();
                 updated.epoch = p.epoch;
-                updated.call = None;
                 updated.session = None;
-                updated.seen.clear();
                 trees::restore(node, &updated, &updated.baseline(node)?)?;
                 updated.save(node)?;
             }
@@ -337,15 +308,15 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         open: true,
         ..Default::default()
     };
+
     trees::validate_scope(node, &a)?;
     let old = previous.as_ref().filter(|m| {
-        a.workspace == m.workspace
-            && a.repositories == m.repositories
-            && a.document == m.document
-            && a.generation == m.generation
+        a.workspace == m.workspace && a.document == m.document && a.generation == m.generation
     });
     let path = a.task(node)?;
     ensure!(path.is_dir(), "Missing author directory");
+    a.turns = old.map_or(0, |prev| prev.turns);
+    a.first_seal = old.map_or(0, |prev| prev.first_seal);
     let baseline = if let Some(name) = &a.document {
         ensure!(
             a.repositories.is_empty()
@@ -367,27 +338,35 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         Inventory::new()
     } else {
         ensure!(!a.repositories.is_empty(), "Missing repositories");
-        let (base, links) = if let Some(prev) = old {
-            (prev.baseline(node)?, prev.links.clone())
-        } else {
-            trees::anchor(node, &a)?
-        };
+        let expected = p.inventory.as_deref().context("Missing execution input")?;
+        let (main, links) = trees::anchor(node, &a)?;
         a.links = links;
-        let input = trees::installed(node, &a)?;
-        ensure!(
-            Some(digest(&input)) == p.inventory,
-            "Unauthorized execution input"
-        );
-        a.delta = trees::diff(&base, &input);
-        base
+        #[cfg(target_os = "linux")]
+        let proven = old.is_none()
+            && expected == digest(&main)
+            && crate::disk::matches_anchor(node, &a.id, &p.input_id, expected)?;
+        #[cfg(not(target_os = "linux"))]
+        let proven = false;
+        if !proven {
+            let installed = trees::installed(node, &a, &main)?;
+            ensure!(
+                digest(&installed) == expected,
+                "Unauthorized execution input"
+            );
+            // The task checkout already includes the validated repository update
+            // and any IDE handoff. Do not replay the previous delta over them.
+            a.delta = trees::diff(&main, &installed);
+        }
+        main
     };
     a.base = digest(&baseline);
-    node.put(&format!("joint.anchor.{}", a.id), &a.base, &json!(baseline))?;
-    if let Some(prev) = old {
+    if a.document.is_some() || !(cfg!(target_os = "linux") && node.strategy == "xfs_reflink") {
+        node.put("joint.anchor", &a.base, &json!(baseline))?;
+    }
+    if let Some(prev) = old.filter(|prev| prev.repositories == a.repositories) {
         ensure!(prev.head == prev.installed, "Uninstalled revision");
         a.head = prev.head.clone();
         a.positions = prev.positions.clone();
-        a.private = prev.private.clone();
     }
     let prior = old.map(|m| &m.delta);
     if !p.rules.is_empty() {
@@ -402,24 +381,22 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         a.rules = prev.rules;
     } else {
         if a.document.is_none() {
-            a.private.retain(|k| a.delta.contains_key(k));
             a.positions
                 .retain(|k, _| a.delta.get(k) == prior.and_then(|m| m.get(k)));
-            for (k, v) in &a.delta {
-                if prior.and_then(|m| m.get(k)) != Some(v) {
-                    a.private.insert(k.clone());
-                }
-            }
         }
         a.advance(node, &format!("input:{}", p.input_id))?;
         a.installed = a.head.clone();
         a.installed_delta = a.delta.clone();
+        if let Some(prev) = old.filter(|m| m.participating && a.document.is_none()) {
+            a.stacked_parent = alignment::parent(node, &a, prev)?;
+        }
     }
-    a.input = digest(&a.delta);
-    a.view = a.delta.clone();
-    trees::reset(node, &a, &baseline)?;
-    let gate = node.lock(&format!("joint.work.{}", a.workspace));
-    let _guard = gate.lock();
+    let mut view = a.clone();
+    if let Some(stack) = &a.stacked_parent {
+        view.delta = stack.view.clone();
+    }
+    trees::reset(node, &view, &baseline)?;
+    // Retain the previous immutable publication until its successor seals.
     a.save(node)?;
     Ok(json!(a.work(node)?))
 }
@@ -430,6 +407,7 @@ fn bind(node: &Node, task: &str, data: &Value) -> Result<Value> {
         a.open && a.session.as_deref().is_none_or(|s| s == session),
         "Session fenced"
     );
+    launch::check(node, task, session, data)?;
     let gate = node.lock(&format!("joint.session.{session}"));
     let _guard = gate.lock();
     if let Some(prev) = node.get(SESSION, session)? {
@@ -442,37 +420,67 @@ fn bind(node: &Node, task: &str, data: &Value) -> Result<Value> {
         session,
         &json!({"task":task,"job":a.job,"epoch":a.epoch}),
     )?;
+    drop(_guard);
+    launch::clear(node, task)?;
     Ok(json!(true))
 }
 fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
     let mut a = Author::checked(node, task, data)?;
     let cancel = data["cancel"] == true;
     let base = a.baseline(node)?;
-    if (data["stop"] == true && a.open) || cancel {
-        #[cfg(target_os = "linux")]
-        watch::forget(node, &a.id);
-        if a.call.is_some() || trees::full_scan(node, &a, None)? != trees::inventory(&base, &a.view)
-        {
-            a.failed.insert("unsealed".into());
+    if cancel {
+        a.open = false;
+        a.participating = false;
+        a.save(node)?;
+        integration::remove(node, &a)?;
+        return Ok(json!({"revision":a.installed,"cancelled":true,
+            "inventory":digest(&trees::inventory(&base,&a.installed_delta))}));
+    }
+    let view_delta = if let Some(stack) = &a.stacked_parent {
+        stack.view.clone()
+    } else {
+        a.delta.clone()
+    };
+    let before = trees::inventory(&base, &view_delta);
+    let after = trees::scan(node, &a, Some(&before))?;
+    let changed = trees::diff(&before, &after);
+    let changed_keys: Set<String> = changed.keys().cloned().collect();
+    review::check_writes(&a, &changed_keys)?;
+    for key in changed.keys() {
+        ensure!(!a.links.contains(key), "Tracked links are read-only");
+        ensure!(
+            a.path_for(&a, key).is_some(),
+            "File outside bound repositories"
+        );
+    }
+    let next = if let Some(stack) = &a.stacked_parent {
+        alignment::independent(node, &a, stack, &base, &after)?
+    } else {
+        trees::diff(&base, &after)
+    };
+    if let Some(name) = a.document.as_deref() {
+        if !a.positions.contains_key(name) {
+            let before_body = trees::read(node, &a.id, trees::entry(&base, &a.delta, name))?;
+            let after_body = trees::read(node, &a.id, after.get(name))?;
+            if let Some(positions) = document::independent(&a, &before_body, &after_body)? {
+                a.positions.insert(name.to_owned(), positions);
+            }
         }
-        if !review::reads(&a)?.is_subset(&a.observed) {
-            a.failed.insert("decision-not-read".into());
+    }
+    if next != a.delta {
+        a.delta = next;
+        a.advance(node, "checkpoint")?;
+    }
+    if data["stop"] == true && a.open {
+        a.turns += 1;
+        if a.first_seal == 0 {
+            a.first_seal = chrono::Utc::now().timestamp_micros();
         }
-        if !cancel
-            && a.document.is_none()
-            && a.session.is_some()
-            && a.plan(node)?.members.len() > 1
-            && digest(&a.delta) == a.input
-            && a.delta.keys().all(|name| a.private.contains(name))
-            && a.rules.is_empty()
-        {
+        if a.document.is_none() && a.session.is_some() && a.delta.is_empty() && a.rules.is_empty() {
             a.failed.insert("unchanged".into());
         }
         a.open = false;
-        a.participating &= !cancel;
-        a.call = None;
-        let lock = node.lock(&format!("joint.work.{}", a.workspace));
-        let _gate = lock.lock();
+
         a.save(node)?;
     }
     if a.installed != a.head {
@@ -481,21 +489,31 @@ fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
         a.installed_delta = a.delta.clone();
         a.save(node)?;
     }
+    // A document preview may read the last immutable stage even while its
+    // author is writing. Delivery still requires a completed turn.
+    if !a.open || a.document.is_some() {
+        let started = std::time::Instant::now();
+        integration::publish(node, &a)?;
+        eprintln!(
+            "workspace-phase task={} collision_ms={}",
+            a.id,
+            started.elapsed().as_millis()
+        );
+    }
     let mut result = proof::evidence(node, &a)?;
     result["revision"] = json!(a.installed);
     result["cancelled"] = json!(!a.participating);
     result["inventory"] = json!(digest(&trees::inventory(&base, &a.installed_delta)));
-    result["blocked"] = json!(a.blocked);
     Ok(result)
 }
+
 fn withdraw(node: &Node, task: &str) -> Result<Value> {
+    launch::clear(node, task)?;
     if node.get(AUTHOR, task)?.is_some() {
         let mut a = Author::lookup(node, task)?;
-        let lock = node.lock(&format!("joint.work.{}", a.workspace));
-        let _guard = lock.lock();
         a.open = false;
         a.participating = false;
-        a.call = None;
+        integration::remove(node, &a)?;
         a.save(node)?;
     }
     Ok(json!(true))
@@ -504,9 +522,12 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     id(task)?;
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();
+    launch::clear(node, task)?;
     withdraw(node, task)?;
     #[cfg(target_os = "linux")]
-    watch::forget(node, task);
+    if node.strategy == "xfs_reflink" {
+        crate::overlay::detach(node, &child(&node.root, &format!("joint-work/{task}"))?)?;
+    }
     for (sid, binding) in node.list(SESSION)? {
         if binding["task"] == task {
             node.delete(SESSION, &sid)?;
@@ -514,9 +535,8 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     }
     node.delete(AUTHOR, task)?;
     for source in [
-        "anchor",
         "revision",
-        "proof",
+        "proof.v2",
         "replay",
         "delivery",
         "review",
@@ -539,35 +559,61 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
 pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<Value> {
     id(task)?;
     let lock = node.lock(&format!("joint.author.{task}"));
-    let _guard = lock.lock();
+    // Remote observation and immutable seed construction do not mutate
+    // task state. A long fetch must not contend with the writer.
+    let _guard = (!matches!(action, "targets" | "prime" | "evidence")).then(|| lock.lock());
     match action {
+        #[cfg(target_os = "linux")]
+        "prime" => {
+            let workspace = id(field(data, "workspace")?)?;
+            let author = Author {
+                id: task.to_owned(),
+                workspace: workspace.to_owned(),
+                repositories: serde_json::from_value(data["repositories"].clone())?,
+                ..Default::default()
+            };
+            trees::layers::prime(node, &author)?;
+            Ok(Value::Null)
+        }
+        "reserve" => launch::reserve(node, task, data),
+        "hold" => launch::hold(node, task, data),
         "prepare" => prepare(node, task, serde_json::from_value(data.clone())?),
         "bind" => bind(node, task, data),
         "checkpoint" => checkpoint(node, task, data),
         "withdraw" => withdraw(node, task),
+        "reanchor" => alignment::reanchor(node, task, data),
+        "targets" => {
+            let author = Author::lookup(node, task)?;
+            ensure!(
+                author.participating && author.document.is_none(),
+                "Inactive task"
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let heads = author
+                .repositories
+                .iter()
+                .map(|repo| {
+                    Ok((
+                        repo.task_repository_id.clone(),
+                        trial::remote(node, repo, deadline)?,
+                    ))
+                })
+                .collect::<Result<Map<_, _>>>()?;
+            Ok(json!(heads))
+        }
         "evidence" => proof::evidence(node, &Author::lookup(node, task)?),
-        "document" => editorial::preview(node, &Author::lookup(node, task)?.plan(node)?, data),
-        "delivery" => delivery::assess(node, &Author::lookup(node, task)?.plan(node)?, data),
+        "document" => {
+            editorial::preview(node, &Author::lookup(node, task)?.review_plan(node)?, data)
+        }
+        "delivery" => delivery::assess(node, &Author::lookup(node, task)?.review_plan(node)?, data),
         _ => bail!("Unknown joint action"),
     }
 }
-pub fn tool(node: &Node, action: &str, data: &Value) -> Result<Value> {
-    tools::invoke(node, action, data).map_err(|e| {
-        crate::fault(
-            409,
-            "JOINT_REJECTED",
-            &e.to_string().chars().take(220).collect::<String>(),
-        )
-    })
-}
-
 // Bound expensive checks independently of the task and tool request pools.
 // A version-keyed reservation collapses polling bursts across all clients.
 #[derive(Default)]
 pub(crate) struct Checks {
     sessions: sessions::Sessions,
-    #[cfg(target_os = "linux")]
-    watches: watch::Watches,
     pool: parking_lot::Mutex<Option<rayon::ThreadPool>>,
     compute: parking_lot::Mutex<Option<std::sync::Arc<rayon::ThreadPool>>>,
     active: parking_lot::Mutex<Queue>,

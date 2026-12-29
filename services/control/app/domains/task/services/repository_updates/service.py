@@ -124,7 +124,14 @@ def remove_candidates(task, operation_id, *, keep_journal=False):
     if target.parent != allowed or target.name != operation_id:
         raise UpdateError("拒绝清理越过快照存储范围的目录。")
     if keep_journal:
-        target = target / "candidate"
+        if not target.is_dir():
+            return
+        for child in target.iterdir():
+            if child.name == "candidate" or (child.name.startswith("a-") and len(child.name) == 34
+                    and all(c in "0123456789abcdef" for c in child.name[2:])):
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+        return
     if target.exists():
         shutil.rmtree(target)
 
@@ -172,6 +179,10 @@ def summary(db, task):
     return result
 
 
+def _settled_automatic(plan):
+    return plan.get("automatic") and plan["state"] == "APPLIED"
+
+
 def view(task, plan):
     result = {
         key: plan.get(key)
@@ -180,12 +191,13 @@ def view(task, plan):
     result["repositories"] = []
     for repo in plan["repositories"]:
         item = {key: repo[key] for key in ("id", "name", "branch", "baseline", "base", "target", "has_output", "mode")}
-        item["files"] = disk(task, plan, "list", repo) if plan["state"] not in {"PREPARING", "FAILED"} else []
+        inspectable = plan["state"] not in {"PREPARING", "FAILED"} and not _settled_automatic(plan)
+        item["files"] = disk(task, plan, "list", repo) if inspectable else []
         result["repositories"].append(item)
     return result
 
 
-def prepare(db, task, actor_id):
+def prepare(db, task, actor_id, *, automatic=False):
     storage.require_available(task)
     idle(db, task)
     rows = repositories(db, task)
@@ -195,6 +207,7 @@ def prepare(db, task, actor_id):
         "task_id": task.id,
         "actor_id": actor_id,
         "state": "PREPARING",
+        "automatic": automatic,
         "version": 0,
         "created_at": datetime.utcnow().isoformat(),
         "session_generation": task.session_generation,
@@ -251,6 +264,8 @@ def get_repo(plan, repo_id):
 
 def file_detail(task, operation_id, repo_id, path):
     plan = storage.load(task, operation_id)
+    if _settled_automatic(plan):
+        raise UpdateError("已完成基线同步，请在任务代码中查看当前差异。", "UPDATE_CHANGED")
     repo = get_repo(plan, repo_id)
     return {**disk(task, plan, "detail", repo, path=path), "version": plan["version"]}
 
@@ -354,7 +369,10 @@ def apply_plan(db, task, actor_id, plan):
         }
         from app.domains.workspace_collaboration import joint
 
-        joint.withdraw(task)
+        current = joint.context(task) or {}
+        reseal = current.get("matches") and not current.get("cancelled")
+        if not reseal:
+            joint.withdraw(task)
         # Keep provider history and the visible conversation. Only old worktree
         # undo checkpoints become invalid when the repository baseline changes.
         task.session_revision = int(task.session_revision or 0) + 1
@@ -369,11 +387,16 @@ def apply_plan(db, task, actor_id, plan):
             state.binding_id = str(uuid4())
             state.sync_phase = "READY"
             state.snapshot_id = state.input_snapshot_id = state.progress_snapshot_id = None
+            if reseal:
+                from app.domains.workspace_collaboration import advancement
+
+                advancement.republish(db, task, state, plan)
             _bump(state)
         plan["state"], plan["applied_by"] = "APPLIED", actor_id
         storage.save(db, task, plan)
         db.commit()
     except Exception:
+        logger.exception("Cannot publish baseline update task={}", task.id)
         db.rollback()
         try:
             restore_workspace(task, plan["checkpoint"], storage.directory(task, plan["id"]) / "compensation")
@@ -383,6 +406,10 @@ def apply_plan(db, task, actor_id, plan):
         storage.save(db, task, plan)
         db.commit()
         raise UpdateError(plan["error"]) from None
+    if _settled_automatic(plan):
+        # The durable checkpoint and committed update journal now own recovery.
+        # The read-only preview and adaptation checkout have no further readers.
+        retire_candidates(task, plan["id"], keep_journal=True)
     return view(task, plan)
 
 
@@ -408,6 +435,7 @@ def discard(db, task, actor_id, operation_id, version):
     task.task_meta_json = {**(task.task_meta_json or {}), "repository_update": None}
     storage.publish(db, task, {"id": operation_id, "state": "DISCARDED", "version": version + 1})
     db.commit()
-    if pointer["state"] != "APPLIED":
-        remove_candidates(task, operation_id)
+    # Once the user closes the result, its manual preview no longer has
+    # readers. Keep the committed journal for recovery, just as for auto-apply.
+    retire_candidates(task, operation_id, keep_journal=pointer["state"] == "APPLIED")
     return {"discarded": True}

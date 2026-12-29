@@ -399,6 +399,10 @@ def _prepare_interrupted_resume(
         raise TaskSessionControlError("Task not found", status_code=404)
     if task.status != TaskStatus.INTERRUPTED:
         raise TaskSessionControlError("Only interrupted tasks can be resumed", status_code=409)
+    from .provisioning.first_turn import input_pending
+
+    if input_pending(task):
+        raise TaskSessionControlError(task.error_message or TASK_PROVISIONING_MSG, status_code=409)
 
     # 会话/总结互斥：总结进行中禁止恢复会话
     if find_active_summary_job(db, task_id) is not None:
@@ -597,16 +601,20 @@ def start_task_session_sync(
     sop_auto_run: bool | None = None,
     command_id: str = "start",
     command_reason: str | None = None,
+    accepted_message=None,
+    parallel: bool = False,
 ) -> dict[str, Any]:
     """任务状态重置为 RUNNING，并创建首条消息 + 聊天作业（单事务，锁内调用）。"""
     task = task_task_records_queries.get_task(db, task_id, ws_id)
     if not task:
         raise TaskSessionControlError("Task not found", status_code=404)
     _ensure_task_not_baselined(task)
-    if task.status != TaskStatus.INITIALIZED:
-        raise TaskSessionControlError("Only initialized tasks can be started.", status_code=409)
+    expected = TaskStatus.PROVISIONING if parallel else TaskStatus.INITIALIZED
+    if task.status != expected:
+        raise TaskSessionControlError("Task launch state changed.", status_code=409)
     event_key = f"start:{command_id}"
-    sm.dispatch(db, task, sm.Trigger.START, event_key=event_key, actor_id=creator_id, reason=command_reason)
+    trigger = sm.Trigger.START_EARLY if parallel else sm.Trigger.START
+    sm.dispatch(db, task, trigger, event_key=event_key, actor_id=creator_id, reason=command_reason)
     task.error_message = None
     task.business_state = "TASK_IN_PROGRESS"
     task.session_id = None
@@ -633,7 +641,7 @@ def start_task_session_sync(
         sm.remember_command_result(db, task.id, event_key, result)
         return result
 
-    initial_message = task_conversation_messages.save_chat_message(
+    initial_message = accepted_message or task_conversation_messages.save_chat_message(
         db,
         task_id=task.id,
         workspace_id=ws_id,
@@ -655,16 +663,24 @@ def start_task_session_sync(
         task_id=task.id,
         creator_id=creator_id,
         prompt_text=prompt,
-        context_json={"source": "task_start", "fresh_session": True, "chat_message_id": initial_message.id},
+        context_json={
+            "source": "task_start",
+            "fresh_session": True,
+            "chat_message_id": initial_message.id,
+            **({"parallel_start": True} if parallel else {}),
+        },
         chat_message_id=initial_message.id,
         session_generation=task.session_generation,
         session_revision=task.session_revision,
         commit=False,
     )
+    if parallel:
+        task.task_meta_json = {**task.task_meta_json, "launch_job": job.id}
     result = {
         "task_id": task.id,
         "job_id": job.id,
         "job": serialize_job(job),
+        **({"parallel_start": True} if parallel else {}),
         **sm.snapshot(task),
     }
     sm.remember_command_result(db, task.id, event_key, result)
@@ -675,7 +691,8 @@ def _replay_start(db, task_id, command_id, actor_id, reason):
     key = f"start:{command_id}"
     result = sm.receipt(db, task_id, key)
     if result:
-        sm.dispatch(db, db.get(Task, task_id), sm.Trigger.START, event_key=key, actor_id=actor_id, reason=reason)
+        trigger = sm.Trigger.START_EARLY if result.get("parallel_start") else sm.Trigger.START
+        sm.dispatch(db, db.get(Task, task_id), trigger, event_key=key, actor_id=actor_id, reason=reason)
     return result
 
 
@@ -721,6 +738,24 @@ async def start_task_session(
     previous = await run_txn(lambda session: _replay_start(session, task_id, command_id, actor_user_id, command_reason))
     if previous:
         return previous
+    from app.domains.task.services.provisioning import first_turn
+
+    queued = await run_txn(
+        lambda session: first_turn.accept(
+            session,
+            workspace=ws_id,
+            task_id=task_id,
+            actor=actor_user_id,
+            command=command_id,
+            prompt=requested_prompt,
+            auto=sop_auto_run,
+        )
+    )
+    if queued:
+        if queued.get("job_id"):
+            await run_txn(lambda session: _finish_start_side_effects(session, queued["job_id"]))
+            await ai_job_publishing.enqueue_task_chat_job(queued["job_id"])
+        return queued
     state = await run_txn(
         lambda session: load_start_task_context_sync(
             session, ws_id=ws_id, task_id=task_id, requested_prompt=requested_prompt
@@ -764,8 +799,10 @@ def prepare_initialize_sync(
         raise TaskSessionControlError("Task not found", status_code=404)
     _assert_no_preparing_submission(db, task_id)
     _ensure_task_not_baselined(task)
-    if task.status == TaskStatus.PROVISIONING:
-        raise TaskSessionControlError(TASK_PROVISIONING_MSG, status_code=409)
+    from .provisioning.first_turn import input_pending
+
+    if task.status == TaskStatus.PROVISIONING or input_pending(task):
+        raise TaskSessionControlError(task.error_message or TASK_PROVISIONING_MSG, status_code=409)
     if str(task.current_phase or "").strip().upper() == "PREPARE_FAILED":
         raise TaskSessionControlError(
             "Task preparation failed and cannot be initialized. Please create a new task.",

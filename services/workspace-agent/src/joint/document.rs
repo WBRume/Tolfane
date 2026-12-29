@@ -99,9 +99,6 @@ impl<'a> Document<'a> {
         self.sections.iter().map(|v| v.0.as_str()).collect()
     }
 }
-fn prose(s: &str) -> &str {
-    s.trim_start().split_once('\n').map_or("", |x| x.1.trim())
-}
 fn pack(title: &str, parts: impl Iterator<Item = impl AsRef<str>>) -> Body {
     let mut body = title.to_owned();
     for part in parts {
@@ -147,119 +144,61 @@ impl Chapters {
         ensure!(body.as_ref().unwrap().0.len() <= MAX_TEXT, "合稿超过 1 MiB");
         Ok(body)
     }
-    pub fn extract(
-        &self,
-        owner: &mut Author,
-        key: &str,
-        own: &Body,
-        output: &Body,
-        shared: bool,
-    ) -> Result<compose::Projection> {
-        let doc = match Document::parse(output) {
-            Ok(d) => d,
-            Err(e)
-                if shared
-                    || owner.document.is_some()
-                    || owner.rules.iter().any(|r| !r["editorial"].is_null()) =>
-            {
-                return Err(e)
-            }
-            Err(_) => return Ok(compose::Projection::opaque(output)),
-        };
-        if owner.rules.iter().any(|r| !r["editorial"].is_null()) {
-            let own = Document::parse(own)?;
-            let mine: Set<_> = doc
-                .names()
-                .into_iter()
-                .filter(|n| self.parts.get(*n).is_none_or(|v| v.1 == owner.id))
-                .collect();
-            ensure!(
-                own.names() == mine,
-                "专家续写只能修改已有章节，不能增删或转移章节"
-            );
-        }
-        if !shared {
-            return Ok(compose::Projection {
-                body: output.clone(),
-                expected: output.clone(),
-                positions: Some(compose::sequence(doc.sections.len())?),
-            });
-        }
+}
+
+pub(super) fn independent(a: &Author, before: &Body, after: &Body) -> Result<Option<Vec<u64>>> {
+    let scoped = a.rules.iter().any(|r| !r["editorial"].is_null());
+    let doc = match Document::parse(after) {
+        Ok(doc) => doc,
+        Err(_) if !scoped && a.document.is_none() => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    if scoped {
         ensure!(
-            self.title.as_deref() == Some(doc.title),
-            "请保留共写文档的原始标题"
+            Document::parse(before)?.names() == doc.names(),
+            "专家续写不能变更章节归属"
         );
-        let mut peers = Set::new();
-        let mut sections = doc.sections;
-        for (name, (_, task, old)) in &self.parts {
-            if task == &owner.id {
-                continue;
-            }
-            let block = &mut sections
-                .iter_mut()
-                .find(|v| v.0 == *name)
-                .with_context(|| format!("请保留其他任务的章节《{name}》"))?
-                .1;
-            let before = prose(old);
-            peers.insert(before);
-            if *block != old {
-                let after = prose(block);
-                ensure!(
-                    !before.is_empty()
-                        && !after.is_empty()
-                        && before.chars().count().max(after.chars().count()) <= 6000,
-                    "无法定位改写，请保留原章节并拆分过长正文"
-                );
-                if before != after {
-                    ensure!(owner.rules.is_empty(), "专家续写不能改写其他任务的正文");
-                    owner.proposals.insert(digest(&(key,name)),json!({"key":key,"owner":task,"section":name,"original":before,"proposal":after}));
-                }
-                *block = old;
-            }
-        }
-        let mut mine = vec![];
-        let mut ranks = vec![];
-        let mut last = 0;
-        for item in sections.iter().map(Some).chain([None]) {
-            let part = item.and_then(|v| self.parts.get(&v.0));
-            if let Some((_, block)) = item.filter(|_| part.is_none_or(|v| v.1 == owner.id)) {
-                ensure!(
-                    prose(block).is_empty()
-                        || !peers.contains(prose(block))
-                        || part.is_some_and(|v| v.2 == *block),
-                    "共写章节不能直接复制其他任务的整段正文"
-                );
-                mine.push(*block);
-                continue;
-            }
-            let count = (mine.len() - ranks.len()) as u64 + 1;
-            let bound = if let Some(v) = part {
-                v.0
-            } else {
-                STEP.checked_mul(count)
-                    .and_then(|b| b.checked_add(last))
-                    .context("章节间距已耗尽")?
-            };
-            ensure!(
-                bound > last && bound - last >= count,
-                "不能调整其他任务的章节顺序"
-            );
-            let step = (bound - last) / count;
-            ranks.extend((1..count).map(|i| last + i * step));
-            last = bound;
-        }
-        let expected = pack(doc.title, sections.iter().map(|v| v.1));
-        if mine.is_empty() {
-            return Ok(compose::Projection {
-                body: None,
-                expected,
-                positions: None,
-            });
-        }
-        Ok(compose::Projection {
-            body: pack(doc.title, mine.into_iter()),
-            expected,
-            positions: Some(ranks),
-        })
     }
+    Ok(Some(compose::sequence(doc.sections.len())?))
+}
+
+/// Resolve duplicate chapter titles only in an ephemeral editorial preview.
+/// The independent files and their sealed revisions remain byte-for-byte intact.
+pub(super) fn drafts(node: &Node, members: &mut [Author]) -> Result<()> {
+    let mut originals = Map::<(String, String), (String, String)>::new();
+    for member in members {
+        let base = sessions::anchor(node, member)?;
+        let mut remove = vec![];
+        for (key, entry) in &mut member.delta {
+            if !supported(key) || base.contains_key(key) || !member.positions.contains_key(key) {
+                continue;
+            }
+            let body = trees::read(node, &member.id, entry.as_ref())?;
+            let doc = Document::parse(&body)?;
+            let mut keep = vec![];
+            for (name, block) in &doc.sections {
+                let location = (key.clone(), name.clone());
+                let text = block.trim().split_once('\n').map_or("", |(_, s)| s.trim());
+                if let Some((owner, old)) = originals.get(&location) {
+                    ensure!(!text.is_empty() && !old.is_empty(), "章节正文为空");
+                    member.proposals.insert(digest(&location),json!({"key":key,"owner":owner,"section":name,"original":old,"proposal":text}));
+                } else {
+                    originals.insert(location, (member.id.clone(), text.into()));
+                    keep.push(*block);
+                }
+            }
+            if keep.is_empty() {
+                remove.push(key.clone());
+            } else if keep.len() != doc.sections.len() {
+                member
+                    .positions
+                    .insert(key.clone(), compose::sequence(keep.len())?);
+                *entry = trees::seal(node, &member.id, &pack(doc.title, keep.into_iter()))?;
+            }
+        }
+        for key in remove {
+            member.delta.remove(&key);
+        }
+    }
+    Ok(())
 }

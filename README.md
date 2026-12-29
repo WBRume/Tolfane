@@ -36,11 +36,11 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 支持 **Web 和 Tauri 2 桌面端**；默认以 **OpenCode v2.x**（Server 模式）作为主力底层引擎（当前全部新特性均基于 OpenCode v2.x 构建，支持扩展新 Agent）。
 
-| Agent 后端 | 状态 | 版本 / 运行模式 | 常规任务与新特性 | 并发协同（`workspace-joint`） | 说明 |
+| Agent 后端 | 状态 | 版本 / 运行模式 | 常规任务与新特性 | 并行开发 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| **OpenCode** | **默认 / 推荐** | **v2.x（最新 `v2.x.x`，不兼容 `v1.x`）** · Server 模式 | 完整支持 | **已支持**（需启用插件） | 当前全部新特性均基于 OpenCode v2.x 构建，通过进程内插件实现工具事务包裹、自动 rebase 与 `joint-bash` 沙箱接管 |
+| **OpenCode** | **默认 / 推荐** | v2.x · Server 模式 | 完整支持 | **已支持** | 每个任务在独立目录开发，执行节点在轮次结束或显式检查点核对变更 |
 | **DSH** | **待适配** | Web Host 模式 | 仅基础多轮会话 | 暂不支持（待适配） | 领域工具绑定、并发协同与近期新特性尚未适配，计划后期补充 |
-| **OpenAI Codex（`codex-rs`）** | **规划中** | `codex app-server`（WebSocket JSON-RPC 2.0） | 计划接入 | **计划适配**（`codex-rs` 薄拦截层） | 常规任务计划直接接入官方 `codex app-server`；并发协同计划基于开源 `openai/codex`（Rust）维护薄拦截中间件对接 `/joint/*` |
+| **OpenAI Codex（`codex-rs`）** | **规划中** | `codex app-server` | 计划接入 | 计划适配 | 计划接入常规任务后再验证并行开发 |
 | **Claude Code CLI** | **已废弃** | 本地 CLI 子进程 | 仅历史兼容 | 不支持 | 不再作为默认引擎，不适配新特性，不建议新部署使用 |
 
 > **项目状态**：当前为开发中的内部预览项目，适合小团队试用与功能验证，尚不保证生产环境的完整性和稳定性。
@@ -58,7 +58,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 ### 本地 IDE 协同与并行开发
 - **本地协同**：桌面端连接服务端任务，继续在本机 IDE 改代码并按需交接、接收结果、备份处理冲突，支持从 Diff 一键跳转 **VS Code / IntelliJ IDEA / PyCharm** 指定行。
-- **并行开发与专家验收**：多人并行改动同一仓库分支时，后台持续联合验证且各自仍只交付独立改动；出现业务互斥或跨文件行为偏差时，路由专家在「冲突验收」中选型或定标，确认后自动续跑对齐。
+- **并行开发与专家验收**。普通云端任务自动参加同仓库、同分支的碰撞检查。各任务在独立目录开发，轮次结束后按封存版本试合。争议可在「冲突验收」中裁决，由相关任务在下一轮按结论继续。跨业务行为仍需研发和项目测试验证。
 
 ### 问题定位与桌面体验
 - **排障与经验沉淀**：匹配诊断规程分阶段推进排查并人工审批，将排障过程归档为结构化案例并提炼可复用规程。
@@ -75,7 +75,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 ### 功能开发与并行交付
 1. **需求审阅**：创建工作区并上传需求文档，团队在原文画布讨论修订、完成拆分评审并指派责任人。
 2. **协作推进**：关联需求创建任务，多人通过协作预输入、引导、分享链接与决策标记共同推进。
-3. **本机协同与验收**：在桌面端开启**本地协同**于 IDE 调试改代码；多人并行改动遇分歧时由专家裁决并自动对齐，最终仍由开发者在本地 `git push` 并通过 GitLab / GitHub MR 与外部 CI 合入。[本地协同](apps/web/README.md#本地协同) · [并行协同部署](services/control/README.md#并行开发协同与-opencode-插件部署)
+3. **本机协同与验收**：在桌面端开启**本地协同**于 IDE 调试改代码；多人并行改动遇分歧时由专家裁决并自动对齐，最终仍由开发者在本地 `git push` 并通过 GitLab / GitHub MR 与外部 CI 合入。[本地协同](apps/web/README.md#本地协同) · [并行协同部署](services/control/README.md#并行开发协同)
 4. **审阅收尾**：查看计划文档与人机差异、预览/导出交付产物，上传结项证据完成需求验收。
 
 ### 问题定位与沉淀
@@ -95,7 +95,6 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 | [services/workspace-agent](services/workspace-agent/README.md) | Rust 执行节点，管理 Git、工作区、联合开发和独立交付 |
 | [crates/workspace-core](crates/workspace-core) | 桌面和节点共用的文件路径、技能与会话处理 |
 | [contracts](contracts) | 跨端数据结构、校验规则和节点命令 |
-| [integrations/workspace-joint](integrations/workspace-joint) | OpenCode v2.x 插件和静态命令包装器 |
 
 [执行节点重构与实机验收](docs/architecture/workspace-agent-delivery.md) 收录模块边界、构建检查、XFS 实测和客户端验收记录。
 
@@ -130,7 +129,7 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 
 | 文档 | 什么时候看 |
 | --- | --- |
-| [后端启动与开发](services/control/README.md) | 首次安装、Agent 配置与扩展、托管存储、远程节点、并行协同 OpenCode 插件部署与排错 |
+| [后端启动与开发](services/control/README.md) | 首次安装、Agent 配置与扩展、托管存储、远程节点、并行协同部署与排错 |
 | [前端与桌面客户端](apps/web/README.md) | Web 和 Tauri 2 开发、本地协同、桌面打包与语音输入 |
 | [Docker 部署](deploy/docker/README.md) | 容器编排、Agent 连接、数据持久化与更新排错 |
 | [全局搜索部署](deploy/search/README.md) | PostgreSQL 混合检索、Elasticsearch 配置与回填 |
@@ -143,11 +142,12 @@ Tolfane 是一个围绕**研发协作与过程可追溯**构建的 AI 工程平�
 ## 当前边界
 
 - **Agent 后端支持范围**：当前全部新特性均基于 **OpenCode v2.x（最新 v2.x.x 版本，不兼容 v1.x）** 开发；**DSH** 处于**待适配**状态，计划后期适配；**Claude Code CLI** 已**废弃**，仅保留历史兼容，不建议新部署启用。
-- **并发协同（并行开发）的 Agent 支持**：当前仅 **OpenCode v2.x** 支持并发协同（需独立 Linux 执行节点 `xfs_reflink` + `workspace-joint` 插件与 `joint-bash` 沙箱），DSH（待适配）与 Claude Code CLI（已废弃）均不支持并发协同；详见[并行开发协同与插件部署](services/control/README.md#并行开发协同与-opencode-插件部署)。
+- **并行开发支持范围**。当前已验证 OpenCode v2.x。DSH 待适配，Claude Code CLI 已废弃。
 - **后续 `codex-rs`（OpenAI Codex）支持计划**：计划分两阶段接入官方开源 Rust 版 Codex（`openai/codex` / `codex-rs`，Apache-2.0）：
   1. **常规远端任务接入**：通过 `codex app-server --listen ws://`（双向 JSON-RPC 2.0）以 `REMOTE_SESSION` 模式接入多轮会话、运行中引导（`turn/steer`）、中断、分支（`thread/fork`）与审批。
-  2. **并发协同适配**：由于 Codex 原生插件为 `Skills + MCP + 外部命令 Hooks`，目前缺少只读工具全覆盖、失败回滚钩子（`PostToolUseFailure`）与按目录替换 Shell 沙箱能力，计划基于 `codex-rs` 工具分发层维护极简薄拦截中间件，直接复用现有 `workspace-agent /joint/*` 与 `joint-bash` 沙箱协议（若上游后续原生补齐相关能力，则优先回归官方原版）。
+  2. **并行开发适配**。使用执行节点提供的独立任务目录，在稳定检查点核对写集、基线和交付版本。
 - **本地协同与本机资源依赖桌面端**：浏览器支持服务端任务、差异审阅与冲突验收；本地协同仅适用于服务器研发任务，本机 Agent 资源需在桌面端配合内网配置启用，见[本机 Agent 资源](services/control/README.md#本机-agent-资源)。
+- **并行开发协同部署要求**：需配置独立的 Linux 执行节点和 XFS Reflink 工作树，详见[并行开发协同](services/control/README.md#并行开发协同)。Agent 的网络、MCP、RAG 与容器策略由 Agent 部署侧配置。
 - **诊断规程仅保留分析指引**：仅提供分析指引与分阶段人工审批，不包含独立物理实验执行器。
 - **部分知识页面仍在建设**：工作区资产「知识库」及知识中心部分子页面目前为占位页。
 - **API 需单进程运行**：请勿直接增加 API worker 或容器副本；分离仓库与执行负载请部署独立执行节点，见[服务端工作区存储](services/control/README.md#服务端工作区存储)。

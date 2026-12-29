@@ -1,5 +1,4 @@
-//! Each file is composed from independent, immutable editions. A tool publishes
-//! only its own delta against the exact view it actually saw.
+//! Forward-only composition for review. Never used to publish a tool edit.
 use super::*;
 use rayon::prelude::*;
 use similar::{capture_diff_slices, Algorithm};
@@ -8,20 +7,6 @@ pub(super) type Positions = Map<String, Vec<u64>>;
 type Rows = Map<u64, String>;
 type Sources = Map<String, (Body, Option<Vec<u64>>)>;
 pub(super) type Layers = Map<String, Layer>;
-pub(super) struct Projection {
-    pub body: Body,
-    pub expected: Body,
-    pub positions: Option<Vec<u64>>,
-}
-impl Projection {
-    pub fn opaque(body: &Body) -> Self {
-        Self {
-            body: body.clone(),
-            expected: body.clone(),
-            positions: None,
-        }
-    }
-}
 pub(super) fn text(value: &Body) -> Option<&str> {
     let bytes = &value.as_ref()?.0;
     if bytes.len() > MAX_TEXT || bytes.contains(&0) {
@@ -105,16 +90,13 @@ fn statement(s: &str) -> bool {
         Some("return" | "throw" | "yield")
     )
 }
-fn attributed(original: &Rows, body: &Body, pos: Option<&Vec<u64>>) -> Result<Rows> {
-    let result = rows(body, pos)?;
-    if result.len() > original.len()
-        && original
-            .iter()
-            .any(|(k, s)| statement(s) && result.get(k).is_some_and(|v| !statement(v)))
-    {
-        return edit(original, text(body).context("Missing source")?, &Set::new());
+pub(super) fn attributed(original: &Rows, body: &Body, pos: Option<&Vec<u64>>) -> Result<Rows> {
+    if pos.is_none() && !original.is_empty() {
+        if let Some(content) = text(body) {
+            return edit(original, content, &Set::new());
+        }
     }
-    Ok(result)
+    rows(body, pos)
 }
 fn edit(before: &Rows, output: &str, reserved: &Set<u64>) -> Result<Rows> {
     let keys: Vec<_> = before.keys().copied().collect();
@@ -182,7 +164,6 @@ pub(super) struct Layer {
     pub owners: Set<String>,
     pub rows: Rows,
     pub original: Rows,
-    reserved: Set<u64>,
     pub chapters: Option<document::Chapters>,
 }
 impl Layer {
@@ -196,7 +177,6 @@ impl Layer {
             base,
             owners: Set::new(),
             rows: original.clone(),
-            reserved: original.keys().copied().collect(),
             original,
         })
     }
@@ -241,86 +221,16 @@ impl Layer {
             self.rows = merged;
             self.value = rendered(&self.rows, mode);
         }
-        self.reserved.extend(self.rows.keys());
         self.owners.insert(author.to_owned());
         Ok(())
     }
-    pub fn shared(&self, author: &str) -> bool {
-        self.owners.iter().any(|x| x != author)
-    }
-    pub fn extract(&self, author: &mut Author, own: &Body, output: &Body) -> Result<Projection> {
-        let shared = self.shared(&author.id);
-        if let Some(doc) = &self.chapters {
-            return doc.extract(author, &self.key, own, output, shared);
-        }
-        if [&self.base, own, &self.value, output]
-            .iter()
-            .any(|v| text(v).is_none())
-        {
-            ensure!(!shared, "Foreign file or structural change");
-            return Ok(Projection::opaque(output));
-        }
-        let mode = output.as_ref().unwrap().1;
-        ensure!(
-            !shared || mode == self.value.as_ref().unwrap().1,
-            "Shared executable mode"
-        );
-        let changed = edit(&self.rows, text(output).unwrap(), &self.reserved)?;
-        let independent = attributed(&self.original, own, author.positions.get(&self.key))?;
-        let mut result = independent.clone();
-        for &k in self
-            .rows
-            .keys()
-            .chain(changed.keys().filter(|k| !self.rows.contains_key(k)))
-        {
-            change(
-                &self.key,
-                self.rows.get(&k),
-                independent.get(&k),
-                changed.get(&k),
-                &mut result,
-                k,
-            )?;
-        }
-        let body = rendered(&result, mode);
-        ensure!(shared || body == *output, "Ambiguous line order");
-        Ok(Projection {
-            body,
-            expected: output.clone(),
-            positions: Some(result.keys().copied().collect()),
-        })
-    }
     fn prove(&self, sources: &Sources) -> Result<()> {
-        if self.owners.len() < 2 {
-            return Ok(());
-        }
-        for author in sources.keys() {
-            let mut order: Vec<_> = std::iter::once(author)
-                .chain(sources.keys().filter(|s| *s != author))
-                .collect();
-            for _ in 0..2 {
-                let mut replay = Self::new(&self.key, self.base.clone())?;
-                for task in &order {
-                    let (body, pos) = &sources[*task];
-                    if *task == author && replay.chapters.is_none() && !replay.owners.is_empty() {
-                        let mut target = Author {
-                            id: author.clone(),
-                            ..Default::default()
-                        };
-                        let projected = replay.extract(&mut target, &self.base, &self.value)?;
-                        ensure!(
-                            projected.body == *body,
-                            "Joint change cannot be attributed to its author"
-                        );
-                    }
-                    replay.apply(task, body, pos.as_ref())?;
-                }
-                ensure!(
-                    replay.value == self.value,
-                    "Owner views disagree on composition"
-                );
-                order.reverse();
+        if self.owners.len() > 1 {
+            let mut reversed = Self::new(&self.key, self.base.clone())?;
+            for (task, (body, pos)) in sources.iter().rev() {
+                reversed.apply(task, body, pos.as_ref())?;
             }
+            ensure!(self.value == reversed.value, "Order-dependent composition");
         }
         Ok(())
     }
@@ -338,9 +248,6 @@ pub(super) fn layers(
             let Some(key) = m.path_for(owner, name) else {
                 continue;
             };
-            if owner.id != m.id && (m.private.contains(name) || owner.private.contains(&key)) {
-                continue;
-            }
             let body = trees::read(node, &m.id, v.as_ref())?;
             files
                 .entry(key)
@@ -351,6 +258,19 @@ pub(super) fn layers(
     let assemble = |(key, sources): (String, Sources)| -> Result<(String, Layer)> {
         ensure!(!node.cancelled(), "Cancelled");
         let mut layer = Layer::new(&key, trees::read(node, &owner.id, base.get(&key))?)?;
+        // Independent drafts number their own chapters from one. Allocate
+        // stable, distinct ranks only in this disposable preview.
+        let mut sources = sources;
+        if layer.chapters.is_some() && sources.len() > 1 {
+            let mut offset = 0;
+            for (_, positions) in sources.values_mut() {
+                let slots = positions.as_mut().context("Missing chapter order")?;
+                for rank in slots {
+                    offset += 1;
+                    *rank = offset;
+                }
+            }
+        }
         for (task, (body, pos)) in &sources {
             layer.apply(task, body, pos.as_ref())?;
         }
@@ -364,19 +284,21 @@ pub(super) fn layers(
     }
     super::compute(node, || files.into_par_iter().map(assemble).collect())
 }
-pub(super) fn view(node: &Node, a: &Author, base: &Inventory, layers: &Layers) -> Result<Delta> {
-    let mut result = a.delta.clone();
-    for (k, l) in layers {
-        if l.shared(&a.id) {
-            trees::apply(&mut result, base, k, trees::seal(node, &a.id, &l.value)?);
-        }
-    }
-    Ok(result)
-}
-
 #[cfg(test)]
 mod row_tests {
     use super::*;
+    #[test]
+    fn ambiguous_insertions_are_held_only_in_preview() -> Result<()> {
+        let body = |s: &str| Some((s.as_bytes().to_vec(), false));
+        let mut layer = Layer::new("example.ts", body("class Example {\n}\n"))?;
+        let first = body("class Example {\n  first() {}\n}\n");
+        layer.apply("a", &first, None)?;
+        assert!(layer
+            .apply("b", &body("class Example {\n  second() {}\n}\n"), None)
+            .is_err());
+        assert_eq!(layer.value, first);
+        Ok(())
+    }
     #[test]
     fn independent_declaration_and_wrapped_return() -> Result<()> {
         let body = |s: &str| Some((s.as_bytes().to_vec(), false));

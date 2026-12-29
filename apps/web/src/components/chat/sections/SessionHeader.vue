@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
       <h2 :title="props.vm.currentTask.name">{{ props.vm.currentTask.name }}</h2>
       <TaskPinButton :task-id="props.vm.currentTask.id" :task-name="props.vm.currentTask.name" :workspace-id="String(props.vm.route.params.wsId || '')" :workspace-name="workspaceStore.currentWorkspace?.name || ''" />
       <span class="task-status-indicator" :class="{ 'with-label': showStatusLabel }" data-testid="session-task-status" role="status"
-        :title="statusLabel" :aria-label="statusLabel" :data-status="displayStatus">
+        :title="props.vm.currentTask?.interrupt_kind === 'PROVIDER' ? t('chat.provider_paused') : statusLabel" :aria-label="statusLabel" :data-status="displayStatus">
         <TaskStatusIcon :status="displayStatus" :size="20" />
         <span v-if="showStatusLabel" aria-hidden="true">{{ statusLabel }}</span>
       </span>
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
         class="start-task-btn start-btn"
         :class="{ 'is-disabled': !props.vm.canClickStartAction, 'is-ready': props.vm.canClickStartAction }"
         :disabled="!props.vm.canClickStartAction"
-        :title="props.vm.isTaskProvisioning ? t('chat.task_provisioning_hint') : ''"
+        :title="props.vm.isTaskProvisioning ? t('chat.task_provisioning_hint') : undefined"
         data-testid="start-task-btn"
         @click="props.vm.handleStartClick"
       >

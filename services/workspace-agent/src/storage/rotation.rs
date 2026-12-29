@@ -217,7 +217,7 @@ fn snapshot(node: &Node, key: &str, base: &Path, request: &Value) -> Result<Refs
     Ok(map)
 }
 pub(super) fn rotate(node: &Node, key: &str, base: &Path, request: &Value) -> Result<()> {
-    let repo = node.lock(&format!("repo:{key}"));
+    let repo = node.repository(key);
     let generation = uuid::Uuid::new_v4();
     let dest = scoped(node, "repos", &format!("{key}-{generation}.git"))?;
     let result = build(node, key, base, request, &dest, &repo);
@@ -232,10 +232,10 @@ fn build(
     base: &Path,
     request: &Value,
     dest: &Path,
-    repo: &parking_lot::Mutex<()>,
+    repo: &crate::state::RepositoryGate,
 ) -> Result<()> {
     let mut source = {
-        let _g = repo.try_lock().ok_or_else(busy)?;
+        let _g = repo.maintenance.try_write().ok_or_else(busy)?;
         recovery::begin(node, key, base, dest)?;
         snapshot(node, key, base, request)?
     };
@@ -254,7 +254,7 @@ fn build(
                 "--no-dangling",
             ],
         )?;
-        let leased = repo.try_lock().ok_or_else(busy)?;
+        let leased = repo.maintenance.try_write().ok_or_else(busy)?;
         let latest = node
             .get("gc", "references")?
             .context("Missing GC references")?;
@@ -383,8 +383,8 @@ pub(super) fn drain(
     dest: &Path,
     request: &Value,
 ) -> Result<()> {
-    let repo = node.lock(&format!("repo:{key}"));
-    let _g = repo.try_lock().ok_or_else(busy)?;
+    let repo = node.repository(key);
+    let _g = repo.maintenance.try_write().ok_or_else(busy)?;
     let scan = node.lock(&format!("scan-base:{}", pathstr(old)?));
     let _s = scan.try_lock().ok_or_else(busy)?;
     let mut route = node.get("repos", key)?.context("Missing route")?;

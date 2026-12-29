@@ -64,9 +64,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 | Agent | 状态 | 并发协同支持 | 准备工作 | 环境配置 |
 | --- | --- | --- | --- | --- |
-| **OpenCode** | **默认 / 推荐** | **已支持**（需 `workspace-joint` 插件） | 安装并启动 **OpenCode v2.x（最新 `v2.x.x` 版本，不兼容 `v1.x`）** 服务（如 `opencode serve`）并配置可用模型；启用多人并行开发协同时还需部署 `workspace-joint` 插件，见[并行开发协同与 OpenCode 插件部署](#并行开发协同与-opencode-插件部署) | `AGENT_BACKEND=opencode`（默认）、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
+| **OpenCode** | **默认 / 推荐** | [已支持](#并行开发协同) | 启动 OpenCode v2.x 服务并配置模型、MCP、RAG 和网络策略 | `AGENT_BACKEND=opencode`（默认）、`OPENCODE_SERVER_URL`。启用认证时填写 `OPENCODE_SERVER_USERNAME` 和 `OPENCODE_SERVER_PASSWORD` |
 | **DSH** | **待适配** | 暂不支持（待适配） | 准备可访问的 DSH Web Host 服务与可用模型；当前仅支持基础多轮会话，领域工具绑定、并发协同与近期新特性尚未适配，计划后期适配 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
-| **OpenAI Codex（`codex-rs`）** | **规划中** | 计划通过 `codex-rs` 薄拦截层适配 | 尚未合入当前版本；规划先对接官方 `codex app-server` 支持常规远端任务，再基于开源 `codex-rs` 适配并发协同（见下文计划） | 规划中 |
+| **OpenAI Codex（`codex-rs`）** | **规划中** | 计划适配 | 计划先接入官方 `codex app-server`，再验证并行开发 | 规划中 |
 | **Claude Code CLI** | **已废弃** | 不支持 | 仅保留历史兼容，不再作为默认引擎且不再适配新特性；若旧环境仍需兼容，需在运行 Tolfane 后端的机器安装并完成 CLI 登录或 API 授权 | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
 
 > **OpenCode 版本要求**：后端连接探针会访问 `GET /api/info` 并校验返回版本以 `2.` 开头；使用 `v1.x` 会直接校验失败并报 `OpenCode 2.x is required`。请务必安装当前最新的 `v2.x.x` 版本（例如 `npm i -g @opencode/cli` 或 `curl -fsSL https://opencode.ai/v2/install | bash`）。
@@ -152,18 +152,16 @@ LOCAL_RESOURCES_ALLOWED_NETWORKS=<允许访问的客户端网段>
 
 控制面负责用户、任务、编排和审批。节点独占 Git、工作树、快照、协同对象和原件。控制面临时接收文件使用 `WORKSPACE_TRANSFER_TEMP_DIR`，该目录须允许 API 服务账号写入。配置 `WORKSPACE_HIBERNATE_ENABLED` 和 `WORKSPACE_HIBERNATE_IDLE_HOURS` 可让后台作业回收空闲任务。
 
-### 并行开发协同与 OpenCode 插件部署
+### 并行开发协同
 
-**当前 Agent 支持程度**：并行开发协同（并发协同）目前**仅支持 OpenCode v2.x**。该能力依赖插件对全量读写/搜索/Shell 工具进行事务包裹（`/joint/begin` → 执行 → `/joint/end` 或异常 `/joint/abort`）、写前参数自动 rebase 重写、未受管工具 fail-closed 拦截以及按目录将 Shell 替换为 `joint-bash` 沙箱；**DSH（待适配）** 与 **Claude Code CLI（已废弃）** 当前均不支持并发协同。
-
-[联合开发部署要求](../workspace-agent/README.md#opencode-联合开发)包括 XFS 实盘检查、非特权 systemd 服务、静态命令包装器和单独插件凭证。插件只处理联合任务目录。控制面打开会话前检查插件状态，未激活时拒绝执行。用户在同一工作区启动多个任务即可进入联合开发。每个任务自己的写入单独记录，本地协同只接收该任务获准交付的版本。
+参照[执行节点部署要求](../workspace-agent/README.md#opencode-联合开发)准备 Linux XFS 工作树。OpenCode 使用自己的网络和容器配置，平台不安装插件或拦截工具。普通云端任务在各自的目录中运行，节点在轮次结束或显式检查点核对写集和基线。开启本地协同后，当前窗口只接收该任务获准交付的版本。
 
 #### 后续 `codex-rs`（OpenAI Codex）支持计划
 
-计划基于 OpenAI 官方开源的 Rust 版 Codex（`openai/codex` / `codex-rs`，Apache-2.0）分两阶段接入，核心复用既有 `workspace-agent` 节点与 `/joint/*` 协同协议：
+计划分两阶段接入 OpenAI Codex。
 
 1. **阶段 1：常规远端任务接入（`codex app-server`）** — 以 `codex app-server --listen ws://`（远端 `wss://` + 令牌鉴权）的双向 JSON-RPC 2.0 协议实现 `REMOTE_SESSION` Adapter，支持多会话多目录（`thread/start`）、流式回合（`turn/start`）、运行中引导（`turn/steer`）、中断（`turn/interrupt`）、会话分支（`thread/fork`）与工具审批。
-2. **阶段 2：并发协同适配（`codex-rs` 薄拦截层）** — 鉴于 Codex 原生插件（`Skills + MCP + 外部 Hooks`）暂未完整覆盖只读/搜索工具拦截、失败回滚钩子（`PostToolUseFailure`）与按目录替换 Shell 沙箱，计划在 `codex-rs/core` 工具统一分发入口维护极简薄拦截层（转发 `/joint/{begin,end,abort,exec}`、路由 `joint-bash` 并在 `app-server` 暴露目录激活探针），3-way rebase 与写集隔离逻辑全部留在 `workspace-agent`，按上游 `rust-v*` 稳定 tag 定期同步；若上游后续原生补齐上述能力，则优先回归官方原版。
+2. **并行开发**。对接独立工作树，在轮次边界核对任务的实际变更，验证基线同步、冲突验收和独立交付。
 
 普通工作树和 XFS 可分别运行下列控制面集成测试。测试会为每个用例启动临时 Rust 节点，Linux 的 XFS 测试还需指定 `TEST_XFS_ROOT`。
 
@@ -220,7 +218,7 @@ npm run contracts
 
 默认检查不改源码，不启用不安全自动修复。`F401` 仍报告但不自动删除导入，避免破坏 ORM 注册或插件加载；公开导出使用 `__all__` 或显式重导出。局部例外用带规则编号和原因的 `# noqa: CODE`，不用整文件统一忽略。
 
-日常先检查具体文件、查看修复差异，再运行相关测试；提交前执行上面的全量检查。GitHub Actions 的 `Source quality` 工作流检查 Ruff、格式和文件行数。
+日常先检查具体文件、查看修复差异，再运行相关测试。提交前在本地执行上面的全量检查。GitHub Actions 仅检查单文件行数上限。
 
 ### 单文件行数
 
@@ -254,6 +252,6 @@ Celery 与计划调度尚未实现，也未安装相应依赖。接入时需要�
 | 跨域请求被拒绝 | `CORS_ORIGINS` 是否包含实际前端来源 |
 | 新的环境配置没有生效 | 是否重启服务；Docker 是否重新创建容器；系统配置是否已有覆盖值 |
 | 搜索没有结果 | 搜索是否开启、回填状态、Redis；使用 ES 时再检查索引和向量配置 |
-| 联合开发报插件不可用或节点未配置 | 检查 OpenCode `plugins` 配置与 `WORKSPACE_JOINT_URL` / `WORKSPACE_JOINT_CREDENTIAL`、`bash` 执行权限，以及节点 `xfs_reflink` + `WORKSPACE_JOINT_TOKEN` 配置 |
+| 联合开发无法开始或交付被挂起 | 检查任务工作树、节点管理凭证、XFS Reflink 能力、输入快照和交付评估结果。模型、MCP、RAG 与网络问题在 OpenCode 部署侧排查 |
 
 默认日志在 `services/control/logs/app/application.log`，Agent 会话日志在 `services/control/logs/ai_sessions/`；可通过 `LOG_DIR` / `AI_SESSION_LOG_DIR` 调整。

@@ -1,0 +1,115 @@
+[
+  {
+    "name": "启动实测 · PR23-A · 小时输入",
+    "task": "ac35d0d5-03fb-4a10-8fd2-b1633856f781",
+    "job": "7f7faae1-b9ea-4183-931f-cc643f5b9dd6",
+    "status": "INTERRUPTED",
+    "start": 1798390696907,
+    "begin": 1798390697518,
+    "end": 1798390700574,
+    "events": {
+      "user": 1798390699841,
+      "assistant": 1798390699912,
+      "idle": 1798390700425
+    },
+    "users": 1,
+    "model": "volcengine-plan/volcengine/deepseek-v4.1-flash"
+  },
+  {
+    "name": "启动实测 · PR23-B · 分钟输出",
+    "task": "40c3cf80-8667-4ce7-9661-462e5586940f",
+    "job": "3b9de267-d0e5-46af-b282-293cad876bf5",
+    "status": "INTERRUPTED",
+    "start": 1798390702838,
+    "begin": 1798390703244,
+    "end": 1798390706191,
+    "events": {},
+    "users": 0
+  },
+  {
+    "name": "启动实测 · PR23-C · 时长相减",
+    "task": "a2e99e09-2930-4480-acb2-9e352d8cbd5e",
+    "job": "6f2ddb16-246e-4ed1-990f-e13563ca3505",
+    "status": "INTERRUPTED",
+    "start": 1798390708475,
+    "begin": 1798390709260,
+    "end": 1798390721044,
+    "events": {
+      "user": 1798390712002,
+      "assistant": 1798390712038,
+      "idle": 1798390720867,
+      "tool": 1798390712608
+    },
+    "users": 1,
+    "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+    "readback": {
+      "full_path": true,
+      "lines": 0,
+      "sequential": true,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    }
+  },
+  {
+    "name": "启动实测 · PR29-A · 小时输入",
+    "task": "8656a6ab-7fb5-4205-b0a3-16d8f307aace",
+    "job": "ba144fa6-c8e8-45a9-bd8c-d1922902bac0",
+    "status": "SUCCESS",
+    "start": 1798392025771,
+    "begin": 1798392026171,
+    "end": 1798392072583,
+    "events": {
+      "user": 1798392028870,
+      "assistant": 1798392028929,
+      "synthetic": 1798392068511,
+      "idle": 1798392070931,
+      "tool": 1798392029699,
+      "reasoning": 1798392030805,
+      "text": 1798392034026
+    },
+    "users": 1,
+    "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+    "readback": {
+      "full_path": true,
+      "lines": 110,
+      "sequential": true,
+      "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c"
+    }
+  },
+  {
+    "name": "启动实测 · PR29-B · 分钟输出",
+    "task": "cf22c580-b32d-4622-add4-ae76b26e2187",
+    "job": "3ac28b13-db9f-4579-93b5-3f308fb38eac",
+    "status": "INTERRUPTED",
+    "start": 1798392032216,
+    "begin": 1798392033311,
+    "end": 1798392035528,
+    "events": {},
+    "users": 0
+  },
+  {
+    "name": "启动实测 · PR29-C · 时长相减",
+    "task": "cea8fae6-6004-4c73-9845-b7f147050e68",
+    "job": "3ee28dde-471a-44ec-8fb4-f31e901d1626",
+    "status": "SUCCESS",
+    "start": 1798392038050,
+    "begin": 1798392038349,
+    "end": 1798392082312,
+    "events": {
+      "user": 1798392044059,
+      "assistant": 1798392044126,
+      "synthetic": 1798392070076,
+      "idle": 1798392080966,
+      "reasoning": 1798392044837,
+      "tool": 1798392044992,
+      "text": 1798392048391
+    },
+    "users": 1,
+    "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+    "readback": {
+      "full_path": true,
+      "lines": 110,
+      "sequential": true,
+      "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c"
+    }
+  }
+]

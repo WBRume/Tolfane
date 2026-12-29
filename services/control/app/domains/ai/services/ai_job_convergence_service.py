@@ -680,7 +680,7 @@ def _apply_task_interrupt_in_txn(
         transition = sm.execution_event(
             db,
             task,
-            sm.Trigger.EXECUTION_INTERRUPTED,
+            sm.Trigger.PROVIDER_UNAVAILABLE if job.interrupt_kind == "PROVIDER" else sm.Trigger.EXECUTION_INTERRUPTED,
             event_key=f"job:{job.id}:interrupted",
             job_id=job.id,
             generation=int(job.session_generation or 0),

@@ -35,6 +35,7 @@ class Agent:
     def __init__(self, root: Path, port: int, token: str):
         self.root = root
         self.port = port
+        self.registered = []
         self.headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
 
     def request(self, method: str, path: str, data: dict | None = None) -> dict:
@@ -56,6 +57,8 @@ class Agent:
         )
         if reply["status"] != "COMPLETED":
             raise RuntimeError(f"{operation} failed: {reply.get('failure', {}).get('code', reply['status'])}")
+        if operation == "task.register":
+            self.registered.append(payload["task_id"])
         return reply["result"]
 
 
@@ -65,6 +68,7 @@ def launch(executable: str, root: Path, workers: int):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("WORKSPACE_", "GIT_"))}
     env.update(
         WORKSPACE_DATA_ROOT=str(root),
+        WORKSPACE_VIEW_SOCKET=os.environ["WORKSPACE_VIEW_SOCKET"],
         WORKSPACE_STORAGE_STRATEGY="xfs_reflink",
         WORKSPACE_NODE_ID="bench",
         WORKSPACE_TEMPLATE_LIMIT="3",
@@ -88,7 +92,11 @@ def launch(executable: str, root: Path, workers: int):
                 root,
             ):
                 raise RuntimeError("Benchmark node identity mismatch")
-            yield node
+            try:
+                yield node
+            finally:
+                for task in node.registered:
+                    node.call("task.release", {"task_id": task})
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -169,14 +177,21 @@ def measure(host: Agent, size_mib: int, tasks: int, workers: int) -> dict:
     after = shutil.disk_usage(path)
     df_after = subprocess.check_output(["df", "-h", str(path)], text=True)
     templates = list((host.root / "templates").glob("*/*/.ready"))
-    if len(templates) != 3 or git(old, "rev-parse", "HEAD") != historical_head:
-        raise RuntimeError("Template pool limit or history pinning failed")
-    if any(file.parent.name == historical_head for file in templates):
-        raise RuntimeError("Historical template was not evicted")
-    extents = subprocess.check_output(["xfs_io", "-c", "fiemap -v", str(old / "data-0000.bin")], text=True)
-    flags = [int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", extents)]
-    if not any(value & 0x2000 for value in flags):
-        raise RuntimeError("Expected a shared XFS extent")
+    # Active views pin all six revisions, even with an idle pool limit of three.
+    if len(templates) != 6 or git(old, "rev-parse", "HEAD") != historical_head:
+        raise RuntimeError("Template pinning failed")
+    base = next(file.parent / "tree" for file in templates if file.parent.name == historical_head)
+    mounts = {
+        line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines() if " - overlay " in line
+    }
+    if any(str(path / "tasks" / task / "bench") not in mounts for task in host.registered):
+        raise RuntimeError("Missing task mount")
+    if any((path / "node" / "views").glob("*/upper/data-*.bin")):
+        raise RuntimeError("Unmodified objects were copied to the writable layer")
+    sample = "data-0000.bin"
+    (old / sample).write_bytes(b"private")
+    if (base / sample).stat().st_size <= len(b"private"):
+        raise RuntimeError("Template changed after private write")
     return {
         "tasks": tasks,
         "workers": workers,
@@ -189,7 +204,7 @@ def measure(host: Agent, size_mib: int, tasks: int, workers: int) -> dict:
         "git_status_max_seconds": round(max(t["status"] for t in times), 3),
         "df_before": df_before,
         "df_after": df_after,
-        "shared_extent_sample": extents,
+        "mounted_tasks": len(host.registered),
     }
 
 
@@ -203,7 +218,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.size_mib <= 0 or args.tasks < 5 or not 1 <= args.workers <= min(64, args.tasks):
         parser.error("provide a positive size, at least five tasks and a valid worker count")
-    with tempfile.TemporaryDirectory(prefix="reflink-bench-", dir=args.root.resolve(strict=True)) as temporary:
+    if args.root.resolve(strict=True) != Path(os.environ["TEST_XFS_ROOT"]).resolve(strict=True):
+        parser.error("use the independently mounted TEST_XFS_ROOT directory")
+    with tempfile.TemporaryDirectory(prefix=".tmp", dir=args.root.resolve(strict=True)) as temporary:
         started = time.monotonic()
         with launch(args.agent, Path(temporary) / "node", args.workers) as agent:
             ready = time.monotonic()

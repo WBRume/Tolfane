@@ -96,6 +96,7 @@ export interface DraftValidationError {
 
 /** 创建成功后向页面（ChatView / DashboardView）发出的事件负载 */
 export interface TaskCreatedEvent {
+  openSession?: boolean
   jobId: string
   taskId: string
   workspaceId: string

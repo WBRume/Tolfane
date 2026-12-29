@@ -58,13 +58,18 @@ pub(super) fn safe(meta: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 fn open(p: &Path) -> Result<File> {
-    let mut opt = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opt.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let f = opt.read(true).open(absolute(p)?)?;
+    #[cfg(target_os = "linux")]
+    let f = crate::disk::checked_open(p)?.0;
+    #[cfg(not(target_os = "linux"))]
+    let f = {
+        let mut opt = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opt.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        opt.read(true).open(absolute(p)?)?
+    };
     safe(&f.metadata()?)?;
     Ok(f)
 }
@@ -175,12 +180,10 @@ fn snap(
 fn clone_file(node: &Node, from: &mut File, to: &mut File) -> Result<()> {
     #[cfg(target_os = "linux")]
     if node.strategy == "xfs_reflink" {
-        use std::os::fd::AsRawFd;
-        // FICLONE only operates on the validated, already-open descriptors.
-        if unsafe { libc::ioctl(to.as_raw_fd(), 0x40049409, from.as_raw_fd()) } < 0 {
-            return Err(std::io::Error::last_os_error().into());
+        use std::os::unix::fs::MetadataExt;
+        if from.metadata()?.dev() == to.metadata()?.dev() {
+            return crate::storage::reflink(from, to);
         }
-        return Ok(());
     }
     #[cfg(not(target_os = "linux"))]
     let _ = node;
@@ -200,11 +203,7 @@ pub(super) fn read_blob(node: &Node, task: &str, root: &Path, key: &str) -> Resu
 pub(super) fn validate_scope(node: &Node, a: &Author) -> Result<()> {
     let task = node.get("tasks", &a.id)?.context("Unregistered task")?;
     let path = field(&task, "workspace")?;
-    let key = if cfg!(windows) {
-        path.replace('\\', "/").to_lowercase()
-    } else {
-        path.to_owned()
-    };
+    let key = crate::storage::workspace_key(Path::new(path))?;
     let binding = node.get("workspaces", &key)?.context("Unbound workspace")?;
     ensure!(
         binding["workspace_id"] == a.workspace && task["ready"] == true,
@@ -260,12 +259,23 @@ fn link_bytes(p: &Path) -> Result<Vec<u8>> {
 fn link_bytes(_: &Path) -> Result<Vec<u8>> {
     bail!("Untrusted link")
 }
-pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
+fn compute_anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
     let packed = pack::catalog(node, &a.id)?;
+    let stamps = crate::disk::stamps(node, &a.id)?;
     let mut base = Inventory::new();
     let mut links = Set::new();
     for repo in &a.repositories {
         let root = checkout(node, a, repo)?;
+        let objects = node
+            .get(
+                "committed",
+                &format!(
+                    "{}:{}:true",
+                    crate::storage::repo_key(&repo.repo_url),
+                    repo.base_commit_sha
+                ),
+            )?
+            .unwrap_or_default();
         let entries = git_bytes(
             node,
             &root,
@@ -303,6 +313,16 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
                 );
                 links.insert(key.clone());
                 known = seal(node, &a.id, &Some((data, false)))?;
+            } else if let Some(hash) = objects[oid]["sha256"].as_str().filter(|hash| {
+                // The canonical digest comes from cat-file for this exact Git
+                // object. Pack visibility is task-local. Preserve checkout
+                // conversion handling whenever the captured bytes differ.
+                stamps[&key][1]["sha256"].as_str() == Some(*hash)
+                    && packed
+                        .get(*hash)
+                        .is_some_and(|(size, visible)| *visible && objects[oid]["size"] == *size)
+            }) {
+                known = Some(Blob(hash.to_owned(), executable));
             } else if absolute(&path)?.try_exists()? {
                 let (mut blob, matches) = snap(node, &a.id, &path, Some(oid), Some(&packed))?;
                 if matches {
@@ -335,8 +355,18 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
     }
     Ok((base, links))
 }
-pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
+pub(super) fn generated(a: &Author, base: &Inventory, name: &str) -> bool {
+    crate::disk::generated_output(name, false)
+        && !base.contains_key(name)
+        && a.repositories
+            .iter()
+            .any(|repo| repo.relative(name).is_some())
+}
+
+pub(super) fn installed(node: &Node, a: &Author, base: &Inventory) -> Result<Inventory> {
     let packed = pack::catalog(node, &a.id)?;
+    #[cfg(target_os = "linux")]
+    let stamps = crate::disk::stamps(node, &a.id)?;
     let mut rows = Inventory::new();
     for repo in &a.repositories {
         let root = checkout(node, a, repo)?;
@@ -356,7 +386,7 @@ pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
         for path in raw.split(|b| *b == 0).filter(|row| !row.is_empty()) {
             let name = std::str::from_utf8(path)?;
             let key = repo.key(name);
-            if !scoped(&key) {
+            if !scoped(&key) || generated(a, base, &key) {
                 continue;
             }
             check(&key)?;
@@ -365,9 +395,44 @@ pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
                 absolute(p.parent().unwrap())?;
                 rows.insert(key, Blob(sha(link_bytes(&p)?), false));
             } else {
+                #[cfg(target_os = "linux")]
+                let p = root.join(name);
+                #[cfg(not(target_os = "linux"))]
                 let p = child(&root, name)?;
-                if p.try_exists()? {
-                    let entry = snap(node, &a.id, &p, None, Some(&packed))?.0;
+                #[cfg(target_os = "linux")]
+                let meta = match crate::disk::checked_open(&p) {
+                    Ok((_, m)) => Some(m),
+                    Err(e)
+                        if e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                    {
+                        None
+                    }
+                    Err(e) => return Err(e),
+                };
+                #[cfg(not(target_os = "linux"))]
+                let meta = p.try_exists()?.then(|| p.symlink_metadata()).transpose()?;
+                if let Some(m) = meta {
+                    safe(&m)?;
+                    // A fresh kernel lookup must still resolve every component
+                    // without links. Reuse the authorized private hash only
+                    // for this path, exact inode, size, mode, mtime and ctime.
+                    #[cfg(target_os = "linux")]
+                    let trusted = stamps
+                        .get(&key)
+                        .filter(|v| v[0] == crate::disk::stamp(&m))
+                        .and_then(|v| v[1]["sha256"].as_str());
+                    #[cfg(not(target_os = "linux"))]
+                    let trusted: Option<&str> = None;
+                    let hash = match trusted {
+                        Some(s) => s.to_owned(),
+                        None => fingerprint(&p, &m)?,
+                    };
+                    let entry = if packed.get(&hash) == Some(&(m.len(), true)) {
+                        Blob(hash, mode(&m))
+                    } else {
+                        snap(node, &a.id, &p, None, Some(&packed))?.0
+                    };
                     ensure!(rows.insert(key, entry).is_none(), "Duplicate path");
                 }
             }
@@ -468,8 +533,6 @@ fn put_file(
     Ok(())
 }
 pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    super::watch::forget(node, &a.id);
     let work = a.work(node)?;
     let parent = work.parent().context("Invalid joint root")?;
     fs::create_dir_all(parent)?;
@@ -478,39 +541,11 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(parent, fs::Permissions::from_mode(0o711))?;
     }
-    let next = tempfile::tempdir_in(parent)?;
-    let mut reader = pack::Reader::open(node, &a.id)?;
-    if let Some(pack) = reader.as_ref() {
-        pack.begin_read()?;
+    #[cfg(target_os = "linux")]
+    if node.strategy == "xfs_reflink" {
+        return layers::reset(node, a, base, &work);
     }
-    let mut dirs = Set::new();
-    for (key, blob) in inventory(base, &a.view) {
-        ensure!(!node.cancelled(), "Cancelled");
-        // The temp root is private until the final rename. Exclusive
-        // creation plus checked paths prevents aliases and case collisions.
-        if let Some(pack) = reader.as_mut() {
-            if let Some(bytes) = pack.read(&blob.0, true)? {
-                use std::io::Write;
-                check(&key)?;
-                let file = child(next.path(), &key)?;
-                let mut dir = file.parent().context("Missing parent")?;
-                while dir != next.path() && dirs.insert(dir.to_owned()) {
-                    fs::create_dir_all(dir)?;
-                    permission(dir, true)?;
-                    dir = dir.parent().context("Invalid path")?;
-                }
-                let mut target = fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&file)?;
-                target.write_all(&bytes)?;
-                permission(&file, blob.1)?;
-                continue;
-            }
-        }
-        put_file(node, a, next.path(), &key, Some(&blob), true)?;
-    }
-    permission(next.path(), true)?;
+    let next = build(node, a, parent, inventory(base, &a.delta))?;
     if work.try_exists()? {
         fs::remove_dir_all(&work)?;
     }
@@ -521,7 +556,7 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
 // cannot be inspected safely (links, invalid modes, directory replacement),
 // rebuild it from the pinned blobs instead of following a suspect path.
 pub(super) fn restore(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
-    let expected = inventory(base, &a.view);
+    let expected = inventory(base, &a.delta);
     if let Ok(found) = scan(node, a, None) {
         if found == expected || update(node, a, &found, &expected).is_ok() {
             return Ok(());
@@ -628,8 +663,20 @@ pub(super) fn scan(node: &Node, a: &Author, before: Option<&Inventory>) -> Resul
 pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> Result<Inventory> {
     let root = a.work(node)?;
     let mut current = Inventory::new();
+    let anchor = sessions::anchor(node, a)?;
     let mut budget = 0;
-    for entry in WalkDir::new(&root).follow_links(false).min_depth(1) {
+    for entry in WalkDir::new(&root)
+        .follow_links(false)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| {
+            !(e.file_type().is_dir()
+                && e.file_name() == ".git"
+                && a.repositories
+                    .iter()
+                    .any(|r| e.path() == root.join(r.key(".git"))))
+        })
+    {
         let entry = entry?;
         let path = entry.path();
         let name = path
@@ -644,6 +691,9 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
             continue;
         }
         safe(&meta)?;
+        if generated(a, &anchor, &name) {
+            continue;
+        }
         let hash = fingerprint(path, &meta)?;
         let blob = Blob(hash, mode(&meta));
         if before.is_some_and(|rows| rows.get(&name) != Some(&blob)) {
@@ -660,4 +710,73 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
         current.insert(name, blob);
     }
     Ok(current)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) mod layers;
+fn build(node: &Node, a: &Author, parent: &Path, rows: Inventory) -> Result<tempfile::TempDir> {
+    let next = tempfile::tempdir_in(parent)?;
+    let rows = rows.into_iter().collect::<Vec<_>>();
+    let build_group = |slice: &[(String, Blob)]| -> Result<()> {
+        let mut reader = pack::Reader::open(node, &a.id)?;
+        if let Some(pack) = reader.as_ref() {
+            pack.begin_read()?;
+        }
+        let mut dirs = Set::new();
+        for (key, blob) in slice {
+            ensure!(!node.cancelled(), "Cancelled");
+            // The temp root is private until the final rename. Exclusive
+            // creation plus checked paths prevents aliases and case collisions.
+            if let Some(pack) = reader.as_mut() {
+                if let Some(bytes) = pack.read(&blob.0, true)? {
+                    use std::io::Write;
+                    check(key)?;
+                    let file = child(next.path(), key)?;
+                    let mut dir = file.parent().context("Missing parent")?;
+                    while dir != next.path() && dirs.insert(dir.to_owned()) {
+                        fs::create_dir_all(dir)?;
+                        permission(dir, true)?;
+                        dir = dir.parent().context("Invalid path")?;
+                    }
+                    let mut target = fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(&file)?;
+                    target.write_all(&bytes)?;
+                    permission(&file, blob.1)?;
+                    continue;
+                }
+            }
+            put_file(node, a, next.path(), key, Some(blob), true)?;
+        }
+        Ok(())
+    };
+    // One private staging root, disjoint file names and a separate read-only
+    // pack cursor per worker. Verify the entire layer before any mount.
+    if node.strategy == "xfs_reflink" && rows.len() >= 1024 {
+        std::thread::scope(|scope| -> Result<()> {
+            let workers = rows
+                .chunks(rows.len().div_ceil(4))
+                .map(|chunk| scope.spawn(move || build_group(chunk)))
+                .collect::<Vec<_>>();
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Layer builder stopped"))??;
+            }
+            Ok(())
+        })?;
+    } else {
+        build_group(&rows)?;
+    }
+    permission(next.path(), true)?;
+    Ok(next)
+}
+
+pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
+    #[cfg(target_os = "linux")]
+    if node.strategy == "xfs_reflink" {
+        return layers::anchor(node, a);
+    }
+    compute_anchor(node, a)
 }

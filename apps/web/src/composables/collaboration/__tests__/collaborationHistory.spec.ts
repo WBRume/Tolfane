@@ -35,7 +35,7 @@ it('opens a task-detail record directly and reports unavailable content instead 
   const wrapper = open('record'); await flushPromises()
   expect(api.humanChanges).not.toHaveBeenCalled()
   api.object.mockRejectedValue(new Error('object missing'))
-  await expect(wrapper.findComponent(CodeComparison).props('readText')!('api-before')).rejects.toThrow('object missing')
+  await expect(wrapper.findComponent(CodeComparison).props('readText')!('api-before')).rejects.toThrow('差异加载失败。')
   wrapper.unmount()
 })
 it('discards a late response when a different historical record is opened', async () => {

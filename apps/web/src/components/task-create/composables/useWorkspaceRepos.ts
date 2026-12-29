@@ -28,6 +28,7 @@ export function useWorkspaceRepos(getWsId: () => string) {
   const branchOverrides = shallowRef<Record<string, string>>({})
   // 分支 refs 下拉数据（按仓库懒加载缓存，整对象替换）
   const refsCache = shallowRef<Record<string, string[]>>({})
+  const heads = shallowRef<Record<string, Record<string, string>>>({})
   const refsLoading = shallowRef<Record<string, boolean>>({})
 
   const repoById = computed(() => {
@@ -128,6 +129,7 @@ export function useWorkspaceRepos(getWsId: () => string) {
     refsLoading.value = { ...refsLoading.value, [repoId]: true }
     try {
       const res = await api.get(`/management/repositories/${repoId}/refs`)
+      heads.value = { ...heads.value, [repoId]: res.data?.branch_heads || {} }
       refsCache.value = { ...refsCache.value, [repoId]: res.data?.branches || [] }
     } catch {
       refsCache.value = { ...refsCache.value, [repoId]: [] }
@@ -145,6 +147,7 @@ export function useWorkspaceRepos(getWsId: () => string) {
     localRepoMappingsReady,
     branchOverrides,
     refsCache,
+    heads,
     refsLoading,
     selectedCount,
     allSelected,

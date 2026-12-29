@@ -73,7 +73,7 @@ pub fn verified_head(r: &Value) -> Result<String> {
         )
         .is_ok();
     if f.len() == 5 && f[2] == r["task_branch"] && f[0] != projection::head(r) && !committed {
-        bail!("本机已有提交或分支历史发生变化，请在原 IDE 核对并整合最新基线。客户端未改写提交")
+        bail!("COLLABORATION_LOCAL_HISTORY_CHANGED")
     }
     ensure!(
         f.len() == 5
@@ -387,7 +387,7 @@ impl Index {
                     },
                     || {
                         let _span = metrics::phase("git_import");
-                        commit(root, r, &list, objects)
+                        commit(root, &list, objects)
                     },
                 )?;
                 files = entries;
@@ -666,32 +666,26 @@ fn verify_clean(root: &Path, list: &Modes) -> Result<()> {
     }
     Ok(())
 }
-fn commit(root: &Path, r: &Value, list: &Modes, objects: &mut Objects) -> Result<Commit> {
-    let key = sha(json!([2, r["repo_url"], r["git_base_tree"]]).to_string());
-    let inventory = objects
-        .directory()
-        .join("commit-checkouts")
-        .join(key)
-        .join("files.json");
+fn commit(root: &Path, list: &Modes, objects: &mut Objects) -> Result<Commit> {
+    // verify_clean still independently hashes every worktree file. A new
+    // commit does not invalidate the content identity of unchanged blobs.
+    let known = objects.cached_blobs(list.values().map(|(_, oid)| oid.as_str()))?;
     let mut files = BTreeMap::new();
-    if inventory.exists() {
-        let data = read(&inventory)?;
-        for f in arr(&data) {
-            let name = s(&f["path"]);
-            ensure!(
-                list.get(name).is_some_and(|v| v.0 == f["mode"]),
-                "COLLABORATION_CHECKOUT_BASE_MISMATCH"
-            );
-            files.insert(name.to_owned(), f.clone());
+    let mut rows = Vec::new();
+    for (name, entry) in list {
+        if let Some(cached) = known.get(&entry.1) {
+            let mut meta = cached.clone();
+            meta["mode"] = json!(entry.0);
+            meta["path"] = json!(name);
+            files.insert(name.clone(), meta);
+        } else {
+            rows.push((name, entry));
         }
-        if files.len() == list.len() && objects.missing(arr(&data))?.is_empty() {
-            return Ok((files, 0, 0, true));
-        }
-        files.clear();
     }
+    metrics::count("n_reused_blobs", files.len() as u64);
+    metrics::count("n_import_blobs", rows.len() as u64);
     let mut bytes = 0;
     let mut count = 0;
-    let rows = list.iter().collect::<Vec<_>>();
     let mut offset = 0;
     while offset < rows.len() {
         let mut end = offset;
@@ -704,7 +698,12 @@ fn commit(root: &Path, r: &Value, list: &Modes, objects: &mut Objects) -> Result
             .iter()
             .map(|(_, v)| format!("{}\n", v.1))
             .collect::<String>();
-        let buf = raw(root, &["cat-file", "--batch"], &[], Some(query.as_bytes()))?;
+        let buf = raw(
+            root,
+            &["--no-replace-objects", "cat-file", "--batch"],
+            &[],
+            Some(query.as_bytes()),
+        )?;
         let mut data = &buf[..];
         for (name, (mode, oid)) in &rows[offset..end] {
             let n = data
@@ -731,6 +730,5 @@ fn commit(root: &Path, r: &Value, list: &Modes, objects: &mut Objects) -> Result
         offset = end;
     }
     objects.flush()?;
-    save(inventory, &json!(files.values().collect::<Vec<_>>()))?;
-    Ok((files, count, bytes, false))
+    Ok((files, count, bytes, rows.is_empty()))
 }

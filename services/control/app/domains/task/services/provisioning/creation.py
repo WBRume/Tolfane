@@ -86,6 +86,7 @@ def create_task_record_for_provision(
     name: str,
     description: str | None = None,
     spec_doc_path: str | None = None,
+    open_session: bool = False,
     requirement_duration_hours: float = 0.0,
     skill_ids: list[str] | None = None,
     task_type: str = "DEVELOPMENT",
@@ -131,6 +132,13 @@ def create_task_record_for_provision(
     if task_type == "DIAGNOSIS":
         task_meta, description = _diagnosis_task_metadata(phenomenon, priority, sop_auto_run, description)
     task_project_path, task_meta = _task_storage(ws, task_id, name, task_meta)
+    if (
+        open_session
+        and task_type == "DEVELOPMENT"
+        and not spec_doc_path
+        and getattr(execution, "location", "SERVER") == "SERVER"
+    ):
+        task_meta = {**(task_meta or {}), "early_session": True}
 
     if diagnosis_playbook_spec_id:
         # 诊断规程仅问题定位任务可选，研发态任务不允许绑定

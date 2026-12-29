@@ -1,187 +1,143 @@
-//! Linux change journal for the private tool view. An invalid watch, lost
-//! event, directory replacement or kernel watch limit forces a physical scan.
-//! Final checkpoints always walk the tree independently of this optimization.
+//! A private OverlayFS upper is the kernel's cumulative write set. Only use
+//! it with a live mount receipt and a sealed lower. Never infer deletions from
+//! a missing upper entry or trust the task's own Git index.
 use super::*;
-use parking_lot::Mutex;
-use std::{
-    ffi::CString,
-    io::{ErrorKind, Read},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::ffi::OsStrExt,
-    },
-    time::Instant,
-};
+use crate::overlay;
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
-#[derive(Default)]
-pub(super) struct Watches(Mutex<Map<String, Watcher>>);
-struct Watcher {
-    events: fs::File,
-    dirs: Map<i32, PathBuf>,
-    known: Inventory,
-    last: Instant,
+fn ordinary(path: &Path) -> Result<()> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: path lives through the call and names is a writable buffer.
+    // XFS records provenance on ordinary copy-ups. Accept only those kernel
+    // bookkeeping names. Opacity, redirection and whiteouts require a walk.
+    let mut names = [0u8; 512];
+    let size = unsafe { libc::llistxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
+    ensure!(size >= 0, "Unreadable overlay attributes");
+    for key in names[..size as usize]
+        .split(|c| *c == 0)
+        .filter(|n| !n.is_empty())
+    {
+        ensure!(
+            matches!(
+                key,
+                b"user.overlay.uuid" | b"user.overlay.origin" | b"user.overlay.impure"
+            ),
+            "Special overlay entry"
+        );
+    }
+    Ok(())
 }
 
-pub(super) fn forget(node: &Node, task: &str) {
-    node.checks.watches.0.lock().remove(task);
+type Cut = Map<String, (u64, u64, i64, i64, u32)>;
+
+fn changes(node: &Node, author: &Author, upper: &Path) -> Result<Cut> {
+    let mut cut = Cut::new();
+    for item in walkdir::WalkDir::new(upper)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            !(e.file_type().is_dir()
+                && e.file_name() == ".git"
+                && author
+                    .repositories
+                    .iter()
+                    .any(|repo| e.path() == upper.join(repo.key(".git"))))
+        })
+    {
+        ensure!(!node.cancelled(), "Cancelled");
+        let item = item?;
+        ordinary(item.path())?;
+        let name = item
+            .path()
+            .strip_prefix(upper)?
+            .to_str()
+            .context("Non UTF-8 path")?;
+        if !name.is_empty() {
+            trees::check(name)?;
+        }
+        let meta = item.metadata()?;
+        if !meta.is_dir() {
+            trees::safe(&meta)?;
+        }
+        cut.insert(
+            name.to_owned(),
+            (
+                meta.ino(),
+                meta.len(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.mode(),
+            ),
+        );
+    }
+    Ok(cut)
 }
 
-impl Watcher {
-    fn start(root: &Path) -> Result<Self> {
-        // SAFETY: this process exclusively owns the returned descriptor.
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        ensure!(fd >= 0, "No change journal available");
-        let events = unsafe { fs::File::from_raw_fd(fd) };
-        let mut dirs = Map::new();
-        for entry in walkdir::WalkDir::new(root).follow_links(false) {
-            let entry = entry?;
-            if !entry.file_type().is_dir() {
-                continue;
-            }
-            let path = entry.path();
-            let target = CString::new(path.as_os_str().as_bytes())?;
-            let flags = libc::IN_ONLYDIR
-                | libc::IN_DONT_FOLLOW
-                | libc::IN_CREATE
-                | libc::IN_DELETE
-                | libc::IN_MOVE_SELF
-                | libc::IN_DELETE_SELF
-                | libc::IN_MODIFY
-                | libc::IN_CLOSE_WRITE
-                | libc::IN_MOVED_FROM
-                | libc::IN_MOVED_TO
-                | libc::IN_ATTRIB;
-            // SAFETY: the file and nul-terminated directory name remain live.
-            let wd = unsafe { libc::inotify_add_watch(events.as_raw_fd(), target.as_ptr(), flags) };
+fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
+    let root = a.work(node)?;
+    let layer = trees::layers::lower(node, &a.base)?;
+    let upper = overlay::author_upper(node, &root, &layer)?;
+    let cut = changes(node, a, &upper)?;
+    overlay::verify_layer(node, &layer)?;
+    let anchor = sessions::anchor(node, a)?;
+    let mut out = (*anchor).clone();
+    let mut bytes = 0;
+    for (name, (_, _, _, _, mode)) in &cut {
+        if mode & libc::S_IFMT == libc::S_IFDIR {
+            ensure!(!out.contains_key(name), "Directory replaced a file");
+            continue;
+        }
+        let prefix = format!("{name}/");
+        ensure!(
+            !out.range(prefix.clone()..)
+                .next()
+                .is_some_and(|(k, _)| k.starts_with(&prefix)),
+            "File replaced directory"
+        );
+        let file = child(&root, name)?;
+        let meta = file.symlink_metadata()?;
+        trees::safe(&meta)?;
+        if trees::generated(a, &anchor, name) {
+            continue;
+        }
+        let blob = Blob(trees::fingerprint(&file, &meta)?, trees::mode(&meta));
+        if before.get(name) != Some(&blob) {
+            bytes += meta.len();
             ensure!(
-                wd >= 0
-                    && dirs
-                        .insert(wd, path.strip_prefix(root)?.to_owned())
-                        .is_none(),
-                "Incomplete journal"
+                bytes <= 32 << 20 && meta.len() <= MAX_WRITE as u64,
+                "Write limit exceeded"
+            );
+            ensure!(
+                trees::read_blob(node, &a.id, &root, name)?.as_ref() == Some(&blob),
+                "Unstable output"
             );
         }
-        ensure!(!dirs.is_empty(), "Missing watched root");
-        Ok(Self {
-            events,
-            dirs,
-            known: Inventory::new(),
-            last: Instant::now(),
-        })
+        out.insert(name.clone(), blob);
     }
-    fn dirty(&mut self) -> Result<Set<String>> {
-        let mut names = Set::new();
-        let mut bytes = [0u8; 16384];
-        for _ in 0..128 {
-            let count = match self.events.read(&mut bytes) {
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(names),
-                result => result?,
-            };
-            let mut raw = &bytes[..count];
-            while !raw.is_empty() {
-                // Linux inotify_event has four native-endian 32-bit header
-                // fields followed by the padded, nul-terminated filename.
-                let header = raw.get(..16).context("Truncated journal")?;
-                let id = i32::from_ne_bytes(header[..4].try_into()?);
-                let mask = u32::from_ne_bytes(header[4..8].try_into()?);
-                let len = u32::from_ne_bytes(header[12..16].try_into()?) as usize;
-                ensure!(
-                    len > 0
-                        && mask
-                            & (libc::IN_ISDIR
-                                | libc::IN_IGNORED
-                                | libc::IN_Q_OVERFLOW
-                                | libc::IN_UNMOUNT)
-                            == 0,
-                    "Journal invalidated"
-                );
-                let name = raw
-                    .get(16..16 + len)
-                    .context("Invalid journal record")?
-                    .split(|v| *v == 0)
-                    .next()
-                    .unwrap_or_default();
-                let path = self
-                    .dirs
-                    .get(&id)
-                    .context("Unknown journal directory")?
-                    .join(std::str::from_utf8(name)?);
-                let key = path.to_str().context("Invalid journal path")?;
-                trees::check(key)?;
-                names.insert(key.to_owned());
-                raw = &raw[16 + len..];
-            }
-        }
-        bail!("Journal busy")
-    }
-
-    fn refresh(
-        &mut self,
-        node: &Node,
-        a: &Author,
-        root: &Path,
-        before: Option<&Inventory>,
-    ) -> Result<()> {
-        let names = self.dirty()?;
-        let mut budget = 0;
-        for name in names {
-            let path = child(root, &name)?;
-            if !path.try_exists()? {
-                self.known.remove(&name);
-                continue;
-            }
-            let meta = path.symlink_metadata()?;
-            trees::safe(&meta)?;
-            let blob = Blob(trees::fingerprint(&path, &meta)?, trees::mode(&meta));
-            if before.is_some_and(|rows| rows.get(&name) != Some(&blob)) {
-                budget += meta.len();
-                ensure!(
-                    budget <= 32 << 20 && meta.len() <= MAX_WRITE as u64,
-                    "Tool write limit exceeded"
-                );
-                ensure!(
-                    trees::read_blob(node, &a.id, root, &name)?.as_ref() == Some(&blob),
-                    "Unstable tool output"
-                );
-            }
-            self.known.insert(name, blob);
-        }
-        ensure!(self.dirty()?.is_empty(), "Concurrent journal edits");
-        self.last = Instant::now();
-        Ok(())
-    }
+    ensure!(
+        changes(node, a, &upper)? == cut && overlay::author_upper(node, &root, &layer)? == upper,
+        "Concurrent overlay changes"
+    );
+    Ok(out)
 }
 
 pub(super) fn inventory(node: &Node, a: &Author, before: Option<&Inventory>) -> Result<Inventory> {
-    let store = &node.checks.watches.0;
-    let root = a.work(node)?;
-    let current = store.lock().remove(&a.id);
-    let watcher = if let Some(mut w) = current {
-        if w.refresh(node, a, &root, before).is_err() {
-            return trees::full_scan(node, a, before);
-        }
-        w
-    } else {
-        let Ok(mut w) = Watcher::start(&root) else {
-            return trees::full_scan(node, a, before);
-        };
-        w.known = trees::full_scan(node, a, before)?;
-        if !w.dirty().is_ok_and(|s| s.is_empty()) {
-            return trees::full_scan(node, a, before);
-        }
-        w
-    };
-    let result = watcher.known.clone();
-    let mut cache = store.lock();
-    if cache.len() >= 8 {
-        if let Some(key) = cache
-            .iter()
-            .min_by_key(|(_, entry)| entry.last)
-            .map(|(id, _)| id.clone())
-        {
-            cache.remove(&key);
+    let started = std::time::Instant::now();
+    if node.strategy == "xfs_reflink" && a.document.is_none() {
+        if let Some(input) = before {
+            match sparse(node, a, input) {
+                Ok(result) => {
+                    eprintln!(
+                        "workspace-phase task={} upper_ms={} paths={}",
+                        a.id,
+                        started.elapsed().as_millis(),
+                        result.len()
+                    );
+                    return Ok(result);
+                }
+                Err(reason) => eprintln!("workspace-phase task={} physical_scan={reason}", a.id),
+            }
         }
     }
-    cache.insert(a.id.clone(), watcher);
-    Ok(result)
+    trees::full_scan(node, a, before)
 }

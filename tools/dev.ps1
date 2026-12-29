@@ -102,8 +102,7 @@ if ($Action -eq 'close') { [Array]::Reverse($services) }
 foreach ($service in $services) {
     if ($Components -notcontains $service) { continue }
     if ($service -in @('web','desktop')) {
-        foreach ($key in @('WORKSPACE_AGENT_TOKEN','WORKSPACE_JOINT_TOKEN')) { [Environment]::SetEnvironmentVariable($key,$null) }
+        [Environment]::SetEnvironmentVariable('WORKSPACE_AGENT_TOKEN',$null)
     }
-    if ($service -eq 'control') { [Environment]::SetEnvironmentVariable('WORKSPACE_JOINT_TOKEN',$null) }
     Invoke-DevComponent $service
 }

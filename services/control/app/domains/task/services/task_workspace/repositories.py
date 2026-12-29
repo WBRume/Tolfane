@@ -171,7 +171,8 @@ def resolve_task_cli_dir(db: Session, task: Task) -> str:
     if workspace_host.task_profile(task) and task.status != "PROVISIONING":
         from app.domains.workspace_collaboration import joint
 
-        workspace_host.task_call(task, "task.activate")
+        if not (joint.context(task) or {}).get("pending"):
+            workspace_host.task_call(task, "task.activate")
         return joint.directory(task)
     return str(task.project_path or "").strip() or "."
 

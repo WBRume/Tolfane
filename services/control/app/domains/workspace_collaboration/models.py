@@ -54,6 +54,30 @@ class CollaborationState(Base):
     pending_local_changes_json = Column(JSON, nullable=False, default=list)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
+    def reset_for_input(self, task, repository_digest: str) -> None:
+        """Begin a new input cut without resetting the durable revision or lease epoch."""
+        self.enabled = False
+        self.binding_id = self.lease_expires_at = None
+        self.driver_user_id = self.client_id = self.instance_id = None
+        self.input_cut_seq = None
+        self.sync_phase = "READY"
+        self.session_generation = task.session_generation or 0
+        self.session_revision = task.session_revision or 0
+        self.repository_set_digest = repository_digest
+        self.conflicts_json = []
+        self.pending_local_changes_json = []
+        self.pending_submission_id = None
+        self.input_submission_id = None
+        self.run_id = None
+        self.progress_seq = 0
+        self.progress_snapshot_id = None
+        self.final_progress_seq = None
+        self.execution_epoch = 0
+        self.reconciled_revision = 0
+        self.recovery_kind = None
+        self.recovery_message = None
+        self.recovery_operation_id = None
+
 
 class CollaborationManifest(Base):
     """One compressed repository inventory per task and content digest."""
@@ -96,6 +120,22 @@ class CollaborationOperation(Base):
     payload_hash = Column(String(64), nullable=False)
     status = Column(String(24), nullable=False, default="COMPLETED")
     result_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class CollaborationPerformance(Base):
+    """Durable phase timings for the collaboration critical path."""
+
+    __tablename__ = "task_collaboration_performance"
+    __table_args__ = (Index("ix_collaboration_performance_trace", "task_id", "trace_id", "created_at"),)
+
+    id = Column(String(36), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    trace_id = Column(String(128), nullable=False)
+    stage = Column(String(64), nullable=False)
+    duration_ms = Column(Integer, nullable=False)
+    outcome = Column(String(24), nullable=False, default="ok")
+    metadata_json = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
 

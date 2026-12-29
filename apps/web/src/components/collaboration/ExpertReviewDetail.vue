@@ -230,6 +230,10 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         </div>
 
         <h3 class="question-title">{{ item.question }}</h3>
+        <p v-if="item.shadow" class="shadow-evidence" :data-result="item.shadow.status">
+          <strong>{{ item.selected ? '裁决前' : '' }}{{ { passed: '组合测试通过', failed: '组合测试未通过', unavailable: '组合测试未完成' }[item.shadow.status] }}</strong>
+          {{ item.shadow.summary }}
+        </p>
       </header>
 
       <div v-if="item.references?.length" class="past-decisions-card">
@@ -486,6 +490,14 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
 </template>
 
 <style scoped>
+.shadow-evidence {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.shadow-evidence strong { margin-right: 6px; }
+.shadow-evidence[data-result="failed"] strong { color: var(--el-color-warning-dark-2, #ab6200); }
 .kind-chip {
   display: inline-flex;
   align-items: center;

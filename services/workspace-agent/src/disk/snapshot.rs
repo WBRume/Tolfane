@@ -33,7 +33,12 @@ fn cut_path(t: &Task, key: &str) -> Result<PathBuf> {
     child(&t.snapshots()?, &format!("cuts/{}/{key}", t.id))
 }
 pub fn save(t: &Task, cut: &Value) -> Result<Value> {
-    let data = canonical(cut)?;
+    let mut sorted = cut.clone();
+    sorted.sort_all_objects();
+    save_sorted(t, &sorted)
+}
+fn save_sorted(t: &Task, cut: &Value) -> Result<Value> {
+    let data = serde_json::to_vec(cut)?;
     let key = sha(&data);
     let path = cut_path(t, &key)?;
     if !path.try_exists()? {
@@ -54,7 +59,7 @@ fn sync_parents(t: &Task, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn load(t: &Task, selector: &Value) -> Result<Value> {
+pub(super) fn load(t: &Task, selector: &Value) -> Result<Value> {
     let key = required(selector, "key")?;
     ensure!(
         selector["task_root"] == portable(&t.root)?,
@@ -67,7 +72,7 @@ fn load(t: &Task, selector: &Value) -> Result<Value> {
     );
     Ok(cut)
 }
-fn load_key(t: &Task, key: &str) -> Result<Value> {
+pub(super) fn load_key(t: &Task, key: &str) -> Result<Value> {
     let file = blobs::open(&cut_path(t, key)?)?;
     let mut bytes = Vec::new();
     zstd::Decoder::new(file)?
@@ -104,16 +109,26 @@ pub fn create(t: &Task, p: &Value) -> Result<Value> {
             uuid::Uuid::new_v4().simple()
         ),
     )?;
-    let cut = if p["pinned"].is_null() {
+    let mut cut = if p["pinned"].is_null() {
         inventory::scan(t, false)?
     } else {
         load(t, &p["pinned"])?
     };
-    let descriptor = save(t, &cut)?;
+    cut.sort_all_objects();
+    let descriptor = save_sorted(t, &cut)?;
+    #[cfg(target_os = "linux")]
+    if p["seed_initial"] == true && p["pinned"].is_null() {
+        seed::retain(t, &descriptor, &cut["files"]);
+    }
+    drop(cut);
     let result = (|| {
         workspace_core::save(path.join("worktree.json"), &descriptor)?;
         let provider = provider::backup(t, &path, p, false)?;
         sync_parents(t, &path.join("worktree.json"))?;
+        #[cfg(target_os = "linux")]
+        if p["seed_initial"] == true && p["pinned"].is_null() {
+            seed::remember(t, &descriptor)?;
+        }
         Ok(json!({"root":portable(&path)?,"worktree":descriptor,"provider":provider}))
     })();
     if result.is_err() {
@@ -217,8 +232,8 @@ fn apply(t: &Task, cut: &Value, prior: &Value) -> Result<()> {
     }
     for item in cut["repositories"].as_array().context("repositories")? {
         let repo = t.repo(required(item, "repo_rel_path")?)?;
-        let lock = repo.lock()?;
-        let _guard = lock.lock();
+        let lock = repo.gate()?;
+        let _guard = lock.maintenance.write();
         let head = required(item, "head")?;
         if item["branch"] == "HEAD" {
             repo.git(&["update-ref", "--no-deref", "HEAD", head])?;
@@ -321,6 +336,8 @@ fn expired(path: &Path, key: &str, fallback: u64) -> Result<bool> {
         > Duration::from_secs(3600_u64.saturating_mul(ttl)))
 }
 pub fn prune(t: &Task, p: &Value, archive: bool) -> Result<Value> {
+    #[cfg(target_os = "linux")]
+    seed::forget(t);
     let mut keep = BTreeSet::new();
     if !archive {
         for name in strings(&p["keep"])? {

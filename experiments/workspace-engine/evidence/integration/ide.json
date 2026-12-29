@@ -1,0 +1,131 @@
+{
+  "nc-i1": {
+    "folder": "ide-B-task-4e15c6bf802d",
+    "branch": "task/74b9f95195/0eafb9a6",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-b1": {
+    "folder": "ide-B-task-92250dcb64c4",
+    "branch": "task/184f69c4a3/3eed5c53",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-b2": {
+    "folder": "ide-B-task-81a80b833741",
+    "branch": "task/76b1881893/84e41093",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-m1": {
+    "folder": "ide-B-task-fdebec73445d",
+    "branch": "task/6c013d0593/aa1947b0",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-i2": {
+    "folder": "ide-B-task-5136caad5be5",
+    "branch": "task/c9f21d55c6/36c96167",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-b3": {
+    "folder": "ide-B-task-1382a61b162e",
+    "branch": "task/811cc475f4/55e4a3f1",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-b4": {
+    "folder": "ide-B-task-9a5790c36c19",
+    "branch": "task/5df3a63590/aab8a659",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-m2": {
+    "folder": "ide-B-task-9b0b6d167273",
+    "branch": "task/f7bc4346a8/ae44a820",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-a": {
+    "folder": "ide-B-task-1e920a92abd2",
+    "branch": "task/c7e5d8d2d7/c26aaaba",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-b": {
+    "folder": "ide-B-task-15454fc6c9fa",
+    "branch": "task/9b14b76fe6/7f621e55",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-c": {
+    "folder": "ide-B-task-2981e5343171",
+    "branch": "task/600ec96dbe/5601b152",
+    "head": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "staged": "",
+    "dirty": "",
+    "paths": 25210,
+    "expected": "03f58a161d3cd92b21ef6e94d07ab741aeb1473f",
+    "suspended": true
+  },
+  "nc-move": {
+    "folder": "ide-B-task-755a971e685e",
+    "branch": "task/b19b3dd315/c81e9339",
+    "head": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+    "staged": "",
+    "dirty": "",
+    "paths": 25279,
+    "expected": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+    "suspended": true
+  },
+  "original": {
+    "folder": "ide-B",
+    "branch": "task/3f63ce24f3/e05c70bf",
+    "head": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+    "staged": "",
+    "dirty": "M packages/experimental/liveshare/src/owner-gateway/retry-backoff.ts",
+    "paths": 25279,
+    "sha256": "241eaea8e204b4d157fa4f22eb4b6deec7582fb0f8930814174444d18d8e3747"
+  }
+}

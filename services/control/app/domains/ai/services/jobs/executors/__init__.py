@@ -98,6 +98,7 @@ def load_dispatch_context_sync(job_id: str) -> dict[str, Any] | None:
             "job_kind": str(job_context.get("job_kind") or "").strip().upper(),
             "task_id": str(job.task_id or ""),
             "workspace_id": str(task.workspace_id) if task else "",
+            "parallel_start": bool(task and (task.task_meta_json or {}).get("launch_job") == job.id),
             "creator_id": job.creator_id,
             "session_id": job.session_id,
             "recovering": bool((job.provider_execution_json or {}).get("phase")),

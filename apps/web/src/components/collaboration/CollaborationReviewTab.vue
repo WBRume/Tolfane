@@ -15,7 +15,7 @@ import {
   reviewPhaseGroup,
   useExpertReviewCenter,
 } from '@/composables/collaboration/useExpertReviewCenter'
-import type { JointAssessment, ReviewEntry } from '@/types/collaboration'
+import type { CollaborationPerformance, JointAssessment, ReviewEntry } from '@/types/collaboration'
 import ExpertReviewDetail from './ExpertReviewDetail.vue'
 
 const props = defineProps<{
@@ -29,6 +29,7 @@ const props = defineProps<{
   canRework?: boolean
   installed?: boolean
   busy?: boolean
+  performance?: CollaborationPerformance[]
 }>()
 
 const emit = defineEmits<{
@@ -55,10 +56,12 @@ const center = useExpertReviewCenter({
 })
 
 function jointCheckLabel(raw: string): string {
-  return raw === 'replay' ? '独立补丁重放' : '联合改动归属与顺序'
+  if (raw === 'pairwise') return '与其他任务逐项试合'
+  return raw === 'replay' ? '独立补丁重放' : '联合试合与顺序核对'
 }
 
 function jointCheckStatusText(check: JointAssessment['checks'][number]): string {
+  if (check.label === 'pairwise') return `与 ${check.count} 个任务分别试合通过`
   return check.status === 'passed' ? `${check.count} 个文件一致` : '未通过'
 }
 
@@ -137,6 +140,8 @@ const otherWorkspaceCount = computed(() =>
 const showStandaloneJointCard = computed(() =>
   Boolean(!visibleDetail.value && props.joint && (props.joint.status !== 'verified' || showDeliveryInTask.value)),
 )
+
+const performanceRows = computed(() => (props.performance || []).slice(-8).reverse())
 
 const hideEmptySidebar = computed(() =>
   !center.loadingList.value && center.entries.value.length === 0 && (showStandaloneJointCard.value || showDeliveryInTask.value),
@@ -365,7 +370,7 @@ watch(
       </template>
 
       <!-- 无专家互斥、但有合入顺序或联合校验门禁时的统一流畅滚动区 -->
-      <div v-else-if="(showDeliveryInTask || showStandaloneJointCard) && joint" class="review-standalone-scroll">
+      <div v-else-if="!activeVersion && (showDeliveryInTask || showStandaloneJointCard) && joint" class="review-standalone-scroll">
         <DeliveryOrder v-if="showDeliveryInTask && joint.delivery" :plan="joint.delivery" :installed="installed" />
 
         <div v-if="joint.checks.length || !showDeliveryInTask" class="standalone-joint-card">
@@ -377,7 +382,7 @@ watch(
               <div class="standalone-head-copy">
                 <strong>{{ joint.status === 'unfinished' ? '独立改动未完成' : joint.delivery ? '合并检查' : jointLabel || '联合校验待核对' }}</strong>
                 <span v-if="joint.status === 'unfinished'">本轮改动未完整保留，暂不能接收。请在会话中继续处理。</span>
-                <span v-else>涉及 {{ joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
+                <span v-else>涉及 {{ joint.path_count ?? joint.paths.length }} 个文件 · 通过 {{ checksSummary.passed }}/{{ checksSummary.total }} 项检查</span>
               </div>
             </div>
 
@@ -452,6 +457,17 @@ watch(
           </div>
         </div>
       </div>
+
+      <details v-if="performanceRows.length" class="performance-details">
+        <summary>性能阶段（最近 {{ performanceRows.length }} 次）</summary>
+        <div class="performance-table" data-testid="collaboration-performance">
+          <div v-for="row in performanceRows" :key="`${row.trace_id}-${row.stage}-${row.duration_ms}`" class="performance-row">
+            <span>{{ row.stage }}</span>
+            <strong>{{ row.duration_ms }} ms</strong>
+            <small :class="{ 'is-failed': row.outcome !== 'ok' }">{{ row.outcome === 'ok' ? '完成' : row.outcome }}</small>
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 </template>
@@ -464,6 +480,51 @@ watch(
   display: flex;
   background: #ffffff;
   overflow: hidden;
+}
+
+.performance-details {
+  margin: 10px 14px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+}
+
+.performance-details summary {
+  padding: 8px 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: #334155;
+}
+
+.performance-table {
+  padding: 0 10px 8px;
+}
+
+.performance-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 42px;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px solid #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-row strong {
+  color: #0f172a;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.performance-row small {
+  text-align: right;
+  color: #059669;
+}
+
+.performance-row small.is-failed {
+  color: #dc2626;
 }
 
 /* ─── 左栏队列 ─── */

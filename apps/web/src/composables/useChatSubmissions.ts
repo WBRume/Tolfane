@@ -22,7 +22,7 @@ export interface ChatSubmission {
   resume_interrupted?: boolean
 }
 
-const rank: Record<string, number> = { SENDING: 0, UNKNOWN: 0, PREPARING: 1, EXECUTING: 2, FAILED: 3, SUCCEEDED: 4 }
+const rank: Record<string, number> = { SENDING: 0, UNKNOWN: 0, PREPARING: 1, EXECUTING: 2, INTERRUPTED: 3, FAILED: 3, SUCCEEDED: 4 }
 
 /** Task-scoped receipts survive route switches; REST is also available without a WS. */
 export function useChatSubmissions(options: {
@@ -189,7 +189,7 @@ export function useChatSubmissions(options: {
       if (row.status === 'FAILED' && !row.chat_message_id && !row.ai_job_id && row.creator_id !== options.userId()) continue
       const awaitingHistory = provisional.has(keyForReceipt(row))
       const identity = messageIdentity(row)
-      if ((row.status === 'SUCCEEDED' && !awaitingHistory)
+      if ((['SUCCEEDED', 'INTERRUPTED'].includes(row.status) && !awaitingHistory)
         || (row.status === 'FAILED' && row.chat_message_id && !awaitingHistory)
         || mapped.some(message => (row.chat_message_id && message.id === row.chat_message_id)
         || messageIdentity(message) === identity)) continue

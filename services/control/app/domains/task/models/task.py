@@ -54,7 +54,7 @@ class PlanNodeStatus(str, PyEnum):
 class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
-        CheckConstraint("interrupt_kind IN ('MANUAL', 'ABNORMAL')", name="ck_tasks_interrupt_kind"),
+        CheckConstraint("interrupt_kind IN ('MANUAL', 'PROVIDER', 'ABNORMAL')", name="ck_tasks_interrupt_kind"),
         Index("ix_tasks_workspace_created", "workspace_id", "created_at", "id"),
         Index("ix_tasks_workspace_activity", "workspace_id", "last_activity_at", "id"),
         {"extend_existing": True},

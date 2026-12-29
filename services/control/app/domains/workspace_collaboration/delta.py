@@ -4,6 +4,19 @@ from . import identity
 from .content import validate_path
 
 
+def for_download(db, task_id: str, anchor: str | None, target: dict) -> dict:
+    """Both snapshot endpoints use the same version and checkout proofs."""
+    if not anchor:
+        return target
+    if anchor.startswith("checkout:"):
+        from .initial_delivery import checkout_delta
+
+        return checkout_delta(db, task_id, anchor, target)
+    from . import service
+
+    return between(service.get_snapshot(db, task_id, anchor), target)
+
+
 def between(base: dict, target: dict) -> dict:
     if (base["task_id"], base["repository_set_digest"]) != (target["task_id"], target["repository_set_digest"]):
         return target

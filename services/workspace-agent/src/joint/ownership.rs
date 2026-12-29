@@ -6,7 +6,35 @@ pub(super) type Edits = Map<String, (Body, Body)>;
 pub(super) type Contributions = Map<String, Edits>;
 pub(super) type Weights = Map<String, usize>;
 pub(super) type Edges = Set<(String, String, String)>;
-fn changes(key: &str, left: &Body, right: &Body) -> Result<(syntax::Facts, usize)> {
+fn changed_rows(old: &Body, new: &Body) -> Set<usize> {
+    let before: Vec<_> = compose::text(old)
+        .unwrap_or_default()
+        .split_inclusive('\n')
+        .collect();
+    let after: Vec<_> = compose::text(new)
+        .unwrap_or_default()
+        .split_inclusive('\n')
+        .collect();
+    let mut rows = Set::new();
+    for op in capture_diff_slices(Algorithm::Patience, &before, &after) {
+        if op.tag() != DiffTag::Equal {
+            rows.extend(op.old_range());
+        }
+    }
+    rows
+}
+pub(super) fn overlap(left: &Edits, right: &Edits, path: &str) -> bool {
+    let Some((left_old, left_new)) = left.get(path) else {
+        return false;
+    };
+    let Some((right_old, right_new)) = right.get(path) else {
+        return false;
+    };
+    let a = changed_rows(left_old, left_new);
+    let b = changed_rows(right_old, right_new);
+    !a.is_empty() && a.intersection(&b).next().is_some()
+}
+pub(super) fn changes(key: &str, left: &Body, right: &Body) -> Result<(syntax::Facts, usize)> {
     let old: Vec<_> = compose::text(left).unwrap_or_default().lines().collect();
     let new: Vec<_> = compose::text(right).unwrap_or_default().lines().collect();
     if old.len() + new.len() > 12000 {
@@ -86,7 +114,10 @@ pub(super) fn analyze(deltas: &Contributions, rules: &[Value]) -> Result<(Weight
     for (task, edits) in deltas {
         let mut weight = edits.len() * 4;
         for (k, (left, right)) in edits {
-            let (facts, cost) = changes(k, left, right)?;
+            let (mut facts, cost) = changes(k, left, right)?;
+            let (old, _) = changes(k, right, left)?;
+            facts.provides.extend(old.provides);
+            facts.calls.extend(old.calls);
             weight += cost + 2 * facts.writes.len();
             for name in &facts.provides {
                 writers
@@ -186,7 +217,7 @@ pub(super) fn order(weights: &Weights, edges: &Edges) -> (Vec<String>, bool) {
 /// dependencies and directory/file collisions (e.g. deleting a directory and
 /// adding a file with the same name). A shared directory alone is harmless.
 pub(super) fn component(deltas: &Contributions, edges: &Edges, owner: &str) -> Set<String> {
-    let mut writers = Map::new();
+    let mut writers: Map<String, Vec<&str>> = Map::new();
     let mut links = Map::<&str, Set<&str>>::new();
     let mut join = |a, b| {
         links.entry(a).or_default().insert(b);
@@ -197,15 +228,23 @@ pub(super) fn component(deltas: &Contributions, edges: &Edges, owner: &str) -> S
     }
     for (task, edits) in deltas {
         for name in edits.keys() {
-            if let Some(peer) = writers.insert(name.to_lowercase(), task.as_str()) {
-                join(task, peer);
+            let path = name.to_lowercase();
+            let peers = writers.entry(path).or_default();
+            for peer in peers.iter().copied() {
+                if overlap(&deltas[peer], edits, name) {
+                    join(task, peer);
+                }
             }
+            peers.push(task.as_str());
         }
     }
-    for (path, &task) in &writers {
+    for (path, tasks) in &writers {
+        let task = tasks[0];
         for (end, _) in path.match_indices('/') {
-            if let Some(&other) = writers.get(&path[..end]) {
-                join(task, other);
+            if let Some(others) = writers.get(&path[..end]) {
+                for other in others {
+                    join(task, other);
+                }
             }
         }
     }

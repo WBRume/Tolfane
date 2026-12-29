@@ -256,9 +256,11 @@ def _finalize_task(
 ) -> TaskCloseoutResponse:
     key = f"closeout:{trigger.value}"
     sm.dispatch(db, task, trigger, event_key=key, actor_id=actor_id, reason=message, content=content)
-    from app.domains.workspace_collaboration import joint
+    from app.domains.workspace_collaboration import followup, joint
 
     joint.withdraw(task)
+    followup.retire_outdated(db, task, set())
+    followup.retire_closed(db, task.id)
     task.error_message = _short(message)
     task.session_id = None
     task.interrupt_reason = None

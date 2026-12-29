@@ -1,0 +1,40 @@
+TraceForge remote outage diagnostic
+Host: qa-host
+Collected: 2026-12-29 01:17 +08:00
+
+Timeline
+  previous boot ended: 2026-12-29 00:12:33 +08:00
+  current boot:        2026-12-29 00:34:15 +08:00
+  current uptime:      43 minutes at collection time
+
+Previous-boot evidence
+  journalctl -b -1 -k: no Out of memory, Killed process, hung task, XFS I/O error, or kernel panic
+  sar 23:20:01: run queue 0, load 2.11/1.85/1.22, disk tps 871.12, read 8126.94 KB/s, write 3239.85 KB/s, await 24.51 ms
+  sar 23:20:01: swap activity 348.23 pages/s in and 651.17 pages/s out
+  00:10:56-00:11:23: containerd context deadline exceeded, inactive ttrpc streams, Docker health checks timed out, and one container KILL request timed out
+  00:11:23: cron reported the 00:10 job was delayed and skipped
+
+Likely contributor
+  An unbounded remote cargo build --release -p workspace-agent was started on a 4-vCPU, 3.6 GiB RAM, 2 GiB swap host while Docker, XFS workspaces and three agents were active.
+  The kernel does not prove that this command alone caused the outage. It is the highest-risk operation and is consistent with the I/O and swap pressure above.
+
+Recovery checks
+  agent-eval-frontend-1: Up, healthy, 0.0.0.0:80->8080/tcp
+  tolfane-api: Up, 127.0.0.1:18080->8000/tcp
+  workspace-agent: active, 172.18.0.1:8098
+  HTTPS 8443: listening, systemd socket and service active
+  billing-qa-redis-1: running, healthy, redis-cli ping=PONG
+  review/diff through the client: HTTP 200
+  client window: minimized, not foreground
+
+Cleanup
+  removed stale /opt/traceforge-deploy/releases/path-a-native-20261228/src/target: about 1.011 GiB
+  docker builder prune -af: about 3.783 GiB reclaimed
+  disk usage: 91% -> 84%, about 6.5 GiB free
+
+Business-state result
+  S local collaboration: enabled=true, driver_connected=true, lease renewals HTTP 200
+  joint status: unavailable
+  sync phase: DELIVERY_PENDING
+  expert queue: empty
+  Therefore service recovery is proven, but expert review, automatic continuation, baseline advancement and independent delivery are not proven by this post-reboot run.

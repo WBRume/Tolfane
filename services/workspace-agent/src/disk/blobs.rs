@@ -165,7 +165,7 @@ pub fn hash(path: &Path) -> Result<Hashes> {
 pub fn entry(h: &Hashes, mode: &str) -> Value {
     json!({"sha256":h.raw,"content_sha256":h.content,"size":h.size,"mode":mode})
 }
-fn publish(tmp: tempfile::NamedTempFile, path: &Path, size: u64) -> Result<()> {
+pub(super) fn publish(tmp: tempfile::NamedTempFile, path: &Path, size: u64) -> Result<()> {
     if !path.try_exists()? {
         fs::create_dir_all(path.parent().context("parent")?)?;
         tmp.as_file().sync_all()?;
@@ -266,8 +266,14 @@ pub fn copy(
     let input = open(source)?;
     #[cfg(target_os = "linux")]
     if t.node.strategy == "xfs_reflink" && form.is_empty() {
-        storage::reflink(&input, target.as_file())?;
-        return process(target.as_file(), io::sink(), "", PRIVATE_MAX);
+        use std::os::unix::fs::MetadataExt;
+        // OverlayFS and the snapshot store have distinct superblocks. Stream
+        // through the hashing reader on that boundary, never trust an upper
+        // path as a substitute for the descriptor the caller opened.
+        if input.metadata()?.dev() == target.as_file().metadata()?.dev() {
+            storage::reflink(&input, target.as_file())?;
+            return process(target.as_file(), io::sink(), "", PRIVATE_MAX);
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = t;

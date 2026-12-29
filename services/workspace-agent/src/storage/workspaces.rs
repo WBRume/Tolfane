@@ -13,7 +13,7 @@ pub(super) fn conflict() -> anyhow::Error {
         "工作区目录仍属于其他工作区。",
     )
 }
-pub(super) fn name(directory: &Path) -> Result<String> {
+pub(crate) fn name(directory: &Path) -> Result<String> {
     let value = pathstr(directory)?;
     Ok(if cfg!(windows) {
         value.replace('\\', "/").to_lowercase()

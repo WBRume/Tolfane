@@ -1,0 +1,5 @@
+{
+  "a": "请先用 Read 读取目标文件，读取前不要输出文字。读取后先简述现有接口，再动手实现。仓库目录是 deepseek-harness-1226。请为 packages/util/time/src/duration.ts 的 Duration 实现静态方法 fromHours，支持小数和负数，以毫秒为内部单位，复用已有边界校验。请使用 Edit 修改，只改该文件，勿提交。 不要安装依赖。",
+  "b": "请先用 Read 读取目标文件，读取前不要输出文字。读取后先简述现有接口，再动手实现。仓库目录是 deepseek-harness-1226。请在 packages/util/time/src/duration.ts 的 Duration 类中实现实例方法 toMinutes()，保留小数及负号，供报表读取。只改这个文件，用 Bash 调用 Python 脚本写入，不提交。 不要安装依赖。",
+  "c": "请先用 Read 读取目标文件，读取前不要输出文字。读取后先简述现有接口，再动手实现。仓库目录是 deepseek-harness-1226。请在 packages/util/time/src/duration.ts 的 Duration 类中增加 minus(other: Duration) 返回差值，支持负值和越界检查。只修改这个文件，不要提交。 不要安装依赖。"
+}

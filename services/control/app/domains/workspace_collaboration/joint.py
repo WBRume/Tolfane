@@ -21,7 +21,9 @@ def save(task, value):
 
 def directory(task):
     state = context(task)
-    if state and state["running"]:
+    # Provider session identity survives a turn boundary. Resolving its original
+    # cwd never grants author rights or authorizes a publication.
+    if state and not state.get("cancelled"):
         return state["directory"]
     return str(task.project_path or "").strip() or "."
 
@@ -30,21 +32,46 @@ def call(task, action, **data):
     return client.task_call(task, "task.joint", action=action, data=data)
 
 
-def prepare(db, task, job, backend, token):
+def baseline_request(db, task, job):
+    """Copy only the registered Git bindings across the transaction boundary."""
+    from functools import partial
+
+    from . import service
+
+    profile = client.task_profile(task)
+    if not profile or profile["strategy"] != "xfs_reflink" or not (job.context_json or {}).get("collaboration"):
+        return None
+    return partial(
+        client.call,
+        "task.joint",
+        profile=dict(profile),
+        task_id=task.id,
+        action="prime",
+        data={"workspace": task.workspace_id, "repositories": service.repository_metadata(db, task)},
+    )
+
+
+def prepare(db, task, job, token):
     from . import documents, followup, service
 
     profile = client.task_profile(task)
     current = context(task)
+    if (job.context_json or {}).get("job_kind") == "TASK_REPOSITORY_ADAPT":
+        # prepare_job verified the exact additional candidate root and session.
+        # The sealed author stays registered until the target is published.
+        if current and (current["running"] or current.get("cancelled") or not current.get("matches")):
+            raise ValueError("Baseline adaptation requires an idle sealed task")
+        return False
     collaboration = (job.context_json or {}).get("collaboration")
     submission = (job.context_json or {}).get("submission_id") or (collaboration or {}).get("submission_id")
     rules = followup.rules(db, task, submission) if submission else []
     if not collaboration and profile:
         document = documents.requested(db, task, job, submission, current)
         if document:
-            if profile["strategy"] != "xfs_reflink" or backend != "opencode":
-                raise ValueError("文档共写需要 XFS 节点和 OpenCode")
+            if profile["strategy"] != "xfs_reflink":
+                raise ValueError("文档共写需要 XFS 节点")
             return documents.prepare(db, task, job, document, current, rules)
-    if not profile or profile["strategy"] != "xfs_reflink" or backend != "opencode" or not collaboration:
+    if not profile or profile["strategy"] != "xfs_reflink" or not collaboration:
         if rules:
             raise ValueError("An approved continuation requires its original joint workspace")
         if current and current["running"]:
@@ -52,15 +79,23 @@ def prepare(db, task, job, backend, token):
         if current:
             withdraw(task)
         return bool(current)
-    manifest = service.validate_execution(db, task, job.id, expected_run_token=token)
-    if not manifest:
+    snapshot = service.execution_snapshot(db, task, job.id, expected_run_token=token)
+    if not snapshot:
         raise ValueError("Execution input is unavailable")
     state = service._state(db, task.id)
-    # A cold author checkout can outlast the lease while the execution
-    # transaction holds the state row and prevents desktop heartbeats.
+    # Protect only the final author binding. The immutable projection was
+    # prepared outside this transaction and confers no execution rights.
     reservation = service._reserve_driver_lease(state)
     execution = {"job": job.id, "epoch": state.execution_epoch}
-    inventory = identity(manifest["repositories"])
+    # The node computes this projection from the same sealed capture. It
+    # still proves the live input matches before publishing any view.
+    from . import manifest_store
+
+    if checkout := snapshot.manifest_json.get("checkout_delivery"):
+        manifest_store.verified_inventory(db, snapshot)
+        inventory = checkout["development_digest"]
+    else:
+        inventory = identity(manifest_store.read_manifest(db, snapshot)["repositories"])
     path = call(
         task,
         "prepare",
@@ -82,7 +117,8 @@ def bind(task, job, session):
     if current and current["running"]:
         if current["job"] != job.id:
             raise ValueError("Author job changed")
-        call(task, "bind", job=job.id, epoch=current["epoch"], session=session)
+        action = "hold" if current.get("pending") else "bind"
+        call(task, action, job=job.id, epoch=current["epoch"], session=session)
 
 
 def withdraw(task):
@@ -147,6 +183,17 @@ def assessment(db, task, state, *, issue=False):
     if current["cancelled"]:
         status = "cancelled"
     authority = expert.gate(db, task, result)
+    # There is no candidate to verify after a rejected prompt. Never
+    # discard an existing patch, a pending expert case or an inventory fault.
+    if (
+        task.interrupt_kind == "PROVIDER"
+        and not authority
+        and status == "unfinished"
+        and not result["path_count"]
+        and result.get("independent") == "unchanged"
+        and len(result["members"]) == 1
+    ):
+        status = "interrupted"
     version = result["key"]
     if authority:
         version = digest([version, authority["version"]])
@@ -204,7 +251,9 @@ def assessment(db, task, state, *, issue=False):
         "accepted": accepted,
         "allow": status == "verified" or accepted,
         "participants": len(result["members"]),
+        "path_a": result.get("path_a"),
         "paths": result["paths"],
+        "path_count": result["path_count"],
         "checks": [{k: r[k] for k in ("label", "status", "count")} for r in result["runs"][:24]],
     }
 
@@ -212,8 +261,9 @@ def assessment(db, task, state, *, issue=False):
 def accept(db, task, user_id, request):
     from types import SimpleNamespace
 
-    from . import permit, service
+    from . import metrics, permit, service
 
+    started = metrics.now()
     state = service._state(db, task.id)
     if not state or not state.enabled:
         service._fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
@@ -243,6 +293,14 @@ def accept(db, task, user_id, request):
             "repositories": [{k: v for k, v in r.items() if k != "patch"} for r in plan["repositories"]],
         }
     result = service.get_state(db, task, assessment=response)
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "local_receive_review",
+        started,
+        metadata={"version": request.version, "snapshot_id": request.snapshot_id},
+    )
     if grant and grant["purpose"] == "stage":
         result["stage_grant"] = grant
     return result

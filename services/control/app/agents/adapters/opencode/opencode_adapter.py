@@ -38,6 +38,7 @@ from app.agents.errors import (
     AgentInteractionClosedError,
     AgentInteractionDeliveryUncertain,
     AgentPromptRejectedError,
+    AgentProviderUnavailableError,
     AgentSteeringClosedError,
     AgentTimeoutError,
     SessionForkError,
@@ -171,7 +172,7 @@ class OpenCodeAdapter(AgentBackend):
             body["model"] = self._model_ref(request.model)
         response = await client.post(f"{self.server_url}/api/session", json=body)
         if response.status_code != 200:
-            raise AgentError(f"OpenCode create session failed: HTTP {response.status_code} {response.text[:300]}")
+            self._check_response(response, "create session")
         data = response.json().get("data")
         session_id = data.get("id") if isinstance(data, dict) else None
         if not session_id:
@@ -232,10 +233,9 @@ class OpenCodeAdapter(AgentBackend):
 
     async def _available_models(self, params: dict[str, str]) -> list[dict[str, Any]]:
         client = await self._ensure_client()
-        # OpenCode 2.x integration.list awaits Plugin.awaitActivation for this
-        # location. model.list is only a snapshot: even a nonempty built-in list
-        # can precede configured providers, model filters and defaults. Cross the
-        # read-only activation barrier before taking the catalogue snapshot.
+        # Ask OpenCode for its provider catalogue before taking the model
+        # snapshot. Provider setup, MCP, RAG, network access and container
+        # policy stay in the OpenCode deployment and are outside this platform.
         response = await client.get(f"{self.server_url}/api/integration", params=params)
         self._check_response(response, "initialize model integrations")
         response = await client.get(f"{self.server_url}/api/model", params=params)
@@ -335,7 +335,10 @@ class OpenCodeAdapter(AgentBackend):
         response = await client.post(self._session_url(session_id, "/prompt"), json=body)
         if response.status_code in {400, 413, 415, 422}:
             raise AgentPromptRejectedError(f"OpenCode 拒绝了消息输入（HTTP {response.status_code}）")
-        response.raise_for_status()
+        # A conflicting inbox can require reconciliation. An explicit quota
+        # rejection is terminal for this submission, never a stream outage.
+        if response.status_code == 409:
+            response.raise_for_status()
         self._check_response(response, "prompt")
         data = response.json().get("data", {})
         if not isinstance(data, dict) or not data.get("id"):
@@ -385,7 +388,19 @@ class OpenCodeAdapter(AgentBackend):
     def _check_response(cls, response: httpx.Response, operation: str) -> None:
         if response.status_code == 204 or (response.status_code == 200 and cls._is_json_response(response)):
             return
-        if response.status_code >= 500 or response.status_code in {408, 429}:
+        if response.status_code == 429:
+            retry_after = response.headers.get("retry-after")
+            try:
+                retry_after_seconds = max(0, int(float(retry_after))) if retry_after else None
+            except (TypeError, ValueError, OverflowError):
+                retry_after_seconds = None
+            raise AgentProviderUnavailableError(
+                "模型服务暂时不可用，可稍后重试",
+                status_code=response.status_code,
+                retry_after_seconds=retry_after_seconds,
+                provider_message=response.text[:300],
+            )
+        if response.status_code >= 500 or response.status_code == 408:
             response.raise_for_status()
         raise AgentError(f"OpenCode {operation} failed: HTTP {response.status_code} {response.text[:300]}")
 
@@ -716,21 +731,6 @@ class OpenCodeAdapter(AgentBackend):
         self._execution_monitor = None
         self._persist_stop_admission = None
 
-    async def _check_joint_plugin(self, request: AgentRunRequest):
-        if "/joint-work/" not in (request.project_path or ""):
-            return
-        client = await self._ensure_client()
-        # A new directory starts its plugins on the first request.
-        for delay in (0, 0.15, 0.4, 1, 2):
-            await asyncio.sleep(delay)
-            response = await client.get(
-                f"{self.server_url}/api/plugin", params={"location[directory]": request.project_path}
-            )
-            self._check_response(response, "workspace plugin")
-            if any(p["id"] == "workspace-joint" and p["state"]["status"] == "active" for p in response.json()["data"]):
-                return
-        raise AgentError("OpenCode workspace isolation plugin is unavailable")
-
     async def run(self, request: AgentRunRequest, on_event: AgentEventSink) -> AgentRunResult:
         await self._ensure_client()
         self._reset_run_state(request)
@@ -757,7 +757,6 @@ class OpenCodeAdapter(AgentBackend):
         session_id = request.session_id or ""
         self._native_created = None
         try:
-            await self._check_joint_plugin(request)
             if request.session_id:
                 session_id = request.session_id
                 await self._ensure_workspace_permissions(
@@ -824,7 +823,15 @@ class OpenCodeAdapter(AgentBackend):
             if (
                 self._execution_checkpoint
                 and request.on_execution_checkpoint
-                and not isinstance(exc, (AgentCancelledError, AgentExecutionDetached, AgentTimeoutError))
+                and not isinstance(
+                    exc,
+                    (
+                        AgentCancelledError,
+                        AgentExecutionDetached,
+                        AgentTimeoutError,
+                        AgentProviderUnavailableError,
+                    ),
+                )
             ):
                 raise AgentExecutionDetached(f"OpenCode observation detached: {exc}") from exc
             if isinstance(exc, AgentError):

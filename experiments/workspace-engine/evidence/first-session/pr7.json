@@ -1,0 +1,485 @@
+{
+  "samples": 75,
+  "median_cpu": 74.5,
+  "rounds": [
+    {
+      "seconds": {
+        "tag": "pr7-a",
+        "open": 1.116,
+        "confirmed": 1.53,
+        "queued": 2.372,
+        "prepared": 36.097,
+        "dispatched": 1.66,
+        "opencode": 5.762,
+        "text": 6.594,
+        "visible": null,
+        "local": null,
+        "finish": 61.037,
+        "registered": 2.017,
+        "mounted": 3.222,
+        "held": 5.64,
+        "first_tool": 6.828,
+        "first_reasoning": 6.583
+      },
+      "client_ms": {
+        "form": 1798384084810,
+        "toggle": 1798384087735,
+        "start": 1798384087749,
+        "accepted": 1798384088154,
+        "opened": 1798384088865,
+        "startVisible": 1798384088893,
+        "confirm": 1798384089279,
+        "submitted": 1798384090121
+      },
+      "prepare": {
+        "tag": "pr7-a",
+        "task": "470020ca-4c6f-43d9-9b68-984e5bb6bea5",
+        "status": "SUCCESS",
+        "created": 1798384091151,
+        "started": 1798384091416,
+        "ended": 1798384127123
+      },
+      "backend": {
+        "name": "启动实测 · PR7-A · 小时输入",
+        "task": "470020ca-4c6f-43d9-9b68-984e5bb6bea5",
+        "job": "61d6de5e-6e83-4f81-9bfb-72402f9cd421",
+        "status": "INTERRUPTED",
+        "start": 1798384092686,
+        "begin": 1798384093185,
+        "end": 1798384152063,
+        "events": {
+          "user": 1798384096788,
+          "assistant": 1798384096865,
+          "idle": 1798384151556,
+          "reasoning": 1798384097609,
+          "text": 1798384097620,
+          "tool": 1798384097854
+        },
+        "users": 1,
+        "tools": [
+          [
+            "read",
+            "error",
+            false,
+            1798384097854,
+            1798384098059,
+            1798384151507
+          ]
+        ]
+      },
+      "node": [
+        {
+          "at": 1798384093043,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384094248,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384096666,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        }
+      ],
+      "proof": {
+        "id": "470020ca-4c6f-43d9-9b68-984e5bb6bea5",
+        "branch": "measure-pr7-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [],
+        "delta": null,
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": false
+    },
+    {
+      "seconds": {
+        "tag": "pr7-b",
+        "open": 0.811,
+        "confirmed": 1.199,
+        "queued": 2.032,
+        "prepared": 32.68,
+        "dispatched": 1.487,
+        "opencode": 4.14,
+        "text": 5.35,
+        "visible": null,
+        "local": null,
+        "finish": 55.101,
+        "registered": 2.045,
+        "mounted": 3.278,
+        "held": 4.085,
+        "first_tool": 5.797,
+        "first_reasoning": 4.858
+      },
+      "client_ms": {
+        "form": 1798384090889,
+        "toggle": 1798384093749,
+        "start": 1798384093760,
+        "accepted": 1798384093987,
+        "opened": 1798384094571,
+        "startVisible": 1798384094593,
+        "confirm": 1798384094959,
+        "submitted": 1798384095792
+      },
+      "prepare": {
+        "tag": "pr7-b",
+        "task": "4bce1260-6dde-4be0-8be4-a6ec58a5012d",
+        "status": "SUCCESS",
+        "created": 1798384097127,
+        "started": 1798384098295,
+        "ended": 1798384129717
+      },
+      "backend": {
+        "name": "启动实测 · PR7-B · 分钟输出",
+        "task": "4bce1260-6dde-4be0-8be4-a6ec58a5012d",
+        "job": "0623f568-fa42-4e82-aa2c-b4ab295ee233",
+        "status": "INTERRUPTED",
+        "start": 1798384098524,
+        "begin": 1798384098936,
+        "end": 1798384152138,
+        "events": {
+          "user": 1798384101177,
+          "assistant": 1798384101248,
+          "idle": 1798384151933,
+          "reasoning": 1798384101895,
+          "text": 1798384102387,
+          "tool": 1798384102834
+        },
+        "users": 1,
+        "tools": [
+          [
+            "shell",
+            "error",
+            false,
+            1798384102834,
+            1798384103184,
+            1798384151911
+          ]
+        ]
+      },
+      "node": [
+        {
+          "at": 1798384099082,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384100315,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384101122,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        }
+      ],
+      "proof": {
+        "id": "4bce1260-6dde-4be0-8be4-a6ec58a5012d",
+        "branch": "measure-pr7-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [],
+        "delta": null,
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": false
+    },
+    {
+      "seconds": {
+        "tag": "pr7-c",
+        "open": 0.933,
+        "confirmed": 1.354,
+        "queued": 2.707,
+        "prepared": 47.334,
+        "dispatched": 1.621,
+        "opencode": 4.442,
+        "text": 5.485,
+        "visible": 5.715,
+        "local": 62.336,
+        "finish": 145.264,
+        "held": 4.448,
+        "registered": 29.073,
+        "mounted": 30.287,
+        "bound": 57.26,
+        "first_tool": 5.745,
+        "first_reasoning": 5.357,
+        "first_result": 81.387
+      },
+      "client_ms": {
+        "form": 1798384096529,
+        "toggle": 1798384099430,
+        "start": 1798384099482,
+        "accepted": 1798384099834,
+        "opened": 1798384100415,
+        "startVisible": 1798384100439,
+        "confirm": 1798384100836,
+        "submitted": 1798384102189,
+        "visible": 1798384105197
+      },
+      "prepare": {
+        "tag": "pr7-c",
+        "task": "2d9d8017-dbb9-4bc2-b843-8f2ea96e28cd",
+        "status": "SUCCESS",
+        "created": 1798384102911,
+        "started": 1798384105096,
+        "ended": 1798384150093
+      },
+      "backend": {
+        "name": "启动实测 · PR7-C · 时长相减",
+        "task": "2d9d8017-dbb9-4bc2-b843-8f2ea96e28cd",
+        "job": "bda26e44-9afd-4566-9dc7-26b97ead695b",
+        "status": "SUCCESS",
+        "start": 1798384104380,
+        "begin": 1798384105294,
+        "end": 1798384248023,
+        "events": {
+          "user": 1798384107201,
+          "assistant": 1798384107298,
+          "synthetic": 1798384183483,
+          "idle": 1798384241973,
+          "reasoning": 1798384108116,
+          "text": 1798384108244,
+          "tool": 1798384108504
+        },
+        "users": 1,
+        "tools": [
+          [
+            "read",
+            "completed",
+            false,
+            1798384108504,
+            1798384108981,
+            1798384184146
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798384108662,
+            1798384108994,
+            1798384195003
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798384196677,
+            1798384197218,
+            1798384220503
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798384196999,
+            1798384197226,
+            1798384220750
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798384223782,
+            1798384224235,
+            1798384224499
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798384223987,
+            1798384224243,
+            1798384225055
+          ],
+          [
+            "edit",
+            "completed",
+            false,
+            1798384228339,
+            1798384229169,
+            1798384229619
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798384230640,
+            1798384230958,
+            1798384239844
+          ]
+        ]
+      },
+      "node": [
+        {
+          "at": 1798384107207,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798384131832,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384133046,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798384160019,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798384107298
+            ],
+            [
+              "user",
+              1798384107201
+            ]
+          ]
+        }
+      ],
+      "proof": {
+        "id": "2d9d8017-dbb9-4bc2-b843-8f2ea96e28cd",
+        "branch": "measure-pr7-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "2ce14d365af768e7195824f3eb02456b210aa0b57446993e3c26fe29faf1038d",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "2ce14d365af768e7195824f3eb02456b210aa0b57446993e3c26fe29faf1038d",
+            "features": [
+              "minus("
+            ]
+          },
+          {
+            "sha256": "2ce14d365af768e7195824f3eb02456b210aa0b57446993e3c26fe29faf1038d",
+            "features": [
+              "minus("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [
+        [
+          "collaboration.precheckout",
+          1798384129135,
+          25708
+        ],
+        [
+          "collaboration.first-connect.native-capture",
+          1798384147720,
+          7117
+        ],
+        [
+          "collaboration.first-connect.mapping",
+          1798384154854,
+          917
+        ],
+        [
+          "collaboration.first-connect.total",
+          1798384154854,
+          6964
+        ],
+        [
+          "collaboration.first-connect.server",
+          1798384155771,
+          1068
+        ],
+        [
+          "collaboration.first-connect.install",
+          1798384156839,
+          4749
+        ],
+        [
+          "collaboration.first-connect.local-wait",
+          1798384156839,
+          4791
+        ],
+        [
+          "collaboration.first-connect.delivery",
+          1798384161630,
+          189
+        ]
+      ],
+      "independent": true
+    }
+  ]
+}

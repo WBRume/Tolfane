@@ -3,7 +3,7 @@
 //! and a staging directory reclaimed by the next scan or archive.
 use super::*;
 #[cfg(target_os = "linux")]
-mod initial;
+pub(super) mod initial;
 use std::io;
 use tempfile::{NamedTempFile, TempPath};
 
@@ -21,7 +21,9 @@ pub struct Batch {
     #[cfg(target_os = "linux")]
     volume: Option<fs::File>,
     #[cfg(target_os = "linux")]
-    initial: Option<initial::Initial>,
+    initial: Option<std::sync::Arc<initial::Initial>>,
+    #[cfg(target_os = "linux")]
+    delta: Option<pack::delta::Delta>,
 }
 
 impl Batch {
@@ -35,7 +37,18 @@ impl Batch {
         let volume = (t.node.strategy == "xfs_reflink")
             .then(|| fs::File::open(&staging))
             .transpose()?;
+        #[cfg(target_os = "linux")]
+        let delta = if volume.is_some()
+            && matches!(store, Store::Private)
+            && child(&blobs::private_root(t)?, "initial.sqlite3")?.try_exists()?
+        {
+            Some(pack::delta::Delta::new(&staging))
+        } else {
+            None
+        };
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            delta,
             store,
             staging,
             pending: BTreeMap::new(),
@@ -130,10 +143,12 @@ impl Batch {
         #[cfg(target_os = "linux")]
         if let Some(tree) = &self.initial {
             tree.seal(t)?;
-            self.barrier()?;
             t.check()?;
-            tree.publish(t)?;
-            return self.barrier();
+            return tree.publish(t);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(delta) = &self.delta {
+            delta.commit(t)?;
         }
         if self.shards.is_empty() {
             return Ok(());
@@ -207,7 +222,7 @@ impl Drop for Batch {
     fn drop(&mut self) {
         self.pending.clear();
         #[cfg(target_os = "linux")]
-        if self.initial.is_some() {
+        if self.initial.is_some() || self.delta.is_some() {
             let _ = remove(&self.staging);
             return;
         }

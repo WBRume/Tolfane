@@ -284,6 +284,10 @@ def get_task(
     verify_workspace_access(ws_id, current_user.id, db)
     task = get_task_or_404(db, task_id, ws_id)
     payload = _task_response(task, current_user)
+    if task.status == "PROVISIONING":
+        from app.domains.task.services.provisioning.first_turn import pending
+
+        payload["start_queued"] = bool(pending(db, task))
     payload["is_following"] = task.id in task_task_records_queries.list_following_task_ids(
         db, ws_id, current_user.id, [task.id]
     )

@@ -75,4 +75,4 @@ docker compose exec api python -c "import urllib.request; print(urllib.request.u
 
 启用独立搜索 worker 时在 `.env` 设置 `COMPOSE_PROFILES=node,search`，或显式执行 `docker compose --profile node --profile search up -d --build`。仅指定 `--profile search` 会覆盖默认的节点配置。
 
-使用外部 XFS 节点时取消 `node` profile，按[执行节点部署](../../services/workspace-agent/README.md)在主机配置委派的 cgroup、工具链和插件。将控制面配置改为对应私网地址、策略、节点标识与管理凭证。不要向 API 容器传递插件凭证。
+使用外部 XFS 节点时取消 `node` profile，按[执行节点部署](../../services/workspace-agent/README.md)在主机配置工作树与管理凭证。将控制面配置改为对应私网地址、策略、节点标识与管理凭证。Agent 的模型、MCP、RAG 和网络策略由 Agent 服务自己的部署配置管理。

@@ -1,12 +1,74 @@
 """Expose immutable local handoffs as task human changes without rescanning Git."""
 
+from uuid import uuid4
+
 from sqlalchemy.orm import Session
 
 from app.domains.auth.models.user import User
+from app.domains.task.models.task import Task
 from app.domains.task.models.task_repository import TaskRepository
 from app.domains.workspace_asset.models.workspace_asset import HumanDelta, HumanDeltaStatus
 
-from .models import CollaborationHandoff
+from .models import CollaborationHandoff, CollaborationState
+
+
+def record_handoff(
+    db: Session,
+    task: Task,
+    state: CollaborationState,
+    baseline: dict,
+    target: dict,
+    operation_id: str,
+    submission_id: str | None,
+    origin: dict | None = None,
+) -> None:
+    if db.query(CollaborationHandoff.id).filter_by(task_id=task.id, operation_id=operation_id).first():
+        return
+    previous = {repo["task_repository_id"]: repo for repo in baseline["repositories"]}
+    deltas = []
+    for repo in target["repositories"]:
+        old = {entry["path"]: entry for entry in previous[repo["task_repository_id"]]["files"]}
+        new = {entry["path"]: entry for entry in repo["files"]}
+        files = [
+            {"path": path, "before": old.get(path), "after": new.get(path)}
+            for path in sorted(set(old) | set(new))
+            if old.get(path) != new.get(path)
+        ]
+        if files:
+            deltas.append(
+                {
+                    "task_repository_id": repo["task_repository_id"],
+                    "repo_slug": repo["repo_slug"],
+                    "branch_name": repo["branch_name"],
+                    "files": files,
+                }
+            )
+    if not deltas:
+        return
+    origin = origin or {
+        "actor_user_id": state.driver_user_id,
+        "client_id": state.client_id,
+        "binding_id": state.binding_id,
+        "lease_epoch": state.lease_epoch,
+    }
+    handoff = CollaborationHandoff(
+        id=str(uuid4()),
+        task_id=task.id,
+        operation_id=operation_id,
+        submission_id=submission_id,
+        actor_user_id=origin["actor_user_id"],
+        client_id=origin["client_id"],
+        binding_id=origin["binding_id"],
+        lease_epoch=origin["lease_epoch"],
+        base_snapshot_id=baseline["snapshot_id"],
+        input_snapshot_id=target["snapshot_id"],
+        repository_deltas_json=deltas,
+    )
+    db.add(handoff)
+    # These mappers have no ORM relationship; persist the parent before the
+    # human-delta index references it. Both remain in the same transaction.
+    db.flush([handoff])
+    record_delta(db, task, handoff)
 
 
 def record_delta(db: Session, task, handoff: CollaborationHandoff) -> None:

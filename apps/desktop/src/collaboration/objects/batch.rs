@@ -66,6 +66,70 @@ pub(crate) fn read_blobs(
     Ok(())
 }
 impl Objects {
+    /// Look up the immutable blobs, never the path or commit of a previous
+    /// task. Only our private transfer store can satisfy this fast path.
+    pub(crate) fn cached_blobs<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<HashMap<String, Value>> {
+        let mut found = HashMap::new();
+        if !self.dir.join("objects").is_dir() {
+            return Ok(found);
+        }
+        let keys = ids
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let dir = self.dir.to_string_lossy();
+        for group in keys.chunks(400) {
+            let slots = vec!["?"; group.len()].join(",");
+            let mut stmt = self.db.prepare_cached(&format!(
+                "SELECT oid,sha256,size,content FROM identities JOIN locations USING(oid)
+                 WHERE git_dir=? AND oid IN ({slots})"
+            ))?;
+            let params = std::iter::once(dir.as_ref()).chain(group.iter().copied());
+            let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
+            while let Some(row) = rows.next()? {
+                let oid: String = row.get(0)?;
+                ensure!(crate::git::is_sha(&oid), "Invalid blob ID");
+                let sha: String = row.get(1)?;
+                let size: u64 = row.get(2)?;
+                let content: String = row.get(3)?;
+                digest(&sha)?;
+                digest(&content)?;
+                ensure!(size <= LIMIT as u64, "COLLABORATION_FILE_TOO_LARGE");
+                found.insert(
+                    oid,
+                    json!({"sha256":sha, "size":size,"content_sha256":content}),
+                );
+            }
+        }
+        if !found.is_empty() {
+            let query = found
+                .keys()
+                .map(|oid| format!("{oid}\n"))
+                .collect::<String>();
+            let headers = String::from_utf8(raw(
+                &self.dir,
+                &[
+                    "--git-dir=.",
+                    "--no-replace-objects",
+                    "cat-file",
+                    "--batch-check",
+                ],
+                &[],
+                Some(query.as_bytes()),
+            )?)?;
+            ensure!(
+                headers.lines().eq(found
+                    .iter()
+                    .map(|(oid, v)| format!("{oid} blob {}", v["size"]))),
+                "CORRUPT_LOCAL_CONTENT_OBJECT"
+            );
+        }
+        Ok(found)
+    }
+
     // Reuse directory probes only for this request. A location is not a
     // cache hit until Git independently verifies the object below.
     pub(super) fn locations<'a>(

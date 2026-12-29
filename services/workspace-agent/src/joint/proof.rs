@@ -111,7 +111,7 @@ fn verify(node: &Node, plan: &Plan, base: &Inventory) -> Result<Value> {
     if let Some(doc) = &a.document {
         return Ok(json!({"status":"review","paths":[doc],"runs":[]}));
     }
-    let paths: Set<_> = a.delta.keys().filter(|k| !a.private.contains(*k)).collect();
+    let paths: Set<_> = a.delta.keys().collect();
     let mut result = json!({"status":"verified","paths":paths.iter().take(40).collect::<Vec<_>>(),"runs":[],"independent":"unchanged"});
     if a.delta.is_empty() {
         if plan.members.iter().skip(1).any(|m| !m.delta.is_empty()) {
@@ -163,8 +163,32 @@ fn verify(node: &Node, plan: &Plan, base: &Inventory) -> Result<Value> {
             status
         }
         Err(_) => {
-            count = paths.len();
-            "overlap"
+            // An A/B disagreement must not freeze S when both S+A and
+            // S+B replay cleanly. Delivery still checks all S dependencies,
+            // including the current remote target and merge order.
+            let separate = members.len() > 2
+                && members[1..]
+                    .iter()
+                    .filter(|peer| !peer.delta.is_empty())
+                    .all(|peer| {
+                        let pair = [a.clone(), peer.clone()];
+                        compose::layers(node, &pair, a, base, true).is_ok_and(|layers| {
+                            layers.iter().all(|(k, l)| {
+                                l.owners.len() < 2
+                                    || !syntax::supports(k)
+                                    || l.value.is_none()
+                                    || compose::text(&l.value)
+                                        .is_some_and(|s| syntax::validate(k, s).is_ok())
+                            })
+                        })
+                    });
+            if separate {
+                result["runs"].as_array_mut().unwrap().push(json!({"label":"pairwise","status":"passed","count":members[1..].iter().filter(|m| !m.delta.is_empty()).count()}));
+                "verified"
+            } else {
+                count = paths.len();
+                "overlap"
+            }
         }
     };
     if count > 0 {
@@ -177,9 +201,14 @@ fn evaluate(node: &Node, plan: &Plan) -> Result<Value> {
     let a = plan.owner();
     let base = a.baseline(node)?;
     let mut result = verify(node, plan, &base)?;
-    let mut disputes = review::groups(plan);
+    let mut disputes = review::groups(node, plan)?;
     review::seal(node, &disputes)?;
-    if let Some(check) = editorial::inspect(node, plan)? {
+    if let Some(check) = disputes
+        .is_empty()
+        .then(|| editorial::inspect(node, plan))
+        .transpose()?
+        .flatten()
+    {
         let status = field(&check, "status")?;
         result["document_check"] = json!({"status":status,"issues":check["evidence"],"proof":check["proof"].as_array().cloned().unwrap_or_default()});
         let approved = check["approved"].as_array().cloned().unwrap_or_default();
@@ -205,22 +234,19 @@ fn evaluate(node: &Node, plan: &Plan) -> Result<Value> {
         disputes.extend(issues);
     }
     let mut aligned = vec![];
-    let pinned = a.rules.iter().all(|r| !r["editorial"].is_null())
-        || review::validate(node, a, &base)
-            .and_then(|_| compose::layers(node, &plan.members, a, &base, true))
-            .and_then(|layers| review::check_view(a, &layers))
-            .is_ok();
-    for r in &a.rules {
-        if pinned && review::required(a, r)?.is_subset(&a.observed) {
-            aligned.push(r["version"].clone());
-        }
+    let pin_check = review::validate(node, a, &base)
+        .and_then(|_| compose::layers(node, &plan.members, a, &base, true))
+        .and_then(|_| review::check_view(node, a, &base));
+    let pinned = a.rules.iter().all(|r| !r["editorial"].is_null()) || pin_check.is_ok();
+    if pinned {
+        aligned.extend(a.rules.iter().map(|r| r["version"].clone()));
     }
     if !a.failed.is_empty() || !pinned {
         result["status"] = json!("unfinished");
     } else if !a.rules.is_empty()
         && !a.open
         && result["independent"] == "unchanged"
-        && result["status"] == "unfinished"
+        && matches!(result["status"].as_str(), Some("unfinished" | "verified"))
         && aligned.len() == a.rules.len()
         && a.rules
             .iter()
@@ -228,7 +254,7 @@ fn evaluate(node: &Node, plan: &Plan) -> Result<Value> {
     {
         let valid = review::validate(node, a, &base)
             .and_then(|_| compose::layers(node, &plan.members, a, &base, false))
-            .and_then(|v| review::check_view(a, &v));
+            .and_then(|_| review::check_view(node, a, &base));
         result["status"] = json!(if valid.is_ok() { "covered" } else { "overlap" });
     }
     result["aligned"] = json!(aligned);
@@ -238,6 +264,8 @@ fn evaluate(node: &Node, plan: &Plan) -> Result<Value> {
 fn finish(plan: &Plan, mut result: Value) -> Value {
     result["key"] = json!(plan.key);
     result["revision"] = json!(plan.owner().head);
+    result["path_count"] = json!(plan.owner().delta.len());
+    result["path_a"] = plan.alignment.clone();
     result["members"] = json!(plan
         .members
         .iter()
@@ -248,43 +276,73 @@ fn finish(plan: &Plan, mut result: Value) -> Value {
 fn pending(plan: &Plan) -> Value {
     finish(
         plan,
-        json!({"status":"pending","runs":[],"paths":[],"aligned":[],"disputes":review::groups(plan)}),
+        json!({"status":"pending","runs":[],"paths":[],"aligned":[],"disputes":[]}),
     )
 }
 pub(super) fn evidence(node: &Node, a: &Author) -> Result<Value> {
-    let plan = a.plan(node)?;
-    let namespace = format!("joint.proof.{}", a.id);
-    if let Some(v) = node.get(&namespace, &plan.key)? {
+    let plan = a.review_plan(node)?;
+    // A failed proof is a recoverable execution result, not a terminal
+    // delivery state.  Version the namespace so an old cached `unavailable`
+    // row cannot hide a fresh proof after the node or its dependencies restart.
+    let namespace = format!("joint.proof.component.{}", a.id);
+    if let Some(mut v) = node.get(&namespace, &plan.key)? {
+        shadow::attach(node, &mut v);
         return Ok(v);
     }
-    let expensive = plan.members.len() > 1
-        && plan.members.iter().all(|m| !m.open)
-        && plan
-            .members
-            .iter()
-            .any(|m| m.document.is_some() || m.delta.keys().any(|k| document::supported(k)));
-    if expensive {
+    if a.open {
+        return Ok(pending(&plan));
+    }
+    {
         let n = node.clone();
         let batch = plan.clone();
         super::schedule(node, &format!("proof:{}", plan.key), move || {
             if !batch.fresh(&n)? {
                 return Ok(());
             }
-            let check = evaluate(&n, &batch).unwrap_or_else(
-                |_| json!({"status":"unavailable","runs":[],"paths":[],"aligned":[],"disputes":[]}),
-            );
+            let started = Instant::now();
+            let mut check = match evaluate(&n, &batch) {
+                Ok(value) => finish(&batch, value),
+                Err(error) => {
+                    // Keep the failure auditable without converting it into a
+                    // proof that the collaboration is permanently unavailable.
+                    // The next evidence request will schedule a fresh attempt.
+                    eprintln!(
+                        "joint proof deferred task={} key={} error={:#}",
+                        batch.owner().id,
+                        batch.key,
+                        error
+                    );
+                    return Ok(());
+                }
+            };
             if batch.fresh(&n)? {
-                n.put(&namespace, &batch.key, &finish(&batch, check))?;
+                match shadow::submit(&n, &batch, &check["disputes"]) {
+                    Ok(Some(versions)) => check["shadow_versions"] = versions,
+                    Err(err) => eprintln!(
+                        "shadow handoff deferred task={} error={err}",
+                        batch.owner().id
+                    ),
+                    Ok(None) => {}
+                }
+                n.put(&namespace, &batch.key, &check)?;
+                eprintln!(
+                    "workspace-phase task={} proof_ms={} peers={}",
+                    batch.owner().id,
+                    started.elapsed().as_millis(),
+                    batch.members.len() - 1
+                );
+                // Warm only a clean, sealed candidate. The actual permit still
+                // re-reads the remote tip and verifies the component key.
+                if check["status"] == "verified"
+                    && check["disputes"] == json!([])
+                    && !batch.owner().delta.is_empty()
+                    && batch.owner().document.is_none()
+                {
+                    delivery::assess(&n, &batch, &json!({"vector":batch.key}))?;
+                }
             }
             Ok(())
         })?;
-        return Ok(pending(&plan));
+        Ok(pending(&plan))
     }
-    let check = evaluate(node, &plan)?;
-    if !plan.fresh(node)? {
-        return Ok(pending(&a.plan(node)?));
-    }
-    let result = finish(&plan, check);
-    node.put(&namespace, &plan.key, &result)?;
-    Ok(result)
 }

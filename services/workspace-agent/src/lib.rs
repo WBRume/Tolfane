@@ -1,14 +1,19 @@
+#[cfg(target_os = "linux")]
+mod overlay;
+#[cfg(target_os = "linux")]
+pub use overlay::views;
+// Large inventory builds and independent tool workers allocate concurrently.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod binary;
 mod config;
 mod disk;
 mod joint;
 mod protocol;
 mod relay;
-mod sandbox;
-mod state;
-#[cfg(target_os = "linux")]
-pub use sandbox::isolate;
 mod server;
+mod state;
 mod storage;
 
 use anyhow::Result;

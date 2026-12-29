@@ -129,6 +129,19 @@ pub(super) fn facts(path: &str, text: &str, rows: Option<&Set<usize>>) -> Result
         return Ok(facts);
     }
     visit(path, text, |root, code, offset| {
+        static IMPORT_IDENT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"[A-Za-z_$][A-Za-z0-9_$]*").unwrap());
+        let mut imported = Set::new();
+        for import in nodes(root).filter(|n| n.kind() == "import_statement") {
+            let raw = src(import, code);
+            let clause = raw.split_once("from").map_or(raw, |(head, _)| head);
+            for name in IMPORT_IDENT.find_iter(clause).map(|m| m.as_str()) {
+                if !matches!(name, "import" | "type" | "as") {
+                    imported.insert(name.to_owned());
+                    facts.reads.insert(name.to_owned());
+                }
+            }
+        }
         if matches!(
             extension(path),
             "ts" | "js" | "jsx" | "tsx" | "mts" | "cts" | "cjs" | "mjs"
@@ -221,6 +234,7 @@ pub(super) fn facts(path: &str, text: &str, rows: Option<&Set<usize>>) -> Result
                 }
             }
         }
+        facts.writes.retain(|name| !imported.contains(name));
     })?;
     Ok(facts)
 }
@@ -566,6 +580,7 @@ pub fn merge(path: &str, base: &str, left: &str, right: &str) -> Result<String> 
     );
     Ok(result)
 }
+#[cfg(test)]
 pub(super) fn rebase(
     path: &str,
     base: &str,
@@ -603,148 +618,53 @@ pub(super) fn rebase(
     Ok((old.concat(), i))
 }
 
-pub(super) fn pair<'a>(path: &str, left: &'a str, right: &'a str) -> Result<(&'a str, &'a str)> {
-    let old: Vec<_> = left.split_inclusive('\n').collect();
-    let new: Vec<_> = right.split_inclusive('\n').collect();
-    ensure!(old.len() == new.len(), "Different row counts");
-    let mut diff = old.into_iter().zip(new).filter(|(a, b)| a != b);
-    let (a, b) = diff.next().context("Identical")?;
-    ensure!(
-        diff.next().is_none() && line(path, a)?.shape(&line(path, b)?),
-        "Different edit targets"
-    );
-    Ok((a.trim(), b.trim()))
+// Both inputs originate at base. Keep an independent change if it composes
+// with the selected version. At a competing leaf only the selected author
+// keeps that operation. No subtraction from a synthetic shared version.
+fn retained(base: &Part, chosen: &Part, own: &Part) -> Part {
+    if chosen == base || own == base || Part::merge(base, chosen, own).is_ok() {
+        return own.clone();
+    }
+    if base.shape(chosen) && base.shape(own) {
+        let mut out = base.clone();
+        for (i, p) in out.children.iter_mut().enumerate() {
+            *p = retained(&base.children[i], &chosen.children[i], &own.children[i]);
+        }
+        return out;
+    }
+    // The wrapper belongs to the task that introduced it. If exactly one
+    // inner expression maps to base, only resolve the competing operand.
+    if chosen.shape(base) {
+        let paths = own.anchors(base);
+        if paths.len() == 1 && !paths[0].is_empty() {
+            let mut out = own.clone();
+            let mut branch = &mut out;
+            for &idx in &paths[0] {
+                branch = &mut branch.children[idx];
+            }
+            *branch = retained(base, chosen, branch);
+            return out;
+        }
+    }
+    base.clone()
 }
 
-// Remove only an unchanged contribution from a proposed joint row. A
-// competing leaf belongs to the chosen draft; untouched sibling operations
-// remain with their original authors. Ambiguous changes in binding are held.
-fn without_unchanged(now: &Part, without: &Part, proposed: &Part) -> Result<Part> {
-    if now == without {
-        return Ok(proposed.clone());
-    }
-    if now == proposed {
-        return Ok(without.clone());
-    }
-    if now.shape(without) && now.shape(proposed) {
-        let mut out = now.clone();
-        for (i, child) in out.children.iter_mut().enumerate() {
-            *child = without_unchanged(
-                &now.children[i],
-                &without.children[i],
-                &proposed.children[i],
-            )?;
-        }
-        return Ok(out);
-    }
-    // A different author may own an enclosing operation while the disputed
-    // edit is nested within it. Accept an unwrap only if wrapping the result
-    // again recovers the proposed term exactly.
-    if let Ok(stripped) = Part::merge(now, without, proposed) {
-        if Part::merge(without, now, &stripped)
-            .as_ref()
-            .is_ok_and(|joint| joint == proposed)
-        {
-            return Ok(stripped);
-        }
-    }
-    let simple_binary = |p: &Part| {
-        matches!(p.kind.as_str(), "binary_expression" | "binary_operator")
-            && p.children.len() == 2
-            && p.children.iter().all(|n| n.children.is_empty())
-    };
-    let mut leftmost = without;
-    while matches!(
-        leftmost.kind.as_str(),
-        "binary_expression" | "binary_operator"
-    ) && leftmost.children.len() == 2
-    {
-        leftmost = &leftmost.children[0];
-    }
-    ensure!(
-        (now.children.is_empty() && without.children.is_empty() && proposed.children.is_empty())
-            || (simple_binary(now)
-                && simple_binary(proposed)
-                && !now.shape(without)
-                && !now.shape(proposed)
-                && now.children[0] == proposed.children[0]
-                && now.children[1] != proposed.children[1]
-                && *leftmost == now.children[0]),
-        "Cannot isolate competing syntax without losing existing edits"
-    );
-    Ok(proposed.clone())
-}
-
-fn combine_rows(
+pub(super) fn decision(
     path: &str,
     base: &str,
-    rows: &Map<String, String>,
-    skip: Option<&str>,
-    reverse: bool,
-) -> Result<String> {
-    let mut out = base.to_owned();
-    let mut items: Vec<_> = rows
-        .iter()
-        .filter(|(id, _)| Some(id.as_str()) != skip)
-        .collect();
-    if reverse {
-        items.reverse();
-    }
-    for (_, row) in items {
-        out = merge(path, base, &out, row)?;
-    }
-    Ok(out)
-}
-pub(super) fn prove_rows(
-    path: &str,
-    base: &str,
-    rows: &Map<String, String>,
-    target: &str,
-) -> Result<()> {
-    ensure!(
-        !rows.is_empty() && rows.len() <= 16,
-        "Unsupported review scope"
-    );
-    for reverse in [false, true] {
-        ensure!(
-            combine_rows(path, base, rows, None, reverse)? == target,
-            "Review composition differs"
-        );
-        for (id, row) in rows {
-            let others = combine_rows(path, base, rows, Some(id), reverse)?;
-            ensure!(
-                merge(path, base, &others, row)? == target
-                    && merge(path, &others, base, target)? == *row,
-                "Non-reversible review contribution"
-            );
-        }
-    }
-    Ok(())
-}
-pub(super) fn projections(
-    path: &str,
-    base: &str,
-    current: &str,
     rows: &Map<String, String>,
     winner: &str,
-    proposal: &str,
-) -> Result<Map<String, String>> {
-    let present = line(path, current)?;
-    let proposed = line(path, proposal)?;
-    ensure!(present.shape(&proposed), "Changed statement boundary");
-    let mut result = Map::new();
-    ensure!(rows.contains_key(winner), "Unknown author");
-    for id in rows.keys().filter(|id| id.as_str() != winner) {
-        let rest = combine_rows(path, base, rows, Some(id), false)?;
-        let removed = without_unchanged(&present, &line(path, &rest)?, &proposed)?.render();
-        let isolated = merge(path, &removed, base, proposal)?;
-        result.insert(id.clone(), isolated);
+) -> Result<(String, Map<String, String>)> {
+    let selected = &rows[winner];
+    let mut projected = Map::from([(winner.to_owned(), selected.clone())]);
+    let mut result = selected.clone();
+    for (id, row) in rows.iter().filter(|(k, _)| k.as_str() != winner) {
+        let own = match (line(path, base), line(path, &result), line(path, row)) {
+            (Ok(b), Ok(c), Ok(o)) => retained(&b, &c, &o).render(),
+            _ => base.to_owned(),
+        };
+        result = merge(path, base, &result, &own)?;
+        projected.insert(id.clone(), own);
     }
-    // Remove all retained contributions together. This is necessary when
-    // one peer owns a wrapper around a second peer's disputed operand.
-    let retained = combine_rows(path, base, &result, None, false)?;
-    let own = merge(path, &retained, base, proposal)?;
-    result.insert(winner.to_owned(), own);
-    prove_rows(path, base, &result, proposal)?;
-    Ok(result)
+    Ok((result, projected))
 }

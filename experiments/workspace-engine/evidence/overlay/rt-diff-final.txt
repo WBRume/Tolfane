@@ -1,0 +1,837 @@
+
+--- measure-rt-final2-1227 002e955c-dda4-4694-bcb2-cb6330ef212c ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..148849b0d0 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -11,6 +11,7 @@
+  */
+
+ const MS_PER_SECOND = 1_000
++const MS_PER_MINUTE = MS_PER_SECOND * 60
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
+@@ -107,4 +108,12 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Convert the span to minutes, keeping fractional minutes and the sign.
++   * @returns Signed minutes, with any fraction kept.
++   */
++  toMinutes(): number {
++    return this.span / MS_PER_MINUTE
++  }
+ }
+
+--- measure-rt-run1-1227 00472f09-06e0-471d-a7e1-f7fceb171d54 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..3adf1d2192 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,17 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * A negative count is accepted, and fractions are kept.
++   * @param hours - Signed count of hours, converted to milliseconds within the exactly representable range.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * SECONDS_PER_HOUR * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run1-1227 01b24fa1-4151-4777-8875-31236ac80881 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..021bcfc4fe 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The difference may be negative, so the result can represent a backward span;
++   * a difference outside the exactly representable millisecond range is refused.
++   * @param other - Span to subtract from this one.
++   * @returns The signed difference between the two spans.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-async-1227 0dd6215f-e66b-4cd8-8873-1bd71b967fc2 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..f6ee3dbcda 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -14,6 +14,7 @@ const MS_PER_SECOND = 1_000
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
++const MS_PER_HOUR = SECONDS_PER_HOUR * MS_PER_SECOND
+
+ /** Whole parts of one non-negative span, in the units a reading is written in. */
+ export interface DurationParts {
+@@ -78,6 +79,17 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractions and negative counts are accepted; the result keeps milliseconds as its internal unit.
++   * @param hours - Signed count of hours; fractions are kept.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * MS_PER_HOUR)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run2-1227 1a3d0674-6fa3-4f5b-b509-54c3d53447b2 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..e841143ebf 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,14 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Express the span in minutes, preserving fractions and a negative sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run3-1227 252ba324-7449-43e4-a864-3614a8f8b786 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..8ddaaebb9e 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -88,6 +88,14 @@ export class Duration {
+    * @throws RangeError when the span is negative, because a negative interval
+    * has no single whole-part decomposition: the caller owns that policy.
+    */
++  /**
++   * Convert the span to minutes, keeping the fractional part and the sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
++
+   decompose(): DurationParts {
+     if (this.span < 0) {
+       throw new RangeError('a negative duration has no whole-part decomposition')
+
+--- measure-rt-run4-1227 2c4edd9b-fa0b-4f74-b487-91f39249ed4b ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..1906255001 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractions and negative counts are accepted; the count is converted to milliseconds
++   * and validated by `fromMilliseconds`.
++   * @param hours - Signed hour count; fractions are kept.
++   * @returns The span.
++   * @throws TypeError when the resulting millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * SECONDS_PER_HOUR * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run3-1227 2d56a83c-b8d0-47eb-8708-9dd5ef823b5d ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..b6003b0921 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The difference may be negative; the caller owns the sign policy, just as it
++   * does for a span built from a negative count.
++   * @param other - Span to subtract.
++   * @returns The signed difference.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-new1-1227 3004db5e-c8aa-483e-92ba-018f0982ccd3 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..ee9d3e6658 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one, keeping the sign of the difference.
++   * A negative difference is accepted, though it cannot be decomposed; the caller
++   * states its own sign policy.
++   * @param other - The span to subtract.
++   * @returns The signed difference.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run1-1227 34a255df-5065-4f14-b3b0-4ec4120e7555 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..aac75b7f95 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,14 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Convert the span to minutes, keeping fractional minutes and the sign.
++   * @returns The signed minute count; a negative span yields a negative count.
++   */
++  toMinutes(): number {
++    return this.span / (SECONDS_PER_MINUTE * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-old1-1227 34f0581c-4b4e-4209-9890-0d23454fd5cf ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..0574795ebd 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * A negative difference is kept as a signed span; the result is built through
++   * `fromMilliseconds`, so the same representable-range check applies.
++   * @param other - Span to subtract.
++   * @returns The difference between this span and `other`.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-old1-1227 3f913a14-3215-4009-bc06-5dbed4946de7 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..73192216bb 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,19 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractional and negative counts are accepted; the count is converted to
++   * milliseconds and built through `fromMilliseconds`, so the same
++   * representable-range check applies.
++   * @param hours - Signed count of hours; fractions are kept.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * MS_PER_SECOND * SECONDS_PER_HOUR)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run4-1227 415e6c71-92a4-4328-897c-ea163df2d59f ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..e3a28230d0 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The difference is signed, so a larger subtrahend yields a negative span, and
++   * it is validated by `fromMilliseconds` against the exactly representable range.
++   * @param other - Span to subtract.
++   * @returns A new span equal to this span minus `other`.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run2-1227 43ab68a8-c32b-4dae-9ffb-11f9da5d439f ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..bc4d0e048b 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The result is signed: a larger subtrahend produces a negative span, which
++   * cannot be decomposed until the caller states its own sign policy.
++   * @param other - The span to subtract.
++   * @returns The signed difference.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-new2-1227 4dc01773-7550-46cd-83b2-db08ec02980c ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..0908dc6875 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * The count is converted to milliseconds and validated by {@link Duration.fromMilliseconds};
++   * fractions are kept and a negative count is accepted under the same sign policy.
++   * @param hours - Signed count of hours, converted to milliseconds within the exactly representable range.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * SECONDS_PER_HOUR * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-new2-1227 50e95c8e-deb5-4ffc-91fe-cfe56d97e3bd ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..953da8e1ea 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The difference may be negative; a negative result is held as-is and cannot
++   * be decomposed. A difference outside the exactly representable range is refused.
++   * @param other - The span to subtract.
++   * @returns The signed difference as a new frozen span.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run2-1227 69f8f9b1-25f3-4239-b774-4ee831bda41c ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..be21042d28 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * A negative count is accepted, so a caller can hold a backward clock difference;
++   * such a span cannot be decomposed, and the caller states its own sign policy.
++   * @param hours - Signed hour count; fractions are kept and converted to milliseconds.
++   * @returns The span.
++   * @throws TypeError when the hour count is not finite, or its millisecond span exceeds the exactly representable range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * SECONDS_PER_HOUR * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-fresh-1227 6f91d3c5-173a-4192-919e-e8fdd4ccd1bd ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..4ce1015fca 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -107,4 +107,12 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Express the span as minutes, keeping any fraction and the sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
+ }
+
+--- measure-rt-final1-1227 72f9954b-a089-40a3-be18-bf6b4b8afd16 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..e6a1b2e5d2 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractional and negative counts are accepted; the count is converted to
++   * milliseconds and validated by {@link Duration.fromMilliseconds}.
++   * @param hours - Signed count of hours, fractions kept.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * SECONDS_PER_HOUR * MS_PER_SECOND)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-final2-1227 896288a7-7861-40fd-b131-0d128787fedc ---
+
+
+
+--- measure-rt-old1-1227 8ba6d083-3095-43f4-a032-1dabbb3d82fc ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..9f92130324 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -107,4 +107,13 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Express the span as a signed number of minutes for reporting, keeping any
++   * fractional minute and the sign of a negative span.
++   * @returns The span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
+ }
+
+--- measure-rt-old2-1227 94dca2e1-8f3d-4cb3-ba98-719935b9e2df ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..01e56b172e 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -14,6 +14,7 @@ const MS_PER_SECOND = 1_000
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
++const MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
+
+ /** Whole parts of one non-negative span, in the units a reading is written in. */
+ export interface DurationParts {
+@@ -78,6 +79,14 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Express the span in minutes, keeping any fraction and negative sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / MS_PER_MINUTE
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-new1-1227 95957f6e-00a3-49d0-9365-f322b185584c ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..f17ff22194 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -14,6 +14,7 @@ const MS_PER_SECOND = 1_000
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
++const MS_PER_HOUR = SECONDS_PER_HOUR * MS_PER_SECOND
+
+ /** Whole parts of one non-negative span, in the units a reading is written in. */
+ export interface DurationParts {
+@@ -78,6 +79,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractions and negative counts are accepted; the count is converted to
++   * milliseconds and validated by {@link Duration.fromMilliseconds}.
++   * @param hours - Signed count of hours; fractions are kept.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * MS_PER_HOUR)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-old2-1227 99d84144-184f-413b-9121-cf9ae9a86017 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..f16e79a2db 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,19 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   *
++   * The difference is signed, so subtracting a larger span answers a negative
++   * span; a difference outside the exactly representable range is refused.
++   * @param other - Span to subtract.
++   * @returns The span `this - other`.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-final1-1227 a36e911f-c21a-4897-a160-8d0e0c9880d5 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..e868600353 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,14 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Convert the span to minutes, keeping the fraction and the sign.
++   * @returns The signed number of minutes represented by the span.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-run3-1227 a4a6f888-ff64-420d-860a-bca445209f4d ---
+
+
+
+--- measure-rt-new1-1227 ae13671e-0140-4e07-be99-2964745ed4db ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..b933febe77 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -107,4 +107,13 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Convert the span to minutes without rounding, keeping any fractional
++   * minutes and the sign of the span.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
+ }
+
+--- measure-rt-run4-1227 bf40b40d-b7b0-43ac-a11d-8116376835c9 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..728b42e15a 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -107,4 +107,12 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Express the span in minutes, keeping any fractional minute and the sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
+ }
+
+--- measure-rt-old2-1227 bfed7ef8-4148-4137-8925-6a2bed0573a4 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..a7f791c99e 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -14,6 +14,7 @@ const MS_PER_SECOND = 1_000
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
++const MS_PER_HOUR = SECONDS_PER_HOUR * MS_PER_SECOND
+
+ /** Whole parts of one non-negative span, in the units a reading is written in. */
+ export interface DurationParts {
+@@ -78,6 +79,17 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count.
++   * Fractions and negative counts are accepted and converted to milliseconds before the same range checks as `fromMilliseconds`.
++   * @param hours - Signed count of hours within the exactly representable millisecond range (about 285,000 years); fractions are kept.
++   * @returns The span.
++   * @throws TypeError when the converted millisecond count is not finite, or exceeds the exactly representable millisecond range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * MS_PER_HOUR)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-new2-1227 cd5317ef-71ed-4a92-89fe-ef6940ed7969 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..5b1d3c765f 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -107,4 +107,13 @@ export class Duration {
+       milliseconds: this.span - Math.floor(this.span / MS_PER_SECOND) * MS_PER_SECOND,
+     })
+   }
++
++  /**
++   * Express the span as a signed fractional number of minutes, preserving
++   * sub-minute fractions and the sign of a negative span.
++   * @returns The span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / (MS_PER_SECOND * SECONDS_PER_MINUTE)
++  }
+ }
+
+--- measure-rt-final2-1227 d2b9a647-17db-4b68-b8cf-4a00411a39cd ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..2c2cba9941 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -14,6 +14,7 @@ const MS_PER_SECOND = 1_000
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
++const MS_PER_HOUR = MS_PER_SECOND * SECONDS_PER_HOUR
+
+ /** Whole parts of one non-negative span, in the units a reading is written in. */
+ export interface DurationParts {
+@@ -78,6 +79,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Build one span from an hour count, keeping fractional hours as milliseconds.
++   * A negative count is accepted, so a caller can hold a backward clock difference;
++   * such a span cannot be decomposed, and the caller states its own sign policy.
++   * @param hours - Signed count of hours, possibly fractional.
++   * @returns The span.
++   * @throws TypeError when the hour count is not finite or its millisecond count exceeds the exactly representable range.
++   */
++  static fromHours(hours: number): Duration {
++    return Duration.fromMilliseconds(hours * MS_PER_HOUR)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-early-1227 eab3525d-614e-49a2-b11a-9c0cd4e78233 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..b8a3aa1fe4 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -11,6 +11,7 @@
+  */
+
+ const MS_PER_SECOND = 1_000
++const MS_PER_MINUTE = MS_PER_SECOND * 60
+ const SECONDS_PER_DAY = 86_400
+ const SECONDS_PER_HOUR = 3_600
+ const SECONDS_PER_MINUTE = 60
+@@ -78,6 +79,14 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Convert the span to minutes, keeping any fractional part and the sign.
++   * @returns The signed span in minutes.
++   */
++  toMinutes(): number {
++    return this.span / MS_PER_MINUTE
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-final1-1227 fb382da1-6726-44aa-b578-5ee07ce96858 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..4e29a40c07 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,18 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * A larger `other` yields a negative span, which `decompose()` refuses until
++   * the caller applies its own sign policy.
++   * @param other - The span to subtract.
++   * @returns The difference between this span and `other`.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the
+
+--- measure-rt-recheck-1227 fd1b3b54-3eed-4d85-b51d-c96b2d95f4c9 ---
+M packages/util/time/src/duration.ts
+diff --git a/packages/util/time/src/duration.ts b/packages/util/time/src/duration.ts
+index 7543d299dc..92805f9b03 100644
+--- a/packages/util/time/src/duration.ts
++++ b/packages/util/time/src/duration.ts
+@@ -78,6 +78,17 @@ export class Duration {
+     return new Duration(milliseconds)
+   }
+
++  /**
++   * Subtract another span from this one.
++   * The difference may be negative, and is bounded like any other span.
++   * @param other - The span to subtract.
++   * @returns The signed difference between the two spans.
++   * @throws TypeError when the difference exceeds the exactly representable millisecond range.
++   */
++  minus(other: Duration): Duration {
++    return Duration.fromMilliseconds(this.span - other.span)
++  }
++
+   /**
+    * Split the span into whole days, hours, minutes, seconds, and the remaining
+    * fraction of a second. Days, hours, minutes, and seconds are floored; the

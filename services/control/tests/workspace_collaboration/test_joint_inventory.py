@@ -23,7 +23,8 @@ def test_author_preparation_reserves_only_live_driver_epoch(mode, monkeypatch):
     task = SimpleNamespace(task_meta_json={}, id="task", workspace_id="ws")
     job = SimpleNamespace(id="job", session_id=None, context_json={"collaboration": {"snapshot_id": "in"}})
     monkeypatch.setattr(joint.client, "task_profile", lambda task: {"strategy": "xfs_reflink"})
-    monkeypatch.setattr(service, "validate_execution", lambda *args, **kwargs: {"repositories": []})
+    monkeypatch.setattr(service, "execution_snapshot", lambda *a, **kw: SimpleNamespace(manifest_json={}))
+    monkeypatch.setattr(service.manifest_store, "read_manifest", lambda *_: {"repositories": []})
     monkeypatch.setattr(service, "_state", lambda *args: state)
     monkeypatch.setattr(service, "repository_metadata", lambda *args: [])
 
@@ -34,7 +35,7 @@ def test_author_preparation_reserves_only_live_driver_epoch(mode, monkeypatch):
         return "author"
 
     monkeypatch.setattr(joint, "call", prepare)
-    joint.prepare(None, task, job, "opencode", "token")
+    joint.prepare(None, task, job, "token")
     assert (state.lease_expires_at > datetime.utcnow()) is (mode == "live")
 
 
@@ -94,3 +95,57 @@ def test_only_the_current_driver_can_acknowledge_the_previous_frozen_input(monke
     state.lease_expires_at = datetime.utcnow() - timedelta(seconds=5)
     with pytest.raises(service.CollaborationError):
         permit.issue(None, task, "driver", request)
+
+
+def test_frozen_input_is_committed_before_a_cold_projection(monkeypatch):
+    from contextlib import contextmanager
+
+    from app import database
+    from app.domains.workspace_collaboration import hooks
+
+    events = []
+
+    @contextmanager
+    def transaction():
+        events.append("lock")
+        yield
+        events.append("commit")
+
+    @contextmanager
+    def session():
+        yield SimpleNamespace(begin=transaction)
+        events.append("close")
+
+    task = SimpleNamespace(
+        id="one", workspace_id="space", task_meta_json={"workspace_host": {"strategy": "xfs_reflink"}}
+    )
+    job = SimpleNamespace(agent_service_binding={"backend": "opencode"}, context_json={"collaboration": {"id": 1}})
+
+    def prime(operation, *, task_id, profile, action, data):
+        assert events == ["lock", "commit", "close"]
+        assert (operation, task_id, profile["strategy"], action) == ("task.joint", "one", "xfs_reflink", "prime")
+        assert data == {"workspace": "space", "repositories": [{"base_commit_sha": "git"}]}
+        events.append("prime")
+
+    monkeypatch.setattr(database, "SessionLocal", session)
+    monkeypatch.setattr(service, "repository_metadata", lambda *_: [{"base_commit_sha": "git"}])
+    monkeypatch.setattr(joint.client, "call", prime)
+    monkeypatch.setattr(
+        hooks, "_validate_job", lambda db, *_: ({"snapshot_id": "original"}, joint.baseline_request(db, task, job))
+    )
+    assert hooks._prepare_input("job", "attempt") == {"snapshot_id": "original"}
+    assert events[-1] == "prime"
+    job.context_json = {}
+    assert joint.baseline_request(None, task, job) is None
+
+
+def test_enable_does_not_queue_behind_task_capture(monkeypatch):
+    def locked(db, task_id, *, nowait):
+        assert nowait and task_id == "one"
+        raise service.CollaborationError("TASK_BUSY", "retry", 409)
+
+    monkeypatch.setattr(service, "_check_task", lambda _: None)
+    monkeypatch.setattr(service, "_state", locked)
+    with pytest.raises(service.CollaborationError) as error:
+        service.enable(None, SimpleNamespace(id="one"), "driver", None)
+    assert error.value.code == "TASK_BUSY"

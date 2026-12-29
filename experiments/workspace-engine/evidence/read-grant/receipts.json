@@ -1,0 +1,61 @@
+{
+  "tool": "SQLite",
+  "version": "3.42.0",
+  "read_only": true,
+  "operations": 60866,
+  "objects": 499,
+  "orphan_candidates": 0,
+  "scan_ms": [
+    1962.5,
+    2020.02,
+    2351.16
+  ],
+  "seek_ms": [
+    0.6,
+    0.45,
+    0.32
+  ],
+  "unrelated_keys_ms": [
+    6.42,
+    5.02,
+    3.0
+  ],
+  "node_cleanup": [
+    {
+      "finished": 1798393354166,
+      "ms": 70
+    },
+    {
+      "finished": 1798393414441,
+      "ms": 45
+    },
+    {
+      "finished": 1798393476348,
+      "ms": 144
+    },
+    {
+      "finished": 1798393536594,
+      "ms": 68
+    },
+    {
+      "finished": 1798393598895,
+      "ms": 5
+    },
+    {
+      "finished": 1798393659078,
+      "ms": 32
+    },
+    {
+      "finished": 1798393720000,
+      "ms": 69
+    },
+    {
+      "finished": 1798393780160,
+      "ms": 9
+    },
+    {
+      "finished": 1798393840370,
+      "ms": 45
+    }
+  ]
+}

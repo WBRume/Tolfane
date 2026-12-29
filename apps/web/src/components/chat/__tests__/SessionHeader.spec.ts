@@ -127,6 +127,8 @@ describe('SessionHeader local resource badge', () => {
     await wrapper.setProps({ vm: createMockVm({ currentTask: { id: 't1', name: '静态任务', status: 'INTERRUPTED', interrupt_kind: 'MANUAL', business_state: 'TASK_IN_PROGRESS' } }) })
     expect(wrapper.get('[data-testid="session-task-status"]').attributes('aria-label')).toBe('已中断')
     expect(wrapper.findAll('button').some(button => button.text() === '取消任务')).toBe(false)
+    await wrapper.setProps({ vm: createMockVm({ currentTask: { id: 't1', name: '静态任务', status: 'INTERRUPTED', interrupt_kind: 'PROVIDER' } }) })
+    expect(wrapper.get('[data-testid="session-task-status"]').text()).toBe('已中断')
     await wrapper.setProps({ vm: createMockVm({ currentTask: { id: 't1', name: '静态任务', status: 'INTERRUPTED', interrupt_kind: 'ABNORMAL' } }) })
     expect(wrapper.get('[data-testid="session-task-status"]').attributes('aria-label')).toBe('异常中断')
     expect(wrapper.get('[data-testid="session-task-status"]').text()).toBe('异常中断')

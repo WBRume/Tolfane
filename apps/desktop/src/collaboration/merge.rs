@@ -85,7 +85,13 @@ fn update(m: &mut Value, key: &str, mut changed: BTreeMap<&str, Value>) {
     files.extend(changed.into_values().filter(|v| !v.is_null()));
 }
 impl Collaboration {
-    pub(super) fn validate(&self, b: &Value, m: &Value, base: &Value) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        b: &Value,
+        m: &Value,
+        base: &Value,
+        grant: Option<&Value>,
+    ) -> Result<()> {
         let _span = metrics::phase("validate");
         ensure!(
             m["protocol_version"] == 2
@@ -110,14 +116,17 @@ impl Collaboration {
             ensure!(
                 bound.is_object()
                     && ids.insert(rid(r))
-                    && [
-                        "repository_id",
-                        "rel_path",
-                        "base_commit_sha",
-                        "branch_name"
-                    ]
-                    .iter()
-                    .all(|k| bound[k] == r[k]),
+                    && ["repository_id", "rel_path", "branch_name"]
+                        .iter()
+                        .all(|k| bound[k] == r[k])
+                    && (bound["base_commit_sha"] == r["base_commit_sha"]
+                        || grant.is_some_and(|g| {
+                            m["workspace_revision"].as_u64()
+                                > baseline["workspace_revision"].as_u64()
+                                && arr(&g["projections"])
+                                    .iter()
+                                    .any(|row| row[0] == rid(r) && row[1] == r["base_commit_sha"])
+                        })),
                 "COLLABORATION_REPOSITORY_SET_MISMATCH"
             );
             let mut names = BTreeSet::new();
@@ -378,7 +387,7 @@ impl Collaboration {
             metrics::parallel(
                 || delivery::verify(b, m, &p["permit"]),
                 || {
-                    self.validate(b, m, &b["baseline"])?;
+                    self.validate(b, m, &b["baseline"], writing.then_some(&p["permit"]))?;
                     Ok(baseline())
                 },
             )?
@@ -388,7 +397,7 @@ impl Collaboration {
             } else {
                 None
             };
-            self.validate(b, m, &b["baseline"])?;
+            self.validate(b, m, &b["baseline"], writing.then_some(&p["permit"]))?;
             (stage, baseline())
         };
         if !preview {
@@ -479,6 +488,7 @@ impl Collaboration {
                         let plan = &entries[rid(r)]["plan"];
                         advance::install(r, plan, lock)?;
                         r["owner_tree"] = entries[rid(r)]["tree"].clone();
+                        r["base_commit_sha"] = repo(m, rid(r))["base_commit_sha"].clone();
                     }
                 }
             } else {

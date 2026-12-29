@@ -53,12 +53,14 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
                 Some(commit),
             )?
         };
-        let ns = t.namespace("inventory");
-        // The key below already distinguishes CRLF materializations from
-        // raw Git blobs. Preview and initial delivery share the same verified
-        // task-local object map. Never reuse an object across tasks.
-        let key = format!("committed:{scope}");
-        let cached = t.node.get(&ns, &key)?.unwrap_or_default();
+        // Cache Git object identities, never another task's paths, blob
+        // permissions or visibility. Authorization below is task-local even
+        // on a hit. Pin by repository, commit and conversion policy.
+        let ns = "committed";
+        let key = format!("{}:{commit}:{canonical}", required(repo.entry, "key")?);
+        let gate = t.node.lock(&format!("committed:{key}"));
+        let _guard = gate.lock();
+        let cached = t.node.get(ns, &key)?.unwrap_or_default();
         let mut known = cached.clone();
         let mut pending = BTreeMap::new();
         for path in &paths {
@@ -94,7 +96,7 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
                 .retain(|oid, _| active.contains(oid));
         }
         if known != cached {
-            t.node.put(&ns, &key, &known)?;
+            t.node.put(ns, &key, &known)?;
         }
         let mut files = Vec::with_capacity(paths.len());
         for path in paths {

@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 use trees::Body;
 mod delivery_trials;
 mod documents;
-mod permissions;
 mod projections;
-mod recovery;
-mod workflow;
 fn body(text: &str) -> Body {
     Some((text.as_bytes().to_vec(), false))
 }
@@ -92,9 +89,9 @@ impl Lab {
         };
         let mut a = author(name);
         a.repositories = vec![repo];
-        let inventory = trees::installed(&self.node, &a)?;
+        let inventory = trees::installed(&self.node, &a, &trees::anchor(&self.node, &a)?.0)?;
         Ok(
-            json!({"job":job,"epoch":1,"workspace":"space","repositories":a.repositories,"inventory":digest(&inventory),"input_id":"input","generation":1}),
+            json!({"job":job,"epoch":1,"workspace":"space","workspace_path":self.node.root.join("workspaces/space"),"repositories":a.repositories,"inventory":digest(&inventory),"input_id":"input","generation":1}),
         )
     }
     fn prepare(&self, name: &str, job: &str, rules: &[Value]) -> Result<()> {
@@ -115,44 +112,48 @@ impl Lab {
         }
         Ok(())
     }
-    fn begin(&self, name: &str, kind: &str, args: Value) -> Result<(Value, Value)> {
-        let a = Author::lookup(&self.node, name)?;
-        let call = json!({"call":uuid::Uuid::new_v4().simple().to_string(),"sid":a.session,"tool":kind,"input":args});
-        let result = tool(&self.node, "begin", &call)?;
-        Ok((call, result))
-    }
-    fn finish(&self, call: &Value) -> Result<Value> {
-        tool(&self.node, "end", call)
-    }
     fn read(&self, name: &str, key: &str) -> Result<String> {
-        let (call, _) = self.begin(name, "read", json!({"filePath":key}))?;
-        let content = fs::read_to_string(self.work(name).join(key))?;
-        self.finish(&call)?;
-        Ok(content)
+        Ok(fs::read_to_string(self.work(name).join(key))?)
     }
     fn write(&self, name: &str, key: &str, content: &str) -> Result<Value> {
-        let (call, _) = self.begin(name, "write", json!({"filePath":key}))?;
         fs::write(self.work(name).join(key), content)?;
-        self.finish(&call)
+        Ok(json!({}))
     }
     fn edit(&self, name: &str, old: &str, new: &str) -> Result<Value> {
         let original = self.read(name, FILE)?;
         ensure!(original.contains(old), "Missing selection");
-        let (call, _) = self.begin(name, "edit", json!({"filePath":FILE}))?;
         fs::write(self.work(name).join(FILE), original.replacen(old, new, 1))?;
-        self.finish(&call)
+        Ok(json!({}))
     }
     fn cut(&self, name: &str) -> Result<Value> {
+        self.checkpoint(name, true)
+    }
+    fn checkpoint(&self, name: &str, stop: bool) -> Result<Value> {
         let a = Author::lookup(&self.node, name)?;
-        dispatch(
+        let mut cut = dispatch(
             &self.node,
             name,
             "checkpoint",
-            &json!({"job":a.job,"epoch":a.epoch,"stop":true}),
-        )
+            &json!({"job":a.job,"epoch":a.epoch,"stop":stop}),
+        )?;
+        if stop && cut["status"] == "pending" && a.document.is_none() {
+            let facts = self.facts(name)?;
+            for (key, v) in facts.as_object().unwrap() {
+                cut[key] = v.clone();
+            }
+        }
+        Ok(cut)
     }
     fn facts(&self, name: &str) -> Result<Value> {
-        dispatch(&self.node, name, "evidence", &Value::Null)
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let v = dispatch(&self.node, name, "evidence", &Value::Null)?;
+            if v["status"] != "pending" {
+                return Ok(v);
+            }
+            ensure!(Instant::now() < deadline, "Evidence timed out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -197,42 +198,6 @@ fn benchmark() {
     println!("2 workers, {done} three-way merges, {} tree-sitter parses, {elapsed:.3} seconds, {:.0} merges/s, {:.0} parses/s",done*4,done as f64/elapsed,(done*4) as f64/elapsed);
 }
 
-#[test]
-fn shell_inspection_is_a_parentless_projection_of_the_pinned_tree() -> Result<()> {
-    let lab = Lab::new(SOURCE)?;
-    // Neither the source repository nor a historical deleted file belongs
-    // in the shell's Git metadata.
-    git(
-        &lab.node,
-        &lab.source,
-        &["remote", "add", "example", "https://example.invalid/shop"],
-    )?;
-    fs::write(lab.source.join("gone"), "old")?;
-    git(&lab.node, &lab.source, &["add", "gone"])?;
-    git(&lab.node, &lab.source, &["commit", "-m", "old"])?;
-    let gone = git(&lab.node, &lab.source, &["rev-parse", "HEAD:gone"])?;
-    git(&lab.node, &lab.source, &["rm", "gone"])?;
-    git(&lab.node, &lab.source, &["commit", "-m", "removed"])?;
-    lab.start("a")?;
-    let a = Author::lookup(&lab.node, "a")?;
-    let base = sessions::anchor(&lab.node, &a)?;
-    let view = inspection::prepare(&lab.node, &a, &base)?.unwrap();
-    let root = view.parent().unwrap();
-    assert_eq!(
-        git(&lab.node, root, &["show", "HEAD:shop/price.py"])?,
-        SOURCE.trim_end()
-    );
-    assert_eq!(git(&lab.node, root, &["remote", "-v"])?, "");
-    assert_eq!(git(&lab.node, root, &["rev-list", "--count", "HEAD"])?, "1");
-    assert!(git(&lab.node, root, &["cat-file", "-e", &gone]).is_err());
-    assert!(!view.join("objects/info/alternates").exists());
-    assert_eq!(
-        inspection::prepare(&lab.node, &a, &base)?.as_ref(),
-        Some(&view)
-    );
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn packed_initial_cut_stays_pinned_through_joint_edit_and_corruption() -> Result<()> {
@@ -275,5 +240,247 @@ fn packed_initial_cut_stays_pinned_through_joint_edit_and_corruption() -> Result
     )?;
     assert!(trees::reset(&lab.node, &a, &base).is_err());
     assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, SOURCE);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes() -> Result<()> {
+    let Some(root) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir_in(root)?;
+    let node = Node::open(Settings::testing(dir.path().to_owned(), "xfs_reflink"))?;
+    let lab = Lab::with_node(SOURCE, dir, node)?;
+    let request = lab.input("b", "warm")?;
+    let count = lab.node.list("overlay")?.len();
+    let _: crate::protocol::Command = serde_json::from_value(json!({
+        "op": "task.joint",
+        "params": {"task_id":"b", "action":"prime", "data":request}
+    }))?;
+    dispatch(&lab.node, "b", "prime", &request)?;
+    assert_eq!(count, lab.node.list("overlay")?.len());
+    assert!(lab.node.get(AUTHOR, "b")?.is_none());
+    let mut forged = request;
+    forged["workspace"] = json!("unrelated");
+    assert!(dispatch(&lab.node, "b", "prime", &forged).is_err());
+    lab.start("a")?;
+    lab.start("b")?;
+    let a = Author::lookup(&lab.node, "a")?;
+    let b = Author::lookup(&lab.node, "b")?;
+    assert_eq!(a.base, b.base);
+    assert_eq!(lab.node.list("joint.anchor")?.len(), 1);
+    let views = lab.node.list("overlay")?;
+    assert_eq!(views.len(), 4);
+    assert_eq!(
+        views
+            .iter()
+            .map(|(_, v)| v["lower"].as_str().unwrap())
+            .collect::<Set<_>>()
+            .len(),
+        2
+    );
+    fs::write(lab.work("a").join(FILE), "untrusted")?;
+    fs::write(lab.task("a").join(FILE), "own")?;
+    assert_eq!(fs::read_to_string(lab.work("b").join(FILE))?, SOURCE);
+    assert_eq!(fs::read_to_string(lab.task("b").join(FILE))?, SOURCE);
+    assert_eq!(fs::read_to_string(lab.task("a").join(FILE))?, "own");
+    assert!(!lab.work("b").join("shop/.git").exists());
+    let base = a.baseline(&lab.node)?;
+    let shared = lab
+        .node
+        .root
+        .join("node/layers")
+        .join(&a.base)
+        .join("tree")
+        .join(FILE);
+    assert_eq!(fs::read_to_string(&shared)?, SOURCE);
+    crate::overlay::recover(&lab.node)?;
+    fs::write(shared, SOURCE.replace("* 1", "* 9"))?;
+    assert!(crate::overlay::recover(&lab.node).is_err());
+    assert!(trees::reset(&lab.node, &a, &base).is_err());
+    assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, "untrusted");
+    release(&lab.node, "a")?;
+    assert!(!lab.work("a").exists());
+    assert!(lab.work("b").exists());
+    Ok(())
+}
+
+#[test]
+fn provider_can_start_before_registration_but_never_read_a_different_ref() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    let mut request = lab.input("a", "first")?;
+    request["repositories"][0]["task_repository_id"] = json!("rb");
+    request["repositories"][0]["base_commit_sha"] = json!("");
+    let cmd = |action: &str, p: &Value| dispatch(&lab.node, "b", action, p);
+    assert!(lab.node.get("tasks", "b")?.is_none());
+    cmd("reserve", &request)?;
+    let sid = json!({"job":"first","epoch":1,"session":"early"});
+    cmd("hold", &sid)?;
+    assert!(cmd("bind", &sid).is_err());
+    let data = lab.input("b", "first")?;
+    let mut changed = data.clone();
+    changed["repositories"][0]["task_repository_id"] = json!("another");
+    assert!(cmd("prepare", &changed).is_err());
+    changed = data.clone();
+    changed["repositories"][0]["branch_name"] = json!("other");
+    assert!(cmd("prepare", &changed).is_err());
+    cmd("prepare", &data)?;
+    cmd("bind", &sid)?;
+    assert_eq!(lab.read("b", FILE)?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn withdrawing_empty_launch_revokes_session() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    let input = lab.input("a", "job")?;
+    dispatch(&lab.node, "a", "reserve", &input)?;
+    dispatch(
+        &lab.node,
+        "a",
+        "hold",
+        &json!({"job":"job","epoch":1,"session":"waiting"}),
+    )?;
+    dispatch(&lab.node, "a", "withdraw", &json!({}))?;
+    assert!(lab.node.get(SESSION, "waiting")?.is_none());
+    assert!(dispatch(
+        &lab.node,
+        "a",
+        "hold",
+        &json!({"job":"job","epoch":1,"session":"waiting"})
+    )
+    .is_err());
+    Ok(())
+}
+
+#[test]
+fn checkpoint_filters_only_untracked_build_outputs_inside_repositories() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    fs::create_dir(lab.source.join("build"))?;
+    fs::write(lab.source.join("build/contract.py"), "version=1\n")?;
+    git(&lab.node, &lab.source, &["add", "-f", "build/contract.py"])?;
+    git(
+        &lab.node,
+        &lab.source,
+        &["commit", "-m", "tracked contract"],
+    )?;
+    lab.start("a")?;
+    let work = lab.work("a");
+    fs::create_dir(work.join("shop/__pycache__"))?;
+    fs::write(work.join("shop/__pycache__/client.pyc"), "generated")?;
+    fs::write(work.join("shop/out.class"), "ignored")?;
+    fs::write(work.join("shop/build/contract.py"), "version=2\n")?;
+    fs::write(work.join("shop/build/temp.txt"), "local")?;
+    fs::write(work.join("shop/README.md"), "test\n")?;
+    lab.checkpoint("a", false)?;
+    let a = Author::lookup(&lab.node, "a")?;
+    assert_eq!(a.delta.len(), 2);
+    assert!(a.delta.contains_key("shop/build/contract.py"));
+    assert!(a.delta.contains_key("shop/README.md"));
+    assert!(!lab.task("a").join("shop/out.class").exists());
+    fs::write(work.join("outside.pyc"), "outside")?;
+    assert!(lab.checkpoint("a", false).is_err());
+    Ok(())
+}
+
+#[test]
+fn checkpoint_seals_direct_agent_writes_without_tool_interception() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    lab.start("a")?;
+
+    // A native Agent can use Edit, Bash, Python or any other configured tool.
+    // The platform observes the resulting task worktree at the checkpoint and
+    // seals the complete write set without requiring a plugin callback.
+    fs::write(
+        lab.work("a").join(FILE),
+        "def price(x):\n    return x * 2 + 1\n",
+    )?;
+    fs::write(lab.work("a").join("shop/README.md"), "native write\n")?;
+
+    dispatch(
+        &lab.node,
+        "a",
+        "checkpoint",
+        &json!({"job":"first","epoch":1,"stop":false}),
+    )?;
+    let author = Author::lookup(&lab.node, "a")?;
+    assert!(author.delta.contains_key(FILE));
+    assert!(author.delta.contains_key("shop/README.md"));
+
+    // A file outside every bound repository is rejected before the sealed
+    // revision advances, which keeps independent delivery uncontaminated.
+    fs::write(lab.work("a").join("outside.txt"), "must be rejected\n")?;
+    assert!(dispatch(
+        &lab.node,
+        "a",
+        "checkpoint",
+        &json!({"job":"first","epoch":1,"stop":false}),
+    )
+    .is_err());
+    let unchanged = Author::lookup(&lab.node, "a")?;
+    assert_eq!(unchanged.head, author.head);
+    assert_eq!(unchanged.delta, author.delta);
+    Ok(())
+}
+
+#[test]
+fn independent_caller_can_ship_while_two_peers_dispute_a_method() -> Result<()> {
+    let src =
+        "def price(x):\n    a = 1\n    b = 1\n    return x*a+b\n\ndef rpc(n):\n    return n\n";
+    let lab = Lab::new(src)?;
+    lab.start("abs")?;
+    lab.edit("a", "a = 1\n    b = 1", "a = 2\n    b = 2")?;
+    lab.edit("b", "a = 1\n    b = 1", "a = 3\n    b = 3")?;
+    lab.edit("s", "return n", "return str(n)")?;
+    lab.cut("a")?;
+    let issue = lab.cut("b")?;
+    let conflicts = issue["disputes"].as_array().context("Missing disputes")?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0]["ranges"], json!([[1, 3]]));
+    let short = lab.cut("s")?;
+    assert_eq!(short["status"], "verified");
+    assert_eq!(short["disputes"], json!([]));
+    assert!(short["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["label"] == "pairwise"));
+    Ok(())
+}
+
+#[test]
+fn stacked_child_reads_parent_snapshot_and_keeps_an_independent_delta() -> Result<()> {
+    let source = "def price(x):\n    rate = 1\n    fee = 0\n    taxed = x * rate\n    adjusted = taxed + fee\n    return adjusted\n";
+    let lab = Lab::new(source)?;
+    lab.prepare("a", "a1", &[])?;
+    lab.edit("a", "rate = 1", "rate = 2")?;
+    lab.write("a", "shop/README.md", "parent revision 1\n")?;
+    lab.cut("a")?;
+
+    lab.prepare("b", "b1", &[])?;
+    assert_eq!(lab.read("b", FILE)?, source);
+    lab.edit("b", "return adjusted", "return max(0, adjusted)")?;
+    lab.cut("b")?;
+    lab.prepare("a", "a2", &[])?;
+    lab.write("a", "shop/README.md", "stable parent\n")?;
+    lab.cut("a")?;
+
+    lab.prepare("b", "b2", &[])?;
+    let b = Author::lookup(&lab.node, "b")?;
+    let pinned = b.stacked_parent.as_ref().context("missing parent")?;
+    assert_eq!(pinned.task, "a");
+    assert_eq!(pinned.head, Author::lookup(&lab.node, "a")?.head);
+    assert_eq!(lab.read("b", "shop/README.md")?, "stable parent\n");
+    let parent = source.replace("rate = 1", "rate = 2");
+    assert!(lab.read("b", FILE)?.contains("rate = 2"));
+    lab.edit("b", "max(0, adjusted)", "max(1, adjusted)")?;
+    lab.cut("b")?;
+    assert_eq!(lab.read("a", FILE)?, parent);
+    let b = Author::lookup(&lab.node, "b")?;
+    assert_eq!(b.delta.len(), 1);
+    let own = source.replace("return adjusted", "return max(1, adjusted)");
+    assert_eq!(fs::read_to_string(lab.task("b").join(FILE))?, own);
+    assert_eq!(lab.read("b", FILE)?, own.replace("rate = 1", "rate = 2"));
     Ok(())
 }

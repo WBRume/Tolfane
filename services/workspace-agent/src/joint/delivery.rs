@@ -45,7 +45,6 @@ pub(super) fn checkout_only(
 }
 fn edits(node: &Node, plan: &Plan, repo: &Repo) -> Result<Contributions> {
     let mut deltas = Contributions::new();
-    let owner = plan.owner();
     for member in &plan.members {
         let Some(mapping) = member
             .repositories
@@ -60,22 +59,15 @@ fn edits(node: &Node, plan: &Plan, repo: &Repo) -> Result<Contributions> {
                 continue;
             };
             let name = repo.key(relative);
-            if member.id != owner.id
-                && (member.private.contains(path) || owner.private.contains(&name))
-            {
-                continue;
-            }
             let old = trees::read(node, &member.id, base.get(path))?;
             let new = trees::read(node, &member.id, blob.as_ref())?;
-            if member.private.contains(path)
-                && checkout_only(
-                    node,
-                    &member.task(node)?.join(&mapping.rel_path),
-                    relative,
-                    &old,
-                    &new,
-                )?
-            {
+            if checkout_only(
+                node,
+                &member.task(node)?.join(&mapping.rel_path),
+                relative,
+                &old,
+                &new,
+            )? {
                 continue;
             }
             deltas
@@ -174,21 +166,6 @@ fn absorbed(
     }
     Ok(vec![])
 }
-fn permutations(
-    seq: &mut [String],
-    start: usize,
-    visit: &mut impl FnMut(&[String]) -> Result<()>,
-) -> Result<()> {
-    if start == seq.len() {
-        return visit(seq);
-    }
-    for n in start..seq.len() {
-        seq.swap(start, n);
-        permutations(seq, start + 1, visit)?;
-        seq.swap(start, n);
-    }
-    Ok(())
-}
 fn orders(
     row: &mut Value,
     trial: &Trial<'_>,
@@ -202,7 +179,22 @@ fn orders(
             trial.commit(&expected(std::slice::from_ref(entry))?, &[trial.target])?,
         );
     }
-    permutations(&mut pending.to_vec(), 0, &mut |sequence| {
+    // Validate both directions of each collision and the complete ordered
+    // integration. This is quadratic, not factorial. Never advertise untried
+    // permutations as covered.
+    let mut sequences = Set::from([pending.to_vec(), pending.iter().rev().cloned().collect()]);
+    if pending.len() > 2 {
+        for (i, left) in pending.iter().enumerate() {
+            for right in &pending[i + 1..] {
+                if Instant::now() >= trial.deadline {
+                    return Err(Budget.into());
+                }
+                sequences.insert(vec![left.clone(), right.clone()]);
+                sequences.insert(vec![right.clone(), left.clone()]);
+            }
+        }
+    }
+    for sequence in &sequences {
         let mut left = trial.target.to_owned();
         let mut result = json!({"order":sequence,"status":"clean"});
         for (index, task) in sequence.iter().enumerate() {
@@ -226,8 +218,8 @@ fn orders(
             .as_array_mut()
             .context("Missing trial output")?
             .push(result);
-        Ok(())
-    })
+    }
+    Ok(())
 }
 pub(super) fn gate(row: &mut Value, pending: &[String], task: &str) -> Result<()> {
     let trials = row["trials"].as_array().context("Missing trials")?;
@@ -358,17 +350,7 @@ fn probe(
         }
     }
     row["patch"] = json!(STANDARD.encode(trial.patch(&candidate)?));
-    let weights: Weights = serde_json::from_value(row["weights"].clone())?;
-    if pending.len() <= 3 && weights.values().sum::<usize>() <= 800 {
-        if let Err(err) = orders(row, trial, &pending, &mut expected) {
-            if !err.is::<Budget>() {
-                return Err(err);
-            }
-            row["limited"] = json!(true);
-        }
-    } else {
-        row["limited"] = json!(true);
-    }
+    orders(row, trial, &pending, &mut expected)?;
     gate(row, &pending, task)
 }
 pub(super) fn repository(
@@ -447,9 +429,9 @@ pub(super) fn coordinate(rows: &mut [Value], task: &str) -> Result<()> {
     Ok(())
 }
 fn build(node: &Node, plan: &Plan, targets: &[String]) -> Result<Vec<Value>> {
-    let deadline = Instant::now() + Duration::from_secs(25);
     let mut rows = vec![];
     for (repo, target) in plan.owner().repositories.iter().zip(targets) {
+        let deadline = Instant::now() + Duration::from_secs(90);
         if let Some(row) = repository(node, plan, repo, target, deadline)? {
             rows.push(row);
         }
@@ -459,7 +441,13 @@ fn build(node: &Node, plan: &Plan, targets: &[String]) -> Result<Vec<Value>> {
 }
 pub(super) fn assess(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
     let mut pending = json!({"status":"checking","repositories":[],"version":data["vector"]});
-    if data["vector"] != plan.key || plan.members.iter().any(|m| m.open || m.head != m.installed) {
+    pending["path_a"] = plan.alignment.clone();
+    if data["vector"] != plan.key
+        || plan.owner().open
+        || !plan.owner().participating
+        || plan.owner().head != plan.owner().installed
+        || !plan.owner().failed.is_empty()
+    {
         return Ok(pending);
     }
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -473,7 +461,7 @@ pub(super) fn assess(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
         pending["status"] = json!("unavailable");
         return Ok(pending);
     };
-    let key = digest(&("pr-merge-11", &plan.key, &targets));
+    let key = digest(&("pr-component-1", &plan.key, &targets));
     pending["version"] = json!(key);
     let ns = format!("joint.delivery.{}", plan.owner().id);
     let now = chrono::Utc::now().timestamp();
@@ -487,7 +475,14 @@ pub(super) fn assess(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
             if !batch.fresh(&n)? {
                 return Ok(());
             }
+            let start = Instant::now();
             let result = build(&n, &batch, &targets);
+            eprintln!(
+                "workspace-phase task={} trial_ms={} ok={}",
+                batch.owner().id,
+                start.elapsed().as_millis(),
+                result.is_ok()
+            );
             let now = chrono::Utc::now().timestamp();
             let row = match result {
                 Ok(rows) if rows.iter().any(|r| r["status"] == "budget") => {

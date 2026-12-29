@@ -1,0 +1,20 @@
+{
+  "before": [
+    "pr10",
+    "pr11",
+    "pr12"
+  ],
+  "diagnostic": [
+    "pr13",
+    "pr14",
+    "pr15"
+  ],
+  "after": [
+    "pr16",
+    "pr17",
+    "pr18"
+  ],
+  "post_deploy": [
+    "pr19"
+  ]
+}

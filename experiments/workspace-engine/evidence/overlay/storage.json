@@ -1,0 +1,15 @@
+{
+  "tasks": 8,
+  "workers": 2,
+  "repository_mib": 64,
+  "templates": 6,
+  "logical_bytes": 536870912,
+  "additional_filesystem_bytes": 2473984,
+  "wall_seconds": 1.008,
+  "checkout_max_seconds": 0.139,
+  "git_status_max_seconds": 0.014,
+  "df_before": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1        40G   39G  1.4G  97% /\n",
+  "df_after": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1        40G   39G  1.4G  97% /\n",
+  "mounted_tasks": 9,
+  "startup_seconds": 0.111
+}

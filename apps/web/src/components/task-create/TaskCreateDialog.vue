@@ -23,6 +23,7 @@ import RequirementPickerSidebar from './RequirementPickerSidebar.vue'
 import { useTaskRequirementContext } from './composables/useTaskRequirementContext'
 import type { PlaybookSpec } from '@/types/diagnosisPlaybook'
 import type { RequirementOption } from '@/types/taskRail'
+import { useCheckoutReservation } from './composables/useCheckoutReservation'
 import { useWorkspaceRepos } from './composables/useWorkspaceRepos'
 import { buildTaskCreatePayload, validateTaskDraft } from './lib/taskPayload'
 import { rememberCollaborationIntent } from './lib/localCollaborationIntent'
@@ -60,6 +61,13 @@ function onStepChange(step: TaskCreateStep) {
 
 // ── 领域状态 ──
 const repos = useWorkspaceRepos(() => props.wsId)
+const reservation = useCheckoutReservation(() => {
+  const repo = repos.selectedRepos.length === 1 ? repos.selectedRepos[0] : undefined
+  const id = repo && workspaceRepoBindingId(repo)
+  const branch = id ? repos.branchOverrides[id]?.trim() || repos.defaultBranchOf(id) : undefined
+  const head = id && branch ? repos.heads[id]?.[branch] : undefined
+  return { workspace: props.wsId, user: String(auth.user?.id || ''), repo, branch, head }
+})
 const selectedSkillIds = ref<string[]>([])
 const knownSkills = shallowRef<Record<string, string>>({})
 function rememberSkills(items: SkillSummary[]) {
@@ -116,6 +124,8 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
     return
   }
 
+  // Once submitted the server will provide the authoritative pin.
+  reservation.submitting()
   creatingTask.value = true
   activeSidebar.value = 'none'
   try {
@@ -125,7 +135,9 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
       branchOverrides: { ...repos.branchOverrides },
       skillIds: [...selectedSkillIds.value],
     })
-    const res = await api.post(`/workspaces/${props.wsId}/tasks`, payload)
+    const openSession = draft.taskType === 'DEVELOPMENT' && draft.execution?.location !== 'LOCAL'
+      && !draft.specFile && !draft.diagnosisFiles.length
+    const res = await api.post(`/workspaces/${props.wsId}/tasks`, openSession ? { ...payload, open_session: true } : payload)
 
     const jobId = String(res.data?.job_id || '').trim()
     const taskId = String(res.data?.task_id || '').trim()
@@ -133,7 +145,7 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
       throw new Error(t('provisioning.invalid_job_id'))
     }
     if (draft.enableLocalCollaboration && repos.localRepoMappingsReady) {
-      rememberCollaborationIntent(props.wsId, taskId, () => provisioningStore.jobs[jobId], () => String(auth.user?.id || ''))
+      rememberCollaborationIntent(props.wsId, taskId, () => provisioningStore.jobs[jobId], () => String(auth.user?.id || ''), reservation.transfer())
     }
 
     // 附件暂存到 provision 浮窗：作业成功后统一上传
@@ -153,6 +165,7 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
     }
 
     emit('created', {
+      openSession,
       jobId,
       taskId,
       workspaceId: props.wsId,
@@ -240,6 +253,7 @@ const handleSubmit = async (draft: TaskDraftSnapshot) => {
         :active-sidebar="activeSidebar"
         :selected-playbook="selectedPlaybook"
         @playbook-context="playbookContext = $event"
+        @checkout-intent="reservation.setEnabled"
         @submit="handleSubmit"
         @cancel="emit('close')"
         @toggle-sidebar="toggleSidebar"

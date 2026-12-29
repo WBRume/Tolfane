@@ -1,0 +1,750 @@
+{
+  "samples": 50,
+  "median_cpu": 27.0,
+  "rounds": [
+    {
+      "spans": {
+        "register": 883,
+        "materialize": 659,
+        "seed": "hit",
+        "files": 25178,
+        "snapshot_create": 12014,
+        "input": "checkpoint",
+        "capture_initial": 3371,
+        "prepare": 4256,
+        "checkpoint_ms": [
+          1717,
+          423,
+          405,
+          28438
+        ]
+      },
+      "seconds": {
+        "tag": "pr20-a",
+        "open": 1.385,
+        "confirmed": 1.739,
+        "queued": 2.552,
+        "prepared": 17.281,
+        "dispatched": 1.781,
+        "opencode": 5.375,
+        "text": 35.797,
+        "visible": null,
+        "local": null,
+        "finish": 41.19,
+        "registered": 4.39,
+        "mounted": 5.201,
+        "held": 5.201,
+        "cut": 16.962,
+        "bound": 29.089,
+        "first_tool": 6.305,
+        "first_reasoning": 33.722,
+        "first_result": 32.796,
+        "authorized": 29.089,
+        "grant_wait": 22.784,
+        "read_cost": 26.491,
+        "after_grant": 3.707
+      },
+      "client_ms": {
+        "form": 1798389705811,
+        "toggle": 1798389708595,
+        "start": 1798389708606,
+        "accepted": 1798389709431,
+        "opened": 1798389709991,
+        "startVisible": 1798389710010,
+        "confirm": 1798389710345,
+        "submitted": 1798389711158
+      },
+      "prepare": {
+        "tag": "pr20-a",
+        "task": "3f6b6fa0-28e5-4655-84a5-9321df9d9b32",
+        "status": "SUCCESS",
+        "created": 1798389712097,
+        "started": 1798389714127,
+        "ended": 1798389729314
+      },
+      "backend": {
+        "name": "启动实测 · PR20-A · 小时输入",
+        "task": "3f6b6fa0-28e5-4655-84a5-9321df9d9b32",
+        "job": "26d26e15-7fc4-4513-b182-d142fe5f2a55",
+        "status": "SUCCESS",
+        "start": 1798389713814,
+        "begin": 1798389714208,
+        "end": 1798389753223,
+        "events": {
+          "user": 1798389717408,
+          "assistant": 1798389717551,
+          "synthetic": 1798389743689,
+          "idle": 1798389752430,
+          "tool": 1798389718338,
+          "reasoning": 1798389745755,
+          "text": 1798389747830
+        },
+        "users": 1,
+        "tools": [
+          [
+            "read",
+            "completed",
+            false,
+            1798389718338,
+            1798389718556,
+            1798389744829
+          ],
+          [
+            "edit",
+            "completed",
+            false,
+            1798389748499,
+            1798389749466,
+            1798389750129
+          ]
+        ],
+        "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+        "readback": {
+          "full_path": true,
+          "lines": 110,
+          "sequential": true,
+          "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c"
+        }
+      },
+      "node": [
+        {
+          "at": 1798389716423,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389717234,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389717234,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798389728995,
+          "point": "cut"
+        },
+        {
+          "at": 1798389741122,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798389717551
+            ],
+            [
+              "user",
+              1798389717408
+            ]
+          ]
+        }
+      ],
+      "proof": {
+        "view_key": "381ecc6aba4a1e16b92a69d32da197b9018d96894d8a77fc8ddd253bae83d498",
+        "adds": 12,
+        "drops": 0,
+        "id": "3f6b6fa0-28e5-4655-84a5-9321df9d9b32",
+        "branch": "measure-pr20-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "381ecc6aba4a1e16b92a69d32da197b9018d96894d8a77fc8ddd253bae83d498",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "381ecc6aba4a1e16b92a69d32da197b9018d96894d8a77fc8ddd253bae83d498",
+            "features": [
+              "fromHours("
+            ]
+          },
+          {
+            "sha256": "381ecc6aba4a1e16b92a69d32da197b9018d96894d8a77fc8ddd253bae83d498",
+            "features": [
+              "fromHours("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": true
+    },
+    {
+      "spans": {
+        "register": 294,
+        "materialize": 928,
+        "seed": "hit",
+        "files": 25178,
+        "snapshot_create": 9719,
+        "input": "checkpoint",
+        "capture_initial": 5541,
+        "prepare": 2816,
+        "checkpoint_ms": [
+          544,
+          555,
+          280,
+          278,
+          5758,
+          876,
+          4725
+        ]
+      },
+      "seconds": {
+        "tag": "pr20-b",
+        "open": 0.835,
+        "confirmed": 1.205,
+        "queued": 3.048,
+        "prepared": 14.881,
+        "dispatched": 1.556,
+        "opencode": 7.503,
+        "text": 30.955,
+        "visible": null,
+        "local": null,
+        "finish": 59.156,
+        "registered": 2.596,
+        "mounted": 4.228,
+        "held": 7.462,
+        "cut": 14.752,
+        "bound": 27.699,
+        "author": 47.079,
+        "first_tool": 8.539,
+        "first_reasoning": 8.201,
+        "first_result": 28.455,
+        "authorized": 27.699,
+        "grant_wait": 19.16,
+        "read_cost": 19.916,
+        "after_grant": 0.756
+      },
+      "client_ms": {
+        "form": 1798389711840,
+        "toggle": 1798389714462,
+        "start": 1798389714470,
+        "accepted": 1798389714785,
+        "opened": 1798389715305,
+        "startVisible": 1798389715330,
+        "confirm": 1798389715675,
+        "submitted": 1798389717518
+      },
+      "prepare": {
+        "tag": "pr20-b",
+        "task": "0301faa8-eb05-4f96-9521-f0a92e9ca0e5",
+        "status": "SUCCESS",
+        "created": 1798389717953,
+        "started": 1798389719201,
+        "ended": 1798389732778
+      },
+      "backend": {
+        "name": "启动实测 · PR20-B · 分钟输出",
+        "task": "0301faa8-eb05-4f96-9521-f0a92e9ca0e5",
+        "job": "87b40560-1a4f-48b1-bbf8-04c67e927965",
+        "status": "SUCCESS",
+        "start": 1798389719453,
+        "begin": 1798389720845,
+        "end": 1798389777053,
+        "events": {
+          "user": 1798389725400,
+          "assistant": 1798389725463,
+          "synthetic": 1798389746136,
+          "idle": 1798389776297,
+          "reasoning": 1798389726098,
+          "tool": 1798389726436,
+          "text": 1798389748852
+        },
+        "users": 1,
+        "tools": [
+          [
+            "read",
+            "completed",
+            false,
+            1798389726436,
+            1798389726730,
+            1798389746352
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389749494,
+            1798389750180,
+            1798389751069
+          ],
+          [
+            "grep",
+            "completed",
+            false,
+            1798389749698,
+            1798389750246,
+            1798389751505
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389753065,
+            1798389753363,
+            1798389753807
+          ],
+          [
+            "shell",
+            "completed",
+            true,
+            1798389757559,
+            1798389758481,
+            1798389766149
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389768119,
+            1798389768790,
+            1798389769336
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798389768429,
+            1798389768797,
+            1798389770100
+          ]
+        ],
+        "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+        "readback": {
+          "full_path": true,
+          "lines": 110,
+          "sequential": true,
+          "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c"
+        }
+      },
+      "node": [
+        {
+          "at": 1798389720493,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389722125,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389725359,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798389732649,
+          "point": "cut"
+        },
+        {
+          "at": 1798389745596,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798389725463
+            ],
+            [
+              "user",
+              1798389725400
+            ]
+          ]
+        },
+        {
+          "at": 1798389764976,
+          "point": "author"
+        }
+      ],
+      "proof": {
+        "view_key": "880216e301cc579f7e1cc10ae736b6de1017f3e22076db17b4ddc1244f7be921",
+        "adds": 8,
+        "drops": 0,
+        "id": "0301faa8-eb05-4f96-9521-f0a92e9ca0e5",
+        "branch": "measure-pr20-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "6d12409cb9cf4441a02fc0be8f817c7a7beb93634c76a750e84ee6496401ea98",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "6d12409cb9cf4441a02fc0be8f817c7a7beb93634c76a750e84ee6496401ea98",
+            "features": [
+              "toMinutes("
+            ]
+          },
+          {
+            "sha256": "880216e301cc579f7e1cc10ae736b6de1017f3e22076db17b4ddc1244f7be921",
+            "features": [
+              "fromHours(",
+              "toMinutes("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [],
+      "independent": true
+    },
+    {
+      "spans": {
+        "register": 277,
+        "materialize": 894,
+        "seed": "hit",
+        "files": 25178,
+        "snapshot_create": 8921,
+        "input": "checkpoint",
+        "capture_initial": 4532,
+        "prepare": 1581,
+        "checkpoint_ms": [
+          538,
+          517,
+          320,
+          251,
+          340,
+          420,
+          449,
+          493,
+          1672,
+          267,
+          258,
+          299,
+          847,
+          1177,
+          692,
+          299,
+          364,
+          339,
+          18332
+        ]
+      },
+      "seconds": {
+        "tag": "pr20-c",
+        "open": 1.359,
+        "confirmed": 1.702,
+        "queued": 2.511,
+        "prepared": 14.984,
+        "dispatched": 1.942,
+        "opencode": 4.88,
+        "text": 35.507,
+        "visible": 35.908,
+        "local": 26.895,
+        "finish": 86.205,
+        "held": 4.649,
+        "registered": 5.05,
+        "mounted": 5.863,
+        "cut": 13.953,
+        "bound": 22.454,
+        "first_tool": 5.501,
+        "first_reasoning": 24.434,
+        "first_result": 23.467,
+        "authorized": 22.454,
+        "grant_wait": 16.953,
+        "read_cost": 17.966,
+        "after_grant": 1.013
+      },
+      "client_ms": {
+        "form": 1798389718189,
+        "toggle": 1798389721681,
+        "start": 1798389721727,
+        "accepted": 1798389722553,
+        "opened": 1798389723086,
+        "startVisible": 1798389723101,
+        "confirm": 1798389723429,
+        "submitted": 1798389724238,
+        "visible": 1798389757635
+      },
+      "prepare": {
+        "tag": "pr20-c",
+        "task": "d0f6c5e7-c394-4076-9f4b-7e829c594998",
+        "status": "SUCCESS",
+        "created": 1798389725229,
+        "started": 1798389726276,
+        "ended": 1798389740138
+      },
+      "backend": {
+        "name": "启动实测 · PR20-C · 时长相减",
+        "task": "d0f6c5e7-c394-4076-9f4b-7e829c594998",
+        "job": "0c40615d-6503-48f2-b9ec-0ade983b60b4",
+        "status": "SUCCESS",
+        "start": 1798389727096,
+        "begin": 1798389727332,
+        "end": 1798389811359,
+        "events": {
+          "user": 1798389730034,
+          "assistant": 1798389730110,
+          "synthetic": 1798389748139,
+          "idle": 1798389809916,
+          "tool": 1798389730655,
+          "reasoning": 1798389749588,
+          "text": 1798389760661
+        },
+        "users": 1,
+        "tools": [
+          [
+            "read",
+            "completed",
+            false,
+            1798389730655,
+            1798389730824,
+            1798389748621
+          ],
+          [
+            "glob",
+            "completed",
+            false,
+            1798389761761,
+            1798389762256,
+            1798389763092
+          ],
+          [
+            "grep",
+            "completed",
+            false,
+            1798389762020,
+            1798389762285,
+            1798389763371
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389767492,
+            1798389767778,
+            1798389768643
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389767588,
+            1798389767795,
+            1798389768919
+          ],
+          [
+            "edit",
+            "completed",
+            false,
+            1798389783866,
+            1798389784763,
+            1798389785670
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389787986,
+            1798389788216,
+            1798389790123
+          ],
+          [
+            "read",
+            "completed",
+            false,
+            1798389791412,
+            1798389791887,
+            1798389792745
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798389791555,
+            1798389791897,
+            1798389800288
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798389802143,
+            1798389802557,
+            1798389803172
+          ],
+          [
+            "shell",
+            "completed",
+            false,
+            1798389805338,
+            1798389806320,
+            1798389807574
+          ]
+        ],
+        "model": "volcengine-plan/volcengine/deepseek-v4.1-flash",
+        "readback": {
+          "full_path": true,
+          "lines": 110,
+          "sequential": true,
+          "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c"
+        }
+      },
+      "node": [
+        {
+          "at": 1798389729803,
+          "pending": true,
+          "epoch": 1,
+          "messages": []
+        },
+        {
+          "at": 1798389730204,
+          "ready": false,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389731017,
+          "ready": true,
+          "refs": [
+            "03f58a161d3cd92b21ef6e94d07ab741aeb1473f"
+          ]
+        },
+        {
+          "at": 1798389739107,
+          "point": "cut"
+        },
+        {
+          "at": 1798389747608,
+          "pending": false,
+          "epoch": 1,
+          "messages": [
+            [
+              "assistant",
+              1798389730110
+            ],
+            [
+              "user",
+              1798389730034
+            ]
+          ]
+        }
+      ],
+      "proof": {
+        "view_key": "96b67859fadee7e0511d1703eef296fb3d39cae8e89cd6ee5ace4566d6ec0989",
+        "adds": 12,
+        "drops": 0,
+        "id": "d0f6c5e7-c394-4076-9f4b-7e829c594998",
+        "branch": "measure-pr20-1227",
+        "base": "0c974901912b02be49db90ed407f81fa8e5646b4465a2d4cc871df5f7bd316e9",
+        "open": false,
+        "sealed": true,
+        "failed": [],
+        "keys": [
+          "deepseek-harness-1226/packages/util/time/src/duration.ts"
+        ],
+        "delta": [
+          "de285f54b79f45d0a6cee27c48fc58af01105092c82979da58020095afac9ceb",
+          false
+        ],
+        "mounts": [
+          true,
+          true
+        ],
+        "files": [
+          {
+            "sha256": "de285f54b79f45d0a6cee27c48fc58af01105092c82979da58020095afac9ceb",
+            "features": [
+              "minus("
+            ]
+          },
+          {
+            "sha256": "96b67859fadee7e0511d1703eef296fb3d39cae8e89cd6ee5ace4566d6ec0989",
+            "features": [
+              "fromHours(",
+              "toMinutes(",
+              "minus("
+            ]
+          },
+          {
+            "sha256": "1c983f846dfe4353fdf9ec337f28c744782d5de5626672882fe180ad8a74648c",
+            "features": []
+          }
+        ]
+      },
+      "native": [
+        [
+          "collaboration.precheckout",
+          1798389727212,
+          13670
+        ],
+        [
+          "collaboration.first-connect.native-capture",
+          1798389736376,
+          4501
+        ],
+        [
+          "collaboration.first-connect.mapping",
+          1798389740890,
+          739
+        ],
+        [
+          "collaboration.first-connect.total",
+          1798389740890,
+          7732
+        ],
+        [
+          "collaboration.first-connect.server",
+          1798389741629,
+          3779
+        ],
+        [
+          "collaboration.first-connect.local-wait",
+          1798389745408,
+          3021
+        ],
+        [
+          "collaboration.first-connect.install",
+          1798389745408,
+          3009
+        ],
+        [
+          "collaboration.first-connect.delivery",
+          1798389748430,
+          192
+        ]
+      ],
+      "independent": true
+    }
+  ]
+}

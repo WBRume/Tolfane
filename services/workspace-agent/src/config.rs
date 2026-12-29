@@ -9,7 +9,6 @@ pub struct Settings {
     pub template_limit: usize,
     pub bind: SocketAddr,
     pub token: String,
-    pub joint_token: String,
     pub tool_url: String,
     pub workers: usize,
     pub retention_hours: u64,
@@ -28,7 +27,6 @@ impl Settings {
             template_limit: 2,
             bind: "127.0.0.1:0".parse().unwrap(),
             token: uuid::Uuid::new_v4().simple().to_string(),
-            joint_token: uuid::Uuid::new_v4().simple().to_string(),
             tool_url: "http://127.0.0.1".into(),
             workers: 3,
             retention_hours: 168,
@@ -37,17 +35,9 @@ impl Settings {
     }
     pub fn load() -> Result<Self> {
         let token = env::var("WORKSPACE_AGENT_TOKEN").context("missing management credential")?;
-        let joint_token = var("WORKSPACE_JOINT_TOKEN", "");
         ensure!(
             token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()),
             "management token requires at least 32 bytes"
-        );
-        ensure!(
-            joint_token.is_empty()
-                || (joint_token.len() >= 32
-                    && token != joint_token
-                    && joint_token.bytes().all(|b| b.is_ascii_graphic())),
-            "joint credential must be separate"
         );
         let id = var("WORKSPACE_NODE_ID", "default");
         crate::segment(&id)?;
@@ -58,15 +48,6 @@ impl Settings {
         ensure!(
             strategy == "worktree" || (cfg!(target_os = "linux") && strategy == "xfs_reflink"),
             "invalid storage strategy"
-        );
-        ensure!(
-            joint_token.is_empty() || strategy == "xfs_reflink",
-            "joint tools require XFS"
-        );
-        #[cfg(target_os = "linux")]
-        ensure!(
-            joint_token.is_empty() || unsafe { libc::geteuid() } != 0,
-            "joint tools require an unprivileged service account"
         );
         let tool_url = var("WORKSPACE_AGENT_TOOL_URL", "http://127.0.0.1:8098");
         let u = url::Url::parse(&tool_url)?;
@@ -80,16 +61,11 @@ impl Settings {
             "invalid callback base"
         );
         let bind: SocketAddr = var("WORKSPACE_AGENT_BIND", "127.0.0.1:8098").parse()?;
-        ensure!(
-            joint_token.is_empty() || !bind.ip().is_unspecified(),
-            "bind a specific private address for joint tools"
-        );
         Ok(Self {
             root,
             strategy,
             id,
             token,
-            joint_token,
             tool_url,
             template_limit: var("WORKSPACE_TEMPLATE_LIMIT", "6")
                 .parse::<usize>()?

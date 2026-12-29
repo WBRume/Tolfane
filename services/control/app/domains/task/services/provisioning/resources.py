@@ -15,6 +15,8 @@ from app.domains.task.services import status_machine as sm
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 from app.workspace_node import client as workspace_host
 
+from . import first_turn
+
 logger = get_logger(__name__, category="task_execution")
 
 
@@ -57,8 +59,8 @@ def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: Task
             seed_initial=True,
         )
         checkpoint = result["root"]
-    metadata["initial_workspace_checkpoint"] = checkpoint
-    task.task_meta_json = metadata
+    db.refresh(task, with_for_update=True)
+    task.task_meta_json = {**(task.task_meta_json or {}), "initial_workspace_checkpoint": checkpoint}
     # Persist ownership before the next cancellation check / terminal rollback.
     db.commit()
 
@@ -67,7 +69,7 @@ def _load_provision_task(db: Session, workspace_id: str, task_id: str) -> Task:
     task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
     if not task:
         raise ValueError("Task not found")
-    if task.status not in (TaskStatus.PROVISIONING, TaskStatus.INITIALIZED):
+    if task.status not in (TaskStatus.PROVISIONING, TaskStatus.INITIALIZED) and not first_turn.launching(task):
         raise ValueError("Task no longer provisioning")
     return task
 
@@ -136,7 +138,7 @@ def prepare_task_resources_for_provision(
         _prepare_initial_workspace_checkpoint(db, ws, task)
         _checkpoint()
         db.refresh(task)
-        if task.status != TaskStatus.PROVISIONING:
+        if task.status != TaskStatus.PROVISIONING and not first_turn.launching(task):
             raise ProvisionJobCancelled("Task no longer provisioning")
 
     from app.domains.local_resource.service import is_local, provision_task
@@ -153,15 +155,22 @@ def prepare_task_resources_for_provision(
             if task.skill_links:
                 skill_runtime_materialization.materialize_task_skills(db, task.id)
             _initialize_snapshot()
-            db.expire(task)
-            db.refresh(task)
+            # A confirmed turn owns its own state machine and execution ID.
+            # Publish readiness atomically with successful provisioning; never
+            # transition a running or stopped chat back to INITIALIZED.
+            db.refresh(task, with_for_update=True)
+            if first_turn.launching(task):
+                task.task_meta_json = {**task.task_meta_json, "launch_ready": True}
+                return _commit_prepared_task(db, task, before_ready_commit)
             if task.status != TaskStatus.PROVISIONING:
                 raise ProvisionJobCancelled("Task no longer provisioning")
             sm.dispatch(db, task, sm.Trigger.RESOURCES_READY, event_key="resources-ready")
             task.current_phase = None
             task.error_message = None
+            queued_job = first_turn.release(db, task)
             prepared = _commit_prepared_task(db, task, before_ready_commit)
-            if not is_local(prepared) and prepared.task_type != TaskType.DIAGNOSIS:
+            prepared.first_turn_job = queued_job
+            if not queued_job and not is_local(prepared) and prepared.task_type != TaskType.DIAGNOSIS:
                 from app.domains.workspace_collaboration.prewarm import schedule
 
                 schedule(prepared.id)
@@ -198,28 +207,13 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
     multi-repo → 清理各仓库 worktree；单仓 git → 移除 worktree；非 git → 删除目录。
     任务记录删除后任务不会以 FAILED 形式残留（FAILED 仅允许用户标记触发）。
     """
-    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).first()
+    task = db.query(Task).filter(Task.id == task_id, Task.workspace_id == workspace_id).with_for_update().first()
     if not task:
         return False
+    if first_turn.launching(task):
+        return _preserve_launch(db, task)
 
-    checkpoint = (task.task_meta_json or {}).get("initial_workspace_checkpoint")
-    if checkpoint:
-        from app.domains.local_resource import snapshots as remote
-        from app.domains.task.services import task_session_snapshot_service as snapshots
-
-        try:
-            if checkpoint.startswith(remote.PREFIX):
-                from app.domains.local_resource.service import execute
-
-                _, path = remote.decode(checkpoint)
-                execute(db, task, "snapshot", {"action": "cleanup", "checkpoint_root": path})
-            elif workspace_host.task_profile(task):
-                workspace_host.task_call(task, "task.snapshot", action="cleanup", checkpoint=checkpoint)
-            else:
-                snapshots._cleanup_checkpoint_sync(checkpoint)
-        except Exception as exc:
-            logger.warning("Failed to clean initial checkpoint for task {}: {}", task.id, exc)
-
+    _cleanup_checkpoint(db, task)
     from app.domains.local_resource.service import is_local, release_or_defer
 
     if is_local(task):
@@ -262,3 +256,33 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
     db.delete(task)
     db.commit()
     return True
+
+
+def _preserve_launch(db, task):
+    # A committed prompt and a live provider cannot be cascade-deleted.
+    # The ordinary task deletion lifecycle owns quarantined resources.
+    if not task.task_meta_json.get("launch_ready"):
+        task.current_phase = "PREPARE_FAILED"
+        task.error_message = "执行环境准备失败，已阻止工具访问，请重新创建任务。"
+    db.commit()
+    return False
+
+
+def _cleanup_checkpoint(db, task):
+    checkpoint = (task.task_meta_json or {}).get("initial_workspace_checkpoint")
+    if checkpoint:
+        from app.domains.local_resource import snapshots as remote
+        from app.domains.task.services import task_session_snapshot_service as snapshots
+
+        try:
+            if checkpoint.startswith(remote.PREFIX):
+                from app.domains.local_resource.service import execute
+
+                _, path = remote.decode(checkpoint)
+                execute(db, task, "snapshot", {"action": "cleanup", "checkpoint_root": path})
+            elif workspace_host.task_profile(task):
+                workspace_host.task_call(task, "task.snapshot", action="cleanup", checkpoint=checkpoint)
+            else:
+                snapshots._cleanup_checkpoint_sync(checkpoint)
+        except Exception as exc:
+            logger.warning("Failed to clean initial checkpoint for task {}: {}", task.id, exc)

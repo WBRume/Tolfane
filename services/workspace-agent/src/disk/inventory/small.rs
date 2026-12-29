@@ -10,7 +10,17 @@ use std::{
 // Every component is resolved by the kernel, including on the second
 // name lookup. Reject symlinks and magic links even if a parent changes
 // while the file descriptor is being read. Never retry an unsafe open.
-fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
+pub(crate) fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
+    open_regular(path, libc::O_RDONLY | libc::O_NONBLOCK)
+}
+
+// A cache hit reads no bytes from the checkout. Resolve the same path
+// through openat2 and pin its inode without opening OverlayFS data.
+pub(in crate::disk) fn checked_stat(path: &Path) -> Result<fs::Metadata> {
+    Ok(open_regular(path, libc::O_PATH)?.1)
+}
+
+fn open_regular(path: &Path, flags: i32) -> Result<(fs::File, fs::Metadata)> {
     ensure!(
         path.is_absolute()
             && !path
@@ -21,7 +31,7 @@ fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
     let name = CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: all fields are u64, zero is valid for reserved flags.
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-    how.flags = (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK) as u64;
+    how.flags = (flags | libc::O_CLOEXEC | libc::O_NOFOLLOW) as u64;
     how.resolve = libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS;
     // SAFETY: name and how stay live for the syscall. A successful
     // descriptor is immediately owned by exactly one File.
@@ -41,6 +51,21 @@ fn checked_open(path: &Path) -> Result<(fs::File, fs::Metadata)> {
     let meta = file.metadata()?;
     ensure!(meta.is_file(), "unsafe file type");
     Ok((file, meta))
+}
+
+// Bounded per node. File reads can block on individual XFS extents.
+// Keep them off the joint verification pool and avoid per-task pools.
+fn cold_workers() -> Result<&'static rayon::ThreadPool> {
+    static IO: std::sync::OnceLock<std::io::Result<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    IO.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .thread_name(|i| format!("snapshot-io-{i}"))
+            .build()
+            .map_err(std::io::Error::other)
+    })
+    .as_ref()
+    .map_err(|e| anyhow::anyhow!("snapshot workers: {e}"))
 }
 
 pub(super) const LIMIT: usize = 256;
@@ -75,13 +100,18 @@ pub(super) fn drain(
     let prepared = if pending.len() < 16 {
         prepare(pending)?
     } else {
-        pending
-            .par_chunks(pending.len().div_ceil(4))
-            .map(prepare)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect()
+        let parallel = || {
+            pending
+                .par_chunks(8)
+                .map(prepare)
+                .collect::<Result<Vec<_>>>()
+        };
+        let chunks = if source.builder().is_some() {
+            cold_workers()?.install(parallel)
+        } else {
+            parallel()
+        }?;
+        chunks.into_iter().flatten().collect()
     };
     ensure!(prepared.len() == pending.len(), "incomplete snapshot batch");
     for ((key, path, meta), (tmp, hash, mode)) in pending.drain(..).zip(prepared) {
@@ -116,5 +146,9 @@ fn kernel_open_rejects_parent_links_leaves_and_non_files() -> Result<()> {
     assert!(checked_open(&root.join("real")).is_err());
     assert!(checked_open(&root.join("real/../real/data")).is_err());
     assert_eq!(checked_open(&root.join("real/data"))?.1.len(), 2);
+    for bad in ["link/data", "leaf", "real", "real/../real/data"] {
+        assert!(checked_stat(&root.join(bad)).is_err());
+    }
+    assert_eq!(checked_stat(&root.join("real/data"))?.len(), 2);
     Ok(())
 }

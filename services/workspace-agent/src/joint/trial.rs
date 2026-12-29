@@ -286,14 +286,33 @@ impl<'a> Trial<'a> {
             );
         }
         self.run(&["read-tree", start], &[])?;
+        // A single Git invocation writes all blobs, including SHA-256 repos.
+        // Only server-generated numeric paths are passed to --stdin-paths.
+        let input = tempfile::tempdir_in(self.dir.path())?;
+        let mut paths = String::new();
+        for (idx, (bytes, _)) in changes.values().flatten().enumerate() {
+            let path = input.path().join(idx.to_string());
+            fs::write(&path, bytes)?;
+            let name = path
+                .strip_prefix(self.dir.path())?
+                .to_str()
+                .context("Invalid buffer")?;
+            paths.push_str(name);
+            paths.push('\n');
+        }
+        let hashes = self.text(
+            &["hash-object", "-w", "--no-filters", "--stdin-paths"],
+            paths.as_bytes(),
+        )?;
+        let mut ids = hashes.lines();
         let mut index = vec![];
         for (key, value) in changes {
             trees::check(key)?;
             let path = self.repo.relative(key).context("Invalid repository path")?;
             let (mode, oid) = match value {
-                Some((bytes, x)) => (
+                Some((_, x)) => (
                     if *x { "100755" } else { "100644" },
-                    self.text(&["hash-object", "-w", "--stdin"], bytes)?,
+                    ids.next().context("Incomplete Git hash output")?.to_owned(),
                 ),
                 None => ("0", "0".repeat(self.base.len())),
             };

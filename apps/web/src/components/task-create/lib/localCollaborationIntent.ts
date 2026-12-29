@@ -1,3 +1,4 @@
+import type { Reservation } from '../composables/useCheckoutReservation'
 import { effectScope, watch } from 'vue'
 import type { ProvisionJobView } from '@/stores/provisioning'
 import type { CollaborationRepository } from '@/types/collaboration'
@@ -10,6 +11,7 @@ type Row = Omit<CollaborationRepository, 'files'> & { local_path?: string; confi
 type Binding = Omit<Row, 'task_repository_id'> & { id: string; task_id: string }
 type Ticket = { ticket: string }
 export type CheckoutIntent = {
+  active: () => boolean
   claim: (rows: Row[], check: () => void) => Promise<Row[]>
   dispose: () => void
 }
@@ -19,10 +21,10 @@ const intents = new Map<string, CheckoutIntent>()
 const key = (ws: string, task: string) => JSON.stringify([ws, task])
 
 export function rememberCollaborationIntent(workspaceId: string, taskId: string,
-  job: () => Job | undefined, owner: () => string) {
+  job: () => Job | undefined, owner: () => string, reservation?: Reservation) {
   const desktop = getDesktopApi(), bridge = desktop?.collaboration
   const userId = owner(), id = key(workspaceId, taskId)
-  if (!bridge || !userId) return
+  if (!bridge || !userId) { reservation?.dispose(); return }
   intents.get(id)?.dispose()
   const scope = effectScope(true)
   let disposed = false, claimed = false
@@ -32,8 +34,13 @@ export function rememberCollaborationIntent(workspaceId: string, taskId: string,
     if (!active() || !repositories.length || repositories.some(r => !r.local_path || !r.base_commit_sha)) return
     const start = performance.now()
     try {
-      return await bridge!.execute({ kind: 'precheckout', payload: { task_id: taskId, repositories } }) as Ticket
-    } finally { performance.measure('collaboration.precheckout', { start }) }
+      const ticket = await reservation?.take(repositories)
+      if (!active()) return
+      return await bridge!.execute({ kind: 'precheckout', payload: { task_id: taskId, repositories, reservation: ticket } }) as Ticket
+    } finally {
+      reservation?.dispose()
+      performance.measure('collaboration.precheckout', { start })
+    }
   }
   async function warm() {
     const { data } = await api.get(`/workspaces/${workspaceId}/tasks/${taskId}/repositories`, { params: { include_checkout: false } })
@@ -51,6 +58,7 @@ export function rememberCollaborationIntent(workspaceId: string, taskId: string,
   const dispose = () => {
     if (disposed) return
     disposed = true
+    reservation?.dispose()
     scope.stop()
     clearTimeout(timer)
     window.removeEventListener('pagehide', dispose)
@@ -60,7 +68,7 @@ export function rememberCollaborationIntent(workspaceId: string, taskId: string,
     })).catch(() => {})
   }
   const intent: CheckoutIntent = {
-    dispose,
+    active, dispose,
     async claim(rows, check) {
       pending ??= stage(rows)
       let proof = await pending

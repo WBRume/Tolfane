@@ -84,6 +84,13 @@ def materialize_task_skills_sync(task_id: str) -> None:
     """线程内执行（run_git_job）：把任务装配的技能物化到工作目录。"""
     db = SessionLocal()
     try:
+        # A reserved first turn has no attached skills. Writing even an
+        # empty skill set would acquire the task filesystem before checkout.
+        task = db.get(Task, task_id)
+        if task and (task.task_meta_json or {}).get("joint", {}).get("pending"):
+            if task.skill_links:
+                raise ValueError("Task skills changed during launch")
+            return
         skill_runtime_materialization.materialize_task_skills(db, task_id)
     finally:
         db.close()
@@ -93,8 +100,8 @@ def build_runtime_skill_index_sync(task_id: str) -> list[Any]:
     """线程内执行：构建技能运行时追踪索引（失败降级为空索引）。"""
     db = SessionLocal()
     try:
-        task = db.query(Task).filter(Task.id == task_id).first()
-        if not task:
+        task = db.get(Task, task_id)
+        if not task or (task.task_meta_json or {}).get("joint", {}).get("pending"):
             return []
         return skill_runtime_trace_service.build_runtime_skill_index(db, task)
     except Exception as exc:

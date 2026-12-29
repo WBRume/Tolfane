@@ -106,6 +106,56 @@ fn different_head_only_supplies_objects_and_partial_index_is_untouched() -> Resu
 }
 
 #[test]
+fn task_repository_supplies_unpublished_baseline_without_touching_dirty_source() -> Result<()> {
+    use crate::collaboration::precheckout::Worktree;
+    use crate::git::git;
+
+    let t = tempfile::tempdir()?;
+    let (c, mut p) = fixture(t.path())?;
+    let source = t.path().join("api");
+    let task_repo = t.path().join("task.git");
+    fs::create_dir_all(&task_repo)?;
+    git(&task_repo, &["init", "--bare"])?;
+
+    let peer = t.path().join("peer");
+    git(
+        t.path(),
+        &[
+            "clone",
+            "--",
+            &source.to_string_lossy(),
+            &peer.to_string_lossy(),
+        ],
+    )?;
+    fs::write(peer.join("a.txt"), "task baseline\n")?;
+    git(&peer, &["add", "a.txt"])?;
+    git(&peer, &["commit", "-m", "task baseline"])?;
+    let task_head = git(&peer, &["rev-parse", "HEAD"])?;
+    git(
+        &peer,
+        &["remote", "add", "task", &task_repo.to_string_lossy()],
+    )?;
+    git(&peer, &["push", "task", "HEAD:task-baseline"])?;
+
+    fs::write(source.join("local.txt"), "keep me\n")?;
+    p["repositories"][0]["configured_git_url"] = json!("https://example.invalid/api.git");
+    p["repositories"][0]["repo_url"] = json!(task_repo.to_string_lossy());
+    p["repositories"][0]["base_commit_sha"] = json!(task_head.clone());
+    let row = &p["repositories"][0];
+    let tree = Worktree::create(&source, row, "task-baseline")?;
+    let root = tree.publish();
+    assert_eq!(git(&root, &["rev-parse", "HEAD"])?, task_head);
+    assert_eq!(fs::read_to_string(source.join("local.txt"))?, "keep me\n");
+    git(
+        &source,
+        &["worktree", "remove", "--", &root.to_string_lossy()],
+    )?;
+    assert!(!root.exists());
+    drop(c);
+    Ok(())
+}
+
+#[test]
 fn remote_repointed_during_clean_checkout_invalidates_ticket() -> Result<()> {
     let t = tempfile::tempdir()?;
     let (mut c, p) = fixture(t.path())?;
@@ -154,5 +204,93 @@ fn parallel_owner_reads_reject_new_suspended_and_invalid_bindings() -> Result<()
         run(&mut c, "claim_precheckout", &ticket)?["repositories"],
         p["repositories"]
     );
+    Ok(())
+}
+
+// Run only against a disposable lab checkout, never a user's directory.
+#[test]
+#[ignore = "requires the isolated workspace-engine fixture"]
+fn external_engine_uses_production_checks() -> Result<()> {
+    let root = PathBuf::from(std::env::var("LAB_SLOT")?);
+    let name = root.file_name().unwrap().to_str().unwrap();
+    ensure!(name.starts_with("slot-") && root.parent().unwrap().ends_with("bench"));
+    let t = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(t.path())?;
+    resources::grant(
+        c.dir.parent().unwrap(),
+        &[root.with_file_name("source").to_string_lossy().to_string()],
+        false,
+    )?;
+    p["task_id"] = json!(id());
+    let row = &mut p["repositories"][0];
+    row["local_path"] = json!(root);
+    row["base_commit_sha"] = json!(std::env::var("LAB_SHA")?);
+    row["branch_name"] = json!(format!("workspace/checkout/{}", &name[5..]));
+    let start = std::time::Instant::now();
+    let plan = c.plan_precheckout(&p)?;
+    // Materialization is external. A rejected checkout must never be
+    // substituted with a second worktree created by the built-in CLI.
+    p["ticket"] = c.stage_precheckout(plan)?["ticket"].clone();
+    let scanned = start.elapsed().as_secs_f64();
+    let rows = run(&mut c, "claim_precheckout", &p)?["repositories"].clone();
+    ensure!(run(&mut c, "claim_precheckout", &p).is_err());
+    ensure!(dunce::canonicalize(s(&rows[0]["local_path"]))? == root);
+    p["repositories"] = rows;
+    let claimed = start.elapsed().as_secs_f64();
+    ensure!(run(&mut c, "prepare", &p)?["state"] == "PREPARED");
+    println!(
+        "slot={name} scan={scanned} claim={} prepare={}",
+        claimed - scanned,
+        start.elapsed().as_secs_f64() - claimed
+    );
+    Ok(())
+}
+
+#[test]
+fn reservation_only_transfers_matching_branch_and_runs_full_staging() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(temp.path())?;
+    let root = temp.path().join("api");
+    crate::git::git(&root, &["commit", "--allow-empty", "-m", "my own commit"])?;
+    fs::write(root.join("a.txt"), "mine")?;
+    let mut provisional = c.plan_precheckout(&p)?;
+    let ticket = provisional.reserve()?.unwrap();
+    ensure!(provisional.matches(&ticket["ticket"]));
+    ensure!(!provisional.matches(&json!("foreign")));
+    p["repositories"][0]["branch_name"] = json!("changed");
+    let mut other = c.plan_precheckout(&p)?;
+    ensure!(!other.consume(&mut provisional)?);
+    p["repositories"][0]["branch_name"] = json!("main");
+    let mut actual = c.plan_precheckout(&p)?;
+    ensure!(actual.consume(&mut provisional)?);
+    ensure!(!other.consume(&mut provisional)?);
+    actual.materialize()?;
+    p["ticket"] = c.stage_precheckout(actual)?["ticket"].clone();
+    let mapped = run(&mut c, "claim_precheckout", &p)?;
+    ensure!(run(&mut c, "claim_precheckout", &p).is_err());
+    p["repositories"] = mapped["repositories"].clone();
+    assert_eq!(run(&mut c, "prepare", &p)?["state"], "PREPARED");
+    assert_eq!(fs::read(temp.path().join("api/a.txt"))?, b"mine");
+    Ok(())
+}
+#[test]
+fn dirty_reservation_cannot_be_claimed_or_erased() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(temp.path())?;
+    fs::write(temp.path().join("api/a.txt"), "mine")?;
+    let mut draft = c.plan_precheckout(&p)?;
+    draft.reserve()?;
+    let folder = temp
+        .path()
+        .read_dir()?
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("api-task-"))
+        .unwrap()
+        .path();
+    fs::write(folder.join("a.txt"), "local edit")?;
+    let mut actual = c.plan_precheckout(&p)?;
+    ensure!(actual.consume(&mut draft)?);
+    ensure!(c.stage_precheckout(actual).is_err());
+    assert_eq!(fs::read(folder.join("a.txt"))?, b"local edit");
     Ok(())
 }

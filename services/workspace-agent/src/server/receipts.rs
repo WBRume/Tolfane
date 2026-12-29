@@ -78,18 +78,77 @@ pub(super) fn lookup(n: &Node, id: &str, digest: Option<&str>) -> Result<Option<
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
 
+// JSON expressions have no SQLite type affinity. Strip the TEXT affinity
+// from the lookup key with unary + so the receipt_ref expression index can
+// seek each hash. Otherwise every hash scans the entire operation history
+// while all tools, including the first Read, wait for the same connection.
+// Receipt::prepare always encodes a SHA-256 as a JSON string.
+const DROP_UNREFERENCED: &str = "DELETE FROM receipts WHERE NOT EXISTS (
+    SELECT 1 FROM operations WHERE json_extract(body,'$.receipt')=+receipts.hash
+)";
+
 pub(super) fn expire(n: &Node) -> Result<()> {
     let mut db = n.db.lock();
+    let start = std::time::Instant::now();
     let tx = db.transaction()?;
     tx.execute("DELETE FROM operations WHERE updated<unixepoch()-?1 AND json_extract(body,'$.status')!='ACTIVE'",[n.cfg.retention_hours*3600])?;
-    tx.execute("DELETE FROM receipts WHERE NOT EXISTS (SELECT 1 FROM operations WHERE json_extract(body,'$.receipt')=receipts.hash)",[])?;
+    tx.execute(DROP_UNREFERENCED, [])?;
     tx.commit()?;
+    drop(db);
+    eprintln!(
+        "workspace-phase receipt_cleanup_ms={}",
+        start.elapsed().as_millis()
+    );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_collection_seeks_live_hashes_instead_of_scanning_every_operation() -> Result<()> {
+        use rusqlite::StatementStatus;
+        let tmp = tempfile::tempdir()?;
+        let n = Node::open(crate::Settings::testing(
+            tmp.path().join("node"),
+            "worktree",
+        ))?;
+        let mut db = n.db.lock();
+        let tx = db.transaction()?;
+        for i in 0..1024 {
+            tx.execute(
+                "INSERT INTO operations(id,digest,body) VALUES(?1,'hash','{}')",
+                [i],
+            )?;
+        }
+        for i in 0..64 {
+            let hash = format!("{i:064x}");
+            tx.execute("INSERT INTO receipts(hash,data) VALUES(?1,x'01')", [&hash])?;
+            if i % 2 == 0 {
+                tx.execute(
+                    "UPDATE operations SET body=?1 WHERE id=?2",
+                    rusqlite::params![json!({"receipt":hash}).to_string(), i],
+                )?;
+            }
+        }
+        let mut collect = tx.prepare(DROP_UNREFERENCED)?;
+        assert_eq!(collect.execute([])?, 32);
+        // A pass over the receipt table is fine. A pass over operations
+        // for every object would require tens of thousands of steps.
+        assert!(collect.get_status(StatementStatus::FullscanStep) < 128);
+        let retained: Vec<String> = tx
+            .prepare("SELECT hash FROM receipts ORDER BY hash")?
+            .query_map([], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        assert_eq!(
+            retained,
+            (0..64)
+                .step_by(2)
+                .map(|i| format!("{i:064x}"))
+                .collect::<Vec<_>>()
+        );
+        Ok(())
+    }
     #[test]
     fn identical_large_results_replay_until_the_last_receipt_expires() {
         let tmp = tempfile::tempdir().unwrap();

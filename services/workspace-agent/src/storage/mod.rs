@@ -6,6 +6,8 @@ mod git;
 mod load;
 mod metrics;
 mod pool;
+#[cfg(target_os = "linux")]
+pub(crate) use pool::seal;
 mod process;
 mod recovery;
 mod rotation;
@@ -15,6 +17,7 @@ mod tasks;
 mod tests;
 mod transport;
 mod workspaces;
+pub(crate) use workspaces::name as workspace_key;
 
 use crate::{fault, Node};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -64,6 +67,10 @@ pub fn init(node: &Node) -> Result<()> {
     }
     if xfs(node) {
         pool::check_volume(node)?
+    }
+    #[cfg(target_os = "linux")]
+    if xfs(node) {
+        crate::overlay::recover(node)?;
     }
     recovery::startup(node)
 }
@@ -281,16 +288,13 @@ fn with_repos<T>(
     job: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let keys: BTreeSet<_> = keys.into_iter().collect();
-    let locks: Vec<_> = keys
-        .iter()
-        .map(|key| node.lock(&format!("repo:{key}")))
-        .collect();
+    let locks: Vec<_> = keys.iter().map(|key| node.repository(key)).collect();
     let mut held = Vec::new();
     for lock in &locks {
         let start = Instant::now();
         loop {
             checkpoint(node)?;
-            if let Some(guard) = lock.try_lock_for(Duration::from_millis(40)) {
+            if let Some(guard) = lock.maintenance.try_write_for(Duration::from_millis(40)) {
                 held.push(guard);
                 break;
             }

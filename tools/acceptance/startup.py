@@ -32,8 +32,6 @@ def sample(args):
             WORKSPACE_AGENT_TOKEN=token,
             WORKSPACE_AGENT_TOOL_URL=f"http://{addr}",
         )
-        if args.strategy == "xfs_reflink":
-            env["WORKSPACE_JOINT_TOKEN"] = secrets.token_hex(32)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         request = urllib.request.Request(
             f"http://{addr}/health", headers={"Authorization": "Bearer " + token}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 
 from app.core.logging import get_logger
@@ -63,16 +62,36 @@ def _validate_job(db, job_id: str, run_token: str | None):
 
     job = db.get(AiJob, job_id)
     if not job or not job.task_id:
-        return None
+        return None, None
     task = db.get(Task, job.task_id)
     if not (job.context_json or {}).get("collaboration"):
         service.start_cloud(db, task, job, run_token)
-    manifest = service.validate_execution(db, task, job.id, expected_run_token=run_token)
-    if manifest:
+    snapshot = service.execution_snapshot(db, task, job.id, expected_run_token=run_token)
+    manifest = None
+    prime = None
+    if snapshot:
+        from . import joint
+
+        prime = joint.baseline_request(db, task, job)
+        manifest = {"snapshot_id": snapshot.id, "workspace_revision": snapshot.manifest_json["workspace_revision"]}
         from .session import is_cloud_input
 
         submission = (job.context_json or {}).get("submission_id")
         manifest["cloud_input"] = not submission or is_cloud_input(db, task.id, submission)
+    return manifest, prime
+
+
+def _prepare_input(job_id, run_token):
+    from app.database import SessionLocal
+
+    # Publish the frozen input first. A cold Git projection can take longer
+    # than a PostgreSQL statement timeout. It owns no driver or author state.
+    with SessionLocal() as db, db.begin():
+        manifest, prime = _validate_job(db, job_id, run_token)
+    if prime:
+        prime()
+    # The execution transaction rechecks ownership, generation, repositories
+    # and the live inventory before opening an author or dispatching a tool.
     return manifest
 
 
@@ -96,66 +115,36 @@ def _publish_progress(db, job_id: str, run_token: str | None, staged, captured):
     )
 
 
-async def _progress_loop(job_id: str, stop: asyncio.Event, run_token: str | None) -> None:
+async def publish_stable_checkpoint(job_id: str, run_token: str | None) -> None:
+    """Capture one event-driven checkpoint after a completed provider turn."""
     from app.domains.workspace_collaboration import service
 
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=2.0)
-        except TimeoutError:
-            try:
-                staged = await run_db_txn(lambda db: _stage_progress(db, job_id, run_token))
-                if staged is None:
-                    return
-                if staged.get("unchanged"):
-                    continue
-                # One collection at a time; filesystem work does not hold a
-                # database transaction or enqueue an unbounded preview backlog.
-                captured = await run_file_job(service.collect_progress, staged)
-                if not stop.is_set():
-                    await run_db_txn(
-                        lambda db, staged=staged, captured=captured: _publish_progress(
-                            db, job_id, run_token, staged, captured
-                        )
-                    )
-            except service.CollaborationError as exc:
-                if exc.code == "TASK_BUSY":
-                    continue
-                if exc.code in {"EXECUTION_FENCED", "SESSION_CHANGED", "REPOSITORY_SET_CHANGED"}:
-                    return
-                logger.warning("Collaboration preview deferred: job_id={}, code={}", job_id, exc.code)
-            except Exception:
-                # Preview failure is separate from the provider outcome. The
-                # final snapshot remains mandatory before another execution.
-                logger.exception("Collaboration preview deferred: job_id={}", job_id)
+    try:
+        staged = await run_db_txn(lambda db: _stage_progress(db, job_id, run_token))
+        if staged is None or staged.get("unchanged"):
+            return
+        captured = await run_file_job(service.collect_progress, staged)
+        await run_db_txn(lambda db: _publish_progress(db, job_id, run_token, staged, captured))
+    except service.CollaborationError as exc:
+        if exc.code not in {"TASK_BUSY", "EXECUTION_FENCED", "SESSION_CHANGED", "REPOSITORY_SET_CHANGED"}:
+            logger.warning("Stable collaboration checkpoint deferred: job_id={}, code={}", job_id, exc.code)
+    except Exception:
+        logger.exception("Stable collaboration checkpoint failed: job_id={}", job_id)
 
 
 @asynccontextmanager
 async def execution(job_id: str):
-    """Validate the authorized input and collect shell/tool changes off-loop."""
+    """Validate the authorized input without periodic filesystem collection."""
     from app.agents import current_agent_attempt
 
     attempt = current_agent_attempt()
     run_token = attempt.run_token if attempt else None
     from app.core.offload import run_git_job
-    from app.database import SessionLocal
 
-    def prepare_input():
-        with SessionLocal() as db, db.begin():
-            return _validate_job(db, job_id, run_token)
-
-    accepted = await run_git_job(prepare_input)
-    stop = asyncio.Event()
-    collector = asyncio.create_task(_progress_loop(job_id, stop, run_token)) if accepted else None
-    try:
-        yield accepted
-    finally:
-        stop.set()
-        if collector:
-            # Finish the in-flight read instead of abandoning its file worker.
-            # Publication independently rechecks job status and version fences;
-            # a final result may already have converged inside the executor.
-            await asyncio.shield(collector)
+    accepted = await run_git_job(_prepare_input, job_id, run_token)
+    # The durable convergence event drives finish_execution, including
+    # crash recovery. Never race it with a second capture on engine return.
+    yield accepted
 
 
 def _settle_job(db, job_id: str) -> None:
@@ -169,6 +158,8 @@ def _settle_job(db, job_id: str) -> None:
         return
     task = db.get(Task, job.task_id)
     current = joint.context(task) or {}
+    if current.get("pending") and current["job"] == job.id:
+        joint.withdraw(task)
     if current.get("document") and current["job"] == job.id:
         if job.status in STOPPED_STATUSES:
             documents.settle(db, task, job, current)
@@ -184,7 +175,8 @@ def _settle_job(db, job_id: str) -> None:
             task,
             job.id,
             confirmed_stopped=job.status in STOPPED_STATUSES,
-            cancelled=job.status in {AiJobStatus.CANCELLED, AiJobStatus.FAILED},
+            cancelled=job.status in {AiJobStatus.CANCELLED, AiJobStatus.FAILED}
+            or (job.status == AiJobStatus.INTERRUPTED and job.cancel_requested_at is not None),
         )
 
 
@@ -245,6 +237,9 @@ async def recover_deliveries() -> None:
         await settle_job(job_id)
     from . import followup
 
+    from . import advancement
+
+    advancement.kick()
     await followup.recover()
 
 

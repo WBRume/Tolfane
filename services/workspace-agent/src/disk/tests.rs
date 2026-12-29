@@ -645,3 +645,118 @@ fn committed_preview_authorizes_only_matching_git_bytes_in_the_initial_pack() ->
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_delta_pack_restarts_without_exposing_or_replacing_bytes() -> Result<()> {
+    let Some(path) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let f = Fixture::open(tempfile::tempdir_in(path)?, "xfs_reflink", true)?;
+    let file = f.repo.join("delta.txt");
+    atomic(&file, b"first")?;
+    f.snapshot()?;
+    let task = Task {
+        id: "task",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("task")?,
+    };
+    let root = blobs::private_root(&task)?;
+    let data = root.join("initial.data");
+    let before = data.metadata()?.len();
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&data)?
+        .write_all(b"unpublished")?;
+    atomic(&file, b"second")?;
+    f.snapshot()?;
+    ensure!(data.metadata()?.len() == before + 6, "stale suffix");
+    let hash = sha(b"second");
+    ensure!(
+        !blobs::loose(&task, &hash)?.try_exists()?,
+        "unexpected loose object"
+    );
+    let mut packed = pack::Reader::open(&f.node, "task")?.context("pack")?;
+    assert_eq!(packed.read(&sha(b"first"), false)?.unwrap(), b"first");
+    assert_eq!(packed.read(&hash, false)?.unwrap(), b"second");
+    assert!(packed.read(&hash, true)?.is_none());
+    atomic(&file, b"first")?;
+    f.snapshot()?;
+    assert_eq!(data.metadata()?.len(), before + 6);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn exact_pack_reuse_checks_every_byte_and_keeps_visibility_private() -> Result<()> {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let Some(path) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let f = Fixture::open(tempfile::tempdir_in(path)?, "xfs_reflink", true)?;
+    let task = Task {
+        id: "peer",
+        root: f.root.clone(),
+        node: &f.node,
+        state: f.node.get("tasks", "task")?.context("task")?,
+    };
+    let source = f.node.root.join("snapshots/blobs/task");
+    fs::create_dir_all(&source)?;
+    let mut writer = pack::Writer::new(&source)?;
+    writer.append(&sha(b"a"), b"a")?;
+    writer.append(&sha(b"bb"), b"bb")?;
+    writer.seal(&source, &task)?;
+    rusqlite::Connection::open(source.join("initial.sqlite3"))?
+        .execute("UPDATE files SET visible=1", [])?;
+    *f.node.last_pack.lock() = Some("task".into());
+    let original = source.join("initial.data");
+    for corrupt in [false, true] {
+        let dest = source.with_file_name(if corrupt { "third" } else { "peer" });
+        fs::create_dir(&dest)?;
+        if corrupt {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&original)?
+                .write_all_at(b"z", 0)?;
+        }
+        let mut next = pack::Writer::new(&dest)?;
+        next.append(&sha(b"bb"), b"bb")?;
+        next.append(&sha(b"a"), b"a")?;
+        next.seal(&dest, &task)?;
+        let new = dest.join("initial.data");
+        assert_ne!(original.metadata()?.ino(), new.metadata()?.ino());
+        assert_eq!(fs::read(&new)?, if corrupt { b"bba" } else { b"abb" });
+        let mut r = pack::Reader::open(&f.node, "peer")?.context("pack")?;
+        assert!(r.read(&sha(b"a"), true)?.is_none());
+        assert_eq!(r.read(&sha(b"a"), false)?.unwrap(), b"a");
+    }
+    Ok(())
+}
+
+#[test]
+fn independent_cut_during_preview_keeps_repository_maintenance_exclusive() -> Result<()> {
+    let test = Fixture::new(true)?;
+    let state = test.node.get("tasks", "task")?.unwrap();
+    let task = Task {
+        id: "task",
+        node: &test.node,
+        root: test.root.clone(),
+        state,
+    };
+    let repo = task.repo("app")?;
+    let gate = repo.gate()?;
+    let preview = gate.update.lock();
+    let lease = gate.maintenance.read();
+    let peer = test.node.repository(required(repo.entry, "key")?);
+    assert!(peer.update.try_lock().is_none());
+    assert!(peer.maintenance.try_write().is_none());
+    let cut = inventory::scan(&task, false)?;
+    assert_eq!(cut["repositories"][0]["head"], test.baseline);
+    drop(lease);
+    drop(preview);
+    let _gc = peer.maintenance.try_write().expect("release pins");
+    assert!(gate.maintenance.try_read().is_none());
+    Ok(())
+}

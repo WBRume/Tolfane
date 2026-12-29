@@ -13,7 +13,7 @@ from app.agents.activity_watchdog import AgentActivityWatchdog
 from app.agents.adapters.opencode.execution import ExecutionMonitor, turn_messages
 from app.agents.adapters.opencode.opencode_adapter import OpenCodeAdapter
 from app.agents.contract import AgentRunRequest, AgentStopResult
-from app.agents.errors import AgentExecutionDetached, AgentTimeoutError
+from app.agents.errors import AgentExecutionDetached, AgentProviderUnavailableError, AgentTimeoutError
 from app.config import Settings, settings
 
 
@@ -174,6 +174,22 @@ async def test_definitive_prompt_rejection_converges_without_a_provider_message(
     ]
     assert provider.posts == 1 and provider.prompt_id is None
     adapter.interrupt.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_quota_rejection_never_reposts_even_on_restart(fast_reconcile):
+    provider = Provider(active=False)
+    provider.prompt_rejection = 429
+    persist = AsyncMock()
+    with pytest.raises(AgentProviderUnavailableError) as first:
+        await asyncio.wait_for(execute(provider, on_execution_checkpoint=persist), timeout=4)
+    recovered = persist.call_args.args[0]
+    assert recovered["phase"] == "rejected"
+    provider.prompt_rejection = None
+    with pytest.raises(AgentProviderUnavailableError) as second:
+        await execute(provider, execution_checkpoint=recovered, on_execution_checkpoint=persist)
+    assert second.value.status_code == first.value.status_code == 429
+    assert provider.posts == 1
 
 
 @pytest.mark.asyncio

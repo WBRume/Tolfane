@@ -1,6 +1,6 @@
 use crate::Settings;
 use anyhow::{ensure, Result};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{
@@ -20,6 +20,31 @@ pub struct Node {
     shared: Arc<Inner>,
     pub(crate) job: Option<Arc<Job>>,
 }
+/// Destructive repository operations require exclusive maintenance access.
+/// Each task already serializes its own checkout. Inventory can pin task-local
+/// refs while another task rebases in a distinct worktree. Only one update at
+/// a time may manipulate the shared fetch state and linked checkout registry.
+#[derive(Default)]
+pub(crate) struct RepositoryGate {
+    pub maintenance: RwLock<()>,
+    pub update: Mutex<()>,
+}
+
+type Gates<T> = Mutex<HashMap<String, Weak<T>>>;
+
+fn gate<T: Default>(table: &Gates<T>, key: &str) -> Arc<T> {
+    let mut gates = table.lock();
+    if gates.len() > 2048 {
+        gates.retain(|_, v| v.strong_count() > 0);
+    }
+    if let Some(gate) = gates.get(key).and_then(Weak::upgrade) {
+        return gate;
+    }
+    let gate = Arc::new(T::default());
+    gates.insert(key.to_owned(), Arc::downgrade(&gate));
+    gate
+}
+
 pub struct Inner {
     pub root: PathBuf,
     pub strategy: String,
@@ -31,11 +56,15 @@ pub struct Inner {
     pub(crate) checks: crate::joint::Checks,
     pub(crate) relays: crate::relay::Registry,
     pub(crate) workers: Arc<Semaphore>,
-    pub(crate) tool_starts: Arc<Semaphore>,
-    pub(crate) tool_finishes: Arc<Semaphore>,
-    pub(crate) scripts: Arc<Semaphore>,
     pub(crate) shutdown: watch::Sender<bool>,
-    gates: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) last_pack: Mutex<Option<String>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) fresh: crate::overlay::Fresh,
+    #[cfg(target_os = "linux")]
+    pub(crate) seed: crate::disk::SeedCache,
+    gates: Gates<Mutex<()>>,
+    repositories: Gates<RepositoryGate>,
     // Fields drop in declaration order. Keep ownership through SQLite close.
     _owner: Owner,
 }
@@ -93,11 +122,15 @@ impl Node {
                 template_limit: cfg.template_limit,
                 db: Mutex::new(db),
                 jobs: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                last_pack: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                fresh: Default::default(),
+                #[cfg(target_os = "linux")]
+                seed: Default::default(),
                 gates: Mutex::default(),
+                repositories: Mutex::default(),
                 workers: Arc::new(Semaphore::new(cfg.workers)),
-                tool_starts: Arc::new(Semaphore::new(cfg.workers)),
-                tool_finishes: Arc::new(Semaphore::new(cfg.workers)),
-                scripts: Arc::new(Semaphore::new(cfg.workers.min(4))),
                 shutdown: watch::channel(false).0,
                 relays: Default::default(),
                 checks: Default::default(),
@@ -153,16 +186,10 @@ impl Node {
         .collect()
     }
     pub fn lock(&self, key: &str) -> Arc<Mutex<()>> {
-        let mut gates = self.gates.lock();
-        if gates.len() > 2048 {
-            gates.retain(|_, v| v.strong_count() > 0);
-        }
-        if let Some(gate) = gates.get(key).and_then(Weak::upgrade) {
-            return gate;
-        }
-        let gate = Arc::new(Mutex::new(()));
-        gates.insert(key.to_owned(), Arc::downgrade(&gate));
-        gate
+        gate(&self.gates, key)
+    }
+    pub(crate) fn repository(&self, key: &str) -> Arc<RepositoryGate> {
+        gate(&self.repositories, key)
     }
     pub fn cancelled(&self) -> bool {
         *self.shutdown.borrow()
