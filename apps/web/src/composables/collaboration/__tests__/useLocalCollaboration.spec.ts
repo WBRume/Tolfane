@@ -51,6 +51,7 @@ beforeEach(() => {
   mocks.api.state.mockImplementation(async () => ({ ...state }))
   mocks.api.snapshot.mockImplementation(async () => manifest)
   mocks.api.post.mockImplementation(async (action, body) => {
+    if (action === 'objects/batch') return body.hashes.map((sha256: string) => ({ sha256, content: 'YQ==' }))
     if (action === 'enable') state = { ...state, ...body, driver_user_id: mocks.auth.user!.id, enabled: true, sync_phase: 'DELIVERY_PENDING', input_snapshot_id: manifest.snapshot_id }
     if (action === 'receipt') state = { ...state, sync_phase: body.conflicts.length ? 'CONFLICT_PENDING' : 'READY' }
     if (action === 'disable') state = { ...state, enabled: false, driver_connected: false, lease_epoch: state.lease_epoch + 1 }
@@ -123,6 +124,18 @@ describe('local collaboration coordinator', () => {
     expect(state.enabled).toBe(false)
     expect(state.sync_phase).toBe('RUNNING')
     expect(controller.submissionMetadata()).toEqual({})
+  })
+  it('reuses the same lease and operation if disconnect lost its reply', async () => {
+    setup(); await flushPromises(); await controller.enable()
+    mocks.api.post.mockClear()
+    mocks.api.post.mockRejectedValueOnce({ code: 'ERR_NETWORK' })
+    const leaving = controller.leave()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await leaving).toBe(true)
+    const attempts = mocks.api.post.mock.calls.filter(([action]) => action === 'disable')
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1][1]).toBe(attempts[0][1])
+    expect(controller.error.value).toBe('')
   })
   it('refreshes a changed tip without an event or local scan on an unconnected task', async () => {
     state = { ...state, sync_phase: 'READY', joint: { status: 'review', allow: false, accepted: false,
@@ -250,6 +263,7 @@ describe('local collaboration coordinator', () => {
     let resume!: () => void
     const hold = new Promise<void>(resolve => { resume = resolve })
     const connecting = controller.enableForCreation({
+      active: () => true,
       claim: async rows => { await hold; return rows },
       dispose: vi.fn(),
     })
@@ -276,9 +290,32 @@ describe('local collaboration coordinator', () => {
     await connecting; await flushPromises()
     expect(updates()).toHaveLength(1)
   })
+  it('keeps the same checkout through a whole first turn of busy writes, including the 16th rejection', async () => {
+    setup(); await flushPromises()
+    const rejected = { response: { status: 409, data: { detail: { code: 'TASK_BUSY' } } } }
+    for (let i = 0; i < 18; i++) mocks.api.enable.mockRejectedValueOnce(rejected)
+    const claim = vi.fn(async (rows: Parameters<import('@/components/task-create/lib/localCollaborationIntent').CheckoutIntent['claim']>[0]) => rows)
+    const joining = controller.enableForCreation({ active: () => true, claim, dispose: vi.fn() })
+    await flushPromises(); await vi.advanceTimersByTimeAsync(41000); await joining
+    expect(controller.participating.value).toBe(true)
+    expect(claim).toHaveBeenCalledTimes(1)
+    expect(mocks.api.enable).toHaveBeenCalledTimes(19)
+    expect(new Set(mocks.api.enable.mock.calls.map(([body]) => body.operation_id)).size).toBe(1)
+  })
+  it('stops waiting on a writer when the creating window loses the intent', async () => {
+    setup(); await flushPromises()
+    let active = true
+    mocks.api.enable.mockRejectedValueOnce({ response: { status: 409, data: { detail: { code: 'WRITER_ACTIVE' } } } })
+    const joining = controller.enableForCreation({ active: () => active, claim: async rows => rows, dispose: vi.fn() })
+    await flushPromises(); active = false
+    await vi.advanceTimersByTimeAsync(300); await joining
+    expect(mocks.api.enable).toHaveBeenCalledTimes(1)
+    expect(controller.participating.value).toBe(false)
+  })
   it('claims a prepared folder once and keeps the permit and final receipt on the normal path', async () => {
     setup(); await flushPromises()
     await controller.enableForCreation({
+      active: () => true,
       claim: async rows => rows.map(row => ({ ...row, local_path: 'G:/api-task' })),
       dispose: vi.fn(),
     })
@@ -292,6 +329,7 @@ describe('local collaboration coordinator', () => {
   it('never requests a lease or applies the target when the provisional checkout no longer matches', async () => {
     setup(); await flushPromises()
     await controller.enableForCreation({
+      active: () => true,
       claim: async () => { throw new Error('COLLABORATION_CHECKOUT_CHANGED') },
       dispose: vi.fn(),
     })
@@ -370,7 +408,7 @@ describe('local collaboration coordinator', () => {
     mocks.api.object.mockResolvedValueOnce(new TextEncoder().encode('browser text').buffer)
     await expect(controller.readText('a'.repeat(64))).resolves.toBe('browser text')
     mocks.api.object.mockRejectedValueOnce(new Error('Cloud object unavailable'))
-    await expect(controller.readText('b'.repeat(64))).rejects.toThrow('Cloud object unavailable')
+    await expect(controller.readText('b'.repeat(64))).rejects.toThrow('差异加载失败。')
     expect(mocks.native).not.toHaveBeenCalled()
   })
   it.each(['CORRUPT_LOCAL_CONTENT_OBJECT', 'Local resource worker exited (1)', 'EACCES: permission denied'])('keeps local preview failures visible: %s', async message => {
@@ -762,7 +800,8 @@ describe('local collaboration coordinator', () => {
     setup(); await flushPromises(); await controller.enable(); await flushPromises()
     expect(controller.error.value).toBe('')
     expect(controller.phase.value).toBe('READY')
-    expect(mocks.api.object.mock.calls.map(([hash]) => hash)).toEqual(['b'.repeat(64), 'c'.repeat(64)])
+    expect(mocks.api.post).toHaveBeenCalledWith('objects/batch', { hashes: ['b'.repeat(64), 'c'.repeat(64)] })
+    expect(mocks.api.object).not.toHaveBeenCalled()
     expect(mocks.native.mock.calls.filter(([r]) => r.kind === 'missing_objects').flatMap(([r]) => r.payload.sha256)).toEqual(['b'.repeat(64), 'c'.repeat(64)])
   })
   it('keeps a delivery error stable across polls and retries only after an explicit recovery', async () => {

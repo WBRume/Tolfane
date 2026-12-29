@@ -18,12 +18,13 @@ mod committed;
 mod documents;
 mod handoff;
 mod inventory;
+pub(crate) use inventory::{generated_output, stamps};
 #[cfg(target_os = "linux")]
 mod seed;
 #[cfg(target_os = "linux")]
-pub(crate) use inventory::{safe as safe_delivery, secret, small::checked_open, stamp};
+pub(crate) use inventory::{small::checked_open, stamp};
 #[cfg(target_os = "linux")]
-pub(crate) use seed::SeedCache;
+pub(crate) use seed::{matches_anchor, SeedCache};
 pub(crate) mod pack;
 mod provider;
 mod repository;
@@ -129,10 +130,8 @@ impl Repo<'_> {
     fn bytes(&self, args: &[&str]) -> Result<Vec<u8>> {
         storage::git_bytes(self.node, &self.path, args, &[], &[])
     }
-    fn lock(&self) -> Result<std::sync::Arc<parking_lot::Mutex<()>>> {
-        Ok(self
-            .node
-            .lock(&format!("repo:{}", required(self.entry, "key")?)))
+    fn gate(&self) -> Result<std::sync::Arc<crate::state::RepositoryGate>> {
+        Ok(self.node.repository(required(self.entry, "key")?))
     }
 }
 pub fn dispatch(node: &Node, op: &str, p: &Value) -> Result<Value> {

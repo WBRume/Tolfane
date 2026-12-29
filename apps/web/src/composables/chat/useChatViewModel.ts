@@ -890,7 +890,9 @@ export function useChatViewModel() {
         await selectTask(routeTask)
       }
     } catch (err) {
-      console.warn('Failed to hydrate route task snapshot', err)
+      if (route.params.taskId === routeTaskId && taskState.getTaskId() !== routeTaskId) {
+        ElMessage.error(resolveActionError(err, 'chat.open_created_task_failed', 'chat.errors.no_permission_start_task'))
+      }
     }
   }
 
@@ -914,7 +916,8 @@ export function useChatViewModel() {
     specDrawer.resetForTask(task)
     contextPanel.resetForTask()
     taskState.setCurrent(task)
-    void recordTaskVisit(workspaceId, taskId)
+    // The visit endpoint accepts only materialized tasks.
+    if (task.status !== 'PROVISIONING') void recordTaskVisit(workspaceId, taskId)
     preinput.reset()
     resetConversationView()
     skills.resetForTask()
@@ -989,13 +992,10 @@ export function useChatViewModel() {
       const openSession = typeof payload !== 'string' && payload.openSession
       provisioningStore.startWatching({ jobId, taskId, workspaceId, openSession })
       if (openSession && workspaceId === getWorkspaceId()) {
-        const currentId = taskState.getTaskId()
-        try {
-          const { data: task } = await api.get(`/workspaces/${workspaceId}/tasks/${taskId}`)
-          if (workspaceId === getWorkspaceId() && currentId === taskState.getTaskId()) await selectTask(task)
-        } catch (error) {
-          if (workspaceId === getWorkspaceId()) ElMessage.error(resolveActionError(error, 'chat.open_created_task_failed', 'chat.errors.no_permission_start_task'))
-        }
+        // Commit the route through the leave guard first. The route watcher fetches
+        // the new task even when activity sorting pushes it off page one.
+        await router.push(`/workspaces/${workspaceId}/chat/${taskId}`)
+        if (workspaceId !== getWorkspaceId()) return
       }
       void loadTasks({ reset: true, trySelectRouteTask: false })
       return

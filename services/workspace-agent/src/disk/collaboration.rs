@@ -1,5 +1,6 @@
 //! Public inventory, checkout delivery and immutable input checkpoint records.
 use super::*;
+pub(super) mod projection;
 const FILE_LIMIT: usize = 100_000;
 pub(super) fn under(t: &Task, repo: &str, name: &str) -> Result<bool> {
     let full = inventory::prefix(repo) + name;
@@ -127,41 +128,36 @@ fn capture(t: &Task, d: &Value, repos: &[Value], initial: bool) -> Result<Value>
     #[cfg(target_os = "linux")]
     let prior = if initial { seed::captured(t)? } else { None };
     #[cfg(not(target_os = "linux"))]
-    let prior: Option<Value> = None;
-    let cut = match prior {
-        Some(cut) => cut,
-        None => inventory::scan(t, false)?,
+    let prior: Option<(Value, Value)> = None;
+    let (cut, proof) = match prior {
+        Some((cut, proof)) => (cut, Some(proof)),
+        None => (inventory::scan(t, false)?, None),
     };
-    let current = project(t, repos, &cut)?;
-    let output = Value::Array(current);
+    let mut output = Value::Array(project(t, repos, &cut)?);
     if !initial && d["stable"] != true {
         return Ok(output);
     }
-    let raw = canonical(&output)?;
+    output.sort_all_objects();
+    let raw = serde_json::to_vec(&output)?;
     let digest = sha(&raw);
-    let record =
-        json!({"worktree":snapshot::save(t,&cut)?,"captured_at":chrono::Utc::now().timestamp()});
+    let descriptor = match &proof {
+        Some(proof) => proof["descriptor"].clone(),
+        None => snapshot::save(t, &cut)?,
+    };
+    drop(cut);
+    let record = json!({"worktree":descriptor,"captured_at":chrono::Utc::now().timestamp()});
     t.node.put(&t.namespace("captures"), &digest, &record)?;
     if !initial {
         return Ok(output);
     }
-    let mut development = BTreeMap::new();
-    for repo in output.as_array().context("inventory")? {
-        let prefix = inventory::prefix(required(repo, "rel_path")?);
-        for f in repo["files"].as_array().context("files")? {
-            let name = prefix.clone() + required(f, "path")?;
-            ensure!(
-                development
-                    .insert(name, (required(f, "sha256")?, f["mode"] == "100755"))
-                    .is_none(),
-                "Ambiguous development path"
-            );
-        }
+    let id = required(d, "snapshot_id")?;
+    let (development_digest, proofs, changes) =
+        projection::projection(t, repos, output.as_array().context("inventory")?)?;
+    attach(t, &digest, id)?;
+    #[cfg(target_os = "linux")]
+    if let Some(proof) = proof {
+        seed::authorize(t, proof, id, &development_digest);
     }
-    let development_digest = crate::joint::digest(&development);
-    let base = committed::inventory(t, repos, true)?;
-    let (proofs, changes) = checkout(&base, output.as_array().context("inventory")?)?;
-    attach(t, &digest, required(d, "snapshot_id")?)?;
     Ok(
         json!({"development_digest":development_digest,"digest":digest,"packed":STANDARD.encode(zstd::bulk::compress(&raw,3)?),"checkout":proofs,"changes":changes}),
     )
@@ -276,6 +272,32 @@ pub fn execute(t: &Task, action: &str, d: &Value) -> Result<Value> {
             let id = required(d, "snapshot_id")?;
             segment(id)?;
             Ok(t.node.get(&t.namespace("records"), id)?.unwrap_or_default())
+        }
+        "read_objects" => {
+            let hashes = strings(&d["hashes"])?;
+            ensure!(!hashes.is_empty() && hashes.len() <= 128, "Invalid batch");
+            let mut reader = pack::Reader::open(t.node, t.id)?;
+            let mut remaining = 1024 * 1024;
+            let mut rows = Vec::with_capacity(hashes.len());
+            for name in hashes {
+                let path = binary::object(t.node, t.id, name)?;
+                let data = if path.try_exists()? {
+                    blobs::read(&path, remaining as u64)?
+                } else {
+                    reader
+                        .as_mut()
+                        .context("Missing pack")?
+                        .read(name, true)?
+                        .context("Missing public object")?
+                };
+                ensure!(
+                    data.len() <= remaining && sha(&data) == name,
+                    "Invalid batch object"
+                );
+                remaining -= data.len();
+                rows.push(json!({"sha256":name, "content":STANDARD.encode(data)}));
+            }
+            Ok(Value::Array(rows))
         }
         "has" | "describe" => {
             let mut sizes = BTreeMap::new();

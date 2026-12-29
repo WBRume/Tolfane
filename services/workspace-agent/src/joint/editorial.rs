@@ -1,7 +1,7 @@
 //! Bind document review to the same immutable task vector as code review.
 use super::*;
 use compose::Layers;
-pub(super) const POLICY: &str = "joint-content-4";
+pub(super) const POLICY: &str = "joint-content-5";
 #[derive(Default, Clone)]
 pub(super) struct Part {
     pub key: String,
@@ -57,11 +57,7 @@ pub(super) fn parts(members: &[Author], layers: &Layers) -> Result<Vec<Part>> {
         if layer.value.is_none() || compose::is_test(key) || code && !syntax::supports(key) {
             continue;
         }
-        if members.iter().any(|m| {
-            owner
-                .path_for(m, key)
-                .is_none_or(|p| m.private.contains(&p))
-        }) {
+        if members.iter().any(|m| owner.path_for(m, key).is_none()) {
             continue;
         }
         let text = compose::text(&layer.value).context("Unreviewable text")?;
@@ -267,7 +263,20 @@ fn evaluate(node: &Node, members: &[Author], layers: &Layers) -> Result<Value> {
         .iter()
         .map(|v| json!({"passages":v["editorial"]["passages"],"reason":v["editorial"]["question"]}))
         .collect();
-    if items.len() > 1 {
+    // Separate release notes for independent code edits carry no
+    // cross-author contract unless the text actually refers to another path.
+    let related = items.iter().filter(|p| !p.code).any(|doc| {
+        doc.authors.len() > 1
+            || items.iter().any(|other| {
+                !other.authors.is_subset(&doc.authors)
+                    && (other.key == doc.key
+                        || doc.body.contains(&other.key)
+                        || doc
+                            .body
+                            .contains(other.key.rsplit('/').next().unwrap_or(&other.key)))
+            })
+    });
+    if items.len() > 1 && (related || !rules.is_empty()) {
         let answer = match opinion::evaluate(node, &members[0], &items) {
             Ok(result) => result,
             Err(e) if issues.is_empty() => return Err(e),
@@ -311,12 +320,10 @@ pub(super) fn inspect(node: &Node, plan: &Plan) -> Result<Option<Value>> {
     if plan.members.len() < 2
         || !plan.owner().participating
         || plan.members.iter().any(|m| m.open || m.head != m.installed)
-        || !plan.members.iter().any(|m| {
-            m.document.is_some()
-                || m.delta
-                    .keys()
-                    .any(|k| document::supported(k) && !m.private.contains(k))
-        })
+        || !plan
+            .members
+            .iter()
+            .any(|m| m.document.is_some() || m.delta.keys().any(|k| document::supported(k)))
     {
         return Ok(None);
     }
@@ -330,7 +337,6 @@ pub(super) fn inspect(node: &Node, plan: &Plan) -> Result<Option<Value>> {
                 m.head,
                 m.job,
                 m.generation,
-                m.private,
                 m.positions,
                 m.proposals,
                 m.rules
@@ -344,11 +350,38 @@ pub(super) fn inspect(node: &Node, plan: &Plan) -> Result<Option<Value>> {
     if let Some(v) = node.get(&cache, &version)? {
         return Ok(Some(v));
     }
+    document::drafts(node, &mut members)?;
     let owner = &members[0];
+    // Release notes attached to separate SDK changes need no speculative
+    // source merge. Keep shared texts, explicit references and pinned reviews.
+    if !members.iter().any(|m| {
+        m.document.is_some()
+            || !m.proposals.is_empty()
+            || m.rules.iter().any(|r| !r["editorial"].is_null())
+    }) {
+        let mut linked = false;
+        for m in &members {
+            for (path, blob) in m.delta.iter().filter(|(k, _)| document::supported(k)) {
+                let body = trees::read(node, &m.id, blob.as_ref())?;
+                let text = compose::text(&body).unwrap_or_default();
+                linked |= members.iter().filter(|peer| peer.id != m.id).any(|peer| {
+                    peer.delta.keys().any(|key| {
+                        peer.path_for(m, key).is_some_and(|mapped| {
+                            &mapped == path
+                                || text.contains(mapped.rsplit('/').next().unwrap_or(&mapped))
+                        })
+                    })
+                });
+            }
+        }
+        if !linked {
+            return Ok(None);
+        }
+    }
     let layers = compose::layers(node, &members, owner, &owner.baseline(node)?, false)?;
     if !layers
         .iter()
-        .any(|(k, l)| document::supported(k) && l.value.is_some() && !owner.private.contains(k))
+        .any(|(k, l)| document::supported(k) && l.value.is_some())
     {
         return Ok(None);
     }
@@ -370,12 +403,17 @@ pub(super) fn preview(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
             && (data["job"].is_null() || data["job"] == owner.job),
         "文档所属任务已经变化"
     );
-    let layers = compose::layers(node, &plan.members, owner, &owner.baseline(node)?, false)?;
+    let mut drafts = plan.members.clone();
+    drafts.sort_by(|l, r| l.id.cmp(&r.id));
+    document::drafts(node, &mut drafts)?;
+    let layers = compose::layers(node, &drafts, owner, &owner.baseline(node)?, false)?;
     let Some(layer) = layers.get(key).filter(|l| {
         owner.participating
             && document::supported(key)
-            && !owner.private.contains(key)
-            && l.owners.contains(&owner.id)
+            && (l.owners.contains(&owner.id)
+                || drafts
+                    .iter()
+                    .any(|m| m.id == owner.id && !m.proposals.is_empty()))
             && l.value.is_some()
     }) else {
         ensure!(expected.is_none(), "此文件未参与共写");
@@ -401,7 +439,7 @@ pub(super) fn preview(node: &Node, plan: &Plan, data: &Value) -> Result<Value> {
     let mut result = json!({"version":version,"authors":layer.owners,"issues":[],"text":text});
     let status = if plan.members.iter().any(|m| m.open || m.head != m.installed) {
         "writing"
-    } else if plan.members.iter().any(|m| {
+    } else if drafts.iter().any(|m| {
         !m.failed.is_empty()
             || owner.document.is_some()
                 && !layer.owners.contains(&m.id)

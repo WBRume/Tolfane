@@ -44,7 +44,7 @@ const createLifecycle = () => {
     job: { ...jobs.jobList().find(job => job.status === 'RUNNING'), status: 'INTERRUPTED' } }))
   const state = useSessionState({
     getWorkspaceId: () => 'workspace', getCurrentTask: () => task.value,
-    submissions: { unconfirmedKeys: () => receipts.value.map(row => row.client_message_id), current: () => receipts.value,
+    submissions: { unconfirmedKeys: () => receipts.value.filter(row => ['SENDING', 'UNKNOWN'].includes(row.status)).map(row => row.client_message_id), current: () => receipts.value,
       put: putSubmission, send: sendSubmission, clear: () => {} },
     ingestJob, jobs, onSnapshotJobAccepted: onAccepted, syncEngineFromJobs: syncEngine,
     convergeFromJobs: () => { syncEngine(); return true }, syncConfirmationCards: cards.syncConfirmationCards,
@@ -96,6 +96,21 @@ const createLifecycle = () => {
 
 describe('initial session history', () => {
   const snapshot = { data: { task_id: 'task', session_generation: 1, session_revision: 1, jobs: [] } }
+
+  it.each(['PREPARING', 'EXECUTING'])('reconciles an off-screen %s receipt without re-sending', async (status) => {
+    const runtime = createLifecycle()
+    const row = { task_id: 'task', client_message_id: 'waiting', status }
+    const done = { ...row, status: 'SUCCEEDED' }
+    runtime.receipts.value = [row, { ...row, task_id: 'other', client_message_id: 'elsewhere' }]
+    api.get.mockResolvedValueOnce({ data: { ...snapshot.data, receipts: [done] } })
+    try {
+      runtime.state.beginTaskSwitch()
+      await runtime.state.loadSessionStateOnce('task')
+      expect(api.get.mock.calls.at(-1)?.[1].params.client_message_ids).toBe('waiting')
+      expect(runtime.putSubmission).toHaveBeenCalledWith(done)
+      expect(runtime.sendSubmission).not.toHaveBeenCalled()
+    } finally { runtime.state.dispose() }
+  })
 
   it('starts reading before WebSocket readiness and shares that read after normal resume', async () => {
     const runtime = createLifecycle()

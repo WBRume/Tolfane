@@ -208,26 +208,25 @@ def test_initial_read_is_scoped_and_never_arms_a_driver(monkeypatch):
     monkeypatch.setattr(launch.joint, "call", lambda t, action, **kw: sent.append((action, kw)))
     monkeypatch.setattr(workspace_service, "user_has_permission", lambda *_: True)
     args = ("j", "token", "sid")
-    assert launch._ready(*args, False) == (False, False)
+    assert launch._ready(*args) is False
     assert not sent
     meta["provision_worktrees"]["files_ready"] = True
-    assert launch._ready(*args, False) == (False, True)
-    assert launch._ready(*args, True) == (False, True)
-    assert sent == [
-        ("grant_read", {"job": "j", "epoch": 2, "workspace": "w", "session": "sid", "repositories": [repo]})
-    ]
+    assert launch._ready(*args) is True
+    assert sent == []
     meta["launch_ready"] = True
-    with pytest.raises(ValueError, match="checkpoint"):
-        launch._ready(*args, True)
+    # launch_ready and the immutable checkpoint are committed by separate
+    # workers. The launch loop must wait through that overlap rather than
+    # turning a valid concurrent start into a terminal error.
+    assert launch._ready(*args) is False
     meta["initial_workspace_checkpoint"] = "pinned"
-    assert launch._ready(*args, True) == (True, True)
+    assert launch._ready(*args) is True
     monkeypatch.setattr(workspace_service, "user_has_permission", lambda *_: False)
     with pytest.raises(ValueError, match="permission"):
-        launch._ready(*args, True)
+        launch._ready(*args)
     meta.pop("launch_ready")
     with pytest.raises(ValueError, match="permission"):
-        launch._ready(*args, False)
-    assert len(sent) == 1
+        launch._ready(*args)
+    assert len(sent) == 0
 
 
 @pytest.mark.parametrize("superseded", [False, True])

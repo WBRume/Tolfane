@@ -35,7 +35,7 @@ def test_author_preparation_reserves_only_live_driver_epoch(mode, monkeypatch):
         return "author"
 
     monkeypatch.setattr(joint, "call", prepare)
-    joint.prepare(None, task, job, "opencode", "token")
+    joint.prepare(None, task, job, "token")
     assert (state.lease_expires_at > datetime.utcnow()) is (mode == "live")
 
 

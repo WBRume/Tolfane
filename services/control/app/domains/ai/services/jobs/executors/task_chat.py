@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any
 
@@ -259,7 +260,7 @@ def _load_task_chat_turn_state_sync(db, job_id: str, run_token: str | None = Non
     from app.domains.workspace_collaboration import launch
 
     reserved = launch.reserve(db, task, job, task_backend, run_token)
-    moved = reserved or joint.prepare(db, task, job, task_backend, run_token)
+    moved = reserved or joint.prepare(db, task, job, run_token)
     document = (joint.context(task) or {}).get("document")
     if run_token and ((job.context_json or {}).get("collaboration") or document):
         # Materializing a large repository can outlive the original lease.
@@ -426,6 +427,12 @@ async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool =
         else:
             await engine.run(prompt, **image_kwargs)
 
+        if collaboration:
+            from app.domains.workspace_collaboration.hooks import publish_stable_checkpoint
+
+            # Capture only after the provider turn reaches a stable boundary.
+            # The checkpoint is fenced and runs outside the provider response.
+            asyncio.create_task(publish_stable_checkpoint(job_id, token))
         await finalize_task_chat_job_from_engine(job_id, engine)
         # provider outcome 只能来自引擎收到的真实 provider result；
         # “run/send_message 正常返回”不构成 outcome，引擎异常路径赋的
@@ -493,6 +500,7 @@ def _finalize_task_chat_job_sync(
     last_result_success: bool | None,
     last_result_text: str,
     is_timeout_interrupted: bool,
+    provider_unavailable: bool = False,
     engine_session_id: str | None,
     run_token: str | None = None,
     process_started: bool | None = None,
@@ -525,7 +533,14 @@ def _finalize_task_chat_job_sync(
         return None
     success = last_result_success is True and not dirty_interrupted
     text = str(last_result_text or "")
-    if is_timeout_interrupted:
+    if provider_unavailable:
+        context_patch = {
+            "provider_unavailable": True,
+            "provider_message": text,
+        }
+        reason = text or "模型服务暂时不可用"
+        message = "模型服务暂时不可用，可稍后发送消息恢复"
+    elif is_timeout_interrupted:
         context_patch = {
             "timeout_interrupted": True,
             "timeout_message": text,
@@ -594,6 +609,7 @@ async def finalize_task_chat_job_from_engine(job_id: str, engine: TaskAgentEngin
     is_timeout_interrupted = last_result_success is not True and (
         bool(getattr(engine, "last_result_interrupted", False)) or looks_like_timeout_text(last_result_text)
     )
+    provider_unavailable = bool(getattr(engine, "last_result_provider_unavailable", False))
     attempt = current_agent_attempt()
     run_token = attempt.run_token if attempt else None
     # Attempt-local runtime evidence is authoritative (it survives CLI exits
@@ -612,6 +628,7 @@ async def finalize_task_chat_job_from_engine(job_id: str, engine: TaskAgentEngin
             last_result_success=last_result_success,
             last_result_text=last_result_text,
             is_timeout_interrupted=is_timeout_interrupted,
+            provider_unavailable=provider_unavailable,
             engine_session_id=engine_session_id,
             run_token=run_token,
             evidence=evidence,

@@ -190,7 +190,7 @@ pub fn stage(client: &mut Collaboration, b: &Value, m: &Value, g: &Value) -> Res
             rid(r),
             cwd,
             &r["generation"],
-            &r["base_commit_sha"],
+            &repo(m, key)["base_commit_sha"],
             tip,
             tree,
         ))?);
@@ -204,10 +204,11 @@ pub fn stage(client: &mut Collaboration, b: &Value, m: &Value, g: &Value) -> Res
         // All three views use immutable object ids. Avoid a second diff and
         // blob read when the task still rests on its creation commit.
         let owner = projection::overlay(cwd, tip, tree, objects)?;
-        let files = if r["base_commit_sha"] == tip {
+        let author_base = &repo(m, key)["base_commit_sha"];
+        let files = if author_base == tip {
             owner.clone()
         } else {
-            projection::overlay(cwd, s(&r["base_commit_sha"]), tree, objects)?
+            projection::overlay(cwd, s(author_base), tree, objects)?
         };
         let parent = projection::overlay(cwd, tree, tip, objects)?;
         entries[key] = json!({"owner":owner,"parent":parent,"plan":plan,"files":files,"target":tip,"tree":tree,"path":cwd,"branch":r["task_branch"],"generation":r["generation"],"snapshot":m["snapshot_id"]});

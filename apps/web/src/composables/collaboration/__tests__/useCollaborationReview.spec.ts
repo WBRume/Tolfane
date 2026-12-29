@@ -162,6 +162,23 @@ describe('collaboration review queries', () => {
     await expect(query.readText('object')).resolves.toBe('cloud text')
     expect(remote.object).toHaveBeenCalledWith('object')
   })
+
+  it('retries transient object transport failures without exposing request details', async () => {
+    const { query } = setup()
+    remote.object.mockRejectedValueOnce({ response: { status: 503 }, message: 'GET /objects/hash failed' })
+      .mockResolvedValueOnce(new TextEncoder().encode('recovered').buffer)
+    const pending = query.readText('hash')
+    await vi.runAllTimersAsync()
+    await expect(pending).resolves.toBe('recovered')
+    expect(remote.object).toHaveBeenCalledTimes(2)
+  })
+
+  it('sanitizes permanent object failures before they reach the diff panel', async () => {
+    const { query } = setup()
+    remote.object.mockRejectedValue({ response: { status: 404 }, message: 'https://internal/objects/private-id' })
+    await expect(query.readText('hash')).rejects.toThrow('差异加载失败。')
+    await expect(query.readText('hash')).rejects.not.toThrow('private-id')
+  })
 })
 
 it('retains the last result while a writer holds the lock and stops retries on close', async () => {

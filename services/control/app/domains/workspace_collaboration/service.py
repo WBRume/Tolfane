@@ -20,7 +20,7 @@ from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessi
 from app.domains.task.models.task import Task, TaskType
 from app.domains.task.models.task_repository import TaskRepository
 
-from . import content, driver, identity, initial_delivery, joint, manifest_store, permit
+from . import content, driver, history, identity, initial_delivery, joint, manifest_store, metrics, permit
 from .guards import assert_no_writer
 from .models import CollaborationHandoff, CollaborationOperation, CollaborationSnapshot, CollaborationState
 from .schemas import DeliveryReceipt, DriverOperation, EnableRequest, Fence, HandoffRequest, LeaseRequest
@@ -148,6 +148,7 @@ def get_state(db: Session, task: Task, *, include_driver_profile: bool = False, 
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z" if state.lease_expires_at else None
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
     result["driver_connected"] = driver_connected(state)
+    result["performance"] = metrics.summary(db, task.id)
     if (
         state.snapshot_id
         and state.snapshot_id == state.input_snapshot_id
@@ -356,67 +357,6 @@ def _publish(state: CollaborationState, manifest: dict) -> None:
     _bump(state)
 
 
-def _record_handoff(
-    db: Session,
-    task: Task,
-    state: CollaborationState,
-    baseline: dict,
-    target: dict,
-    operation_id: str,
-    submission_id: str | None,
-    origin: dict | None = None,
-) -> None:
-    if db.query(CollaborationHandoff.id).filter_by(task_id=task.id, operation_id=operation_id).first():
-        return
-    previous = {repo["task_repository_id"]: repo for repo in baseline["repositories"]}
-    deltas = []
-    for repo in target["repositories"]:
-        old = {entry["path"]: entry for entry in previous[repo["task_repository_id"]]["files"]}
-        new = {entry["path"]: entry for entry in repo["files"]}
-        files = [
-            {"path": path, "before": old.get(path), "after": new.get(path)}
-            for path in sorted(set(old) | set(new))
-            if old.get(path) != new.get(path)
-        ]
-        if files:
-            deltas.append(
-                {
-                    "task_repository_id": repo["task_repository_id"],
-                    "repo_slug": repo["repo_slug"],
-                    "branch_name": repo["branch_name"],
-                    "files": files,
-                }
-            )
-    if not deltas:
-        return
-    origin = origin or {
-        "actor_user_id": state.driver_user_id,
-        "client_id": state.client_id,
-        "binding_id": state.binding_id,
-        "lease_epoch": state.lease_epoch,
-    }
-    handoff = CollaborationHandoff(
-        id=str(uuid4()),
-        task_id=task.id,
-        operation_id=operation_id,
-        submission_id=submission_id,
-        actor_user_id=origin["actor_user_id"],
-        client_id=origin["client_id"],
-        binding_id=origin["binding_id"],
-        lease_epoch=origin["lease_epoch"],
-        base_snapshot_id=baseline["snapshot_id"],
-        input_snapshot_id=target["snapshot_id"],
-        repository_deltas_json=deltas,
-    )
-    db.add(handoff)
-    # These mappers have no ORM relationship; persist the parent before the
-    # human-delta index references it. Both remain in the same transaction.
-    db.flush([handoff])
-    from .history import record_delta
-
-    record_delta(db, task, handoff)
-
-
 def handoff_history(db: Session, task_id: str) -> list[dict]:
     return [
         {
@@ -440,6 +380,7 @@ def managed(state) -> bool:
 
 
 def _open_workspace(db, task, state, repos):
+    started = metrics.now()
     if state is None:
         state = CollaborationState(task_id=task.id, state_version=1, workspace_revision=0, lease_epoch=0)
         db.add(state)
@@ -458,12 +399,19 @@ def _open_workspace(db, task, state, repos):
     )
     _publish(state, initial)
     state.input_snapshot_id = initial["snapshot_id"]
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "initial_snapshot",
+        started,
+        metadata={"repositories": len(repos), "files": sum(len(repo.get("files", [])) + len(repo.get("deleted", [])) for repo in cut.get("changes", []))},
+    )
     return state, initial_delivery.response(initial, delivery)
 
 
 def start_cloud(db, task, job, token):
     """Pin a first server input on the execution worker, before any tool can run."""
-    from app.agents.selection import resolve_task_backend
     from app.workspace_node import client
 
     if task.task_type != TaskType.DEVELOPMENT or task.execution_location != "SERVER" or task.baselined_at:
@@ -471,19 +419,18 @@ def start_cloud(db, task, job, token):
     profile = client.task_profile(task)
     if not profile or profile["strategy"] != "xfs_reflink" or not has_repository_bindings(db, task):
         return
-    backend = (job.agent_service_binding or {}).get("backend") or resolve_task_backend(db, task.id)
-    if backend != "opencode":
-        return
     state = _state(db, task.id)
     if managed(state):
         return
     if token is not None and job.run_token != token:
         _fail("EXECUTION_FENCED", "Execution ownership changed")
+    started = metrics.now()
     state, _ = _open_workspace(db, task, state, repository_metadata(db, task))
     submission = (job.context_json or {}).get("submission_id")
     state.input_submission_id = submission
     accepted = _bind_execution(state, submission, job.id, int(job.attempt_count or 0))
     job.context_json = {**(job.context_json or {}), "collaboration": accepted}
+    metrics.record(db, task.id, metrics.trace_id(task.id, state.state_version), "cloud_task_prepare", started)
     db.flush()
 
 
@@ -496,6 +443,7 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     # immediately with TASK_BUSY so the same operation id can retry.
     state = _state(db, task.id, nowait=True)
     from app.domains.task.services.provisioning.first_turn import input_pending, launching
+    started = metrics.now()
 
     if input_pending(task) or (not managed(state) and launching(task) and task.status == "RUNNING"):
         _fail("TASK_BUSY", "Preparing first cloud input")
@@ -539,6 +487,14 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     state.reconciled_revision = 0
     if state.sync_phase == "READY":
         state.sync_phase = "DELIVERY_PENDING"
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "local_collaboration_enable",
+        started,
+        metadata={"initial_delivery": bool(delivery)},
+    )
     _bump(state)
     return _record(db, task, request.operation_id, "ENABLE", request.model_dump(), **delivery)
 
@@ -570,6 +526,7 @@ def _assert_no_writer(db: Session, task_id: str, *, read_only: bool = False) -> 
 
 
 def request_input(db: Session, task: Task, submission_id: str, user_id: str) -> dict | None:
+    started = metrics.now()
     state = _state(db, task.id)
     if not managed(state):
         return None
@@ -618,6 +575,7 @@ def request_input(db: Session, task: Task, submission_id: str, user_id: str) -> 
     state.progress_snapshot_id = None
     state.sync_phase = "PREPARING"
     _bump(state)
+    metrics.record(db, task.id, metrics.trace_id(task.id, state.state_version), "round_input_request", started)
     db.flush()
     return get_state(db, task)
 
@@ -791,6 +749,7 @@ def handoff(db: Session, task: Task, user_id: str, request: HandoffRequest) -> d
 
     from . import delta
 
+    started = metrics.now()
     state = _state(db, task.id)
     if not state:
         _fail("COLLABORATION_DISABLED", "Local collaboration is disabled")
@@ -846,13 +805,21 @@ def handoff(db: Session, task: Task, user_id: str, request: HandoffRequest) -> d
         # The router commits this failure state before returning the error.
         raise CollaborationError("RECOVERY_REQUIRED", str(exc)) from exc
     _publish(state, actual)
-    _record_handoff(db, task, state, baseline, actual, request.operation_id, request.submission_id)
+    history.record_handoff(db, task, state, baseline, actual, request.operation_id, request.submission_id)
     state.input_snapshot_id = actual["snapshot_id"]
     state.input_submission_id = request.submission_id
     state.input_cut_seq = request.input_cut_seq
     state.reconciled_revision = state.workspace_revision
     state.pending_local_changes_json = []
     state.conflicts_json = []
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "local_handoff",
+        started,
+        metadata={"snapshot_id": actual["snapshot_id"], "repositories": len(repositories)},
+    )
     return _record(db, task, request.operation_id, "HANDOFF", request.model_dump())
 
 
@@ -942,12 +909,16 @@ def capture_progress(db: Session, task: Task, job_id: str, *, expected_run_token
 
 def stage_progress(db: Session, task: Task, job_id: str, *, expected_run_token: str | None = None) -> dict | None:
     """Short transaction: capture immutable execution and repository identities."""
+    started = metrics.now()
     # A preview is disposable. Never queue behind input materialization on
     # the same worker pool that advances the execution lease.
     state = _state(db, task.id, nowait=True)
     if not managed(state):
         return None
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
+    # Joint collision tracking is independent from local collaboration. The
+    # cloud author tree is checkpointed for Path A while local delivery remains
+    # gated by the desktop driver lease.
     cut = joint.checkpoint(task, job_id)
     # A read-only tool or peer-only edit cannot change this owner's preview.
     # Final settlement always captures and compares the physical files again.
@@ -965,6 +936,7 @@ def stage_progress(db: Session, task: Task, job_id: str, *, expected_run_token: 
         "session_revision": state.session_revision,
         "workspace_revision": state.workspace_revision,
         "repository_set_digest": state.repository_set_digest,
+        "started_ns": started,
     }
 
 
@@ -1015,6 +987,14 @@ def publish_progress(
     candidate = _snapshot(db, task, state, "PROGRESS", captured["repositories"])
     joint.publish(task, candidate, staged["joint"], stop=False)
     state.progress_snapshot_id = candidate["snapshot_id"]
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "stable_checkpoint",
+        staged.get("started_ns", metrics.now()),
+        metadata={"snapshot_id": candidate["snapshot_id"], "content_digest": captured["content_digest"]},
+    )
     _bump(state)
     return candidate
 
@@ -1034,6 +1014,7 @@ def finish_execution(
         state.sync_phase = "STOPPING"
         _bump(state)
         return get_state(db, task)
+    started = metrics.now()
     reserved_lease = _reserve_driver_lease(state)
     state.sync_phase = "SETTLING"
     cut = joint.checkpoint(task, job_id, stop=True, cancel=cancelled)
@@ -1051,6 +1032,14 @@ def finish_execution(
     _publish(state, manifest)
     state.sync_phase = "DELIVERY_PENDING" if state.enabled else "READY"
     state.conflicts_json = []
+    metrics.record(
+        db,
+        task.id,
+        metrics.trace_id(task.id, state.state_version),
+        "turn_settle",
+        started,
+        metadata={"cancelled": cancelled, "snapshot_id": manifest["snapshot_id"]},
+    )
     db.flush()
     return get_state(db, task)
 
@@ -1355,7 +1344,7 @@ def recover_input(db: Session, task: Task, user_id: str, request: Fence, operati
         joint.withdraw(task)
         state.progress_snapshot_id = None
     else:
-        _record_handoff(
+        history.record_handoff(
             db, task, state, baseline, captured, operation_id, target.get("submission_id"), target.get("handoff_origin")
         )
     state.input_snapshot_id = captured["snapshot_id"]

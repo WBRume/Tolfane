@@ -94,6 +94,19 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
         version = digest([task.workspace_id, item, role, {k: sorted(v) for k, v in eligible.items()}])
         running = any(x["open"] for x in choices.values())
         stale = any(x["stale"] or x["head"] != facts["members"][k] for k, x in choices.items())
+        # The collision index keeps the previous publication during an active
+        # turn. Do not send a second ballot pairing it with a new peer revision.
+        for participant, option in choices.items():
+            ctx = joint.context(tasks[participant])
+            if not ctx:
+                continue
+            running |= bool(ctx.get("running"))
+            stale |= (
+                ctx.get("matches") is False
+                or bool(ctx.get("cancelled"))
+                or ctx.get("revision") != option["head"]
+                or ctx.get("job") != option.get("job")
+            )
         frozen = running or stale
         op = (
             db.query(CollaborationOperation)
@@ -127,6 +140,12 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
                 for k in sorted(choices, key=lambda k: (k not in eligible, k))
             ],
         }
+        if ranges := item.get("ranges"):
+            spans = "、".join(str(lo + 1) if hi == lo + 1 else f"{lo + 1}–{hi}" for lo, hi in ranges)
+            row["question"] = f"同一组任务在 {item['path'].split('/')[-1]} 第 {spans} 行有不同实现，采用哪项需求？"
+        if not frozen and item["slot"] in facts.get("shadow_versions", {}):
+            row["shadow"] = facts.get("shadows", {}).get(item["slot"])
+            row["shadow_pending"] = row["shadow"] is None
         if editorial := item.get("editorial"):
             row.update(question=editorial["question"], editorial=editorial)
         if notify and not selected and not frozen:
@@ -159,9 +178,16 @@ def _notify(db, users, task, item, version, title, kind, actor=None):
 
 
 def notify(db, task, cut):
-    list(_reviews(db, task, cut, notify=True))
-    if cut.get("status") == "pending" and len(cut["members"]) > 1:
-        followup.watch(db, task, cut)
+    ctx = joint.context(task)
+    if ctx and (ctx.get("cancelled") or ctx.get("matches") is False):
+        return
+    if cut.get("status") == "pending":
+        if len(cut.get("members", {})) > 1:
+            followup.watch(db, task, cut)
+        return
+    rows = list(_reviews(db, task, cut, notify=True))
+    if cut.get("status") in {"verified", "covered", "review", "overlap", "semantic_conflict"}:
+        followup.retire_outdated(db, task, {row["version"] for row in rows})
 
 
 def gate(db, task, facts):
@@ -185,16 +211,37 @@ def view(db, task, user_id, version=None):
             return [followup.detail(db, receipt)]
     if not joint.context(task):
         return []
+    facts = joint.call(task, "evidence")
+    if version and facts.get("status") == "pending":
+        service._fail("TASK_BUSY", "正在核对当前冲突版本")
     return [
         row
-        for row in _reviews(db, task, joint.call(task, "evidence"), viewer=user_id)
+        for row in _reviews(db, task, facts, viewer=user_id)
         if not version or row["version"] == version
     ]
 
 
 def decide(db, task, user_id, request):
     selected = request.task_id
+    # A network timeout can arrive after commit. The same actor and the
+    # exact same signed option and instruction can read the original result.
+    receipt = (
+        db.query(CollaborationOperation)
+        .filter_by(task_id=task.id, operation_id="expert-" + request.version, kind="EXPERT_REVIEW")
+        .one_or_none()
+    )
+    if receipt:
+        saved = receipt.result_json
+        if (
+            saved["task_id"] == selected
+            and saved["reviewer_id"] == user_id
+            and saved["receipt"]["note"] == request.note.strip()
+        ):
+            return {key: saved[key] for key in ("task_id", "reviewer_id", "role", "version")}
+        service._fail("JOINT_CHANGED", "此版本已有其他验收结论，请刷新")
     facts = joint.call(task, "evidence") if joint.context(task) else {}
+    if facts.get("status") == "pending":
+        service._fail("TASK_BUSY", "正在核对当前冲突版本")
     row = next((r for r in _reviews(db, task, facts, viewer=user_id) if r["version"] == request.version), None)
     if not row or row["waiting"]:
         service._fail("JOINT_CHANGED", "Reopen the current conflict")
@@ -233,6 +280,8 @@ def decide(db, task, user_id, request):
         ):
             service._fail("JOINT_CHANGED", "无法核对各任务的独立修改，请重新查看冲突")
         rule["projections"] = projections
+        if "ranges" in item:
+            rule["ranges"] = item["ranges"]
     record = {**result, "rule": rule, "receipt": {**row, "note": note, "selected": selected, "can_review": False}}
     followup.index(db, row, {user_id})
     try:

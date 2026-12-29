@@ -6,7 +6,7 @@ export interface CodeVersion { exists: boolean; text: string; binary: boolean; m
 export interface UpdateFile { path: string; conflict: boolean; was_conflict: boolean; resolved: boolean }
 export interface UpdateRepository {
   id: string; name: string; branch: string; baseline: string; base: string; target: string
-  has_output: boolean; mode: 'MERGE' | 'ADAPTED'; files: UpdateFile[]
+  has_output: boolean; mode: 'MERGE' | 'REBASE' | 'ADAPTED'; files: UpdateFile[]
 }
 export interface UpdatePlan {
   id: string; version: number; state: UpdateState; repositories: UpdateRepository[]

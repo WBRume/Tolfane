@@ -113,8 +113,8 @@ pub(super) fn finish(node: &Node, key: &str, route: &mut Value) -> Result<()> {
 }
 
 pub(super) fn resume(node: &Node, key: &str) -> Result<()> {
-    let repo = node.lock(&format!("repo:{key}"));
-    let _guard = repo.try_lock().ok_or_else(busy)?;
+    let repo = node.repository(key);
+    let _guard = repo.maintenance.try_write().ok_or_else(busy)?;
     let Some(mut route) = node.get("repos", key)? else {
         return Ok(());
     };

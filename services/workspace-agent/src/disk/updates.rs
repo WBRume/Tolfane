@@ -53,8 +53,9 @@ pub fn discard(t: &Task, path: &Path, keep: bool) -> Result<()> {
         for e in t.state["entries"].as_array().into_iter().flatten() {
             let name = required(e, "relative")?;
             let repo = t.repo(name)?;
-            let lock = repo.lock()?;
-            let _guard = lock.lock();
+            let lock = repo.gate()?;
+            let _update = lock.update.lock();
+            let _guard = lock.maintenance.read();
             detach(&repo, &join(&root, name)?)?;
         }
         remove(&root)?;
@@ -153,15 +154,20 @@ fn prepare(original: &Repo, staging: &Repo, r: &Value) -> Result<Value> {
         )
     })?;
     let before = original.git(&["rev-parse", &format!("{baseline}^{{tree}}")])?;
+    ensure!(
+        head == baseline && base == baseline,
+        "Target branch was rewritten or source HEAD changed"
+    );
     checkout(original, staging, &target, &task, &base)?;
     let result = staging.git(&[
         "-c",
         "user.name=Tolfane",
         "-c",
         "user.email=workspace@localhost",
-        "merge",
-        "--no-commit",
-        "--no-ff",
+        "rebase",
+        "--onto",
+        &target,
+        baseline,
         &task,
     ]);
     let (_, conflicts) = index(staging)?;
@@ -170,7 +176,7 @@ fn prepare(original: &Repo, staging: &Repo, r: &Value) -> Result<Value> {
     }
     Ok(
         json!({"linked_candidate":true,"source_head":head,"source_tree":source,"task_commit":task,"target":target,
-    "base":base,"baseline":baseline,"has_output":source!=before,"conflicts":conflicts,"resolved":[],"mode":"MERGE"}),
+    "base":base,"baseline":baseline,"has_output":source!=before,"conflicts":conflicts,"resolved":[],"mode":"REBASE"}),
     )
 }
 
@@ -447,6 +453,10 @@ fn install(t: &Task, original: &Repo, repo: &Repo, r: &Value) -> Result<Value> {
     verify_pin(repo, "result", candidate)?;
     storage::validate_commit(repo.node, &original.base, candidate)?;
     ensure!(compare(original, r)?, "task changed during review");
+    ensure!(
+        repository::fetch(original, r)? == required(r, "target")?,
+        "Target advanced during review"
+    );
     let before = repository::oid(required(r, "source_head")?)?;
     let target = repository::oid(required(r, "target")?)?;
     let refs=format!("update refs/workspace/undo/task-{}/updates/{candidate}/before {before}\nupdate refs/workspace/undo/task-{}/updates/{candidate}/result {candidate}\n",t.id,t.id);
@@ -487,8 +497,9 @@ pub fn execute(t: &Task, p: &Value) -> Result<Value> {
         base: original.base.clone(),
         path: join(&root, relative)?,
     };
-    let lock = original.lock()?;
-    let _guard = lock.lock();
+    let lock = original.gate()?;
+    let _update = lock.update.lock();
+    let _guard = lock.maintenance.read();
     match action {
         "prepare" => return prepare(&original, &staging, r),
         "compare" => return Ok(json!(compare(&original, r)?)),

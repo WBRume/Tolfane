@@ -23,7 +23,10 @@ def sha(data):
 
 def replay(group, runs, live_root):
     """Reinsert only the byte ranges present in each independent output."""
-    proof = load("replay")[group]
+    verify_replay(load("replay")[group], runs, live_root)
+
+
+def verify_replay(proof, runs, live_root):
     ids = {r["seconds"]["tag"]: r["proof"] for r in runs}
     assert proof["matches"] == [
         r["proof"]["view_key"] == proof["recomposed"] for r in runs

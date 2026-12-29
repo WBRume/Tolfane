@@ -27,6 +27,67 @@ def read(db, task_id: str, snapshot_id: str) -> dict:
     return response(header, delivery)
 
 
+def checkout_delta(db, task_id: str, anchor: str, target: dict) -> dict:
+    """An anonymous checkout is a transport reference, never a receipt."""
+    from . import manifest_store
+    from .models import CollaborationSnapshot
+
+    row = (
+        db.query(CollaborationSnapshot)
+        .filter_by(task_id=task_id, source="INITIAL")
+        .order_by(CollaborationSnapshot.created_at.desc(), CollaborationSnapshot.id.desc())
+        .first()
+    )
+    if row is None or row.manifest_json["repository_set_digest"] != target["repository_set_digest"]:
+        return target
+    delivery = row.manifest_json.get("checkout_delivery")
+    if not delivery:
+        return target
+    base = manifest_store.read_manifest(db, row)
+    return from_checkout(base, delivery, target, anchor)
+
+
+def checkout_anchor(manifest: dict, proofs: list[dict]) -> str:
+    rows = sorted((r["task_repository_id"], r["base_commit_sha"], r["files_digest"]) for r in proofs)
+    identity = [manifest["task_id"], manifest["repository_set_digest"], rows]
+    return "checkout:" + hashlib.sha256(to_json(identity)).hexdigest()
+
+
+def from_checkout(initial: dict, delivery: dict, target: dict, anchor: str) -> dict:
+    if (initial["task_id"], initial["repository_set_digest"]) != (target["task_id"], target["repository_set_digest"]):
+        return target
+    # A checkout and the initial working copy can differ, e.g. .gitattributes.
+    # Compose both cuts, preserving raw hashes needed for permit verification.
+    changes = {r["task_repository_id"]: r for r in delivery["changes"]}
+    if checkout_anchor(initial, delivery["checkout"]) != anchor:
+        proofs = [{**repo, "files_digest": files_digest(repo["files"])} for repo in initial["repositories"]]
+        if checkout_anchor(initial, proofs) != anchor:
+            return target
+        changes = {}
+    bases = {r["task_repository_id"]: r for r in initial["repositories"]}
+    repositories = []
+    for repo in target["repositories"]:
+        key = repo["task_repository_id"]
+        original = bases[key]
+        if original["base_commit_sha"] != repo["base_commit_sha"]:
+            return target
+        before = {f["path"]: f for f in original["files"]}
+        now = {f["path"]: f for f in repo["files"]}
+        delta = changes.get(key, {})
+        forced = {f["path"] for f in delta.get("files", [])}
+        # An initial addition subsequently removed might never have existed
+        # in the checkout. Never infer a delete from an ambiguous path.
+        if not forced <= now.keys():
+            return target
+        removed = (before.keys() | set(delta.get("deleted", []))) - now.keys()
+        repositories.append({
+            **repo,
+            "files": [f for name, f in now.items() if name in forced or before.get(name) != f],
+            "deleted": sorted(removed),
+        })
+    return {**target, "delta": {"base_snapshot_id": anchor}, "repositories": repositories}
+
+
 def files_digest(files: list[dict]) -> str:
     # Same canonical JSON arrays as the desktop. A tuple projection and direct
     # UTF-8 encoding avoid a second manifest-sized Python string.

@@ -13,11 +13,11 @@ export type Reservation = {
 
 // The advisory SHA can be stale. Only the task's committed SHA may be attached.
 export function useCheckoutReservation(context: () => {
-  workspace: string; user: string; repo?: WorkspaceRepo; branch?: string
+  workspace: string; user: string; repo?: WorkspaceRepo; branch?: string; head?: string
 }) {
   const enabled = shallowRef(false)
   let slot: Reservation | undefined
-  let stopTimer: (() => void) | undefined
+  let submit: (() => void) | undefined
   watch(() => enabled.value ? context() : null, (selection, _, cleanup) => {
     const desktop = getDesktopApi()
     if (!selection?.user || !selection.repo || !selection.branch || !desktop?.collaboration) return
@@ -25,15 +25,16 @@ export function useCheckoutReservation(context: () => {
     const repository_id = workspaceRepoBindingId(repo)
     const bridge = desktop.collaboration
     const cancel = new AbortController()
-    let pin = ''
+    const known = typeof selection.head === 'string' && /^[0-9a-f]{40}$/.test(selection.head) ? selection.head : ''
+    let pin = known
     let pending: Promise<string | undefined> | undefined
     async function prepare() {
       const [refs, mapping] = await Promise.all([
-        api.get(`/management/repositories/${repository_id}/refs`, { signal: cancel.signal }),
+        known ? null : api.get(`/management/repositories/${repository_id}/refs`, { signal: cancel.signal }),
         loadLocalRepoMapping(desktop!.config, workspace, { repository_id, repo_url: repo!.repo_url },
           readRepoPreferences(workspace, user)),
       ])
-      pin = refs.data?.branch_heads?.[branch!] || ''
+      pin = known || refs?.data?.branch_heads?.[branch!] || ''
       if (!mapping?.local_path || !pin || cancel.signal.aborted) return
       const result = await bridge.execute({ kind: 'reserve_checkout', payload: {
         task_id: crypto.randomUUID(), repositories: [{ ...mapping, repository_id,
@@ -42,8 +43,14 @@ export function useCheckoutReservation(context: () => {
       } })
       return result?.ticket as string | undefined
     }
-    const timer = window.setTimeout(() => { pending = prepare().catch(() => undefined) }, 250)
-    stopTimer = () => clearTimeout(timer)
+    const start = () => { pending ??= prepare().catch(() => undefined) }
+    const timer = window.setTimeout(start, 250)
+    submit = () => {
+      clearTimeout(timer)
+      // A fast click can beat the debounce. Only use an already resolved
+      // advisory commit here. take() still checks the server's actual pin.
+      if (known && !cancel.signal.aborted) start()
+    }
     const dispose = () => {
       if (cancel.signal.aborted) return
       cancel.abort()
@@ -63,12 +70,12 @@ export function useCheckoutReservation(context: () => {
     }
     slot = item
     cleanup(() => {
-      if (slot === item) { slot = undefined; dispose() }
+      if (slot === item) { slot = undefined; submit = undefined; dispose() }
     })
   })
   return {
-    submitting: () => stopTimer?.(),
+    submitting: () => submit?.(),
     setEnabled: (on: boolean) => { enabled.value = on },
-    transfer: () => { const item = slot; slot = undefined; return item },
+    transfer: () => { const item = slot; slot = undefined; submit = undefined; return item },
   }
 }

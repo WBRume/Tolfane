@@ -47,7 +47,7 @@ npm run build:desktop -- --bundles nsis
 ./apps/desktop/scripts/verify-installer.ps1
 ```
 
-发布目录为 `apps/desktop/release/tauri/Tolfane_<版本>_x64-setup.exe`。安装程序在缺少 WebView2 时下载系统运行库。CI 检查 NSIS 内容与解压完整性，校验脚本需要完整版 7-Zip，支持 `-SevenZip` 指定程序路径。默认未签名。
+发布目录为 `apps/desktop/release/tauri/Tolfane_<版本>_x64-setup.exe`。安装程序在缺少 WebView2 时下载系统运行库。在本地用上述脚本检查 NSIS 内容与解压完整性。脚本需要完整版 7-Zip，支持 `-SevenZip` 指定程序路径。默认未签名。
 
 ## 适配边界和检查
 
@@ -88,7 +88,7 @@ npm run build                       # Web
 npm run build:desktop -- --bundles nsis
 ```
 
-开发命令同样读取上述环境变量。Docker Web 镜像支持同名 build argument；Compose 使用 `${SPEECH_BUILD_MODE:-api}`。桌面 CI 读取同名仓库变量，默认 API 模式、不附带语音资源。不要将长期 API Key 写进任何 `VITE_*` 或前端构建变量。
+开发命令同样读取上述环境变量。Docker Web 镜像支持同名 build argument；Compose 使用 `${SPEECH_BUILD_MODE:-api}`。桌面端默认使用 API 模式，不附带语音资源。不要将长期 API Key 写进任何 `VITE_*` 或前端构建变量。
 
 ### API 模式：供应商插件
 

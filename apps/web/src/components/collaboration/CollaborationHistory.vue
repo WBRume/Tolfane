@@ -52,7 +52,21 @@ watch(() => [selected.value, retry.value], async (_, __, onCleanup) => {
 async function readText(hash: string) {
   const file = active.value
   if ([file?.before, file?.after].some(entry => entry?.sha256 === hash && entry.size > 2 * 1024 * 1024)) throw new Error(t('collaboration.humanHistory.largeFile'))
-  const bytes = new Uint8Array(await api.value.object(hash))
+  let raw: ArrayBuffer
+  for (let attempt = 0; ; attempt++) {
+    try {
+      raw = await api.value.object(hash)
+      break
+    } catch (reason) {
+      const status = (reason as { response?: { status?: number } })?.response?.status
+      const transient = status === 408 || status === 425 || status === 429
+        || (typeof status === 'number' && status >= 500)
+        || (reason instanceof TypeError)
+      if (!transient || attempt >= 2) throw new Error(t('task_deliverables.review_failed'))
+      await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt))
+    }
+  }
+  const bytes = new Uint8Array(raw)
   if (bytes.includes(0)) throw new Error(t('collaboration.humanHistory.binaryFile'))
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
   catch { throw new Error(t('collaboration.humanHistory.binaryFile')) }

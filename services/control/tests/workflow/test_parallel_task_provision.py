@@ -451,3 +451,20 @@ def test_third_checkout_progresses_while_both_snapshot_slots_are_held(scenario, 
     run(run_provision_job(jobs, first[1].id), run_provision_job(jobs, second[1].id), last())
     with factory() as db:
         assert all(jobs.get_job(db, pair[1].id).status == ProvisionJobStatus.SUCCESS for pair in (first, second, third))
+
+
+def test_provision_database_work_does_not_block_the_event_loop():
+    from contextvars import ContextVar
+
+    owner = ContextVar("owner")
+    loop_thread = threading.get_ident()
+
+    def query():
+        assert threading.get_ident() != loop_thread
+        return owner.get()
+
+    async def check():
+        owner.set("attempt")
+        assert await jobs.run_provision_db(query) == "attempt"
+
+    asyncio.run(check())

@@ -131,6 +131,13 @@ pub fn excluded(dir: &str) -> bool {
     )
 }
 
+// Used by both immutable author cuts and the delivery manifest. Callers
+// must first establish that the path is not present in the pinned Git tree.
+pub(crate) fn generated_output(path: &str, review: bool) -> bool {
+    [".pyc", ".pyo", ".class"].iter().any(|s| path.ends_with(s))
+        || (!review && path.split('/').any(excluded))
+}
+
 pub fn index(repo: &Repo) -> Result<PathBuf> {
     let path = repo.git(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let dir = repo.base.join("worktrees");
@@ -149,8 +156,14 @@ fn repo_cut(
     public: &mut BTreeSet<String>,
 ) -> Result<Value> {
     let repo = t.repo(name)?;
-    let lock = repo.lock()?;
-    let _guard = lock.lock();
+    let lock = repo.gate()?;
+    let waiting = std::time::Instant::now();
+    let _guard = lock.maintenance.read();
+    eprintln!(
+        "workspace-phase task={} index_wait_ms={}",
+        t.id,
+        waiting.elapsed().as_millis()
+    );
     let index = index(&repo)?;
     let head = repo.git(&["rev-parse", "HEAD"])?;
     let branch = repo.git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
@@ -263,13 +276,29 @@ pub fn relative(root: &Path, path: &Path) -> Result<String> {
 #[cfg(target_os = "linux")]
 pub(crate) mod small;
 
+// Keep the ephemeral metadata hint out of the SQLite writer's critical
+// section. Only decode it after releasing the connection. A damaged hint
+// can never stand in for current filesystem observations.
+pub(crate) fn stamps(node: &Node, task: &str) -> Result<Value> {
+    let Some(row) = node.get(&format!("disk:{task}:inventory"), "stamp")? else {
+        return Ok(Value::Null);
+    };
+    let raw = STANDARD.decode(row[1].as_str().context("Invalid stamp cache")?)?;
+    let bytes = zstd::bulk::decompress(&raw, 256 * 1024 * 1024)?;
+    ensure!(row[0] == sha(&bytes), "Stamp cache changed");
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 pub fn scan(t: &Task, review: bool) -> Result<Value> {
+    scan_physical(t, review, true)
+}
+fn scan_physical(t: &Task, review: bool, allow_seed: bool) -> Result<Value> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = allow_seed;
     ensure!(absolute(&t.root)?.is_dir(), "task root missing");
+    let started = std::time::Instant::now();
     let mut batch = batch::Batch::new(t, batch::Store::Private)?;
-    let mut cache = t
-        .node
-        .get(&t.namespace("inventory"), "stamp")?
-        .unwrap_or_default();
+    let mut cache = stamps(t.node, t.id)?;
     #[cfg(target_os = "linux")]
     if !review && cache.is_null() {
         batch.start_initial(t)?;
@@ -286,8 +315,9 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
             )?);
         }
     }
+    let index_ms = started.elapsed().as_millis();
     #[cfg(target_os = "linux")]
-    let mut source = if !review && cache.is_null() {
+    let mut source = if allow_seed && !review && cache.is_null() && batch.builder().is_some() {
         seed::Source::candidate(t, &tracked)?
     } else {
         None
@@ -311,140 +341,162 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
     // Pin the immutable file descriptor under the builder lock. Reflink
     // and verify each independent clone without serializing cache hits.
     let builder = guard.filter(|_| !source.as_mut().is_some_and(|src| src.select(t)));
+    let clone_ms = started.elapsed().as_millis();
     #[cfg(target_os = "linux")]
-    if let Some(src) = &mut source {
-        src.prime(t, &batch)?;
-    }
-    let mut next = json!({});
-    let mut files = json!({});
-    let mut changed = false;
-    #[cfg(target_os = "linux")]
-    let mut pending = Vec::new();
-    let mut visible = BTreeSet::new();
-    let mut iter = WalkDir::new(&t.root)
-        .follow_links(false)
-        .min_depth(1)
-        .into_iter();
-    while let Some(e) = iter.next() {
-        t.check()?;
-        let e = e?;
-        let name = e.file_name().to_str().context("non UTF-8 file")?;
-        if name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1") {
-            if e.file_type().is_dir() {
-                iter.skip_current_dir()
-            }
-            continue;
-        }
-        let path = e.path();
-        let full = relative(&t.root, path)?;
-        let m = path.symlink_metadata()?;
-        if review
-            && (private(&full)
-                || scope(t.entries()?.iter().map(|e| string(&e["relative"])), &full).is_some()
-                || t.entries()?.iter().any(|e| e["relative"] == full))
-        {
-            if e.file_type().is_dir() {
-                iter.skip_current_dir()
-            }
-            continue;
-        }
-        if m.is_dir() && !link(&m) {
-            if excluded(name) && !(review && matches!(name, "dist" | "build" | ".output")) {
-                let prefix = format!("{full}/");
-                if !tracked
-                    .range(prefix.clone()..)
-                    .next()
-                    .is_some_and(|(k, _)| k.starts_with(&prefix))
-                {
-                    iter.skip_current_dir();
+    let copy = source.as_ref().and_then(|src| src.copier(t, &batch));
+    let (next, files, changed, visible, verified) = std::thread::scope(|workers| -> Result<_> {
+        #[cfg(target_os = "linux")]
+        let verifier = copy.map(|copy| workers.spawn(copy));
+        #[cfg(not(target_os = "linux"))]
+        let _ = workers;
+        let mut next = json!({});
+        let mut files = json!({});
+        let mut changed = false;
+        #[cfg(target_os = "linux")]
+        let mut pending = Vec::new();
+        let mut visible = BTreeSet::new();
+        let mut iter = WalkDir::new(&t.root)
+            .follow_links(false)
+            .min_depth(1)
+            .into_iter();
+        while let Some(e) = iter.next() {
+            t.check()?;
+            let e = e?;
+            let name = e.file_name().to_str().context("non UTF-8 file")?;
+            if name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1") {
+                if e.file_type().is_dir() {
+                    iter.skip_current_dir()
                 }
+                continue;
             }
-            continue;
-        }
-        let mode = tracked.get(&full).map(String::as_str);
-        if mode.is_none()
-            && ([".pyc", ".pyo", ".class"].iter().any(|s| name.ends_with(s))
-                || (!review && full.split('/').any(excluded)))
-        {
-            continue;
-        }
-        if review && (secret(&full) || link(&m) || full.contains("/skills/")) {
-            continue;
-        }
-        let meta = stamp(&m);
-        let old = cache
-            .as_object_mut()
-            .and_then(|c| c.remove(&full))
-            .unwrap_or_default();
-        let mut item = if !meta.is_null() && old[0] == meta {
-            old[1].clone()
-        } else {
-            changed = true;
-            let info = if link(&m) {
-                ensure!(m.file_type().is_symlink(), "unsupported reparse point");
-                absolute(path.parent().context("parent")?)?;
-                let bytes = portable(&fs::read_link(path)?)?;
-                let scope = scope(t.entries()?.iter().map(|e| string(&e["relative"])), &full)
-                    .unwrap_or(".");
-                let local = full
-                    .strip_prefix(&prefix(scope))
-                    .context("invalid link owner")?;
-                blobs::safe_target(local, bytes.as_bytes())?;
-                batch.ingest(t, bytes.as_bytes())?
+            let path = e.path();
+            let full = relative(&t.root, path)?;
+            let m = path.symlink_metadata()?;
+            if review
+                && (private(&full)
+                    || scope(t.entries()?.iter().map(|e| string(&e["relative"])), &full).is_some()
+                    || t.entries()?.iter().any(|e| e["relative"] == full))
+            {
+                if e.file_type().is_dir() {
+                    iter.skip_current_dir()
+                }
+                continue;
+            }
+            if m.is_dir() && !link(&m) {
+                if excluded(name) && !(review && matches!(name, "dist" | "build" | ".output")) {
+                    let prefix = format!("{full}/");
+                    if !tracked
+                        .range(prefix.clone()..)
+                        .next()
+                        .is_some_and(|(k, _)| k.starts_with(&prefix))
+                    {
+                        iter.skip_current_dir();
+                    }
+                }
+                continue;
+            }
+            let mode = tracked.get(&full).map(String::as_str);
+            if mode.is_none() && generated_output(&full, review) {
+                continue;
+            }
+            if review && (secret(&full) || link(&m) || full.contains("/skills/")) {
+                continue;
+            }
+            let meta = stamp(&m);
+            let old = cache
+                .as_object_mut()
+                .and_then(|c| c.remove(&full))
+                .unwrap_or_default();
+            let mut item = if !meta.is_null() && old[0] == meta {
+                old[1].clone()
             } else {
-                #[cfg(target_os = "linux")]
-                if t.node.strategy == "xfs_reflink" && m.is_file() && m.len() <= pack::LIMIT {
-                    if public.contains(&full) && !private(&full) {
-                        ensure!(
-                            !matches!(mode, Some("120000" | "unsafe")),
-                            "unsupported link change"
-                        );
-                        visible.insert(full.clone());
-                    }
-                    if let Some(src) = &source {
-                        if let Some(item) = src.lookup(&full, path, &meta)? {
-                            next[&full] = json!([meta, item]);
-                            files[&full] = item;
-                            continue;
+                changed = true;
+                let info = if link(&m) {
+                    ensure!(m.file_type().is_symlink(), "unsupported reparse point");
+                    absolute(path.parent().context("parent")?)?;
+                    let bytes = portable(&fs::read_link(path)?)?;
+                    let scope = scope(t.entries()?.iter().map(|e| string(&e["relative"])), &full)
+                        .unwrap_or(".");
+                    let local = full
+                        .strip_prefix(&prefix(scope))
+                        .context("invalid link owner")?;
+                    blobs::safe_target(local, bytes.as_bytes())?;
+                    batch.ingest(t, bytes.as_bytes())?
+                } else {
+                    #[cfg(target_os = "linux")]
+                    if t.node.strategy == "xfs_reflink" && m.is_file() && m.len() <= pack::LIMIT {
+                        if public.contains(&full) && !private(&full) {
+                            ensure!(
+                                !matches!(mode, Some("120000" | "unsafe")),
+                                "unsupported link change"
+                            );
+                            visible.insert(full.clone());
                         }
+                        if let Some(src) = &source {
+                            if let Some(item) = src.lookup(&full, path, &meta)? {
+                                next[&full] = json!([meta, item]);
+                                files[&full] = item;
+                                continue;
+                            }
+                        }
+                        pending.push((full, path.to_owned(), meta));
+                        if pending.len() >= small::LIMIT {
+                            small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
+                        }
+                        continue;
                     }
-                    pending.push((full, path.to_owned(), meta));
-                    if pending.len() >= small::LIMIT {
-                        small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
-                    }
-                    continue;
-                }
-                let h = batch.capture(t, path)?;
-                ensure!(
-                    stamp(&path.symlink_metadata()?) == meta,
-                    "file changed during capture"
-                );
-                h
+                    let h = batch.capture(t, path)?;
+                    ensure!(
+                        stamp(&path.symlink_metadata()?) == meta,
+                        "file changed during capture"
+                    );
+                    h
+                };
+                blobs::entry(&info, blobs::mode(&m))
             };
-            blobs::entry(&info, blobs::mode(&m))
+            if !meta.is_null() {
+                next[&full] = json!([meta, item]);
+            }
+            if cfg!(windows) && matches!(mode, Some("100755" | "120000")) {
+                item["mode"] = json!(mode);
+            }
+            if public.contains(&full) && !private(&full) {
+                ensure!(
+                    (mode == Some("120000")) == (item["mode"] == "120000")
+                        && mode != Some("unsafe"),
+                    "unsupported link change"
+                );
+                visible.insert(full.clone());
+            }
+            files[&full] = item;
+        }
+        #[cfg(target_os = "linux")]
+        small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
+        #[cfg(target_os = "linux")]
+        let verified = match verifier {
+            Some(job) => job
+                .join()
+                .map_err(|_| anyhow::anyhow!("Pack verifier stopped"))??,
+            None => true,
         };
-        if !meta.is_null() {
-            next[&full] = json!([meta, item]);
-        }
-        if cfg!(windows) && matches!(mode, Some("100755" | "120000")) {
-            item["mode"] = json!(mode);
-        }
-        if public.contains(&full) && !private(&full) {
-            ensure!(
-                (mode == Some("120000")) == (item["mode"] == "120000") && mode != Some("unsafe"),
-                "unsupported link change"
-            );
-            visible.insert(full.clone());
-        }
-        files[&full] = item;
-    }
+        #[cfg(not(target_os = "linux"))]
+        let verified = true;
+        Ok((next, files, changed, visible, verified))
+    })?;
     #[cfg(target_os = "linux")]
-    small::drain(t, &mut batch, &mut pending, &mut files, &mut next)?;
+    if !verified {
+        drop(batch);
+        drop(builder);
+        return scan_physical(t, review, false);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = verified;
     #[cfg(target_os = "linux")]
     let prepared = source
         .map(|s| s.finish(t, &files, &tracked))
         .transpose()?
         .flatten();
+    let walk_ms = started.elapsed().as_millis();
     batch.finish(t)?;
     #[cfg(target_os = "linux")]
     {
@@ -453,8 +505,22 @@ pub fn scan(t: &Task, review: bool) -> Result<Value> {
         }
         drop(builder);
     }
+    let persist_ms = started.elapsed().as_millis();
     if !review && cfg!(unix) && (changed || cache.as_object().is_some_and(|v| !v.is_empty())) {
-        t.node.put(&t.namespace("inventory"), "stamp", &next)?;
+        let bytes = serde_json::to_vec(&next)?;
+        let packed = zstd::bulk::compress(&bytes, 1)?;
+        t.node.put(
+            &t.namespace("inventory"),
+            "stamp",
+            &json!([sha(&bytes), STANDARD.encode(packed)]),
+        )?;
     }
-    Ok(json!({"repositories":repositories,"files":files,"public":visible}))
+    if !review {
+        eprintln!("workspace-cut task={} index_ms={index_ms} seed_ms={} walk_ms={} sync_ms={} stamps_ms={}", t.id,
+            clone_ms-index_ms,walk_ms-clone_ms,persist_ms-walk_ms,started.elapsed().as_millis()-persist_ms);
+    }
+    let mut cut = json!({"public":visible});
+    cut["files"] = files;
+    cut["repositories"] = Value::Array(repositories);
+    Ok(cut)
 }

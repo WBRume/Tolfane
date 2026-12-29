@@ -2,7 +2,7 @@ export const TASK_STATUSES = [
   'INITIALIZED', 'RUNNING', 'ROUND_COMPLETED', 'AWAITING_INPUT', 'INTERRUPTED', 'COMPLETED', 'FAILED',
 ] as const
 export type TaskStatus = typeof TASK_STATUSES[number] | 'PROVISIONING'
-export type TaskInterruptKind = 'MANUAL' | 'ABNORMAL'
+export type TaskInterruptKind = 'MANUAL' | 'PROVIDER' | 'ABNORMAL'
 
 export function normalizeTaskStatus(status: unknown): string {
   return String(status || '').toUpperCase()
@@ -10,7 +10,7 @@ export function normalizeTaskStatus(status: unknown): string {
 
 export function taskDisplayStatus(status: unknown, interruptKind: unknown): string {
   const value = normalizeTaskStatus(status)
-  return value === 'INTERRUPTED' && interruptKind !== 'MANUAL' ? 'ABNORMAL_INTERRUPTED' : value
+  return value === 'INTERRUPTED' && interruptKind !== 'MANUAL' && interruptKind !== 'PROVIDER' ? 'ABNORMAL_INTERRUPTED' : value
 }
 
 export function taskStatusKey(status: unknown): string {

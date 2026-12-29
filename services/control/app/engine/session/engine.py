@@ -33,7 +33,13 @@ from app.agents import (
     record_attempt_remote_stop,
 )
 from app.agents.contract import AgentInputImage
-from app.agents.errors import AgentError, AgentExecutionDetached, AgentSteeringClosedError
+from app.agents.errors import (
+    AgentError,
+    AgentExecutionDetached,
+    AgentProviderUnavailableError,
+    AgentSteeringClosedError,
+)
+from app.agents.outcome import classify_turn_outcome
 from app.agents.run_logging import run_agent_backend_with_logging
 from app.agents.tool_activity import ToolActivityTracker
 from app.config import settings
@@ -61,31 +67,8 @@ from app.protocols.tool_activity import ToolActivity
 
 logger = get_logger(__name__, category="task_execution")
 
-# 与 result 事件文本匹配的超时标记（命中即视为可恢复中断而非失败）
-_TIMEOUT_TEXT_MARKERS = (
-    "request timed out",
-    "timed out",
-    "timeout",
-    "etimedout",
-    "请求超时",
-    "连接超时",
-)
-
-
-def classify_turn_outcome(result_text: str, *, is_error: bool, finish_reason: str) -> str:
-    """回合结果三分类：timeout（可恢复中断）/ failed / success。
-
-    以 Provider 的终止状态为准。错误文本仅用于兼容旧后端没有结构化
-    timeout 原因的失败结果；成功回复可能正在分析业务系统的超时问题。
-    """
-    normalized = str(result_text or "").lower()
-    timeout_like = any(marker in normalized for marker in _TIMEOUT_TEXT_MARKERS)
-    failed = is_error or finish_reason in ("error", "aborted", "interrupted")
-    if finish_reason == "timeout" or (failed and timeout_like):
-        return "timeout"
-    if failed:
-        return "failed"
-    return "success"
+# Result classification lives in a dependency-free module so it can be
+# verified without opening the control service database.
 
 
 class TaskAgentEngine:
@@ -139,6 +122,7 @@ class TaskAgentEngine:
         self.last_result_success: bool | None = None
         self.last_result_text: str = ""
         self.last_result_interrupted = False
+        self.last_result_provider_unavailable = False
         self._guide_turn = None
         self._guide_text = ""
         self.last_termination_confirmed_dead: bool | None = None
@@ -331,6 +315,7 @@ class TaskAgentEngine:
         self.last_result_success = None
         self.last_result_text = ""
         self.last_result_interrupted = False
+        self.last_result_provider_unavailable = False
         self.last_termination_confirmed_dead = None
         self.last_result = None
         self._hitl_requested_in_turn = False
@@ -350,12 +335,24 @@ class TaskAgentEngine:
         # finalizer，NORMAL_FINALIZE 可能清掉仍存活 session 的 ownership。
         await self._stop_remote_session_after_error()
         error_text = str(e)
-        is_timeout = any(marker in error_text.lower() for marker in _TIMEOUT_TEXT_MARKERS)
+        outcome = classify_turn_outcome(error_text, is_error=True, finish_reason="error")
         if self._interrupt_requested:
             logger.info(f"TaskAgentEngine stopped after user interrupt: {e}")
             self.last_result_success = None
             self.last_result_text = error_text
-        elif is_timeout:
+        elif isinstance(e, AgentProviderUnavailableError) or outcome == "provider_unavailable":
+            logger.warning(f"TaskAgentEngine provider unavailable, session is resumable: {e}")
+            self.last_result_interrupted = True
+            self.last_result_provider_unavailable = True
+            self.last_result_success = None
+            self.last_result_text = error_text or "模型服务暂时不可用"
+            self.segments.update_snapshot(status="INTERRUPTED")
+            await self.segments.flush()
+            await emit_status_event(
+                self, Trigger.PROVIDER_UNAVAILABLE, event_key="provider-unavailable", reason=error_text
+            )
+            await self.frontend.push_status("INTERRUPTED", "模型服务暂时不可用，可稍后发送消息恢复")
+        elif outcome == "timeout":
             logger.warning(f"TaskAgentEngine timed out (resumable): {e}")
             self.last_result_interrupted = True
             self.last_result_success = None
@@ -423,12 +420,18 @@ class TaskAgentEngine:
         if result.session_id:
             self.session_id = result.session_id
         if not self._interrupt_requested:
+            event_provider_unavailable = self.last_result_provider_unavailable
             outcome = classify_turn_outcome(
                 result.result_text, is_error=not result.success, finish_reason=result.finish_reason or ""
             )
-            self.last_result_success = None if outcome == "timeout" else outcome == "success"
-            self.last_result_interrupted = outcome == "timeout"
-            self.last_result_text = result.result_text
+            provider_unavailable = event_provider_unavailable or outcome == "provider_unavailable"
+            interrupted = outcome == "timeout" or provider_unavailable
+            self.last_result_success = None if interrupted else outcome == "success"
+            self.last_result_interrupted = interrupted
+            self.last_result_provider_unavailable = provider_unavailable
+            self.last_result_text = result.result_text or (
+                "模型服务暂时不可用" if provider_unavailable else result.result_text
+            )
         try:
             await run_db(self._persist_provider_state_sync, result, self._gate, self.session_turn_id)
         except Exception:
@@ -1075,7 +1078,22 @@ class TaskAgentEngine:
         outcome = classify_turn_outcome(result_text, is_error=is_error, finish_reason=finish_reason)
         raw_usage_json = (usage or {}).get("raw_usage")
 
-        if outcome == "timeout":
+        if outcome == "provider_unavailable":
+            self.last_result_interrupted = True
+            self.last_result_provider_unavailable = True
+            self.segments.update_snapshot(
+                usage=usage,
+                raw_usage_json=raw_usage_json,
+                status="INTERRUPTED",
+                duration_ms=duration,
+                total_cost_usd=cost,
+            )
+            await emit_status_event(self, Trigger.PROVIDER_UNAVAILABLE, event_key="provider-unavailable")
+            await update_task_metrics(self, cost, duration, "INTERRUPTED")
+            await self.frontend.push_status("INTERRUPTED", "模型服务暂时不可用，可稍后发送消息恢复")
+            self.last_result_success = None
+            self.last_result_text = result_text or "模型服务暂时不可用"
+        elif outcome == "timeout":
             self.last_result_interrupted = True
             self.segments.update_snapshot(
                 usage=usage,

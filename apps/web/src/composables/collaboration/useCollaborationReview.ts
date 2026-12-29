@@ -1,4 +1,4 @@
-import { taskBusy, timedOut } from './requestErrors'
+import { connectionFailed, sessionChanged, taskBusy, timedOut } from './requestErrors'
 import { computed, onScopeDispose, shallowReactive, shallowReadonly, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { collaborationApi, decodeCollaborationText } from '@/services/collaborationApi'
@@ -48,6 +48,30 @@ export function useCollaborationReview(options: {
   })
   const remote = () => collaborationApi(options.workspaceId(), options.taskId())
 
+  function transientObjectFailure(reason: unknown): boolean {
+    const status = (reason as { response?: { status?: number } })?.response?.status
+    return status === 408 || status === 425 || status === 429 || (typeof status === 'number' && status >= 500)
+      || connectionFailed(reason) || timedOut(reason) || (reason instanceof TypeError)
+  }
+
+  async function readObjectWithRetry(hash: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    let attempt = 0
+    while (true) {
+      try {
+        return signal ? await remote().object(hash, signal) : await remote().object(hash)
+      } catch (reason) {
+        if (signal?.aborted) throw reason
+        if (!transientObjectFailure(reason) || attempt >= 2) {
+          // Do not leak the Rust transport URL, object hash, or request UUID
+          // into the review surface. The UI only needs an actionable message.
+          throw new Error(t('task_deliverables.review_failed'))
+        }
+        await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt))
+        attempt += 1
+      }
+    }
+  }
+
   function cancel(scope: Scope) {
     clearTimeout(retries[scope])
     delete retries[scope]
@@ -83,6 +107,7 @@ export function useCollaborationReview(options: {
           return
         }
         const error = busy ? t('collaboration.busy') : timedOut(reason) ? t('collaboration.timeout')
+          : sessionChanged(reason) ? t('collaboration.sessionChanged')
           : formatApiError(reason, t('task_deliverables.review_failed'))
         results[scope] = { ...results[scope], error }
       } finally {
@@ -124,9 +149,9 @@ export function useCollaborationReview(options: {
         || version <= Math.max(eventVersion.value?.state_version ?? 0, options.state()?.state_version ?? 0)) return
       eventVersion.value = { ...payload, state_version: version } as Version
     },
-    readObject: (hash: string, signal?: AbortSignal) => remote().object(hash, signal),
+    readObject: readObjectWithRetry,
     async readText(hash: string) {
-      const data = new Uint8Array(await remote().object(hash))
+      const data = new Uint8Array(await readObjectWithRetry(hash))
       return decodeCollaborationText(data, t('collaboration.binary'))
     },
   }

@@ -81,7 +81,7 @@ fn expert_first_cycles_and_atomic_multi_repository_order() -> Result<()> {
     Ok(())
 }
 fn trial_for(lab: &Lab, name: &str, expired: bool) -> Result<Value> {
-    let plan = Author::lookup(&lab.node, name)?.plan(&lab.node)?;
+    let plan = Author::lookup(&lab.node, name)?.review_plan(&lab.node)?;
     let repo = &plan.owner().repositories[0];
     let end = Instant::now() + Duration::from_secs(45);
     let oid = trial::remote(&lab.node, repo, end)?;
@@ -124,7 +124,7 @@ fn clean_orders_and_budget_gate_never_run_tests() -> Result<()> {
     let row = trial_for(&lab, "a", false)?;
     assert_eq!(row["status"], "ready", "{row}");
     let trials = row["trials"].as_array().unwrap();
-    assert_eq!(trials.len(), 6);
+    assert_eq!(trials.len(), 1);
     assert!(trials
         .iter()
         .all(|v| v["status"] == "clean" && v["tests"].is_null()));
@@ -136,18 +136,18 @@ const BASE:&str="one = 1\ntwo = 2\nthree = 3\n# other\n# other\n# other\n# other
 fn adjacent_order_and_reprojection_after_earlier_pr() -> Result<()> {
     let lab = Lab::new(BASE)?;
     lab.start("abc")?;
-    for (task, old) in [("a", "one"), ("b", "two"), ("c", "three")] {
+    for (task, old) in [("a", "one"), ("b", "tail"), ("c", "three")] {
         lab.edit(task, old, &old.to_uppercase())?;
         lab.cut(task)?;
     }
     let initial = trial_for(&lab, "b", false)?;
-    assert_eq!(initial["status"], "waiting", "{initial}");
-    assert_eq!(initial["trials"].as_array().unwrap().len(), 6);
-    assert_eq!(initial["waiting"], json!(["a"]));
+    assert_eq!(initial["status"], "ready", "{initial}");
+    assert_eq!(initial["trials"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["waiting"], json!([]));
     advance(&lab, &BASE.replace("one", "ONE"))?;
     let row = trial_for(&lab, "b", false)?;
     assert_eq!(row["status"], "ready", "{row}");
-    assert_eq!(row["merged"], json!(["a"]));
+    assert_eq!(row["merged"], json!([]));
     let patch = STANDARD.decode(field(&row, "patch")?)?;
     crate::storage::git_bytes(
         &lab.node,
@@ -157,7 +157,7 @@ fn adjacent_order_and_reprojection_after_earlier_pr() -> Result<()> {
         &[],
     )?;
     let text = std::str::from_utf8(&patch)?;
-    assert!(text.contains("+TWO"));
+    assert!(text.contains("+TAIL"));
     assert!(!text.contains("+ONE"));
     assert_eq!(trial_for(&lab, "a", false)?["status"], "merged");
     Ok(())
@@ -198,11 +198,10 @@ fn many_tasks_use_bounded_order_and_respect_lowest_weight() -> Result<()> {
         lab.cut(task)?;
     }
     let row = trial_for(&lab, "a", false)?;
-    assert_eq!(row["limited"], true);
-    assert_eq!(row["trials"], json!([]));
-    assert_eq!(row["status"], "waiting");
-    assert_eq!(row["order"][0], "f");
-    assert_eq!(trial_for(&lab, "f", false)?["status"], "ready");
+    assert_eq!(row["limited"], false);
+    assert_eq!(row["trials"].as_array().unwrap().len(), 1);
+    assert_eq!(row["status"], "ready");
+    assert_eq!(row["order"], json!(["a"]));
     Ok(())
 }
 #[test]
@@ -211,7 +210,7 @@ fn stale_delivery_never_issues_an_old_patch() -> Result<()> {
     lab.start("a")?;
     lab.edit("a", "* 1", "* 2")?;
     lab.cut("a")?;
-    let plan = Author::lookup(&lab.node, "a")?.plan(&lab.node)?;
+    let plan = Author::lookup(&lab.node, "a")?.review_plan(&lab.node)?;
     let check =
         |issue| delivery::assess(&lab.node, &plan, &json!({"vector":plan.key,"issue":issue}));
     let poll = || -> Result<Value> {
@@ -274,8 +273,8 @@ fn disjoint_patch_survives_other_tasks_conflicting_in_the_same_repository() -> R
     let patch = String::from_utf8(STANDARD.decode(field(&row, "patch")?)?)?;
     assert!(patch.contains("time.ts") && !patch.contains("price.py"));
     let other = trial_for(&lab, "b", false)?;
-    assert_eq!(other["status"], "waiting");
-    assert_eq!(other["waiting"], json!(["a"]));
+    assert_eq!(other["status"], "ready");
+    assert_eq!(other["waiting"], json!([]));
     Ok(())
 }
 

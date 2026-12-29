@@ -405,7 +405,7 @@ impl Collaboration {
                 let m = &p["target"];
                 let g = &p["permit"];
                 delivery::authorize(&b, m, g, "stage")?;
-                self.validate(&b, m, &b["baseline"])?;
+                self.validate(&b, m, &b["baseline"], Some(g))?;
                 let stage = delivery::stage(self, &b, m, g)?;
                 b["stagedDelivery"] = stage;
                 self.persist(&b)?;
@@ -423,7 +423,7 @@ impl Collaboration {
                     m["source"] == "HUMAN_HANDOFF",
                     "COLLABORATION_INPUT_RECEIPT_MISMATCH"
                 );
-                self.validate(&b, m, captured)?;
+                self.validate(&b, m, captured, None)?;
                 ensure!(
                     arr(&captured["repositories"]).len() == arr(&m["repositories"]).len()
                         && transport::changes(captured, m).is_empty()

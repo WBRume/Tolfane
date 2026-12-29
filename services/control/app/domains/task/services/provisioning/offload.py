@@ -11,8 +11,17 @@ T = TypeVar("T")
 
 
 async def run_provision_io(fn: Callable[..., T], **kwargs: Any) -> T:
+    return await _owned(run_git_job, fn, **kwargs)
+
+
+async def run_provision_db(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Keep short ownership and progress transactions off the event loop and the Git queue."""
+    return await _owned(run_db, fn, *args, **kwargs)
+
+
+async def _owned(pool, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     context = copy_context()
-    worker = asyncio.create_task(run_git_job(lambda: context.run(fn, **kwargs)))
+    worker = asyncio.create_task(pool(lambda: context.run(fn, *args, **kwargs)))
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:

@@ -3,7 +3,7 @@
 //! and a staging directory reclaimed by the next scan or archive.
 use super::*;
 #[cfg(target_os = "linux")]
-mod initial;
+pub(super) mod initial;
 use std::io;
 use tempfile::{NamedTempFile, TempPath};
 
@@ -21,7 +21,7 @@ pub struct Batch {
     #[cfg(target_os = "linux")]
     volume: Option<fs::File>,
     #[cfg(target_os = "linux")]
-    initial: Option<initial::Initial>,
+    initial: Option<std::sync::Arc<initial::Initial>>,
     #[cfg(target_os = "linux")]
     delta: Option<pack::delta::Delta>,
 }
@@ -143,10 +143,8 @@ impl Batch {
         #[cfg(target_os = "linux")]
         if let Some(tree) = &self.initial {
             tree.seal(t)?;
-            self.barrier()?;
             t.check()?;
-            tree.publish(t)?;
-            return self.barrier();
+            return tree.publish(t);
         }
         #[cfg(target_os = "linux")]
         if let Some(delta) = &self.delta {

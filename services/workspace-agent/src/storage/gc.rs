@@ -302,8 +302,8 @@ fn light(node: &Node, base: &Path, info: &Packs, schedule: &mut Value) -> Result
     Ok(())
 }
 fn archive(node: &Node, key: &str, base: &Path, request: &Value) -> Result<()> {
-    let repo = node.lock(&format!("repo:{key}"));
-    let _g = repo.try_lock().ok_or_else(busy)?;
+    let repo = node.repository(key);
+    let _g = repo.maintenance.try_write().ok_or_else(busy)?;
     let scan = node.lock(&format!("scan-base:{}", pathstr(base)?));
     let _s = scan.try_lock().ok_or_else(busy)?;
     if !workspaces::dead(node, key, base)?
@@ -413,8 +413,8 @@ fn maintain(
         schedule["redundant"] = json!(false);
         return Ok(());
     }
-    let lock = node.lock(&format!("repo:{key}"));
-    let _guard = lock.try_lock().ok_or_else(busy)?;
+    let lock = node.repository(key);
+    let _guard = lock.maintenance.try_write().ok_or_else(busy)?;
     load::limited(false, || light(node, &base, &info, schedule))
 }
 pub fn gc(node: &Node) -> Result<()> {

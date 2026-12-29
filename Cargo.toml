@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["apps/desktop", "crates/workspace-core", "services/workspace-agent", "integrations/workspace-joint/shell"]
-default-members = ["crates/workspace-core", "services/workspace-agent", "integrations/workspace-joint/shell"]
+members = ["apps/desktop", "crates/workspace-core", "services/workspace-agent"]
+default-members = ["crates/workspace-core", "services/workspace-agent"]
 
 [workspace.package]
 version = "0.1.0"

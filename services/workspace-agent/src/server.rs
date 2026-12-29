@@ -51,12 +51,7 @@ pub(crate) fn valid_token(h: &HeaderMap, expected: &str) -> bool {
     !expected.is_empty() && bool::from(sha(bearer).as_bytes().ct_eq(sha(expected).as_bytes()))
 }
 async fn auth(State(n): State<Node>, req: axum::extract::Request, next: Next) -> Response {
-    let token = if req.uri().path().starts_with("/joint/") {
-        &n.cfg.joint_token
-    } else {
-        &n.cfg.token
-    };
-    if !valid_token(req.headers(), token) {
+    if !valid_token(req.headers(), &n.cfg.token) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"detail":"Unauthorized"})),
@@ -66,11 +61,8 @@ async fn auth(State(n): State<Node>, req: axum::extract::Request, next: Next) ->
     next.run(req).await
 }
 pub(crate) fn routes(node: Node) -> Router {
-    let mut api = Router::new();
-    if node.cfg.bind.ip().is_loopback() {
-        api = api.route("/joint/{action}", post(tool));
-    }
-    api.route("/health", get(health))
+    Router::new()
+        .route("/health", get(health))
         .route("/operations", post(start))
         .route("/operations/{id}", get(status).delete(cancel))
         .route("/operations/{id}/events", get(events))
@@ -91,45 +83,6 @@ async fn health(State(node): State<Node>) -> Reply<Json<Value>> {
     result["capacity"] = json!({"total":disk.total_space(),"used":disk.total_space()-disk.free_space(),"free":disk.available_space()});
     Ok(Json(result))
 }
-async fn tool(
-    State(node): State<Node>,
-    Path(action): Path<String>,
-    Json(input): Json<Value>,
-) -> Reply<Json<Value>> {
-    // A slow prepare or another author waiting for a concurrent shell must
-    // never consume the slots needed to complete that shell or close its call.
-    if action == "begin" && input["sid"].is_string() {
-        if let Some(grant) = joint::launch::wait(&node, &input).await? {
-            return Ok(Json(grant));
-        }
-    }
-    let lane = match action.as_str() {
-        "begin" => &node.tool_starts,
-        "exec" => &node.scripts,
-        "end" | "abort" => &node.tool_finishes,
-        _ => return Err(fault(404, "UNKNOWN_TOOL_ACTION", "工具操作不存在。").into()),
-    };
-    let ready = std::time::Instant::now();
-    let permit = lane
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(anyhow::Error::from)?;
-    let result = blocking(move || {
-        let _slot = permit;
-        let out = joint::tool(&node, &action, &input);
-        if ready.elapsed().as_millis() >= 200 {
-            eprintln!(
-                "workspace-phase tool={action} ok={} ms={}",
-                out.is_ok(),
-                ready.elapsed().as_millis()
-            );
-        }
-        out
-    })
-    .await?;
-    Ok(Json(result))
-}
 pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -143,11 +96,15 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
         .as_str()
         .ok_or_else(|| fault(400, "TASK_REQUIRED", "缺少任务标识。"))?;
     segment(task)?;
-    // Session reservations and revocation use only the author/session locks, never
-    // activate a task or wait for repository checkout. No other operation
-    // may bypass the storage lifecycle lock.
+    // Evidence reads immutable publications and task-scoped packed blobs.
+    // It never touches an active checkout. Delivery still requires activation.
     let action = p["action"].as_str().unwrap_or_default();
-    if op == "task.joint" && matches!(action, "reserve" | "hold" | "withdraw" | "grant_read") {
+    if op == "task.joint"
+        && matches!(
+            action,
+            "reserve" | "hold" | "withdraw" | "targets" | "evidence"
+        )
+    {
         return joint_request(n, task, action, &p["data"]);
     }
     let gate = n.lock(&format!("task:{task}"));
@@ -182,6 +139,7 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
                 Some(
                     "has"
                         | "describe"
+                        | "read_objects"
                         | "validate"
                         | "read_journal"
                         | "write_journal"
@@ -199,11 +157,11 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
     crate::disk::dispatch(n, op, p)
 }
 fn joint_request(n: &Node, task: &str, action: &str, data: &Value) -> Result<Value> {
-    if n.cfg.joint_token.is_empty() || n.strategy != "xfs_reflink" {
+    if n.strategy != "xfs_reflink" {
         return Err(fault(
             409,
             "JOINT_UNAVAILABLE",
-            "联合执行需要已配置的 XFS 节点。",
+            "联合工作树需要 XFS Reflink 节点。",
         ));
     }
     joint::dispatch(n, task, action, data)
@@ -408,25 +366,6 @@ async fn stop(n: Node) {
 pub async fn serve(n: Node, bind: SocketAddr) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(bind).await?;
     println!("workspace-agent listening {}", listener.local_addr()?);
-    let local = if !n.cfg.joint_token.is_empty() && !bind.ip().is_loopback() {
-        let addr = SocketAddr::from(([127, 0, 0, 1], bind.port()));
-        let socket = tokio::net::TcpListener::bind(addr).await?;
-        let mut quit = n.shutdown.subscribe();
-        let app = Router::new()
-            .route("/joint/{action}", post(tool))
-            .layer(DefaultBodyLimit::max(16 << 20))
-            .layer(middleware::from_fn_with_state(n.clone(), auth))
-            .with_state(n.clone());
-        Some(tokio::spawn(async move {
-            axum::serve(socket, app)
-                .with_graceful_shutdown(async move {
-                    let _ = quit.changed().await;
-                })
-                .await
-        }))
-    } else {
-        None
-    };
     let mut end = n.shutdown.subscribe();
     let gc = n.clone();
     let cleaner = tokio::spawn(async move {
@@ -448,9 +387,6 @@ pub async fn serve(n: Node, bind: SocketAddr) -> Result<()> {
         .await?;
     while !n.jobs.lock().is_empty() {
         tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    if let Some(local) = local {
-        local.await??;
     }
     cleaner.await?;
     tokio::task::spawn_blocking(move || joint::drain(&n)).await?;

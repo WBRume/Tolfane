@@ -107,8 +107,8 @@ pub fn initialize(t: &Task, p: &Value) -> Result<Value> {
     let name = required(entry, "rel_path")?;
     ensure!(names.contains(&name), "repository not selected");
     let repo = t.repo(name)?;
-    let lock = repo.lock()?;
-    let _guard = lock.lock();
+    let lock = repo.gate()?;
+    let _guard = lock.maintenance.write();
     let start = Instant::now();
     if action == "fetch" {
         let target = fetch(&repo, entry)?;
@@ -157,8 +157,8 @@ pub fn delta(t: &Task, p: &Value) -> Result<Value> {
             &["rev-parse", "--verify", &format!("{s}^{{commit}}")],
         )
     };
-    let lock = repo.lock()?;
-    let _guard = lock.lock();
+    let lock = repo.gate()?;
+    let _guard = lock.maintenance.write();
     if refs.iter().any(|s| resolve(s).is_err()) {
         let url = storage::allowed_url(t.node, required(repo.entry, "url")?)?;
         storage::git(

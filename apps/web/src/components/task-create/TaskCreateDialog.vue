@@ -64,8 +64,9 @@ const repos = useWorkspaceRepos(() => props.wsId)
 const reservation = useCheckoutReservation(() => {
   const repo = repos.selectedRepos.length === 1 ? repos.selectedRepos[0] : undefined
   const id = repo && workspaceRepoBindingId(repo)
-  return { workspace: props.wsId, user: String(auth.user?.id || ''), repo,
-    branch: id ? repos.branchOverrides[id]?.trim() || repos.defaultBranchOf(id) : undefined }
+  const branch = id ? repos.branchOverrides[id]?.trim() || repos.defaultBranchOf(id) : undefined
+  const head = id && branch ? repos.heads[id]?.[branch] : undefined
+  return { workspace: props.wsId, user: String(auth.user?.id || ''), repo, branch, head }
 })
 const selectedSkillIds = ref<string[]>([])
 const knownSkills = shallowRef<Record<string, string>>({})

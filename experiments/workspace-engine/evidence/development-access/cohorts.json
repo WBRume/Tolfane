@@ -1,0 +1,32 @@
+{
+  "before_cold": [
+    "pr35"
+  ],
+  "before": [
+    "pr36",
+    "pr37",
+    "pr38"
+  ],
+  "diagnostic": [
+    "pr40",
+    "pr42",
+    "pr43"
+  ],
+  "candidate": [
+    "pr44",
+    "pr45",
+    "pr46",
+    "pr47"
+  ],
+  "cold": [
+    "pr48"
+  ],
+  "again": [
+    "pr49"
+  ],
+  "after": [
+    "pr50",
+    "pr51",
+    "pr52"
+  ]
+}

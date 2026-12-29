@@ -560,7 +560,7 @@ def test_adaptation_candidate_directory_keeps_operation_ownership(tmp_path, monk
     monkeypatch.setattr(storage, "load", lambda *a: {"id": operation_id, "state": "ADAPTING", "job_id": job_id})
     monkeypatch.setattr(service, "idle", Mock())
     monkeypatch.setattr(service, "validate_source", Mock())
-    if layout == "foreign":
+    if layout != "compact":
         with pytest.raises(git.UpdateError, match="候选代码目录"):
             adaptation.prepare_job(db, job_id, None)
     else:

@@ -200,7 +200,7 @@ class AiJob(Base):
     evidence_items = relationship("Evidence", back_populates="ai_job")
 
     @property
-    def interrupt_kind(self) -> Literal["MANUAL", "ABNORMAL"] | None:
+    def interrupt_kind(self) -> Literal["MANUAL", "PROVIDER", "ABNORMAL"] | None:
         if self.status != AiJobStatus.INTERRUPTED or self.channel != AiJobChannel.TASK_CHAT:
             return None
         context = self.context_json if isinstance(self.context_json, dict) else {}
@@ -215,6 +215,8 @@ class AiJob(Base):
             # Older initialization stops used the same mode and actor as manual stops.
             if self.interrupt_reason != "Task initialized with a fresh session":
                 return "MANUAL"
+        if context.get("provider_unavailable") is True:
+            return "PROVIDER"
         return "ABNORMAL"
 
 

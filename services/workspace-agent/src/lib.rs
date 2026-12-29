@@ -12,11 +12,8 @@ mod disk;
 mod joint;
 mod protocol;
 mod relay;
-mod sandbox;
-mod state;
-#[cfg(target_os = "linux")]
-pub use sandbox::isolate;
 mod server;
+mod state;
 mod storage;
 
 use anyhow::Result;

@@ -165,7 +165,7 @@ pub fn hash(path: &Path) -> Result<Hashes> {
 pub fn entry(h: &Hashes, mode: &str) -> Value {
     json!({"sha256":h.raw,"content_sha256":h.content,"size":h.size,"mode":mode})
 }
-fn publish(tmp: tempfile::NamedTempFile, path: &Path, size: u64) -> Result<()> {
+pub(super) fn publish(tmp: tempfile::NamedTempFile, path: &Path, size: u64) -> Result<()> {
     if !path.try_exists()? {
         fs::create_dir_all(path.parent().context("parent")?)?;
         tmp.as_file().sync_all()?;

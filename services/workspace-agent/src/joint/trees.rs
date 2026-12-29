@@ -203,11 +203,7 @@ pub(super) fn read_blob(node: &Node, task: &str, root: &Path, key: &str) -> Resu
 pub(super) fn validate_scope(node: &Node, a: &Author) -> Result<()> {
     let task = node.get("tasks", &a.id)?.context("Unregistered task")?;
     let path = field(&task, "workspace")?;
-    let key = if cfg!(windows) {
-        path.replace('\\', "/").to_lowercase()
-    } else {
-        path.to_owned()
-    };
+    let key = crate::storage::workspace_key(Path::new(path))?;
     let binding = node.get("workspaces", &key)?.context("Unbound workspace")?;
     ensure!(
         binding["workspace_id"] == a.workspace && task["ready"] == true,
@@ -265,9 +261,7 @@ fn link_bytes(_: &Path) -> Result<Vec<u8>> {
 }
 fn compute_anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
     let packed = pack::catalog(node, &a.id)?;
-    let stamps = node
-        .get(&format!("disk:{}:inventory", a.id), "stamp")?
-        .unwrap_or_default();
+    let stamps = crate::disk::stamps(node, &a.id)?;
     let mut base = Inventory::new();
     let mut links = Set::new();
     for repo in &a.repositories {
@@ -361,12 +355,18 @@ fn compute_anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
     }
     Ok((base, links))
 }
-pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
+pub(super) fn generated(a: &Author, base: &Inventory, name: &str) -> bool {
+    crate::disk::generated_output(name, false)
+        && !base.contains_key(name)
+        && a.repositories
+            .iter()
+            .any(|repo| repo.relative(name).is_some())
+}
+
+pub(super) fn installed(node: &Node, a: &Author, base: &Inventory) -> Result<Inventory> {
     let packed = pack::catalog(node, &a.id)?;
     #[cfg(target_os = "linux")]
-    let stamps = node
-        .get(&format!("disk:{}:inventory", a.id), "stamp")?
-        .unwrap_or_default();
+    let stamps = crate::disk::stamps(node, &a.id)?;
     let mut rows = Inventory::new();
     for repo in &a.repositories {
         let root = checkout(node, a, repo)?;
@@ -386,7 +386,7 @@ pub(super) fn installed(node: &Node, a: &Author) -> Result<Inventory> {
         for path in raw.split(|b| *b == 0).filter(|row| !row.is_empty()) {
             let name = std::str::from_utf8(path)?;
             let key = repo.key(name);
-            if !scoped(&key) {
+            if !scoped(&key) || generated(a, base, &key) {
                 continue;
             }
             check(&key)?;
@@ -533,8 +533,6 @@ fn put_file(
     Ok(())
 }
 pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    super::watch::forget(node, &a.id);
     let work = a.work(node)?;
     let parent = work.parent().context("Invalid joint root")?;
     fs::create_dir_all(parent)?;
@@ -547,7 +545,7 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
     if node.strategy == "xfs_reflink" {
         return layers::reset(node, a, base, &work);
     }
-    let next = build(node, a, parent, inventory(base, &a.view))?;
+    let next = build(node, a, parent, inventory(base, &a.delta))?;
     if work.try_exists()? {
         fs::remove_dir_all(&work)?;
     }
@@ -558,7 +556,7 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
 // cannot be inspected safely (links, invalid modes, directory replacement),
 // rebuild it from the pinned blobs instead of following a suspect path.
 pub(super) fn restore(node: &Node, a: &Author, base: &Inventory) -> Result<()> {
-    let expected = inventory(base, &a.view);
+    let expected = inventory(base, &a.delta);
     if let Ok(found) = scan(node, a, None) {
         if found == expected || update(node, a, &found, &expected).is_ok() {
             return Ok(());
@@ -665,8 +663,20 @@ pub(super) fn scan(node: &Node, a: &Author, before: Option<&Inventory>) -> Resul
 pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> Result<Inventory> {
     let root = a.work(node)?;
     let mut current = Inventory::new();
+    let anchor = sessions::anchor(node, a)?;
     let mut budget = 0;
-    for entry in WalkDir::new(&root).follow_links(false).min_depth(1) {
+    for entry in WalkDir::new(&root)
+        .follow_links(false)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| {
+            !(e.file_type().is_dir()
+                && e.file_name() == ".git"
+                && a.repositories
+                    .iter()
+                    .any(|r| e.path() == root.join(r.key(".git"))))
+        })
+    {
         let entry = entry?;
         let path = entry.path();
         let name = path
@@ -681,6 +691,9 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
             continue;
         }
         safe(&meta)?;
+        if generated(a, &anchor, &name) {
+            continue;
+        }
         let hash = fingerprint(path, &meta)?;
         let blob = Blob(hash, mode(&meta));
         if before.is_some_and(|rows| rows.get(&name) != Some(&blob)) {
@@ -703,36 +716,58 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
 pub(super) mod layers;
 fn build(node: &Node, a: &Author, parent: &Path, rows: Inventory) -> Result<tempfile::TempDir> {
     let next = tempfile::tempdir_in(parent)?;
-    let mut reader = pack::Reader::open(node, &a.id)?;
-    if let Some(pack) = reader.as_ref() {
-        pack.begin_read()?;
-    }
-    let mut dirs = Set::new();
-    for (key, blob) in rows {
-        ensure!(!node.cancelled(), "Cancelled");
-        // The temp root is private until the final rename. Exclusive
-        // creation plus checked paths prevents aliases and case collisions.
-        if let Some(pack) = reader.as_mut() {
-            if let Some(bytes) = pack.read(&blob.0, true)? {
-                use std::io::Write;
-                check(&key)?;
-                let file = child(next.path(), &key)?;
-                let mut dir = file.parent().context("Missing parent")?;
-                while dir != next.path() && dirs.insert(dir.to_owned()) {
-                    fs::create_dir_all(dir)?;
-                    permission(dir, true)?;
-                    dir = dir.parent().context("Invalid path")?;
-                }
-                let mut target = fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&file)?;
-                target.write_all(&bytes)?;
-                permission(&file, blob.1)?;
-                continue;
-            }
+    let rows = rows.into_iter().collect::<Vec<_>>();
+    let build_group = |slice: &[(String, Blob)]| -> Result<()> {
+        let mut reader = pack::Reader::open(node, &a.id)?;
+        if let Some(pack) = reader.as_ref() {
+            pack.begin_read()?;
         }
-        put_file(node, a, next.path(), &key, Some(&blob), true)?;
+        let mut dirs = Set::new();
+        for (key, blob) in slice {
+            ensure!(!node.cancelled(), "Cancelled");
+            // The temp root is private until the final rename. Exclusive
+            // creation plus checked paths prevents aliases and case collisions.
+            if let Some(pack) = reader.as_mut() {
+                if let Some(bytes) = pack.read(&blob.0, true)? {
+                    use std::io::Write;
+                    check(key)?;
+                    let file = child(next.path(), key)?;
+                    let mut dir = file.parent().context("Missing parent")?;
+                    while dir != next.path() && dirs.insert(dir.to_owned()) {
+                        fs::create_dir_all(dir)?;
+                        permission(dir, true)?;
+                        dir = dir.parent().context("Invalid path")?;
+                    }
+                    let mut target = fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(&file)?;
+                    target.write_all(&bytes)?;
+                    permission(&file, blob.1)?;
+                    continue;
+                }
+            }
+            put_file(node, a, next.path(), key, Some(blob), true)?;
+        }
+        Ok(())
+    };
+    // One private staging root, disjoint file names and a separate read-only
+    // pack cursor per worker. Verify the entire layer before any mount.
+    if node.strategy == "xfs_reflink" && rows.len() >= 1024 {
+        std::thread::scope(|scope| -> Result<()> {
+            let workers = rows
+                .chunks(rows.len().div_ceil(4))
+                .map(|chunk| scope.spawn(move || build_group(chunk)))
+                .collect::<Vec<_>>();
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Layer builder stopped"))??;
+            }
+            Ok(())
+        })?;
+    } else {
+        build_group(&rows)?;
     }
     permission(next.path(), true)?;
     Ok(next)

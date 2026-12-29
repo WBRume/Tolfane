@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { collaborationApi, listExpertReviews } from '@/services/collaborationApi'
+import { connectionFailed, taskBusy, timedOut } from './requestErrors'
 import type { ExpertReview, ReviewEntry, ReviewPhase } from '@/types/collaboration'
 
 export const REVIEW_PHASE_LABELS: Record<ReviewPhase, string> = {
@@ -52,6 +53,7 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
   const note = shallowRef('')
 
   const drafts = new Map<string, { choice: string; note: string }>()
+  let evidenceDeadline = 0
   let listEpoch = 0
   let detailEpoch = 0
   let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -125,7 +127,8 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     clearPoll()
     const current = item.value
     const hasOngoing = Boolean(
-      (current && ['QUEUED', 'RUNNING'].includes(current.phase))
+      (current?.shadow_pending && current.phase === 'OPEN' && Date.now() < evidenceDeadline)
+      || (current && ['QUEUED', 'RUNNING'].includes(current.phase))
       || entries.value.some(row => ['QUEUED', 'RUNNING'].includes(row.phase)),
     )
     if (hasOngoing && !sending.value) {
@@ -147,13 +150,25 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     loadingDetail.value = true
     error.value = ''
     try {
-      const [detail] = await collaborationApi(ws, entry.anchor).expertReviews(entry.version)
+      const api = collaborationApi(ws, entry.anchor)
+      let detail: ExpertReview | undefined
+      for (let retry = 0; ; retry++) {
+        try {
+          detail = (await api.expertReviews(entry.version))[0]
+          break
+        } catch (failure) {
+          if (retry >= 4 || !(taskBusy(failure) || connectionFailed(failure) || timedOut(failure))) throw failure
+          await new Promise(resolve => setTimeout(resolve, 300 * 2 ** retry))
+          if (seq !== detailEpoch || entry !== activeEntry.value) return
+        }
+      }
       if (seq !== detailEpoch || entry !== activeEntry.value) return
       if (!detail || detail.version !== entry.version || detail.anchor !== entry.anchor) {
         loaded.value = undefined
         error.value = '任务版本已变化，请查看最新待确认项'
         return
       }
+      if (detail.version !== loaded.value?.version) evidenceDeadline = Date.now() + 60000
       loaded.value = detail
       if (detail.editorial) choice.value = detail.editorial.leaders[0] || ''
       if (detail.selected) drafts.delete(entry.version)
@@ -209,11 +224,21 @@ export function useExpertReviewCenter(options: ExpertReviewCenterOptions) {
     sending.value = true
     error.value = ''
     try {
-      await collaborationApi(ws, current.anchor).post('review/expert', {
-        task_id: selectedTaskId,
-        version: current.version,
-        note: note.value.trim(),
-      })
+      const decision = { task_id: selectedTaskId, version: current.version, note: note.value.trim() }
+      const api = collaborationApi(ws, current.anchor)
+      // Retry only the same signed choice. A different review, changed
+      // version, or loss of permission requires a fresh user decision.
+      for (let retry = 0; ; retry++) {
+        try {
+          await api.post('review/expert', decision)
+          break
+        } catch (failure) {
+          if (retry >= 3 || !(taskBusy(failure) || timedOut(failure) || connectionFailed(failure))) throw failure
+          await new Promise(resolve => setTimeout(resolve, 350 * (retry + 1)))
+          if (ws !== options.workspaceId() || token !== detailEpoch || item.value?.version !== current.version)
+            return false
+        }
+      }
       if (token === detailEpoch) {
         drafts.delete(current.version)
         loaded.value = undefined

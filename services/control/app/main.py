@@ -163,6 +163,10 @@ async def lifespan(app: FastAPI):
 
         start_worker("pre_input", pre_input_deadline_worker.run_pre_input_worker)
         services.push_async_callback(_shutdown, "AI job runtime", ai_job_workers.shutdown_runtime_workers)
+        from app.domains.workspace_collaboration import advancement
+
+        advancement.start()
+        producers.push_async_callback(_shutdown, "branch observer", advancement.shutdown)
         recovered_queue_count = await ai_job_workers.start_runtime_workers()
         if recovered_queue_count:
             logger.info("Recovered {} pending AI job queues", recovered_queue_count)

@@ -11,6 +11,7 @@ type Row = Omit<CollaborationRepository, 'files'> & { local_path?: string; confi
 type Binding = Omit<Row, 'task_repository_id'> & { id: string; task_id: string }
 type Ticket = { ticket: string }
 export type CheckoutIntent = {
+  active: () => boolean
   claim: (rows: Row[], check: () => void) => Promise<Row[]>
   dispose: () => void
 }
@@ -67,7 +68,7 @@ export function rememberCollaborationIntent(workspaceId: string, taskId: string,
     })).catch(() => {})
   }
   const intent: CheckoutIntent = {
-    dispose,
+    active, dispose,
     async claim(rows, check) {
       pending ??= stage(rows)
       let proof = await pending

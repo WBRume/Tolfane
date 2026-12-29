@@ -1,4 +1,4 @@
-//! One hint per node, no permanent cache or hard links. A hit only replaces
+//! One donor per node, no permanent payload or hard links. A hit only replaces
 //! a private staging file with an independently verified whole-file reflink.
 use super::*;
 use std::os::unix::fs::MetadataExt;
@@ -91,23 +91,42 @@ type Layout = (String, u64, u64);
 
 // Keep the immutable prefix alive independently of task deltas and purges.
 // The descriptor has no directory entry. Neither the author nor Git can
-// acquire a writable alias, and a restart drops the cache automatically.
+// acquire a writable alias. Restore always makes a fresh private clone.
 pub(in crate::disk) struct Frozen {
     file: fs::File,
     layout: Vec<Layout>,
 }
 impl Frozen {
     pub(in crate::disk) fn capture(t: &Task, sizes: &BTreeMap<String, u64>) -> Result<Self> {
+        Self::prefix(t, t.id, sizes)
+    }
+    pub(in crate::disk) fn prefix(
+        t: &Task,
+        id: &str,
+        sizes: &BTreeMap<String, u64>,
+    ) -> Result<Self> {
         use std::os::fd::AsRawFd;
-        let reader = Reader::open(t.node, t.id)?.context("Missing pack")?;
-        let tmp = tempfile::tempfile_in(blobs::private_root(t)?)?;
+        let reader = Reader::open(t.node, id)?.context("Missing pack")?;
+        let tmp = tempfile::tempfile_in(
+            blobs::private_root(t)?
+                .parent()
+                .context("Missing private store")?,
+        )?;
         crate::storage::reflink(&reader.file, &tmp)?;
+        // An active donor can append private edits. No bytes beyond its
+        // original cut may survive into a seed, even after a torn append.
+        let len = sizes
+            .values()
+            .try_fold(0u64, |acc, v| acc.checked_add(*v))
+            .context("Pack too large")?;
+        ensure!(tmp.metadata()?.len() >= len, "Truncated original pack");
+        tmp.set_len(len)?;
         let file = fs::File::open(format!("/proc/self/fd/{}", tmp.as_raw_fd()))?;
         let mut query = reader
             .conn
-            .prepare("SELECT hash,pos,size FROM files ORDER BY pos,size")?;
+            .prepare("SELECT hash,pos,size FROM files ORDER BY pos,size LIMIT ?1")?;
         let layout = query
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([sizes.len()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<Vec<Layout>>>()?;
         let mut end = 0u64;
         let mut unique = BTreeSet::new();

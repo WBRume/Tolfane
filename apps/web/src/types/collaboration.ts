@@ -56,6 +56,8 @@ export type ReviewEntry = {
   phase: ReviewPhase; tasks: Record<string, string>; mine: boolean; category?: ReviewCategory
 }
 export type ExpertReview = {
+  shadow_pending?: boolean
+  shadow?: { version: string; status: 'passed' | 'failed' | 'unavailable'; summary: string; elapsed_ms: number }
   references?: Array<{ source: string; summary: string }>
   editorial?: {
     kind: 'sentence' | 'chapters' | 'mixed'
@@ -89,8 +91,12 @@ export type JointAssessment = {
   delivery?: DeliveryPlan | null
   expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
-  accepted: boolean; allow: boolean; participants: number; paths: string[]
+  accepted: boolean; allow: boolean; participants: number; paths: string[]; path_count?: number
   checks: Array<{ label: string; status: string; count: number }>
+  path_a?: { mode: 'independent' | 'leader_follower' | 'stacked_base'; leader?: string; order: string[]; edges: Array<Record<string, unknown>>; version?: string }
+}
+export type CollaborationPerformance = {
+  trace_id: string; stage: string; duration_ms: number; outcome: string; metadata: Record<string, unknown>; created_at?: string | null
 }
 export type CollaborationState = {
   joint?: JointAssessment | null
@@ -112,6 +118,7 @@ export type CollaborationState = {
   pending_local_changes?: LocalCollaborationStatus['local_changes']
   preparation?: { submission_id: string; operation_id: string } | null
   progress_seq?: number; progress_epoch?: string; final_progress_seq?: number
+  performance?: CollaborationPerformance[]
 }
 export type LocalCollaborationStatus = {
   deliveries?: Record<string, { target: string; tree: string; path: string; branch: string; snapshot: string; owner?: Record<string, CollaborationFile | null>; parent?: Record<string, CollaborationFile | null> }>

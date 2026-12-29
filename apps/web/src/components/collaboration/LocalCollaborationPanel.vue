@@ -380,6 +380,7 @@ async function confirmRestore() {
       :can-receive-reviewed="canReceiveReviewed"
       :can-rework="canRework"
       :busy="c.busy"
+      :performance="c.state?.performance"
       @update:scope="reviewScope = $event"
       @update:active-version="reviewVersion = $event"
       @open-file="openFileFromReview"

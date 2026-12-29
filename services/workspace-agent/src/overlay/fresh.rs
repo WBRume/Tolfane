@@ -27,12 +27,16 @@ fn receipt(node: &Node, v: &View) -> Result<Receipt> {
         .lines()
         .find_map(|l| l.strip_prefix("mnt_id:"))
         .context("No mount ID")?;
-    for item in fs::read_dir(&upper)? {
-        let e = item?;
-        ensure!(
-            v.path.starts_with("tasks/") && e.file_name() == ".git" && e.file_type()?.is_file(),
-            "Overlay already written"
-        );
+    // Task checkouts must be pristine. Author views have their own private
+    // Git directory before mount and are verified by a separate upper walk.
+    if !v.path.starts_with("joint-work/") {
+        for item in fs::read_dir(&upper)? {
+            let e = item?;
+            ensure!(
+                v.path.starts_with("tasks/") && e.file_name() == ".git" && e.file_type()?.is_file(),
+                "Overlay already written"
+            );
+        }
     }
     Ok(Receipt {
         lower: v.lower.clone(),
@@ -50,6 +54,26 @@ pub(super) fn forget(node: &Node, key: &str) {
     node.fresh.0.lock().remove(key);
 }
 
+/// Only an in-process receipt for this exact mounted author view authorizes
+/// sparse verification. A recovered mount has to take the physical scan path.
+pub(crate) fn author_upper(node: &Node, root: &Path, layer: &Path) -> Result<PathBuf> {
+    let key = relative(node, root)?;
+    let v: View = serde_json::from_value(node.get(VIEWS, &key)?.context("Missing author mount")?)?;
+    ensure!(
+        key.starts_with("joint-work/") && v.path == key && v.lower == relative(node, layer)?,
+        "Author mount changed"
+    );
+    let actual = receipt(node, &v)?;
+    let cache = node.fresh.0.lock();
+    let original = cache.get(&key).context("Lost author mount receipt")?;
+    ensure!(
+        actual.mount == original.mount && actual.lower == original.lower,
+        "Author remounted"
+    );
+    let (_, _, state) = v.paths(&node.root)?;
+    child(&state, "upper")
+}
+
 pub(crate) fn untouched(node: &Node, path: &Path, lower: &Path) -> bool {
     let check = || -> Result<bool> {
         let key = relative(node, path)?;
@@ -57,7 +81,7 @@ pub(crate) fn untouched(node: &Node, path: &Path, lower: &Path) -> bool {
             return Ok(false);
         };
         let v: View = serde_json::from_value(raw)?;
-        if v.path != key || v.lower != relative(node, lower)? {
+        if !key.starts_with("tasks/") || v.path != key || v.lower != relative(node, lower)? {
             return Ok(false);
         }
         let actual = receipt(node, &v)?;

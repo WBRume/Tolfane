@@ -30,24 +30,47 @@ impl Worktree {
         let mut repo = gix::open(source)?;
         let oid = gix::ObjectId::from_hex(head.as_bytes())?;
         if repo.find_commit(oid).is_err() {
+            // The user's configured remote proves repository identity. The
+            // task repository URL is the authoritative object source for a
+            // task baseline, because the server may have created a commit
+            // that has not been pushed to the user's remote yet.
             let identity = repository_identity(source, url(row), &[source.to_owned()])?;
-            git(
-                source,
-                &[
-                    "-c",
-                    projection::hooks(),
-                    "fetch",
-                    "--no-tags",
-                    "--no-write-fetch-head",
-                    "--no-recurse-submodules",
-                    "--no-auto-maintenance",
-                    "--",
-                    s(&identity["matched_remote"]),
-                    head,
-                ],
-            )?;
-            repo = gix::open(source)?;
-            repo.find_commit(oid)?;
+            let task_remote = s(&row["repo_url"]);
+            let configured_remote = s(&identity["matched_remote"]);
+            let mut sources = Vec::with_capacity(2);
+            if !task_remote.is_empty() {
+                sources.push(task_remote.to_owned());
+            }
+            if !sources.iter().any(|v| v == configured_remote) {
+                sources.push(configured_remote.to_owned());
+            }
+            let mut fetched = false;
+            for remote in sources {
+                if git(
+                    source,
+                    &[
+                        "-c",
+                        projection::hooks(),
+                        "fetch",
+                        "--no-tags",
+                        "--no-write-fetch-head",
+                        "--no-recurse-submodules",
+                        "--no-auto-maintenance",
+                        "--",
+                        &remote,
+                        head,
+                    ],
+                )
+                .is_ok()
+                {
+                    repo = gix::open(source)?;
+                    if repo.find_commit(oid).is_ok() {
+                        fetched = true;
+                        break;
+                    }
+                }
+            }
+            ensure!(fetched, "COLLABORATION_BASE_COMMIT_UNAVAILABLE");
         }
         let cancel = &crate::process::STOP;
         // The CLI is used for ref transactions only. No checkout hooks.

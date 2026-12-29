@@ -734,3 +734,29 @@ fn exact_pack_reuse_checks_every_byte_and_keeps_visibility_private() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn independent_cut_during_preview_keeps_repository_maintenance_exclusive() -> Result<()> {
+    let test = Fixture::new(true)?;
+    let state = test.node.get("tasks", "task")?.unwrap();
+    let task = Task {
+        id: "task",
+        node: &test.node,
+        root: test.root.clone(),
+        state,
+    };
+    let repo = task.repo("app")?;
+    let gate = repo.gate()?;
+    let preview = gate.update.lock();
+    let lease = gate.maintenance.read();
+    let peer = test.node.repository(required(repo.entry, "key")?);
+    assert!(peer.update.try_lock().is_none());
+    assert!(peer.maintenance.try_write().is_none());
+    let cut = inventory::scan(&task, false)?;
+    assert_eq!(cut["repositories"][0]["head"], test.baseline);
+    drop(lease);
+    drop(preview);
+    let _gc = peer.maintenance.try_write().expect("release pins");
+    assert!(gate.maintenance.try_read().is_none());
+    Ok(())
+}

@@ -3,7 +3,7 @@
 //! as the development directory.
 use super::*;
 use crate::overlay;
-fn lower(node: &Node, hash: &str) -> Result<PathBuf> {
+pub(in crate::joint) fn lower(node: &Node, hash: &str) -> Result<PathBuf> {
     child(&node.root, &format!("node/layers/{hash}/tree"))
 }
 fn binding(a: &Author) -> String {
@@ -25,13 +25,8 @@ fn binding(a: &Author) -> String {
 pub(in crate::joint) fn prime(node: &Node, a: &Author) -> Result<()> {
     ensure!(!a.repositories.is_empty(), "Empty Git input");
     validate_scope(node, a)?;
-    let key = binding(a);
-    if let Some(record) = node.get("joint.commits", &key)? {
-        if lower(node, field(&record, "digest")?)?.is_dir() {
-            return Ok(());
-        }
-    }
-    anchor(node, a).map(drop)
+    let (base, links) = anchor(node, a)?;
+    private_git::prime(node, a, &digest(&base), &links)
 }
 pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
     let key = binding(a);
@@ -126,8 +121,21 @@ pub(super) fn reset(node: &Node, a: &Author, base: &Inventory, work: &Path) -> R
     overlay::verify_layer(node, &tree)?;
     overlay::detach(node, work)?;
     fs::create_dir_all(work)?;
-    overlay::attach(node, work, &tree)?;
-    for (name, entry) in &a.view {
+    overlay::attach_with(node, work, &tree, |upper| {
+        private_git::install(node, a, upper)
+    })?;
+    if let Some(stack) = &a.stacked_parent {
+        for (name, entry) in &stack.overlay {
+            put_file(node, a, work, name, entry.as_ref(), true)?;
+        }
+        private_git::commit_parent(node, a, work, &stack.head)?;
+        for name in stack.overlay.keys() {
+            if !a.delta.contains_key(name) {
+                put_file(node, a, work, name, base.get(name), true)?;
+            }
+        }
+    }
+    for (name, entry) in &a.delta {
         put_file(node, a, work, name, entry.as_ref(), true)?;
     }
     Ok(())

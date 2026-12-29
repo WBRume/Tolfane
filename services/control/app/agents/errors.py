@@ -93,6 +93,23 @@ class AgentProviderError(AgentError):
     """Agent provider 返回错误结果 / 非零退出（区别于超时与取消）。"""
 
 
+class AgentProviderUnavailableError(AgentProviderError):
+    """Provider 暂时不可用，任务应保留为可恢复中断。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after_seconds: int | None = None,
+        provider_message: str | None = None,
+    ):
+        super().__init__(message, failure_code="PROVIDER_UNAVAILABLE")
+        self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
+        self.provider_message = provider_message
+
+
 class AgentConfigurationError(AgentError):
     """Agent 配置错误（CLI 不存在、缺少凭据、能力声明不合法等）。"""
 

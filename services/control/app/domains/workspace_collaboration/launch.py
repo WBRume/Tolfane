@@ -88,8 +88,7 @@ def _owner(db, job_id, token, sid):
     return task, job
 
 
-def _ready(job_id, token, sid, offered: bool) -> tuple[bool, bool]:
-    """Return full input readiness separately from the single-read offer."""
+def _ready(job_id, token, sid) -> bool:
     from app.domains.auth.models.user import WorkspacePermission
     from app.domains.workspace.services.workspace_service import user_has_permission
 
@@ -100,30 +99,23 @@ def _ready(job_id, token, sid, offered: bool) -> tuple[bool, bool]:
         meta = task.task_meta_json
         ready = meta.get("launch_ready")
         registration = meta.get("provision_worktrees") or {}
-        if not ready and (offered or not registration.get("files_ready")):
-            return False, offered
+        if not ready and not registration.get("files_ready"):
+            return False
         if task.skill_links:
             raise ValueError("Task skills changed during launch")
         if not user_has_permission(db, task.workspace_id, task.creator_id, WorkspacePermission.START_TASK):
             raise ValueError("Workspace permission revoked")
         if ready:
             if not meta.get("initial_workspace_checkpoint"):
-                raise ValueError("Missing initial checkpoint")
-            return True, offered
-        # Only a newly materialized, pinned single Git repository can offer
-        # one read. This never authorizes a driver, a write or a local checkout.
-        repos = service.repository_metadata(db, task)
-        if len(repos) == 1 and repos[0]["repository_id"] and meta.get("launch_job") == job_id:
-            joint.call(
-                task,
-                "grant_read",
-                job=job_id,
-                epoch=job.attempt_count,
-                workspace=task.workspace_id,
-                session=sid,
-                repositories=repos,
-            )
-        return False, True
+                # Resource preparation publishes launch_ready before the
+                # immutable checkpoint transaction can commit. Keep the
+                # launch owner polling through that short overlap instead of
+                # converting a valid concurrent start into an exception.
+                return False
+            return True
+        if not meta.get("initial_workspace_checkpoint"):
+            return False
+        return True
 
 
 def _account_for_rules(job_id):
@@ -165,7 +157,7 @@ def _publish(job_id, token, sid):
     with SessionLocal.begin() as db:
         task, job = _owner(db, job_id, token, sid)
         path = joint.directory(task)
-        joint.prepare(db, task, job, "opencode", token)
+        joint.prepare(db, task, job, token)
         if joint.directory(task) != path or joint.context(task).get("pending"):
             raise ValueError("Unexpected launch directory")
         # A full UPDATE lock on ai_jobs conflicts with a context segment's
@@ -222,8 +214,12 @@ async def during_inference(engine, job_id, token):
                 raise ValueError("Provider did not identify the launch")
             await original(sid, current_job)
             connection = asyncio.create_task(connect(sid))
+            # A provider may use tools as soon as it accepts the prompt. With
+            # no tool interception, the session must see the authorized tree.
+            await asyncio.shield(ready)
         except Exception as exc:
-            ready.set_exception(exc)
+            if not ready.done():
+                ready.set_exception(exc)
             raise
 
     async def verified():
@@ -245,9 +241,8 @@ async def during_inference(engine, job_id, token):
 
 async def _wait_for_input(job_id, token, sid, stopped):
     delay = 0.12
-    offered = False
     while True:
-        ready, offered = await run_git_job(_ready, job_id, token, sid, offered)
+        ready = await run_git_job(_ready, job_id, token, sid)
         if ready:
             return
         if stopped.is_set():

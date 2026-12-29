@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 
 from app.core.logging import get_logger
@@ -116,43 +115,26 @@ def _publish_progress(db, job_id: str, run_token: str | None, staged, captured):
     )
 
 
-async def _progress_loop(job_id: str, stop: asyncio.Event, run_token: str | None) -> None:
+async def publish_stable_checkpoint(job_id: str, run_token: str | None) -> None:
+    """Capture one event-driven checkpoint after a completed provider turn."""
     from app.domains.workspace_collaboration import service
 
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=2.0)
-        except TimeoutError:
-            try:
-                staged = await run_db_txn(lambda db: _stage_progress(db, job_id, run_token))
-                if staged is None:
-                    return
-                if staged.get("unchanged"):
-                    continue
-                # One collection at a time; filesystem work does not hold a
-                # database transaction or enqueue an unbounded preview backlog.
-                captured = await run_file_job(service.collect_progress, staged)
-                if not stop.is_set():
-                    await run_db_txn(
-                        lambda db, staged=staged, captured=captured: _publish_progress(
-                            db, job_id, run_token, staged, captured
-                        )
-                    )
-            except service.CollaborationError as exc:
-                if exc.code == "TASK_BUSY":
-                    continue
-                if exc.code in {"EXECUTION_FENCED", "SESSION_CHANGED", "REPOSITORY_SET_CHANGED"}:
-                    return
-                logger.warning("Collaboration preview deferred: job_id={}, code={}", job_id, exc.code)
-            except Exception:
-                # Preview failure is separate from the provider outcome. The
-                # final snapshot remains mandatory before another execution.
-                logger.exception("Collaboration preview deferred: job_id={}", job_id)
+    try:
+        staged = await run_db_txn(lambda db: _stage_progress(db, job_id, run_token))
+        if staged is None or staged.get("unchanged"):
+            return
+        captured = await run_file_job(service.collect_progress, staged)
+        await run_db_txn(lambda db: _publish_progress(db, job_id, run_token, staged, captured))
+    except service.CollaborationError as exc:
+        if exc.code not in {"TASK_BUSY", "EXECUTION_FENCED", "SESSION_CHANGED", "REPOSITORY_SET_CHANGED"}:
+            logger.warning("Stable collaboration checkpoint deferred: job_id={}, code={}", job_id, exc.code)
+    except Exception:
+        logger.exception("Stable collaboration checkpoint failed: job_id={}", job_id)
 
 
 @asynccontextmanager
 async def execution(job_id: str):
-    """Validate the authorized input and collect shell/tool changes off-loop."""
+    """Validate the authorized input without periodic filesystem collection."""
     from app.agents import current_agent_attempt
 
     attempt = current_agent_attempt()
@@ -160,17 +142,9 @@ async def execution(job_id: str):
     from app.core.offload import run_git_job
 
     accepted = await run_git_job(_prepare_input, job_id, run_token)
-    stop = asyncio.Event()
-    collector = asyncio.create_task(_progress_loop(job_id, stop, run_token)) if accepted else None
-    try:
-        yield accepted
-    finally:
-        stop.set()
-        if collector:
-            # Finish the in-flight read instead of abandoning its file worker.
-            # Publication independently rechecks job status and version fences;
-            # a final result may already have converged inside the executor.
-            await asyncio.shield(collector)
+    # The durable convergence event drives finish_execution, including
+    # crash recovery. Never race it with a second capture on engine return.
+    yield accepted
 
 
 def _settle_job(db, job_id: str) -> None:
@@ -201,7 +175,8 @@ def _settle_job(db, job_id: str) -> None:
             task,
             job.id,
             confirmed_stopped=job.status in STOPPED_STATUSES,
-            cancelled=job.status in {AiJobStatus.CANCELLED, AiJobStatus.FAILED},
+            cancelled=job.status in {AiJobStatus.CANCELLED, AiJobStatus.FAILED}
+            or (job.status == AiJobStatus.INTERRUPTED and job.cancel_requested_at is not None),
         )
 
 
@@ -262,6 +237,9 @@ async def recover_deliveries() -> None:
         await settle_job(job_id)
     from . import followup
 
+    from . import advancement
+
+    advancement.kick()
     await followup.recover()
 
 

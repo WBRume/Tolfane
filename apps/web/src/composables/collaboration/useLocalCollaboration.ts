@@ -1,6 +1,6 @@
 import { useProvisioningStore } from '@/stores/provisioning'
 import type { CheckoutIntent } from '@/components/task-create/lib/localCollaborationIntent'
-import { connectionFailed, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
+import { connectionFailed, sessionChanged, retryTransport, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -14,6 +14,7 @@ import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, 
 import { expandManifest, expandStatus, manifestDelta } from '@contracts/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
 import { hasJointReceipt } from './delivery'
+import { checkoutBase } from './checkoutAnchor'
 
 const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
@@ -28,6 +29,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const desktop = getDesktopApi()
   const state = shallowRef<CollaborationState | null>(null), local = shallowRef<LocalCollaborationStatus | null>(null)
   function describeError(reason: unknown) {
+    if (sessionChanged(reason)) return t('collaboration.sessionChanged')
     if (taskBusy(reason)) return t('collaboration.busy')
     if (timedOut(reason)) return t('collaboration.timeout')
     if (connectionFailed(reason)) return t('collaboration.connectionFailed')
@@ -74,9 +76,19 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const remote = () => collaborationApi(options.workspaceId(), String(options.task()?.id || ''))
   let transportStatus: LocalCollaborationStatus | null = null
   async function snapshot(id: string) {
-    const base = local.value?.baseline?.snapshot_id ? local.value.baseline : cloud.value || input.value
-    const wire = await remote().snapshot(id, base?.snapshot_id)
-    return expandManifest(base, wire)
+    const api = remote()
+    const start = performance.now()
+    const baseline = local.value?.baseline
+    const known = baseline?.snapshot_id ? baseline : cloud.value || input.value
+    const base = !known && baseline && crypto.subtle ? await checkoutBase(baseline) : known
+    if (base && !known) performance.measure('collaboration.snapshot.anchor', { start })
+    const wire = await retryTransport(() => api.snapshot(id, base?.snapshot_id))
+    performance.measure('collaboration.snapshot.fetch', { start })
+    performance.measure(wire.delta ? 'collaboration.snapshot.delta' : 'collaboration.snapshot.full', { start })
+    const expand = performance.now()
+    const manifest = expandManifest(base, wire)
+    performance.measure('collaboration.snapshot.expand', { start: expand })
+    return manifest
   }
   type Grant = { purpose: 'stage' | 'apply' | 'input'; version: string }
   type Download = { base?: CollaborationManifest | null; wire: CollaborationManifest }
@@ -91,7 +103,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const permitStart = performance.now()
     let permit = snapshotId ? approved ?? await remote().post<Grant>('permit', request) : undefined
     check(token)
-    if (kind === 'prepare' && snapshotId) performance.measure('collaboration.first-connect.permit', { start: permitStart })
+    if (snapshotId) performance.measure(kind === 'prepare' ? 'collaboration.first-connect.permit' : 'collaboration.delivery.permit', { start: permitStart })
     const baseline = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? local.value.baseline : null
     const wireTarget = target && baseline
       ? download?.base === baseline ? download.wire : manifestDelta(baseline, target)
@@ -104,7 +116,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         task_id: manifest.task_id, target: wire, permit, json_transport: true,
       } })
       check(token)
+      const apply = performance.now()
       permit = await remote().post<Grant>('permit/apply', { ...request, version: permit.version })
+      performance.measure('collaboration.delivery.grant', { start: apply })
       check(token)
     }
     const ipcStart = performance.now()
@@ -169,19 +183,26 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   let probingBranch = false
   const refreshDelivery = async () => {
     const current = state.value, joint = current?.joint
-    if (!current || !joint || probingBranch || busy.value || refreshing || disposed || leaving.value ||
-      document.visibilityState !== 'visible' ||
-      (!joint.delivery && !['pending', 'expert_aligning'].includes(joint.status))) return
+    if (!current || probingBranch || busy.value || refreshing || disposed || leaving.value) return
+    // If the task finished before its sealed snapshot was announced, catch
+    // up only the active driver. A lease heartbeat is not a delivery clock.
+    const sealing = participating.value && driver.value && current.sync_phase === 'RUNNING'
+      && options.task()?.status === 'ROUND_COMPLETED'
+    const waiting = joint?.status === 'pending' || joint?.delivery?.status === 'checking'
+    if (!sealing && !((participating.value && waiting) || document.visibilityState === 'visible'
+      && (joint?.delivery || waiting || joint?.status === 'expert_aligning'))) return
     probingBranch = true
     const token = generation
     try {
+      const started = performance.now()
       const next = await remote().state()
+      if (sealing || waiting) performance.measure('collaboration.delivery.check', { start: started })
       if (disposed || token !== generation || busy.value || refreshing || state.value !== current) return
       // A new branch tip does not increment the task's state version. Refresh
       // the card immediately without rescanning the IDE on each branch check.
       state.value = next
       if (next.state_version !== current.state_version || next.driver_connected !== current.driver_connected ||
-        (next.joint?.allow && (next.joint.version !== joint.version || !joint.allow))) await refresh()
+        (next.joint?.allow && (next.joint.version !== joint?.version || !joint?.allow))) await refresh()
     } catch { /* A failed observation cannot authorize delivery. Retry while visible. */ }
     finally { probingBranch = false }
   }
@@ -350,14 +371,27 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     for (let start = 0; start < hashes.length; start += 2000) {
       const cached = await native<{ missing: string[] }>('missing_objects', { sha256: hashes.slice(start, start + 2000) })
       activity.value.total += cached.missing.length; activity.value.totalBytes += cached.missing.reduce((sum, hash) => sum + (sizes.get(hash) || 0), 0)
-      for (let index = 0; index < cached.missing.length; index += 4) {
-        const objects = await Promise.all(cached.missing.slice(index, index + 4).map(async hash => {
+      for (let index = 0; index < cached.missing.length;) {
+        const keys: string[] = []
+        let bytes = 0
+        while (index < cached.missing.length && keys.length < 128) {
+          const hash = cached.missing[index]
+          const size = sizes.get(hash)!
+          if (keys.length && bytes + size > 1024 * 1024) break
+          keys.push(hash); bytes += size; index++
+        }
+        check(token)
+        const objects = await retryTransport(async () => {
           check(token)
-          const content = bytesBase64(await api.object(hash)); check(token)
-          activity.value.done++; activity.value.bytes += sizes.get(hash) || 0
-          return { sha256: hash, content }
-        }))
-        check(token); await native('cache_objects', { objects })
+          return keys.length === 1
+            ? [{ sha256: keys[0], content: bytesBase64(await api.object(keys[0])) }]
+            : api.post<Array<{ sha256: string; content: string }>>('objects/batch', { hashes: keys })
+        })
+        check(token)
+        if (objects.length !== keys.length || objects.some((o, i) => o.sha256 !== keys[i])) throw new Error('CONTENT_OBJECT_DIGEST_MISMATCH')
+        await native('cache_objects', { objects })
+        check(token)
+        activity.value.done += keys.length; activity.value.bytes += bytes
       }
     }
     return { base, wire: manifest }
@@ -370,7 +404,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       repository_results: (state.value?.repositories || []).map(repo => ({ task_repository_id: repo.task_repository_id, status: status.state === 'RECOVERY_REQUIRED' || status.errors?.length ? 'FAILED' : status.conflicts?.some(row => row.task_repository_id === repo.task_repository_id) ? 'CONFLICTS' : status.local_changes?.some(row => row.task_repository_id === repo.task_repository_id) ? 'LOCAL_CHANGES' : 'ALIGNED' })),
       conflicts: status.conflicts || [], pending_local_changes: status.local_changes || [],
     }
-    const result = await remote().post('receipt', payload)
+    const api = remote()
+    const result = await retryTransport(() => {
+      check(token)
+      return api.post('receipt', payload)
+    })
     check(token); state.value = result
   }
 
@@ -521,7 +559,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     let preparingId: string | null | undefined
     try {
       const before = state.value
+      const started = performance.now()
       let next = await remote().state(); check(token)
+      if (participating.value) performance.measure('collaboration.refresh.' + next.sync_phase, { start: started })
+      if (receivedOnce.value && next.snapshot_id && cloud.value?.snapshot_id !== next.snapshot_id && !local.value?.conflicts?.length)
+        receivedOnce.value = false
       state.value = next; observedVersion = next.state_version
       const sameBinding = (row: CollaborationState) => before?.binding_id === row.binding_id && before?.lease_epoch === row.lease_epoch
       // During author checkout the server holds the row lock. The read-only
@@ -671,20 +713,24 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     preparationRequired.value = false
   }
 
-  async function attach(payload: Record<string, unknown>, token: number) {
+  async function attach(payload: Record<string, unknown>, token: number, intent?: CheckoutIntent) {
+    let interruptions = 0
     for (let attempt = 0; ; attempt++) {
       check(token)
+      if (intent && !intent.active()) throw new Error('COLLABORATION_CONTEXT_CHANGED')
       try { return await remote().enable(payload) }
       catch (error) {
-        const interrupted = timedOut(error) || connectionFailed(error)
-        if (openingNewCheckout.value && (taskBusy(error) || writerActive(error)) && attempt < 15) {
-          // The server starts from a pinned cloud cut even if this request
-          // loses the initial task lock. Reuse the exact operation id.
+        // A queued writer can span the entire first turn. The existing, expiring
+        // window intent owns this wait. Never claim the checkout twice or mint
+        // another operation ID after an ambiguous network failure.
+        if (intent && (taskBusy(error) || writerActive(error))) {
+          performance.mark('collaboration.first-connect.busy')
           await new Promise(resolve => setTimeout(resolve, Math.min(2000, 200 * 2 ** attempt)))
           continue
         }
-        if (!(taskBusy(error) && attempt < 2 || interrupted && attempt === 0)) throw error
-        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)))
+        const interrupted = timedOut(error) || connectionFailed(error)
+        if (!(taskBusy(error) && attempt < 2 || interrupted && interruptions++ === 0)) throw error
+        await new Promise(resolve => setTimeout(resolve, 250 * (interruptions || attempt + 1)))
       }
     }
   }
@@ -727,7 +773,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const previousBindingId = local.value?.binding_id
       check(token)
       const { initial_delivery: delivery, ...accepted } = await attach({ ...identity, operation_id: operationId,
-        checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) }, token)
+        checkout: state.value.repositories.map(({task_repository_id, base_commit_sha}) => ({task_repository_id, base_commit_sha})) }, token, intent)
       check(token); state.value = accepted
       // The same snapshot can require a new receipt under a new lease.
       lastTarget = ''; lastProgress = ''; lastLease = 0; leaseRetryAt = 0
@@ -795,11 +841,30 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     }
   }
 
+  async function readRemoteObject(hash: string): Promise<ArrayBuffer> {
+    let attempt = 0
+    while (true) {
+      try {
+        return await remote().object(hash)
+      } catch (reason) {
+        const status = (reason as { response?: { status?: number } })?.response?.status
+        const transient = status === 408 || status === 425 || status === 429
+          || (typeof status === 'number' && status >= 500)
+          || (reason instanceof TypeError)
+        if (!transient || attempt >= 2) {
+          throw new Error(t('task_deliverables.review_failed'))
+        }
+        await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt))
+        attempt += 1
+      }
+    }
+  }
+
   async function readText(hash: string): Promise<string> {
     let object: { content: string } | null = null
     if (available && state.value?.repository_configured !== false) try { object = await native<{ content: string } | null>('read_object', { sha256: hash, optional: true }) }
     catch (reason) { if (!/\bLOCAL_CONTENT_OBJECT_MISSING\b/.test(String(reason))) throw reason }
-    const data = object === null ? new Uint8Array(await remote().object(hash)) : base64Bytes(object.content)
+    const data = object === null ? new Uint8Array(await readRemoteObject(hash)) : base64Bytes(object.content)
     return decodeCollaborationText(data, t('collaboration.binary'))
   }
   async function refreshComparison() {
@@ -943,9 +1008,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
         // Navigation releases the lease. The switch also detaches the device
         // unless a local conflict or an unfinished handoff still needs it.
         const detach = explicit && ['READY', 'DELIVERY_PENDING', 'RUNNING', 'WAITING_HITL'].includes(state.value!.sync_phase)
-        state.value = detach
-          ? await remote().post('disable', { ...fence(), operation_id: lease.operation_id })
-          : await remote().post('release-driver', lease)
+        const api = remote()
+        const payload = detach ? { ...fence(), operation_id: lease.operation_id } : lease
+        state.value = await retryTransport(() => api.post(detach ? 'disable' : 'release-driver', payload))
       }
       participating.value = false; error.value = ''; return true
     } catch (reason) { error.value = describeError(reason); return false }
@@ -999,12 +1064,16 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       await resumeForDownload(token)
       const before = local.value?.baseline || null
       setStage('downloadingChanges')
-      const wire = await remote().post<CollaborationManifest>('latest-snapshot', { base_snapshot_id: local.value?.baseline?.snapshot_id || null }); check(token)
-      const manifest = expandManifest(local.value?.baseline, wire)
-      await cacheManifest(manifest, token); check(token)
+      const start = performance.now()
+      const base = before && !before.snapshot_id && crypto.subtle ? await checkoutBase(before) : before
+      check(token)
+      const wire = await remote().post<CollaborationManifest>('latest-snapshot', { base_snapshot_id: base?.snapshot_id || null }); check(token)
+      performance.measure(wire.delta ? 'collaboration.receive.delta' : 'collaboration.receive.full', { start })
+      const manifest = expandManifest(base, wire)
+      const download = await cacheManifest(manifest, token); check(token)
       input.value = before; cloud.value = manifest
       setStage('applyingChanges')
-      local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `receive-${manifest.snapshot_id}`, target: manifest, preview: false })
+      local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `receive-${manifest.snapshot_id}`, target: manifest, preview: false }, undefined, download)
       check(token)
       if (local.value.errors?.length || local.value.state === 'RECOVERY_REQUIRED') throw new Error(local.value.errors?.join('\n') || t('collaboration.failed'))
       receivedOnce.value = true

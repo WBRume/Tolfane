@@ -416,13 +416,10 @@ def snapshot(
     db: Session = Depends(get_db),
 ):
     _task(db, ws_id, task_id, user)
-    target = _invoke(db, service.get_snapshot, task_id, snapshot_id)
-    if base_snapshot_id:
-        from .delta import between
+    from .delta import for_download
 
-        base = _invoke(db, service.get_snapshot, task_id, base_snapshot_id)
-        return between(base, target)
-    return target
+    target = _invoke(db, service.get_snapshot, task_id, snapshot_id)
+    return _invoke(db, for_download, task_id, base_snapshot_id, target) if base_snapshot_id else target
 
 
 @router.get("/initial-delivery/{snapshot_id}")
@@ -433,6 +430,31 @@ def initial_delivery(
 
     _task(db, ws_id, task_id, user)
     return _invoke(db, checkout.read, task_id, snapshot_id)
+
+
+@router.post("/objects/batch")
+def download_objects(
+    ws_id: str, task_id: str, data: MissingObjectsRequest,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    from base64 import b64encode
+
+    task = _task(db, ws_id, task_id, user)
+    store = content.ObjectStore(task)
+    hashes = data.hashes
+    if not 1 <= len(hashes) <= 128 or len(set(hashes)) != len(hashes) or any(
+        not content.HASH.fullmatch(x) for x in hashes
+    ):
+        raise HTTPException(422, "Invalid digest batch")
+    try:
+        if store.host:
+            return store.execute("read_objects", hashes=hashes)
+        sizes = store.object_sizes(hashes)
+        if len(sizes) != len(hashes) or sum(sizes.values()) > 1024 * 1024:
+            raise HTTPException(422, "Invalid object batch")
+        return [{"sha256": h, "content": b64encode(store.read(h)).decode("ascii")} for h in hashes]
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(409, "文件内容已变化，请刷新任务版本。") from exc
 
 
 @router.post("/objects/missing")

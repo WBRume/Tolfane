@@ -1,0 +1,12 @@
+﻿version,t,candidate,failed,stats
+539ba337837cc5a918f4fc92c773e7d6eae248a2b6f7e044b229f03915a102bc,1798547439605,F1,test_normalized|test_space_sensitive,"2 failed, 33 passed in 2.86s"
+539ba337837cc5a918f4fc92c773e7d6eae248a2b6f7e044b229f03915a102bc,1798547443070,F2,test_normalized|test_case_sensitive,"2 failed, 33 passed in 2.84s"
+539ba337837cc5a918f4fc92c773e7d6eae248a2b6f7e044b229f03915a102bc,1798547446569,F3,test_space_sensitive|test_case_sensitive,"2 failed, 33 passed in 2.95s"
+07f5aaec652e05a5eda9b257ba697aeb0e677e65ab95778cba7ae68f8c95a329,1798547800151,F1,test_space_sensitive,"1 failed, 33 passed in 3.24s"
+07f5aaec652e05a5eda9b257ba697aeb0e677e65ab95778cba7ae68f8c95a329,1798547803739,F2,test_case_sensitive,"1 failed, 33 passed in 2.93s"
+9ab580bcb176787197176f0dd13b7fb89a65c51d1c378b5a3603fcf0af0a638a,1798548026880,F1,test_space_sensitive|test_normalized,"2 failed, 33 passed in 2.98s"
+9ab580bcb176787197176f0dd13b7fb89a65c51d1c378b5a3603fcf0af0a638a,1798548030091,F2,test_case_sensitive|test_normalized,"2 failed, 33 passed in 2.76s"
+9ab580bcb176787197176f0dd13b7fb89a65c51d1c378b5a3603fcf0af0a638a,1798548033410,F3,test_space_sensitive|test_case_sensitive,"2 failed, 33 passed in 2.79s"
+2c9fc18fd809ab4afc02c65911b3d7eec5cb6b9a7f3e23cba4273d3cfa814b9e,1798549435490,F1,,34 passed in 3.49s
+d7cc10f8717b0728efef5c0016f8757066096cad5b9d3e33b4cc7dda46e7a96f,1798549588664,F1,,35 passed in 3.27s
+fac79f832cf49f62a4787908e420de44a9759873b1d04f3037560d01779f025d,1798550496499,F1,,34 passed in 3.17s

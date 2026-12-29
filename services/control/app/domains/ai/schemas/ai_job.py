@@ -27,7 +27,7 @@ class AiJobResponse(JobSnapshotFields):
     result_json: dict[str, Any] | None = None
     error_message: str | None = None
     session_id: str | None = None
-    interrupt_kind: Literal["MANUAL", "ABNORMAL"] | None = None
+    interrupt_kind: Literal["MANUAL", "PROVIDER", "ABNORMAL"] | None = None
     interrupt_reason: str | None = None
     cancel_requested_at: datetime | None = None
     interrupted_by_id: str | None = None

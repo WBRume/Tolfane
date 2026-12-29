@@ -334,7 +334,8 @@ impl Collaboration {
             for old in arr(&previous["repositories"]) {
                 let new = repo(p, rid(old));
                 ensure!(
-                    old["base_commit_sha"] == new["base_commit_sha"]
+                    old["repository_id"] == new["repository_id"]
+                        && old["repo_url"] == new["repo_url"]
                         && old["rel_path"] == new["rel_path"]
                         && (!mapped || old["branch_name"] == new["branch_name"])
                         && dunce::canonicalize(s(&new["local_path"]))?

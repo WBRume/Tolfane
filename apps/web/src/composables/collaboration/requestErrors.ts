@@ -3,6 +3,11 @@ type RequestFailure = {
   response?: { status: number; data?: { detail?: { code?: string } } }
 }
 
+export function sessionChanged(error: unknown) {
+  const response = (error as RequestFailure | null)?.response
+  return response?.status === 409 && response.data?.detail?.code === 'SESSION_CHANGED'
+}
+
 export function taskBusy(error: unknown) {
   const response = (error as RequestFailure | null)?.response
   return response?.status === 409 && response.data?.detail?.code === 'TASK_BUSY'
@@ -20,6 +25,17 @@ export function connectionFailed(reason: unknown) {
   return error?.code === 'ERR_NETWORK' || /^error sending request for url\b/i.test(message)
 }
 
+// Only for reads and fenced operations with a stable operation ID. Never
+// reissue a permit, write to disk or repeat a rejected business decision.
+export async function retryTransport<T>(call: () => Promise<T>): Promise<T> {
+  try { return await call() }
+  catch (reason) {
+    if (!timedOut(reason) && !connectionFailed(reason)) throw reason
+    await new Promise(resolve => setTimeout(resolve, 250))
+    return call()
+  }
+}
+
 // Tauri rejects failed commands with a string. Map only known codes and
 // never render raw Git diagnostics, repository paths or serialized payloads.
 const localErrors = new Map([
@@ -30,11 +46,13 @@ const localErrors = new Map([
   ['COLLABORATION_MAPPING_CHECK_FAILED', 'mappingCheckFailed'],
   ['COLLABORATION_PERMIT_REQUIRED', 'grantExpired'],
   ['COLLABORATION_INVALID_PERMIT', 'grantRejected'],
+  ['COLLABORATION_LOCAL_HISTORY_CHANGED', 'localHistoryChanged'],
   ['COLLABORATION_DIRECTORY_IN_USE', 'directoryOccupied'],
 ])
 
 export function localErrorKey(reason: unknown) {
   const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+  if (/^fatal: (?:unable to connect to |unable to access |could not read from remote repository|could not resolve host)/im.test(message)) return 'gitUnavailable'
   const code = /^(?:Error: )?([A-Z][A-Z0-9_]+)(?=[:\s]|$)/.exec(message)?.[1]
   return code && localErrors.get(code)
 }

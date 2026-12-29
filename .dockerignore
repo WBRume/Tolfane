@@ -25,10 +25,6 @@
 !services/workspace-agent/src/**
 !services/workspace-agent/Cargo.toml
 !services/workspace-agent/build.rs
-!integrations
-!integrations/workspace-joint
-!integrations/workspace-joint/shell
-!integrations/workspace-joint/shell/**
 !services/control
 !services/control/requirements.txt
 !services/control/package*.json

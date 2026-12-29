@@ -10,14 +10,14 @@ vi.mock('@/composables/localRepoPreferences', () => ({
   loadLocalRepoMapping: async () => ({ local_path: 'G:/example' }),
 }))
 
-function setup() {
+function setup(head?: string) {
   vi.useFakeTimers()
   mocks.execute.mockResolvedValue({ ticket: 'unique' })
   mocks.get.mockResolvedValue({ data: { branch_heads: { main: 'abc' } } })
   const user = ref('A')
   const scope = effectScope()
   const reservation = scope.run(() => useCheckoutReservation(() => ({
-    user: user.value, workspace: 'ws', branch: 'main', repo: { id: 'r', repo_name: 'example', repo_url: 'url' },
+    user: user.value, head, workspace: 'ws', branch: 'main', repo: { id: 'r', repo_name: 'example', repo_url: 'url' },
   })))!
   return { scope, user, reservation }
 }
@@ -47,6 +47,19 @@ describe('one checkout per opt-in', () => {
     expect(mocks.get).not.toHaveBeenCalled()
     expect(mocks.execute).not.toHaveBeenCalled()
     scope.stop()
+  })
+  it('starts a known branch in parallel on immediate submit and checks the final server pin', async () => {
+    const head = 'a'.repeat(40), { scope, reservation } = setup(head)
+    reservation.setEnabled(true)
+    await nextTick()
+    reservation.submitting()
+    await vi.advanceTimersByTimeAsync(1)
+    const item = reservation.transfer()!
+    scope.stop()
+    expect(mocks.get).not.toHaveBeenCalled()
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(await item.take([{ repository_id: 'r', base_commit_sha: head, branch_name: 'main' }])).toBe('unique')
+    item.dispose()
   })
   it('discards the previous owner and rejects a moved tip', async () => {
     const { scope, user, reservation } = setup()

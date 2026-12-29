@@ -14,10 +14,8 @@ from .git import UpdateError
 KIND = "TASK_REPOSITORY_ADAPT"
 
 
-def _candidate_roots(task, operation_id, job_id):
-    directory = storage.directory(task, operation_id)
-    # Keep accepting already queued jobs created with the previous directory layout.
-    return directory / ("a-" + UUID(job_id).hex), directory / "adaptations" / job_id
+def _candidate_root(task, operation_id, job_id):
+    return storage.directory(task, operation_id) / ("a-" + UUID(job_id).hex)
 
 
 def _host_candidate(task, operation_id, job_id) -> dict:
@@ -43,7 +41,7 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
         for repo in plan["repositories"]:
             root = service.disk(task, candidate, "adapt_create", repo)
     else:
-        candidate_root = _candidate_roots(task, operation_id, attempt_id)[0]
+        candidate_root = _candidate_root(task, operation_id, attempt_id)
         candidate_root.mkdir(parents=True)
         for repo in plan["repositories"]:
             files.create_adaptation(service.stage(task, plan, repo), candidate_root / repo["rel_path"], repo["target"])
@@ -153,8 +151,8 @@ def _validated_root(task, plan, job):
     from pathlib import Path
 
     root = Path(job.context_json["candidate_root"]).resolve()
-    expected = {path.resolve() for path in _candidate_roots(task, plan["id"], job.id)}
-    if root not in expected or not root.is_dir():
+    expected = _candidate_root(task, plan["id"], job.id)
+    if root != expected.resolve() or expected.is_symlink() or not root.is_dir():
         raise UpdateError("候选代码目录不存在或与适配请求不一致。")
     return str(root)
 

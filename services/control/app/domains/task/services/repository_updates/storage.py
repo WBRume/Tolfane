@@ -49,7 +49,7 @@ def save(db, task, plan: dict):
     root = directory(task, plan["id"])
     root.mkdir(parents=True, exist_ok=True)
     write_json(str(root / "update.json"), plan)
-    pointer = {key: plan.get(key) for key in ("id", "state", "version", "job_id", "error")}
+    pointer = {key: plan.get(key) for key in ("id", "state", "version", "job_id", "error", "automatic")}
     task.task_meta_json = {**(task.task_meta_json or {}), "repository_update": pointer}
     publish(db, task, pointer)
 

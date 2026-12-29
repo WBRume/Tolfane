@@ -18,9 +18,9 @@ async fn fixture() -> (tempfile::TempDir, Node, String, Client) {
 }
 
 #[tokio::test]
-async fn management_and_tool_tokens_never_interchange() {
+async fn management_token_is_the_only_node_credential() {
     let (_dir, n, base, http) = fixture().await;
-    for key in [&n.cfg.joint_token, "", "invalid"] {
+    for key in ["", "invalid"] {
         assert_eq!(
             http.get(format!("{base}/health"))
                 .bearer_auth(key)
@@ -35,7 +35,7 @@ async fn management_and_tool_tokens_never_interchange() {
         assert_eq!(
             http.post(format!("{base}/{path}"))
                 .json(&json!({}))
-                .bearer_auth(&n.cfg.token)
+                .bearer_auth("invalid")
                 .send()
                 .await
                 .unwrap()
@@ -43,6 +43,16 @@ async fn management_and_tool_tokens_never_interchange() {
             401
         );
     }
+    assert_eq!(
+        http.post(format!("{base}/joint/exec"))
+            .json(&json!({}))
+            .bearer_auth(&n.cfg.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
     let raw = "https://secret:password@example.test";
     let bad=http.post(format!("{base}/operations")).bearer_auth(&n.cfg.token).json(&json!({"id":Uuid::new_v4(),"node":n.id,"command":{"op":"workspace.create","params":{"bogus":raw}}})).send().await.unwrap();
     assert_eq!(bad.status(), 422);

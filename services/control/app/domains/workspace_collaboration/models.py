@@ -123,6 +123,22 @@ class CollaborationOperation(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
 
+class CollaborationPerformance(Base):
+    """Durable phase timings for the collaboration critical path."""
+
+    __tablename__ = "task_collaboration_performance"
+    __table_args__ = (Index("ix_collaboration_performance_trace", "task_id", "trace_id", "created_at"),)
+
+    id = Column(String(36), primary_key=True)
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    trace_id = Column(String(128), nullable=False)
+    stage = Column(String(64), nullable=False)
+    duration_ms = Column(Integer, nullable=False)
+    outcome = Column(String(24), nullable=False, default="ok")
+    metadata_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
 class CollaborationHandoff(Base):
     __tablename__ = "task_collaboration_handoffs"
     __table_args__ = (

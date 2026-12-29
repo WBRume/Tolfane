@@ -186,12 +186,12 @@
   },
   "task.collaboration": {
     "task_id": "str",
-    "action": "bind|capture|capture_initial|committed|checkpoint|workspace_review|tracked|apply|attach_content|record|has|describe|validate|input_journals|read_journal|write_journal",
+    "action": "read_objects|bind|capture|capture_initial|committed|checkpoint|workspace_review|tracked|apply|attach_content|record|has|describe|validate|input_journals|read_journal|write_journal",
     "data": "dict"
   },
   "task.joint": {
     "task_id": "str",
-    "action": "reserve|hold|grant_read|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
+    "action": "reserve|hold|targets|reanchor|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
     "data": "dict"
   }
 }

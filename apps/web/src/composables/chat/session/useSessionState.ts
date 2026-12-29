@@ -144,7 +144,13 @@ export function useSessionState(options: {
     const signal = getAbortSignal()
     const stillCurrent = () => !signal?.aborted && currentTaskId() === taskId && sessionStateKeyFor(taskId) === key
     const unconfirmed = options.submissions.unconfirmedKeys()
-    const requestedKeys = [...new Set([...unconfirmed, ...options.messages.pendingConfirmationKeys()])]
+    // After a task switch the server only includes the active receipt and
+    // explicitly requested IDs. A previously executing turn may have completed
+    // off-screen. Refresh it without making it eligible for resubmission.
+    const inFlight = options.submissions.current()
+      .filter(row => row.task_id === taskId && ['PREPARING', 'EXECUTING'].includes(row.status))
+      .map(row => row.client_message_id)
+    const requestedKeys = [...new Set([...unconfirmed, ...inFlight, ...options.messages.pendingConfirmationKeys()])]
     const jobCursor = options.jobs.snapshotCursor()
     const messagesAtRequest = options.messages.captureIdentitySnapshot()
     const flight = (async (): Promise<boolean> => {

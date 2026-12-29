@@ -64,7 +64,7 @@ export function collaborationPresentation(c: CollaborationContext) {
   const joint = c.state?.joint
   const jointReviewStatus = joint?.expert?.status || joint?.status || ''
   const jointHasVisible = Boolean(
-    joint && (joint.expert || joint.delivery || (joint.status !== 'verified' && joint.status !== 'pending')),
+    joint && (joint.expert || joint.delivery || !['verified', 'pending', 'interrupted'].includes(joint.status)),
   )
   const jointNeedsAttention = Boolean(
     joint && (

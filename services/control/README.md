@@ -64,7 +64,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 | Agent | 准备工作 | 环境配置 |
 | --- | --- | --- |
 | Claude Code | 在运行 Tolfane 后端的机器安装并完成登录或 API 授权，确认运行账号能执行 CLI | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
-| OpenCode | 启动可访问的 OpenCode 服务，配置可用模型；启用多人并行开发协同时还需部署 `workspace-joint` 插件，见[并行开发协同与 OpenCode 插件部署](#并行开发协同与-opencode-插件部署) | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
+| OpenCode | 启动可访问的 OpenCode 服务并配置模型、MCP、RAG 与网络策略。平台只传入任务工作树路径 | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
 | DSH | 准备可访问的 DSH 服务与可用模型 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
 
 模板中的 OpenCode / DSH 地址分别为 `http://127.0.0.1:4097`、`http://127.0.0.1:3080`，需改成实际地址。地址必须能从后端进程访问；容器内的 `127.0.0.1` 指向容器自身。
@@ -148,9 +148,9 @@ LOCAL_RESOURCES_ALLOWED_NETWORKS=<允许访问的客户端网段>
 
 控制面负责用户、任务、编排和审批。节点独占 Git、工作树、快照、协同对象和原件。控制面临时接收文件使用 `WORKSPACE_TRANSFER_TEMP_DIR`，该目录须允许 API 服务账号写入。配置 `WORKSPACE_HIBERNATE_ENABLED` 和 `WORKSPACE_HIBERNATE_IDLE_HOURS` 可让后台作业回收空闲任务。
 
-### 并行开发协同与 OpenCode 插件部署
+### 并行开发协同
 
-[联合开发部署要求](../workspace-agent/README.md#opencode-联合开发)包括 XFS 实盘检查、非特权 systemd 服务、静态命令包装器和单独插件凭证。插件只处理联合任务目录。控制面打开会话前检查插件状态，未激活时拒绝执行。用户在同一工作区启动多个任务即可进入联合开发。每个任务自己的写入单独记录，本地协同只接收该任务获准交付的版本。
+[联合开发部署要求](../workspace-agent/README.md#opencode-联合开发)只包括 XFS 工作树和普通管理凭证。平台不安装或检查 OpenCode 插件，不接管 Agent 工具，也不控制 Agent 网络或容器网络。用户在同一工作区启动多个任务后，节点为每个任务准备独立工作树，在轮次结束时核对写集、基线和交付许可。本地协同只接收该任务获准交付的版本。
 
 普通工作树和 XFS 可分别运行下列控制面集成测试。测试会为每个用例启动临时 Rust 节点，Linux 的 XFS 测试还需指定 `TEST_XFS_ROOT`。
 
@@ -207,7 +207,7 @@ npm run contracts
 
 默认检查不改源码，不启用不安全自动修复。`F401` 仍报告但不自动删除导入，避免破坏 ORM 注册或插件加载；公开导出使用 `__all__` 或显式重导出。局部例外用带规则编号和原因的 `# noqa: CODE`，不用整文件统一忽略。
 
-日常先检查具体文件、查看修复差异，再运行相关测试；提交前执行上面的全量检查。GitHub Actions 的 `Source quality` 工作流检查 Ruff、格式和文件行数。
+日常先检查具体文件、查看修复差异，再运行相关测试。提交前在本地执行上面的全量检查。GitHub Actions 仅检查单文件行数上限。
 
 ### 单文件行数
 
@@ -241,6 +241,6 @@ Celery 与计划调度尚未实现，也未安装相应依赖。接入时需要�
 | 跨域请求被拒绝 | `CORS_ORIGINS` 是否包含实际前端来源 |
 | 新的环境配置没有生效 | 是否重启服务；Docker 是否重新创建容器；系统配置是否已有覆盖值 |
 | 搜索没有结果 | 搜索是否开启、回填状态、Redis；使用 ES 时再检查索引和向量配置 |
-| 联合开发报插件不可用或节点未配置 | 检查 OpenCode `plugins` 配置与 `WORKSPACE_JOINT_URL` / `WORKSPACE_JOINT_CREDENTIAL`、`bash` 执行权限，以及节点 `xfs_reflink` + `WORKSPACE_JOINT_TOKEN` 配置 |
+| 联合开发无法开始或交付被挂起 | 检查任务工作树、节点管理凭证、XFS Reflink 能力、输入快照和交付评估结果。模型、MCP、RAG 与网络问题在 OpenCode 部署侧排查 |
 
 默认日志在 `services/control/logs/app/application.log`，Agent 会话日志在 `services/control/logs/ai_sessions/`；可通过 `LOG_DIR` / `AI_SESSION_LOG_DIR` 调整。

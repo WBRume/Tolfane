@@ -23,6 +23,7 @@ from app.agents.errors import (
     AgentError,
     AgentExecutionDetached,
     AgentPromptRejectedError,
+    AgentProviderUnavailableError,
     AgentSteeringClosedError,
     AgentSteeringRejectedError,
     AgentTimeoutError,
@@ -229,6 +230,8 @@ class ExecutionMonitor:
 
     async def ensure_submitted(self):
         phase = self.checkpoint["phase"]
+        if phase == "rejected":
+            return self.rejected_result()
         if phase == "submitted":
             return None
         if time.time() >= self.checkpoint["deadline"]:
@@ -246,6 +249,15 @@ class ExecutionMonitor:
         await self.save()  # Intent + stable input ID must commit before POST.
         try:
             await self.adapter._send_prompt(self.session_id, self.request)
+        except AgentProviderUnavailableError as exc:
+            # A restart must see the same terminal decision, even if the task
+            # transaction has not yet recorded the recoverable interruption.
+            self.checkpoint.update(
+                phase="rejected", rejection_message=str(exc), rejection_code=exc.failure_code,
+                provider_status=exc.status_code, retry_after_seconds=exc.retry_after_seconds,
+            )
+            await self.save()
+            raise
         except AgentPromptRejectedError as exc:
             self.checkpoint.update(phase="rejected", rejection_message=str(exc))
             await self.save()
@@ -255,6 +267,12 @@ class ExecutionMonitor:
         return None
 
     def rejected_result(self) -> dict:
+        if self.checkpoint.get("rejection_code") == "PROVIDER_UNAVAILABLE":
+            raise AgentProviderUnavailableError(
+                self.checkpoint["rejection_message"],
+                status_code=self.checkpoint.get("provider_status"),
+                retry_after_seconds=self.checkpoint.get("retry_after_seconds"),
+            )
         return {
             "success": False,
             "finish_reason": "input_rejected",

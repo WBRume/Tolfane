@@ -19,7 +19,7 @@ use std::{
 use workspace_core::{absolute, child, sha};
 
 mod fresh;
-pub(crate) use fresh::{untouched, Fresh};
+pub(crate) use fresh::{author_upper, untouched, Fresh};
 
 const VIEWS: &str = "overlay";
 #[derive(Serialize, Deserialize, Clone)]
@@ -244,6 +244,15 @@ fn discard(state: &Path) -> Result<()> {
     Ok(())
 }
 pub fn attach(node: &Node, path: &Path, source: &Path) -> Result<()> {
+    attach_with(node, path, source, |_| Ok(()))
+}
+
+pub(crate) fn attach_with(
+    node: &Node,
+    path: &Path,
+    source: &Path,
+    seed: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let v = View {
         path: relative(node, path)?,
         lower: relative(node, source)?,
@@ -267,6 +276,9 @@ pub fn attach(node: &Node, path: &Path, source: &Path) -> Result<()> {
         );
         fs::copy(entry.path(), upper.join(".git"))?;
     }
+    // Seed the private XFS upper before mounting. FICLONE cannot cross
+    // the device boundary from XFS into an already mounted overlay.
+    seed(&upper)?;
     node.put(VIEWS, &v.path, &serde_json::to_value(&v)?)?;
     request(node, &v, true)?;
     fresh::remember(node, &v);

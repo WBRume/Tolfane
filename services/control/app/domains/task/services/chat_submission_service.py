@@ -49,11 +49,11 @@ PRE_INPUT_CLIENT_ID_PREFIX = "pre-input:"
 MAX_CLIENT_MESSAGE_ID_LENGTH = 128
 _RECOVERY_PAGE_SIZE = 100
 
-# PREPARING → {EXECUTING, FAILED}; EXECUTING → {SUCCEEDED, FAILED}.  Terminal
+# PREPARING → {EXECUTING, FAILED}; EXECUTING → {SUCCEEDED, INTERRUPTED, FAILED}.  Terminal
 # states are final; the fallback reconciler re-validates before converging.
 _ALLOWED_TRANSITIONS = {
     "PREPARING": {"EXECUTING", "FAILED"},
-    "EXECUTING": {"SUCCEEDED", "FAILED"},
+    "EXECUTING": {"SUCCEEDED", "INTERRUPTED", "FAILED"},
 }
 
 
@@ -409,7 +409,7 @@ def _transition(db, row, target_status, *, error_message=None, message=None, job
         row.chat_message_id = message["id"]
     row.status = target_status
     row.version = int(row.version or 1) + 1
-    if target_status in {"FAILED", "SUCCEEDED"}:
+    if target_status in {"FAILED", "SUCCEEDED", "INTERRUPTED"}:
         row.active_task_id = None
     if error_message is not None:
         row.error_message = error_message
@@ -536,6 +536,11 @@ def _publish_knowledge(db, task, job, row):
 
 
 def _finish_submission(db, task, row, job, *, success: bool):
+    # A provider rejection is terminal for this transport receipt. It never
+    # publishes knowledge or converts a recoverable session to a send failure.
+    if not success and job and job.interrupt_kind == "PROVIDER":
+        _transition(db, row, "INTERRUPTED")
+        return
     _transition(
         db,
         row,
@@ -576,11 +581,11 @@ def _recover_execution_status(db, task, receipt, job):
             return
         from app.domains.task.services.task_confirmation_service import round_finished_trigger
 
-        trigger = (
-            round_finished_trigger(db, task, job)
-            if job.status == AiJobStatus.SUCCESS
-            else sm.Trigger.EXECUTION_INTERRUPTED
-        )
+        trigger = sm.Trigger.EXECUTION_INTERRUPTED
+        if job.status == AiJobStatus.SUCCESS:
+            trigger = round_finished_trigger(db, task, job)
+        elif job.interrupt_kind == "PROVIDER":
+            trigger = sm.Trigger.PROVIDER_UNAVAILABLE
         sm.execution_event(
             db,
             task,

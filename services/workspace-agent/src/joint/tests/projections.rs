@@ -114,13 +114,6 @@ fn all_languages_and_permutations() -> Result<()> {
                 .0,
                 joint
             );
-            assert_eq!(
-                layer
-                    .extract(&mut author("C"), &body(&base), &body(&joint))
-                    .context(path)?
-                    .body,
-                body(&changes[c])
-            );
             layer.apply("C", &body(&changes[c]), None)?;
             assert_eq!(layer.value, body(&joint));
         }
@@ -259,12 +252,6 @@ fn nested_rounding_and_conditional_operand_keep_identity() -> Result<()> {
                 );
             }
             let id = actor.to_string();
-            assert_eq!(
-                layer
-                    .extract(&mut author(&id), &body(&base), &body(&expected))?
-                    .body,
-                body(&independent)
-            );
             layer.apply(&id, &body(&independent), None)?;
             assert_eq!(layer.value, body(&expected));
         }
@@ -286,28 +273,15 @@ fn expert_third_party_wrapper_is_not_transferred_or_erased() -> Result<()> {
             base.replace("n + 1", "Math.max(0, n) + 1"),
         ),
     ]);
-    syntax::prove_rows("price.ts", base, &rows, current)?;
-    let out = syntax::projections("price.ts", base, current, &rows, "counter", &proposal)?;
+    let mut candidates = rows;
+    candidates.insert(
+        "counter".into(),
+        candidates["counter"].replace("* 2", "* 3"),
+    );
+    let (result, out) = syntax::decision("price.ts", base, &candidates, "counter")?;
+    assert_eq!(result, proposal);
     assert_eq!(out["factor"], base);
     assert_eq!(out["wrap"], wrapped);
-    assert_eq!(out["counter"], rows["counter"].replace("* 2", "* 3"));
-    assert!(syntax::projections(
-        "price.ts",
-        base,
-        current,
-        &rows,
-        "counter",
-        "return opaque(x)"
-    )
-    .is_err());
-    assert!(syntax::projections(
-        "price.ts",
-        base,
-        current,
-        &rows,
-        "counter",
-        "return { delay: x, attempt: n }"
-    )
-    .is_err());
+    assert_eq!(out["counter"], candidates["counter"]);
     Ok(())
 }

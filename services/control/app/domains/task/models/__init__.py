@@ -26,3 +26,4 @@ from app.domains.task.models import task_event_outbox as _task_event_outbox_mode
 from app.domains.task.models import task_repository as _task_repo_models  # noqa: F401
 from app.domains.task.models import task_status_event as _task_status_event_models  # noqa: F401
 from app.domains.task.models import test_result as _test_result_models  # noqa: F401
+from app.domains.workspace_collaboration import models as _workspace_collaboration_models  # noqa: F401

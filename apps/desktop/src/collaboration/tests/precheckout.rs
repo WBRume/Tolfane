@@ -106,6 +106,56 @@ fn different_head_only_supplies_objects_and_partial_index_is_untouched() -> Resu
 }
 
 #[test]
+fn task_repository_supplies_unpublished_baseline_without_touching_dirty_source() -> Result<()> {
+    use crate::collaboration::precheckout::Worktree;
+    use crate::git::git;
+
+    let t = tempfile::tempdir()?;
+    let (c, mut p) = fixture(t.path())?;
+    let source = t.path().join("api");
+    let task_repo = t.path().join("task.git");
+    fs::create_dir_all(&task_repo)?;
+    git(&task_repo, &["init", "--bare"])?;
+
+    let peer = t.path().join("peer");
+    git(
+        t.path(),
+        &[
+            "clone",
+            "--",
+            &source.to_string_lossy(),
+            &peer.to_string_lossy(),
+        ],
+    )?;
+    fs::write(peer.join("a.txt"), "task baseline\n")?;
+    git(&peer, &["add", "a.txt"])?;
+    git(&peer, &["commit", "-m", "task baseline"])?;
+    let task_head = git(&peer, &["rev-parse", "HEAD"])?;
+    git(
+        &peer,
+        &["remote", "add", "task", &task_repo.to_string_lossy()],
+    )?;
+    git(&peer, &["push", "task", "HEAD:task-baseline"])?;
+
+    fs::write(source.join("local.txt"), "keep me\n")?;
+    p["repositories"][0]["configured_git_url"] = json!("https://example.invalid/api.git");
+    p["repositories"][0]["repo_url"] = json!(task_repo.to_string_lossy());
+    p["repositories"][0]["base_commit_sha"] = json!(task_head.clone());
+    let row = &p["repositories"][0];
+    let tree = Worktree::create(&source, row, "task-baseline")?;
+    let root = tree.publish();
+    assert_eq!(git(&root, &["rev-parse", "HEAD"])?, task_head);
+    assert_eq!(fs::read_to_string(source.join("local.txt"))?, "keep me\n");
+    git(
+        &source,
+        &["worktree", "remove", "--", &root.to_string_lossy()],
+    )?;
+    assert!(!root.exists());
+    drop(c);
+    Ok(())
+}
+
+#[test]
 fn remote_repointed_during_clean_checkout_invalidates_ticket() -> Result<()> {
     let t = tempfile::tempdir()?;
     let (mut c, p) = fixture(t.path())?;

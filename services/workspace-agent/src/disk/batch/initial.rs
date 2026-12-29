@@ -4,13 +4,21 @@
 use super::*;
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
-pub(super) struct Initial {
+pub(in crate::disk) struct Initial {
     root: PathBuf,
     pub(super) writer: parking_lot::Mutex<pack::Writer>,
     seen: parking_lot::Mutex<BTreeSet<String>>,
 }
 
 impl Initial {
+    pub(in crate::disk) fn seed(
+        &self,
+        t: &Task,
+        frozen: &pack::Frozen,
+        sizes: &BTreeMap<String, u64>,
+    ) -> Result<bool> {
+        self.writer.lock().seed(&self.root, t, frozen, sizes)
+    }
     fn reserve(&self, hash: &blobs::Hashes) -> Result<Option<PathBuf>> {
         blobs::check_hash(&hash.raw)?;
         if !self.seen.lock().insert(hash.raw.clone()) {
@@ -24,6 +32,8 @@ impl Initial {
     }
     pub(super) fn place(&self, file: NamedTempFile, hash: &blobs::Hashes) -> Result<()> {
         if let Some(path) = self.reserve(hash)? {
+            fs::create_dir_all(path.parent().context("missing shard")?)?;
+            file.as_file().sync_all()?;
             file.persist_noclobber(path)?;
         }
         Ok(())
@@ -35,7 +45,20 @@ impl Initial {
         Ok(())
     }
     pub(super) fn seal(&self, t: &Task) -> Result<()> {
-        self.writer.lock().seal(&self.root, t)
+        self.writer.lock().seal(&self.root, t)?;
+        // The data file, loose blobs and SQLite transaction have each
+        // synced their own file descriptor. Persist only this task's
+        // directory entries, even if other tasks are writing to the volume.
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                fs::File::open(absolute(&entry.path())?)?.sync_all()?;
+            }
+        }
+        for path in [&self.root, self.root.parent().context("missing staging")?] {
+            fs::File::open(path)?.sync_all()?;
+        }
+        Ok(())
     }
     pub(super) fn publish(&self, t: &Task) -> Result<()> {
         use std::ffi::CString;
@@ -56,21 +79,22 @@ impl Initial {
         if rc != 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // Both sides of renameat2 must be durable before the manifest.
+        let dest = blobs::private_root(t)?;
+        fs::File::open(self.root.parent().context("missing staging")?)?.sync_all()?;
+        for parent in dest.ancestors().skip(1) {
+            fs::File::open(absolute(parent)?)?.sync_all()?;
+            if parent == t.node.root {
+                break;
+            }
+        }
         *t.node.last_pack.lock() = Some(t.id.to_owned());
         Ok(())
     }
 }
 impl Batch {
-    pub(in crate::disk) fn seed(
-        &self,
-        t: &Task,
-        frozen: &pack::Frozen,
-        sizes: &BTreeMap<String, u64>,
-    ) -> Result<bool> {
-        let Some(tree) = &self.initial else {
-            return Ok(false);
-        };
-        tree.writer.lock().seed(&tree.root, t, frozen, sizes)
+    pub(in crate::disk) fn builder(&self) -> Option<std::sync::Arc<Initial>> {
+        self.initial.clone()
     }
     pub(in crate::disk) fn start_initial(&mut self, t: &Task) -> Result<()> {
         let Some(volume) = &self.volume else {
@@ -88,14 +112,11 @@ impl Batch {
         );
         let root = child(&self.staging, "initial")?;
         fs::create_dir(&root)?;
-        for i in 0..256 {
-            fs::create_dir(root.join(format!("{i:02x}")))?;
-        }
-        self.initial = Some(Initial {
+        self.initial = Some(std::sync::Arc::new(Initial {
             writer: parking_lot::Mutex::new(pack::Writer::new(&root)?),
             root,
             seen: Default::default(),
-        });
+        }));
         Ok(())
     }
     pub(in crate::disk) fn small(

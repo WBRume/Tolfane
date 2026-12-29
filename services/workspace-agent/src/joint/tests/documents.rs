@@ -15,60 +15,38 @@ fn contributor(id: &str) -> Author {
         ..author(id)
     }
 }
-fn add(layer: &mut compose::Layer, who: &str, value: &str) -> Result<compose::Projection> {
-    let p = layer.extract(&mut contributor(who), &None, &md(value))?;
-    layer.apply(who, &p.body, p.positions.as_ref())?;
-    Ok(p)
-}
 #[test]
 fn shared_title_distinct_chapters_and_withdrawal() -> Result<()> {
     let mut layer = compose::Layer::new(DOC, None)?;
-    let a = add(&mut layer, "a", A)?;
-    assert_eq!(a.body, md(A));
-    let b = add(&mut layer, "b", &format!("{A}{B}"))?;
-    assert_eq!(b.body, md(B));
-    let c = add(&mut layer, "c", &format!("{A}{C}{B}"))?;
-    assert_eq!(c.body, md(C));
-    assert_eq!(layer.value, md(&format!("{A}{C}{B}")));
-    let fixed = B.replace("14", "7");
-    let update = layer.extract(
-        &mut contributor("b"),
-        &b.body,
-        &md(&format!("{A}{C}{fixed}")),
-    )?;
-    assert_eq!(update.body, md(&fixed));
+    for (i, (name, text)) in [("a", A), ("b", B), ("c", C)].iter().enumerate() {
+        layer.apply(name, &md(text), Some(&vec![i as u64 + 1]))?;
+    }
+    assert_eq!(layer.value, md(&format!("{A}{B}{C}")));
     let mut remaining = compose::Layer::new(DOC, None)?;
-    remaining.apply("b", &update.body, update.positions.as_ref())?;
-    remaining.apply("a", &a.body, a.positions.as_ref())?;
-    assert_eq!(remaining.value, md(&format!("{A}{fixed}")));
+    remaining.apply("b", &md(B), Some(&vec![2]))?;
+    remaining.apply("a", &md(A), Some(&vec![1]))?;
+    assert_eq!(remaining.value, md(&format!("{A}{B}")));
     Ok(())
 }
 #[test]
-fn sections_fences_copy_and_title_validation() -> Result<()> {
-    let mut layer = compose::Layer::new(DOC, None)?;
-    add(&mut layer, "a", A)?;
+fn sections_fences_and_title_validation() -> Result<()> {
     for attempt in [
-        B.to_owned(),
-        format!("{A}{A}"),
-        format!("{A}\n## 期限\n改写\n"),
-        format!("{A}\n~~~\n## 运费"),
-        format!("{A}{}", A.replace("期限", "细则")),
+        body(B),
+        md(&format!("{A}{A}")),
+        md(&format!("{A}\n~~~\n## 运费")),
     ] {
-        assert!(
-            layer
-                .extract(&mut contributor("b"), &None, &md(&attempt))
-                .is_err(),
-            "{attempt}"
-        );
+        assert!(document::independent(&contributor("b"), &None, &attempt).is_err());
     }
-    assert!(layer
-        .extract(&mut contributor("b"), &None, &body(&format!("# X\n{A}{B}")))
-        .is_err());
     let first = "\n## 费用\n|商品|价格|\n|---|---|\n|衣服|29|\n~~~md\n## 示例\n~~~\n";
+    assert_eq!(
+        document::independent(&contributor("a"), &None, &md(first))?,
+        Some(vec![STEP])
+    );
     let mut layer = compose::Layer::new(DOC, None)?;
-    add(&mut layer, "a", first)?;
-    add(&mut layer, "b", &format!("{first}{B}"))?;
-    assert_eq!(layer.chapters.unwrap().parts.len(), 2);
+    layer.apply("a", &md(A), Some(&vec![1]))?;
+    assert!(layer
+        .apply("b", &body(&format!("# X\n{B}")), Some(&vec![2]))
+        .is_err());
     let parts = editorial::sections(
         &editorial::Part::default(),
         "# 售后\n## 期限\n### 线上\n7天\n### 线下\n14天\n",
@@ -79,18 +57,24 @@ fn sections_fences_copy_and_title_validation() -> Result<()> {
 }
 #[test]
 fn proposals_are_separate_read_only_observers_cannot_rewrite() -> Result<()> {
-    let mut layer = compose::Layer::new(DOC, None)?;
-    add(&mut layer, "a", A)?;
+    let (_dir, node) = setup()?;
     let mut members = [contributor("a"), contributor("b"), contributor("c")];
-    for (i, days, tail) in [(1, "6", B), (2, "8", "")] {
-        let p = layer.extract(
-            &mut members[i],
-            &None,
-            &md(&format!("{}{tail}", A.replace('7', days))),
-        )?;
-        assert_eq!(p.expected, md(&format!("{A}{tail}")));
-        assert_eq!(p.body, if tail.is_empty() { None } else { md(tail) });
+    let empty = Inventory::new();
+    let hash = digest(&empty);
+    node.put("joint.anchor", &hash, &json!(empty))?;
+    for (i, days, tail) in [(0, "7", ""), (1, "6", B), (2, "8", "")] {
+        let m = &mut members[i];
+        m.base = hash.clone();
+        let body = md(&format!("{}{tail}", A.replace('7', days)));
+        m.delta
+            .insert(DOC.into(), trees::seal(&node, &m.id, &body)?);
+        m.positions
+            .insert(DOC.into(), document::independent(m, &None, &body)?.unwrap());
     }
+    document::drafts(&node, &mut members)?;
+    let mut layer = compose::Layer::new(DOC, None)?;
+    layer.apply("a", &md(A), Some(&vec![1]))?;
+    layer.apply("b", &md(B), Some(&vec![2]))?;
     let items = editorial::parts(&members, &Map::from([(DOC.into(), layer)]))?;
     let issues = editorial::proposals(&members, &items)?;
     let issue = &issues[0];
@@ -110,19 +94,12 @@ fn existing_markdown_uses_rows_and_binary_is_exclusive() -> Result<()> {
     let base = md(&format!("{A}{B}"));
     let mut layer = compose::Layer::new(DOC, base.clone())?;
     let edited = format!("{}{B}", A.replace('7', "14"));
-    let p = layer.extract(&mut author("a"), &base, &md(&edited))?;
-    layer.apply("a", &p.body, p.positions.as_ref())?;
-    assert_eq!(
-        layer
-            .extract(&mut author("b"), &base, &md(&format!("{edited}{C}")))?
-            .body,
-        md(&format!("{A}{B}{C}"))
-    );
+    layer.apply("a", &md(&edited), None)?;
+    layer.apply("b", &md(&format!("{A}{B}{C}")), None)?;
+    assert_eq!(layer.value, md(&format!("{edited}{C}")));
     let mut binary = compose::Layer::new("a.docx", None)?;
     binary.apply("a", &body("PK\0x"), None)?;
-    assert!(binary
-        .extract(&mut author("b"), &None, &body("PK\0b"))
-        .is_err());
+    assert!(binary.apply("b", &body("PK\0b"), None).is_err());
     Ok(())
 }
 #[test]
@@ -203,11 +180,10 @@ fn repository_free_coauthoring_checkpoint_and_version_fence() -> Result<()> {
             &json!({"session":name,"epoch":1,"job":"first"}),
         )?;
     }
-    lab.write("a", DOC, &format!("{TITLE}{A}"))?;
-    lab.read("b", DOC)?;
-    lab.write("b", DOC, &format!("{TITLE}{A}{B}"))?;
-    lab.read("c", DOC)?;
-    lab.write("c", DOC, &format!("{TITLE}{A}{C}{B}"))?;
+    for (id, section) in [("a", A), ("b", B), ("c", C)] {
+        lab.write(id, DOC, &format!("{TITLE}{section}"))?;
+        checkpoint(&lab.node, id, &json!({"epoch":1,"job":"first"}))?;
+    }
     let preview = dispatch(
         &lab.node,
         "a",
@@ -215,7 +191,7 @@ fn repository_free_coauthoring_checkpoint_and_version_fence() -> Result<()> {
         &json!({"key":DOC,"workspace":"space"}),
     )?;
     assert_eq!(preview["status"], "writing");
-    assert_eq!(preview["text"], format!("{TITLE}{A}{C}{B}"));
+    assert_eq!(preview["text"], format!("{TITLE}{A}{B}{C}"));
     assert!(dispatch(
         &lab.node,
         "a",
@@ -239,6 +215,6 @@ fn repository_free_coauthoring_checkpoint_and_version_fence() -> Result<()> {
         );
     }
     withdraw(&lab.node, "c")?;
-    assert_eq!(lab.read("b", DOC)?, format!("{TITLE}{A}{B}"));
+    assert_eq!(lab.read("b", DOC)?, format!("{TITLE}{B}"));
     Ok(())
 }
