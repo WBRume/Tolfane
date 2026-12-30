@@ -6,6 +6,8 @@ from time import perf_counter_ns, thread_time_ns
 
 from app.core.logging import get_logger
 
+from . import metrics
+
 try:
     import resource
 except ImportError:  # Windows
@@ -48,10 +50,14 @@ def measure(task_id: str, operation: str):
         ok = True
     finally:
         _active.reset(token)
+        context = metrics.current_trace()
         _log.bind(
             task_id=task_id,
             operation=operation,
             ok=ok,
+            trace_id=context["trace_id"],
+            operation_id=context["operation_id"],
+            parent_op_id=context["parent_op_id"],
             permit_ms=trace["ms"],
             elapsed_ms=round((perf_counter_ns() - started) / 1e6, 2),
             worker_cpu_ms=trace.get("cpu", 0),

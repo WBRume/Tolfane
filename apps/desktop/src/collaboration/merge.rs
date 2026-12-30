@@ -132,10 +132,7 @@ impl Collaboration {
             let mut names = BTreeSet::new();
             let previous = files_of(repo(base, rid(r)));
             let mut index = None;
-            ensure!(
-                r["files"].is_array() && arr(&r["files"]).len() <= 100000,
-                "COLLABORATION_SNAPSHOT_LIMIT"
-            );
+            ensure!(r["files"].is_array(), "COLLABORATION_SNAPSHOT_LIMIT");
             for f in arr(&r["files"]) {
                 let name = scan::safe(s(&f["path"]))?;
                 ensure!(

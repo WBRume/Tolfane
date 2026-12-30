@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -87,6 +88,35 @@ class CollaborationManifest(Base):
     task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     content_digest = Column(String(64), primary_key=True)
     repositories_zstd = Column(LargeBinary, nullable=False)
+
+
+class CollaborationTreePage(Base):
+    """One compressed V3 version-tree page, content-addressed by page hash."""
+
+    __tablename__ = "task_collaboration_tree_pages"
+    __table_args__ = (Index("ix_collaboration_tree_page_hash", "task_id", "tree_root", "page_hash"),)
+
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    tree_root = Column(String(64), primary_key=True)
+    page_index = Column(Integer, primary_key=True)
+    page_hash = Column(String(64), nullable=False)
+    first_path = Column(String(1024), nullable=False)
+    last_path = Column(String(1024), nullable=False)
+    entry_count = Column(Integer, nullable=False)
+    total_bytes = Column(BigInteger, nullable=False)
+    entries_zstd = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class CollaborationTreeRoot(Base):
+    """Repository tree roots and page summaries for one immutable inventory."""
+
+    __tablename__ = "task_collaboration_tree_roots"
+
+    task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    content_digest = Column(String(64), primary_key=True)
+    protocol_version = Column(Integer, nullable=False, default=3)
+    repositories_meta_json = Column(JSON, nullable=False)
 
 
 class CollaborationSnapshot(Base):

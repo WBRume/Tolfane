@@ -2,9 +2,10 @@
 //! without host capabilities or a network listener. Its protocol cannot select
 //! a device, flags, upper directory, mount point outside the task or filesystem.
 use crate::Node;
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     ffi::CString,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
@@ -19,15 +20,35 @@ use std::{
 use workspace_core::{absolute, child, sha};
 
 mod fresh;
-pub(crate) use fresh::{author_upper, untouched, Fresh};
+#[allow(unused_imports)]
+pub(crate) use fresh::{author_upper, author_upper_chain, untouched, Fresh};
 
 const VIEWS: &str = "overlay";
-#[derive(Serialize, Deserialize, Clone)]
+const PINS: &str = "joint.pins";
+/// One base layer, at most four bounded deltas and one dependency layer.
+const MAX_LOWERS: usize = 6;
+/// Hard bound on delta layers in a single chain (mirrors `chain.rs`).
+const MAX_DELTAS: usize = 4;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct View {
     path: String,
-    lower: String,
+    /// Ordered lower layers, highest priority first.
+    lowers: Vec<String>,
 }
+
+/// Mirror of the persisted `LayerRecord` fields used to validate chains.
+#[derive(Deserialize)]
+struct LayerDescriptor {
+    id: String,
+    kind: String,
+    scope_key: String,
+    parent_root: String,
+    logical_root: String,
+    seal: String,
+}
+
 fn checked(code: i32) -> Result<()> {
     if code == -1 {
         return Err(std::io::Error::last_os_error().into());
@@ -43,42 +64,66 @@ fn mounted(p: &Path) -> Result<bool> {
         Ok(info.assume_init().f_type as u32 == 0x794c7630)
     }
 }
+fn valid_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn clean(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains([':', ',', '\\', '\n', '\r', '\0'])
+        && !value.contains("..")
+        && !value
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+}
 impl View {
-    fn paths(&self, root: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
-        let valid = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-        let parts: Vec<_> = self.lower.split('/').collect();
-        let parts_ok = match parts.as_slice() {
-            ["templates", key, oid, "tree"] => {
-                self.path.starts_with("tasks/")
-                    && valid(key)
-                    && matches!(oid.len(), 40 | 64)
-                    && oid.bytes().all(|b| b.is_ascii_hexdigit())
-            }
-            ["node", "layers", hash, "tree"] => {
-                self.path.starts_with("joint-work/")
-                    && self.path.matches('/').count() == 1
-                    && valid(hash)
-            }
-            _ => false,
-        };
+    /// Strict whitelist: 1..=6 unique lowers; templates can only mount as
+    /// `tasks/...` checkouts and node layers only as `joint-work/<task>`.
+    fn validate(&self) -> Result<()> {
+        ensure!(clean(&self.path), "Invalid layer binding");
         ensure!(
-            parts_ok
-                && !self.path.contains([':', ',', '\\', '\n'])
-                && !self
-                    .path
-                    .split('/')
-                    .any(|s| s.is_empty() || s.starts_with('.')),
-            "Invalid layer binding"
+            (1..=MAX_LOWERS).contains(&self.lowers.len()),
+            "Invalid layer count"
         );
-        Ok((
-            child(root, &self.path)?,
-            child(root, &self.lower)?,
-            child(root, &format!("node/views/{}", sha(&self.path)))?,
-        ))
+        let kind = if self.path.starts_with("tasks/") {
+            1
+        } else if self.path.starts_with("joint-work/") && self.path.matches('/').count() == 1 {
+            2
+        } else {
+            bail!("Invalid layer binding")
+        };
+        let mut seen = BTreeSet::new();
+        for lower in &self.lowers {
+            ensure!(clean(lower), "Invalid layer binding");
+            let parts: Vec<&str> = lower.split('/').collect();
+            let valid = match parts.as_slice() {
+                ["templates", key, oid, "tree"] => {
+                    kind == 1 && valid_hex(key, 64) && (valid_hex(oid, 40) || valid_hex(oid, 64))
+                }
+                ["node", "layers", hash, "tree"] => kind == 2 && valid_hex(hash, 64),
+                _ => false,
+            };
+            ensure!(valid, "Invalid layer binding");
+            ensure!(seen.insert(lower.as_str()), "Duplicate layer lower");
+        }
+        Ok(())
+    }
+    fn paths(&self, root: &Path) -> Result<(PathBuf, Vec<PathBuf>, PathBuf)> {
+        self.validate()?;
+        let target = child(root, &self.path)?;
+        let lowers = self
+            .lowers
+            .iter()
+            .map(|lower| child(root, lower))
+            .collect::<Result<Vec<_>>>()?;
+        let state = child(root, &format!("node/views/{}", sha(&self.path)))?;
+        Ok((target, lowers, state))
     }
     fn apply(&self, root: &Path, attach: bool) -> Result<()> {
-        let (target, base, state) = self.paths(root)?;
-        ensure!(target.is_dir() && base.is_dir(), "Missing layer");
+        let (target, lowers, state) = self.paths(root)?;
+        ensure!(target.is_dir(), "Missing layer");
+        for lower in &lowers {
+            ensure!(lower.is_dir(), "Missing layer");
+        }
         let dev = CString::new("overlay")?;
         let dest = CString::new(target.to_str().context("Bad destination")?)?;
         if !attach {
@@ -90,6 +135,10 @@ impl View {
             return Ok(());
         }
         ensure!(!mounted(&target)?, "Already mounted");
+        ensure!(
+            state.join("upper").is_dir() && state.join("work").is_dir(),
+            "Missing overlay state"
+        );
         let mut pins = Vec::new();
         let mut pin = |p: &Path| -> Result<String> {
             let dir = fs::OpenOptions::new()
@@ -100,9 +149,13 @@ impl View {
             pins.push(dir);
             Ok(name)
         };
+        let mut lowerdirs = Vec::with_capacity(lowers.len());
+        for lower in &lowers {
+            lowerdirs.push(pin(lower)?);
+        }
         let opts = CString::new(format!(
             "userxattr,redirect_dir=nofollow,metacopy=off,lowerdir={},upperdir={},workdir={}",
-            pin(&base)?,
+            lowerdirs.join(":"),
             pin(&state.join("upper"))?,
             pin(&state.join("work"))?
         ))?;
@@ -119,6 +172,7 @@ impl View {
             )
         })?;
         ensure!(mounted(&target)?, "Mount target moved");
+        drop(pins);
         Ok(())
     }
 }
@@ -253,9 +307,24 @@ pub(crate) fn attach_with(
     source: &Path,
     seed: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
+    attach_chain_with(node, path, &[source.to_path_buf()], seed)
+}
+
+/// Attach an ordered lower chain (`lowers[0]` highest priority). Every layer
+/// is validated by the whitelist before the mount request reaches the broker.
+pub fn attach_chain_with(
+    node: &Node,
+    path: &Path,
+    lowers: &[PathBuf],
+    seed: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    ensure!(!lowers.is_empty(), "Missing layer chain");
     let v = View {
         path: relative(node, path)?,
-        lower: relative(node, source)?,
+        lowers: lowers
+            .iter()
+            .map(|lower| relative(node, lower))
+            .collect::<Result<Vec<_>>>()?,
     };
     let (_, _, state) = v.paths(&node.root)?;
     ensure!(
@@ -286,88 +355,332 @@ pub(crate) fn attach_with(
 }
 pub fn detach(node: &Node, path: &Path) -> Result<()> {
     let key = relative(node, path)?;
-    fresh::forget(node, &key);
     if let Some(raw) = node.get(VIEWS, &key)? {
         let v: View = serde_json::from_value(raw)?;
         ensure!(v.path == key, "View binding mismatch");
         let (_, _, state) = v.paths(&node.root)?;
         if mounted(path)? {
+            // A busy mount fails here (EBUSY); the view record and its receipt
+            // stay intact so the old mount and upper generation remain valid.
             request(node, &v, false)?;
         }
+        fresh::forget(node, &key);
         node.delete(VIEWS, &key)?;
         discard(&state)?;
-    } else if path.is_dir() {
-        ensure!(!mounted(path)?, "Unowned overlay")
+    } else {
+        fresh::forget(node, &key);
+        if path.is_dir() {
+            ensure!(!mounted(path)?, "Unowned overlay")
+        }
     }
     Ok(())
 }
+/// A layer is pinned when any view lists it in its ordered lowers or when any
+/// active holder (pending adoption, compaction, recovery point) pins it.
 pub fn pinned(node: &Node, path: &Path) -> Result<bool> {
-    let lower = relative(node, &path.join("tree"))?;
-    Ok(node.list(VIEWS)?.iter().any(|(_, v)| v["lower"] == lower))
-}
-pub fn verify_layer(node: &Node, tree: &Path) -> Result<()> {
-    let parent = tree.parent().context("No layer")?;
-    let hash = parent
+    let (parent, tree) = if path.file_name().and_then(|v| v.to_str()) == Some("tree") {
+        (
+            path.parent().context("No layer")?.to_path_buf(),
+            relative(node, path)?,
+        )
+    } else {
+        (path.to_path_buf(), relative(node, &path.join("tree"))?)
+    };
+    let id = parent
         .file_name()
         .and_then(|v| v.to_str())
-        .context("Invalid layer")?;
-    let signature = crate::storage::seal::signature(node, parent, hash)?;
+        .unwrap_or_default();
+    for (_, v) in node.list(VIEWS)? {
+        if v["lowers"]
+            .as_array()
+            .is_some_and(|lowers| lowers.iter().any(|l| l.as_str() == Some(tree.as_str())))
+        {
+            return Ok(true);
+        }
+    }
+    for (_, pin) in node.list(PINS)? {
+        let layer = pin["layer"].as_str().unwrap_or_default();
+        let pinned_path = pin["path"].as_str().unwrap_or_default();
+        if (!id.is_empty() && layer == id)
+            || (!tree.is_empty() && (pinned_path == tree || layer == tree))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn layer_identity(node: &Node, tree: &Path) -> Result<(String, PathBuf)> {
+    let tree = if tree.is_absolute() {
+        tree.to_path_buf()
+    } else {
+        node.root.join(tree)
+    };
+    let parent = tree.parent().context("No layer")?.to_path_buf();
+    let id = parent
+        .file_name()
+        .and_then(|v| v.to_str())
+        .context("Invalid layer")?
+        .to_owned();
     ensure!(
-        node.get("joint.layer", hash)?
-            .as_ref()
-            .and_then(serde_json::Value::as_str)
-            == Some(signature.as_str()),
+        valid_hex(&id, 64)
+            && tree.file_name().and_then(|v| v.to_str()) == Some("tree")
+            && relative(node, &parent)? == format!("node/layers/{id}"),
+        "Invalid layer path"
+    );
+    Ok((id, parent))
+}
+fn descriptor(node: &Node, id: &str) -> Result<Option<LayerDescriptor>> {
+    node.get("joint.layer_meta", id)?
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(Into::into)
+}
+fn expected_seal(node: &Node, id: &str) -> Result<String> {
+    node.get("joint.layer", id)?
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .context("Missing layer seal")
+}
+fn verify_base(
+    node: &Node,
+    descriptor: &LayerDescriptor,
+    parent: &Path,
+    expected: &str,
+) -> Result<()> {
+    ensure!(
+        crate::storage::seal::signature(node, parent, &descriptor.id)? == expected,
         "Layer seal changed"
     );
     Ok(())
 }
+fn verify_descriptor(
+    node: &Node,
+    descriptor: &LayerDescriptor,
+    parent: &Path,
+    expected: &str,
+) -> Result<()> {
+    ensure!(descriptor.seal == expected, "Layer descriptor changed");
+    match descriptor.kind.as_str() {
+        "base" => verify_base(node, descriptor, parent, expected),
+        "delta" => crate::storage::seal::verify_delta_seal(node, parent, &descriptor.id, expected),
+        _ => bail!("Unknown layer kind"),
+    }
+}
+/// Full verification of a single layer tree (descriptor + seal).
+#[allow(dead_code)]
+pub fn verify_layer(node: &Node, tree: &Path) -> Result<()> {
+    let (id, parent) = layer_identity(node, tree)?;
+    let expected = expected_seal(node, &id)?;
+    match descriptor(node, &id)? {
+        Some(descriptor) => {
+            ensure!(
+                descriptor.id == id && descriptor.seal == expected,
+                "Layer descriptor changed"
+            );
+            verify_descriptor(node, &descriptor, &parent, &expected)
+        }
+        None => {
+            ensure!(
+                crate::storage::seal::signature(node, &parent, &id)? == expected,
+                "Layer seal changed"
+            );
+            Ok(())
+        }
+    }
+}
+fn chain_descriptors(
+    node: &Node,
+    lowers: &[PathBuf],
+) -> Result<(Vec<LayerDescriptor>, Vec<PathBuf>)> {
+    ensure!(
+        (1..=MAX_LOWERS).contains(&lowers.len()),
+        "Invalid layer chain"
+    );
+    let mut seen = BTreeSet::new();
+    let mut records = Vec::new();
+    let mut parents = Vec::new();
+    for tree in lowers {
+        let (id, parent) = layer_identity(node, tree)?;
+        ensure!(seen.insert(id.clone()), "Duplicate layer lower");
+        let descriptor: LayerDescriptor =
+            descriptor(node, &id)?.context("Missing layer descriptor")?;
+        ensure!(descriptor.id == id, "Layer descriptor mismatch");
+        records.push(descriptor);
+        parents.push(parent);
+    }
+    // Ordered lineage: highest priority first, ending in a base layer of the
+    // same authorization scope, at most four deltas deep.
+    ensure!(records.len() - 1 <= MAX_DELTAS, "Chain depth exceeded");
+    let base = records.last().context("Empty layer chain")?;
+    ensure!(
+        base.kind == "base" && base.parent_root.is_empty(),
+        "Chain does not end in a base layer"
+    );
+    ensure!(!base.scope_key.is_empty(), "Missing layer scope");
+    for (index, record) in records.iter().enumerate() {
+        ensure!(record.scope_key == base.scope_key, "Layer scope mismatch");
+        ensure!(!record.logical_root.is_empty(), "Missing layer root");
+        if index + 1 == records.len() {
+            ensure!(
+                record.kind == "base" && record.parent_root.is_empty(),
+                "Invalid base layer"
+            );
+        } else {
+            ensure!(record.kind == "delta", "Delta missing below base");
+            ensure!(
+                record.parent_root == records[index + 1].logical_root,
+                "Layer parent mismatch"
+            );
+        }
+    }
+    Ok((records, parents))
+}
+/// Full chain verification: every descriptor, ordering, seal and every entry
+/// of every layer (base layers are fully re-walked). Used by publish/reuse,
+/// recovery, compaction and audits.
+pub fn verify_chain(node: &Node, lowers: &[PathBuf]) -> Result<()> {
+    let (records, parents) = chain_descriptors(node, lowers)?;
+    for (record, parent) in records.iter().zip(&parents) {
+        let expected = expected_seal(node, &record.id)?;
+        ensure!(record.seal == expected, "Layer seal changed");
+        verify_descriptor(node, record, parent, &expected)?;
+    }
+    Ok(())
+}
+/// Hot-path verification: delta layers are checked entry by entry `O(k)`;
+/// base layers rely on their sealed descriptor, attested at publish time and
+/// re-walked by `verify_chain`, `recover` and periodic audits.
+pub fn verify_chain_hot(node: &Node, lowers: &[PathBuf]) -> Result<()> {
+    let (records, parents) = chain_descriptors(node, lowers)?;
+    for (record, parent) in records.iter().zip(&parents) {
+        let expected = expected_seal(node, &record.id)?;
+        ensure!(record.seal == expected, "Layer seal changed");
+        match record.kind.as_str() {
+            "delta" => {
+                crate::storage::seal::verify_delta_seal(node, parent, &record.id, &expected)?
+            }
+            "base" => ensure!(parent.join("tree").is_dir(), "Missing layer tree"),
+            _ => bail!("Unknown layer kind"),
+        }
+    }
+    Ok(())
+}
+/// Ordered lowers configured for the mounted view at `path`.
+pub fn view_lowers(node: &Node, path: &Path) -> Result<Vec<String>> {
+    let key = relative(node, path)?;
+    let view: View = serde_json::from_value(node.get(VIEWS, &key)?.context("Missing view")?)?;
+    ensure!(view.path == key, "View binding mismatch");
+    view.validate()?;
+    Ok(view.lowers)
+}
 pub fn recover(node: &Node) -> Result<()> {
     let mut pending = Vec::new();
-    let mut checked = std::collections::BTreeSet::new();
+    let mut checked = BTreeSet::new();
     for (key, raw) in node.list(VIEWS)? {
         let v: View = serde_json::from_value(raw)?;
-        let (path, lower, _) = v.paths(&node.root)?;
-        if checked.insert(v.lower.clone()) {
-            if v.lower.starts_with("templates/") {
-                crate::storage::seal::verify(node, lower.parent().context("Missing template")?)?;
+        ensure!(key == v.path, "View key mismatch");
+        let (path, lowers, _) = v.paths(&node.root)?;
+        let templates = v.lowers.iter().all(|l| l.starts_with("templates/"));
+        let layers = v.lowers.iter().all(|l| l.starts_with("node/layers/"));
+        ensure!(templates || layers, "Mixed layer chain");
+        if checked.insert(v.lowers.clone()) {
+            if templates {
+                for lower in &lowers {
+                    crate::storage::seal::verify(
+                        node,
+                        lower.parent().context("Missing template")?,
+                    )?;
+                }
             } else {
-                verify_layer(node, &lower)?;
+                // Full verification of every lower before trusting the view.
+                verify_chain(node, &lowers)?;
             }
         }
-        ensure!(key == v.path, "View key mismatch");
         if !mounted(&path)? {
             pending.push(v);
         }
     }
+    // A restarted broker loses its mount namespace. Rebuild every missing
+    // view from the persisted ordered chain; an empty mount target is never
+    // interpreted as "everything was deleted".
     for v in pending {
         request(node, &v, true)?;
     }
     Ok(())
 }
 
-#[test]
-fn rejects_non_task_and_traversal_mounts() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let layer = format!("node/layers/{}/tree", "a".repeat(64));
-    for path in [
-        "node",
-        "joint-work/../x",
-        "tasks/a",
-        "joint-work/a,b",
-        "joint-work/a/.git",
-    ] {
-        assert!(View {
-            path: path.into(),
-            lower: layer.clone()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_task_and_traversal_mounts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let layer = format!("node/layers/{}/tree", "a".repeat(64));
+        let template = format!("templates/{}/40{}/tree", "a".repeat(64), "b".repeat(38));
+        for path in [
+            "node",
+            "joint-work/../x",
+            "joint-work/a/b",
+            "tasks/a",
+            "joint-work/a,b",
+            "joint-work/a/.git",
+            "joint-work/a:b",
+            "joint-work/a\\b",
+            "joint-work/a\nb",
+        ] {
+            assert!(View {
+                path: path.into(),
+                lowers: vec![layer.clone()]
+            }
+            .paths(dir.path())
+            .is_err());
         }
-        .paths(dir.path())
-        .is_err());
+        // Cross-kind and cross-task lower bindings are rejected.
+        for (path, lowers) in [
+            ("joint-work/a", vec![template.clone()]),
+            ("tasks/a", vec![layer.clone()]),
+            ("tasks/a", vec!["tasks/b/x".into()]),
+            ("joint-work/a", vec![layer.clone(), layer.clone()]),
+            ("joint-work/a", vec!["node/layers/../tree".into()]),
+            (
+                "joint-work/a",
+                vec![format!("node/layers/{}/tree", "a".repeat(63))],
+            ),
+            (
+                "joint-work/a",
+                vec![format!("node/layers/{}/tree:", "a".repeat(64))],
+            ),
+            ("joint-work/a", vec![layer.clone(); 7]),
+            ("joint-work/a", vec![]),
+        ] {
+            assert!(
+                View {
+                    path: path.into(),
+                    lowers
+                }
+                .paths(dir.path())
+                .is_err(),
+                "{path}"
+            );
+        }
+        // Valid multi-lower chains resolve to ordered absolute paths.
+        let chain = vec![
+            format!("node/layers/{}/tree", "b".repeat(64)),
+            format!("node/layers/{}/tree", "a".repeat(64)),
+        ];
+        let (target, lowers, _) = View {
+            path: "joint-work/a".into(),
+            lowers: chain.clone(),
+        }
+        .paths(dir.path())?;
+        assert!(target.ends_with("joint-work/a"));
+        assert!(lowers[0].ends_with(&chain[0]) && lowers[1].ends_with(&chain[1]));
+        let (_, lowers, _) = View {
+            path: "tasks/a/shop".into(),
+            lowers: vec![template],
+        }
+        .paths(dir.path())?;
+        assert_eq!(lowers.len(), 1);
+        Ok(())
     }
-    assert!(View {
-        path: "joint-work/a".into(),
-        lower: "tasks/b".into()
-    }
-    .paths(dir.path())
-    .is_err());
-    Ok(())
 }

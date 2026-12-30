@@ -49,9 +49,21 @@ _proof_lock = Lock()
 
 
 def _verified_repositories(db, snapshot):
-    raw = manifest_store.verified_inventory(db, snapshot)
+    root = manifest_store.read_tree_root(db, snapshot) if db is not None else None
     permit_timing.mark("inventory")
     key = (snapshot.task_id, snapshot.content_digest)
+    if root is not None and root.get("indexed"):
+        rows = manifest_store.repository_proofs(root)
+        permit_timing.mark("parse")
+        with _proof_lock:
+            found = _proofs.get(key)
+            if found is not None and found == rows:
+                return found
+            if len(_proofs) >= 128:
+                _proofs.pop(next(iter(_proofs)))
+            _proofs[key] = rows
+        return rows
+    raw = manifest_store.verified_inventory(db, snapshot)
     with _proof_lock:
         found = _proofs.get(key)
     if found is not None:

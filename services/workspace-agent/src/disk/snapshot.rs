@@ -404,6 +404,7 @@ pub fn prune(t: &Task, p: &Value, archive: bool) -> Result<Value> {
             "journals",
             "reviews",
             "updates",
+            "tree_pages",
         ] {
             let namespace = t.namespace(ns);
             for (key, _) in t.node.list(&namespace)? {

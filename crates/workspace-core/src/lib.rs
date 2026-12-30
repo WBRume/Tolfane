@@ -1,6 +1,7 @@
 //! Path and integrity rules shared by the desktop and the workspace agent.
 pub mod dsh;
 pub mod skills;
+pub mod version_tree;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

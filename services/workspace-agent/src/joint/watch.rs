@@ -75,13 +75,25 @@ fn changes(node: &Node, author: &Author, upper: &Path) -> Result<Cut> {
 
 fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
     let root = a.work(node)?;
-    let layer = trees::layers::lower(node, &a.base)?;
-    let upper = overlay::author_upper(node, &root, &layer)?;
+    let lowers: Vec<PathBuf> = overlay::view_lowers(node, &root)?
+        .into_iter()
+        .map(|lower| child(&node.root, &lower))
+        .collect::<Result<_>>()?;
+    ensure!(
+        lowers
+            .iter()
+            .all(|lower| lower.starts_with(node.root.join("node/layers"))),
+        "Author mount is not a layer chain"
+    );
+    let upper = overlay::author_upper_chain(node, &root, &lowers)?;
     let cut = changes(node, a, &upper)?;
-    overlay::verify_layer(node, &layer)?;
+    // Delta layers are verified entry by entry against their seals; forged
+    // whiteout/opaque markers or unauthorized writes fail the scan.
+    overlay::verify_chain_hot(node, &lowers)?;
     let anchor = sessions::anchor(node, a)?;
     let mut out = (*anchor).clone();
     let mut bytes = 0;
+    let mut dirty = 0u64;
     for (name, (_, _, _, _, mode)) in &cut {
         if mode & libc::S_IFMT == libc::S_IFDIR {
             ensure!(!out.contains_key(name), "Directory replaced a file");
@@ -102,6 +114,7 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
         }
         let blob = Blob(trees::fingerprint(&file, &meta)?, trees::mode(&meta));
         if before.get(name) != Some(&blob) {
+            dirty += 1;
             bytes += meta.len();
             ensure!(
                 bytes <= 32 << 20 && meta.len() <= MAX_WRITE as u64,
@@ -114,9 +127,20 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
         }
         out.insert(name.clone(), blob);
     }
+    let upper_entries = cut.len() as u64;
+    crate::trace::add_counter("walk_entries", upper_entries);
+    crate::trace::add_counter("bytes_read", bytes);
     ensure!(
-        changes(node, a, &upper)? == cut && overlay::author_upper(node, &root, &layer)? == upper,
+        changes(node, a, &upper)? == cut
+            && overlay::author_upper_chain(node, &root, &lowers)? == upper,
         "Concurrent overlay changes"
+    );
+    eprintln!(
+        "workspace-phase task={} scan=O(u) upper_entries={} dirty={} total={}",
+        a.id,
+        upper_entries,
+        dirty,
+        out.len()
     );
     Ok(out)
 }
@@ -125,10 +149,22 @@ pub(super) fn inventory(node: &Node, a: &Author, before: Option<&Inventory>) -> 
     let started = std::time::Instant::now();
     if node.strategy == "xfs_reflink" && a.document.is_none() {
         if let Some(input) = before {
+            // A tampered layer seal must block the snapshot, never silently
+            // degrade into a physical scan of the compromised view.
+            let root = a.work(node)?;
+            if let Ok(names) = overlay::view_lowers(node, &root) {
+                if names.iter().all(|lower| lower.starts_with("node/layers/")) {
+                    let lowers: Vec<PathBuf> = names
+                        .iter()
+                        .map(|lower| child(&node.root, lower))
+                        .collect::<Result<_>>()?;
+                    overlay::verify_chain_hot(node, &lowers)?;
+                }
+            }
             match sparse(node, a, input) {
                 Ok(result) => {
                     eprintln!(
-                        "workspace-phase task={} upper_ms={} paths={}",
+                        "workspace-phase task={} scan=O(u) upper_ms={} paths={}",
                         a.id,
                         started.elapsed().as_millis(),
                         result.len()

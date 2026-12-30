@@ -24,6 +24,16 @@ from . import content, driver, history, identity, initial_delivery, joint, manif
 from .guards import assert_no_writer
 from .models import CollaborationHandoff, CollaborationOperation, CollaborationSnapshot, CollaborationState
 from .schemas import DeliveryReceipt, DriverOperation, EnableRequest, Fence, HandoffRequest, LeaseRequest
+from .snapshots import (
+    get_snapshot,
+    snapshot_record,
+)
+from .snapshots import (
+    get_snapshot_page as get_snapshot_page,
+)
+from .snapshots import (
+    get_snapshot_tree as get_snapshot_tree,
+)
 
 LEASE_SECONDS = driver.LEASE_SECONDS
 ACTIVE_PHASES = {"PREPARING", "RUNNING", "WAITING_HITL", "STOPPING", "SETTLING"}
@@ -174,17 +184,6 @@ def get_state(db: Session, task: Task, *, include_driver_profile: bool = False, 
     cloud_input = state.input_cut_seq is None and (state.input_submission_id or not state.enabled)
     result["input_mode"] = "CLOUD" if cloud_input else "LOCAL"
     return result
-
-
-def snapshot_record(db: Session, task_id: str, snapshot_id: str) -> CollaborationSnapshot:
-    row = db.query(CollaborationSnapshot).filter_by(task_id=task_id, id=snapshot_id).first()
-    if not row:
-        raise CollaborationError("SNAPSHOT_NOT_FOUND", "Collaboration snapshot not found", 404)
-    return row
-
-
-def get_snapshot(db: Session, task_id: str, snapshot_id: str) -> dict:
-    return manifest_store.read_manifest(db, snapshot_record(db, task_id, snapshot_id))
 
 
 def _operation(db: Session, task_id: str, operation_id: str, kind: str, payload: dict) -> dict | None:

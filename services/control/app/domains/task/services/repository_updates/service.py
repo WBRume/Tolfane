@@ -102,7 +102,8 @@ def disk(task, plan, action, repo=None, **options):
             )
         except ValueError as exc:
             raise UpdateError(str(exc)) from exc
-    return files.execute(action, source(task, repo["rel_path"]), stage(task, plan, repo), repo, options)
+    local_repo = {**repo, "operation_id": repo.get("operation_id") or plan["id"]} if repo is not None else repo
+    return files.execute(action, source(task, repo["rel_path"]), stage(task, plan, repo), local_repo, options)
 
 
 def restore_workspace(task, checkpoint_path, backup):
@@ -112,7 +113,24 @@ def restore_workspace(task, checkpoint_path, backup):
         snapshots._restore_worktree_sync(checkpoint_path, task.project_path, str(backup))
 
 
-def remove_candidates(task, operation_id, *, keep_journal=False):
+def _discard_local_operation_refs(db, task, operation_id):
+    if db is None or not operation_id:
+        return
+    rows = db.query(TaskRepository).filter_by(task_id=task.id).all()
+    for row in rows:
+        try:
+            root = source(task, row.rel_path)
+            git.discard_operation(root, operation_id)
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "Code update operation ref cleanup deferred: task={}, operation={}, error={}",
+                task.id,
+                operation_id,
+                exc,
+            )
+
+
+def remove_candidates(task, operation_id, *, keep_journal=False, db=None):
     if workspace_host.task_profile(task):
         disk(task, {"id": operation_id}, "discard", keep_journal=keep_journal)
         return
@@ -123,6 +141,7 @@ def remove_candidates(task, operation_id, *, keep_journal=False):
     allowed = root / "repository-updates" / task.id
     if target.parent != allowed or target.name != operation_id:
         raise UpdateError("拒绝清理越过快照存储范围的目录。")
+    _discard_local_operation_refs(db, task, operation_id)
     if keep_journal:
         if not target.is_dir():
             return
@@ -139,10 +158,10 @@ def remove_candidates(task, operation_id, *, keep_journal=False):
         shutil.rmtree(target)
 
 
-def retire_candidates(task, operation_id, *, keep_journal=False):
+def retire_candidates(task, operation_id, *, keep_journal=False, db=None):
     if operation_id:
         try:
-            remove_candidates(task, operation_id, keep_journal=keep_journal)
+            remove_candidates(task, operation_id, keep_journal=keep_journal, db=db)
         except (OSError, ValueError) as exc:
             logger.warning(
                 "Code update candidate cleanup deferred: task={}, operation={}, error={}", task.id, operation_id, exc
@@ -189,13 +208,39 @@ def _settled_automatic(plan):
 def view(task, plan):
     result = {
         key: plan.get(key)
-        for key in ("id", "state", "version", "error", "created_at", "job_id", "agent_summary", "auto_apply")
+        for key in (
+            "id",
+            "state",
+            "version",
+            "error",
+            "created_at",
+            "job_id",
+            "agent_summary",
+            "auto_apply",
+            "absorbed",
+        )
     }
     result["repositories"] = []
     for repo in plan["repositories"]:
-        item = {key: repo[key] for key in ("id", "name", "branch", "baseline", "base", "target", "has_output", "mode")}
+        item = {
+            key: repo.get(key)
+            for key in (
+                "id",
+                "name",
+                "branch",
+                "baseline",
+                "base",
+                "target",
+                "has_output",
+                "mode",
+                "absorbed",
+                "has_conflicts",
+                "result_tree",
+                "conflict_messages",
+            )
+        }
         inspectable = plan["state"] not in {"PREPARING", "FAILED"} and not _settled_automatic(plan)
-        item["files"] = disk(task, plan, "list", repo) if inspectable else []
+        item["files"] = [] if repo.get("absorbed") or not inspectable else disk(task, plan, "list", repo)
         result["repositories"].append(item)
     return result
 
@@ -220,7 +265,7 @@ def prepare(db, task, actor_id, *, automatic=False):
     }
     storage.save(db, task, plan)
     db.commit()
-    retire_candidates(task, previous)
+    retire_candidates(task, previous, db=db)
     try:
         for row in rows:
             data = {
@@ -231,10 +276,16 @@ def prepare(db, task, actor_id, *, automatic=False):
                 "url": row.repo_url,
                 "rel_path": row.rel_path,
                 "baseline": storage.baseline(task, row),
+                "operation_id": plan["id"],
             }
             data.update(disk(task, plan, "prepare", data))
+            data["absorbed"] = bool(data.get("absorbed"))
+            data["has_conflicts"] = bool(data.get("has_conflicts") or data.get("conflicts"))
             plan["repositories"].append(data)
-        plan["state"] = "CONFLICTS" if any(r["conflicts"] for r in plan["repositories"]) else "READY"
+        plan["state"] = (
+            "CONFLICTS" if any(r.get("has_conflicts") or r.get("conflicts") for r in plan["repositories"]) else "READY"
+        )
+        plan["absorbed"] = bool(plan["repositories"]) and all(r.get("absorbed") for r in plan["repositories"])
     except Exception as exc:
         plan["state"], plan["error"] = (
             "FAILED",
@@ -242,7 +293,7 @@ def prepare(db, task, actor_id, *, automatic=False):
         )
         storage.save(db, task, plan)
         db.commit()
-        retire_candidates(task, plan["id"], keep_journal=True)
+        retire_candidates(task, plan["id"], keep_journal=True, db=db)
         raise
     storage.save(db, task, plan)
     return view(task, plan)
@@ -412,7 +463,7 @@ def apply_plan(db, task, actor_id, plan):
     if _settled_automatic(plan):
         # The durable checkpoint and committed update journal now own recovery.
         # The read-only preview and adaptation checkout have no further readers.
-        retire_candidates(task, plan["id"], keep_journal=True)
+        retire_candidates(task, plan["id"], keep_journal=True, db=db)
     return view(task, plan)
 
 
@@ -440,5 +491,5 @@ def discard(db, task, actor_id, operation_id, version):
     db.commit()
     # Once the user closes the result, its manual preview no longer has
     # readers. Keep the committed journal for recovery, just as for auto-apply.
-    retire_candidates(task, operation_id, keep_journal=pointer["state"] == "APPLIED")
+    retire_candidates(task, operation_id, keep_journal=pointer["state"] == "APPLIED", db=db)
     return {"discarded": True}

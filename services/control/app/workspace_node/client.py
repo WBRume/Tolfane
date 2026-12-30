@@ -13,6 +13,7 @@ import httpx
 from app.config import settings
 from app.core import git_progress, workspace_output
 from app.domains.task.services.git_worktree_service import GitWorktreeError
+from app.domains.workspace_collaboration import metrics
 
 from .contract import Operation
 
@@ -51,13 +52,16 @@ def _request(method, path, payload=None, *, timeout=None, recover_result=True):
     timeout = timeout or settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
     deadline = time.monotonic() + timeout
     operation_id = payload.get("id") if recover_result and payload is not None else None
+    headers = metrics.trace_headers()
     for attempt in range(2):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         budget = remaining * 0.95 if operation_id else remaining
         try:
-            response = http.request(method, path, json=payload, timeout=httpx.Timeout(budget, connect=min(budget, 5)))
+            response = http.request(
+                method, path, json=payload, headers=headers, timeout=httpx.Timeout(budget, connect=min(budget, 5))
+            )
             return _response(response)
         except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout) as exc:
             if attempt == 0:
@@ -134,7 +138,7 @@ def _operation_status(http, operation_id, remaining):
     if remaining <= 0:
         return None
     try:
-        response = http.get(f"operations/{operation_id}", timeout=min(2, remaining))
+        response = http.get(f"operations/{operation_id}", headers=metrics.trace_headers(), timeout=min(2, remaining))
         data = response.json()
     except (httpx.TransportError, ValueError):
         return None
@@ -267,7 +271,7 @@ def operation_identifier(name: str, operation_key: str) -> str:
 
 def preparation_output(operation_id: str) -> dict | None:
     try:
-        response = _configured_http().get(f"operations/{operation_id}", timeout=5)
+        response = _configured_http().get(f"operations/{operation_id}", headers=metrics.trace_headers(), timeout=5)
         if response.is_error:
             return None
         return _progress(response.json())
@@ -311,15 +315,23 @@ def _stream(payload, *, activity=None, stop=False):
             activity.checkpoint(force=True)
         try:
             if not acknowledged:
+                headers = metrics.trace_headers()
                 reply = _response(
-                    http.delete(path, timeout=5)
+                    http.delete(path, headers=headers, timeout=5)
                     if stop
-                    else http.post("operations", json=payload, headers={"Prefer": "respond-async"}, timeout=5)
+                    else http.post(
+                        "operations",
+                        json=payload,
+                        headers={"Prefer": "respond-async", **headers},
+                        timeout=5,
+                    )
                 )
                 if reply["status"] != "ACTIVE":
                     return reply
                 acknowledged = True
-            with http.stream("GET", path + "/events", timeout=min(10, timeout)) as response:
+            with http.stream(
+                "GET", path + "/events", headers=metrics.trace_headers(), timeout=min(10, timeout)
+            ) as response:
                 if response.is_error:
                     response.read()
                     _response(response)

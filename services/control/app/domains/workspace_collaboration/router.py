@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import gzip
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -20,7 +20,19 @@ from app.domains.task.models.task import Task
 from app.domains.workspace.services import workspace_service
 from app.workspace_node import binary
 
-from . import content, expert, export, history, joint, permit, permit_timing, review_knowledge, service, session
+from . import (
+    content,
+    expert,
+    export,
+    history,
+    joint,
+    metrics,
+    permit,
+    permit_timing,
+    review_knowledge,
+    service,
+    session,
+)
 from .parallel_review import ParallelReview, compare
 from .schemas import (
     DeliveryReceipt,
@@ -33,7 +45,28 @@ from .schemas import (
     MissingObjectsRequest,
 )
 
-router = APIRouter(prefix="/workspaces/{ws_id}/tasks/{task_id}/collaboration", tags=["Workspace collaboration"])
+
+async def _trace_dependency(request: Request):
+    with metrics.bind_trace(
+        request.headers.get(metrics.TRACE_ID_HEADER),
+        request.headers.get(metrics.OP_ID_HEADER),
+        request.headers.get(metrics.PARENT_OP_ID_HEADER),
+    ):
+        yield
+
+
+@contextmanager
+def _trace_scope():
+    current = metrics.current_trace()
+    with metrics.bind_trace(current["trace_id"], current["operation_id"], current["parent_op_id"]):
+        yield
+
+
+router = APIRouter(
+    prefix="/workspaces/{ws_id}/tasks/{task_id}/collaboration",
+    tags=["Workspace collaboration"],
+    dependencies=[Depends(_trace_dependency)],
+)
 
 
 def _task(
@@ -54,19 +87,20 @@ def _task(
 
 
 def _invoke(db: Session, function, *args, **kwargs):
-    try:
-        result = function(db, *args, **kwargs)
-        db.commit()
-        return result
-    except service.CollaborationError as exc:
-        if exc.code == "RECOVERY_REQUIRED":
+    with _trace_scope():
+        try:
+            result = function(db, *args, **kwargs)
             db.commit()
-        else:
+            return result
+        except service.CollaborationError as exc:
+            if exc.code == "RECOVERY_REQUIRED":
+                db.commit()
+            else:
+                db.rollback()
+            raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
+        except (ValueError, OSError) as exc:
             db.rollback()
-        raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
-    except (ValueError, OSError) as exc:
-        db.rollback()
-        raise HTTPException(409, {"code": "COLLABORATION_CONTENT_ERROR", "message": str(exc)}) from exc
+            raise HTTPException(409, {"code": "COLLABORATION_CONTENT_ERROR", "message": str(exc)}) from exc
 
 
 async def _locked(
@@ -79,33 +113,34 @@ async def _locked(
     write: bool = True,
     allow_baselined: bool = False,
 ):
-    user_id = user.id
-    bind = db.get_bind()
-    db.close()
+    with _trace_scope():
+        user_id = user.id
+        bind = db.get_bind()
+        db.close()
 
-    def execute():
-        permit_timing.mark("pool")
-        with Session(bind=bind) as transaction:
-            task = _task(transaction, ws_id, task_id, user_id, write=write, allow_baselined=allow_baselined)
-            permit_timing.mark("access")
-            result = _invoke(transaction, function, task, user_id, *args)
-            permit_timing.mark("commit")
-            return result
+        def execute():
+            permit_timing.mark("pool")
+            with Session(bind=bind) as transaction:
+                task = _task(transaction, ws_id, task_id, user_id, write=write, allow_baselined=allow_baselined)
+                permit_timing.mark("access")
+                result = _invoke(transaction, function, task, user_id, *args)
+                permit_timing.mark("commit")
+                return result
 
-    trace = (
-        permit_timing.measure(task_id, function.__name__)
-        if function in (permit.issue, permit.finalize)
-        else nullcontext()
-    )
-    try:
-        with trace:
-            async with lock_task(task_id):
-                permit_timing.mark("lock")
-                result = await run_in_threadpool(execute)
-            permit_timing.mark("unlock")
-            return result
-    except LockAcquireTimeout as exc:
-        raise HTTPException(409, {"code": "TASK_BUSY", "message": "Task is being updated; retry shortly"}) from exc
+        trace = (
+            permit_timing.measure(task_id, function.__name__)
+            if function in (permit.issue, permit.finalize)
+            else nullcontext()
+        )
+        try:
+            with trace:
+                async with lock_task(task_id):
+                    permit_timing.mark("lock")
+                    result = await run_in_threadpool(execute)
+                permit_timing.mark("unlock")
+                return result
+        except LockAcquireTimeout as exc:
+            raise HTTPException(409, {"code": "TASK_BUSY", "message": "Task is being updated; retry shortly"}) from exc
 
 
 @router.get("")
@@ -135,7 +170,11 @@ class DeliveryTarget(BaseModel):
     snapshot_id: str = Field(min_length=1, max_length=128)
 
 
-reviews = APIRouter(prefix="/workspaces/{ws_id}/reviews", tags=["Workspace collaboration"])
+reviews = APIRouter(
+    prefix="/workspaces/{ws_id}/reviews",
+    tags=["Workspace collaboration"],
+    dependencies=[Depends(_trace_dependency)],
+)
 
 
 @reviews.get("")
@@ -510,6 +549,33 @@ def snapshot(
 
     target = _invoke(db, service.get_snapshot, task_id, snapshot_id)
     return _invoke(db, for_download, task_id, base_snapshot_id, target) if base_snapshot_id else target
+
+
+@router.get("/snapshots/{snapshot_id}/tree")
+def snapshot_tree(
+    ws_id: str,
+    task_id: str,
+    snapshot_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    task = _task(db, ws_id, task_id, user)
+    return _invoke(db, service.get_snapshot_tree, task, snapshot_id)
+
+
+@router.get("/snapshots/{snapshot_id}/pages")
+def snapshot_page(
+    ws_id: str,
+    task_id: str,
+    snapshot_id: str,
+    task_repository_id: str = Query(..., min_length=1, max_length=128),
+    page_index: int = Query(0, ge=0),
+    cursor: str | None = Query(None, max_length=8192),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    task = _task(db, ws_id, task_id, user)
+    return _invoke(db, service.get_snapshot_page, task, snapshot_id, task_repository_id, page_index, cursor)
 
 
 @router.get("/initial-delivery/{snapshot_id}")

@@ -27,7 +27,9 @@ def _visible(path: str, policy: dict, repository_paths: list[str]) -> bool:
     return True
 
 
-def _workspace_paths(root: Path, policy: dict, repository_paths: list[str]) -> list[str]:
+def _workspace_paths(
+    root: Path, policy: dict, repository_paths: list[str], *, large_manifests: bool = False
+) -> list[str]:
     paths = []
     size = 0
 
@@ -46,7 +48,7 @@ def _workspace_paths(root: Path, policy: dict, repository_paths: list[str]) -> l
                 elif stat.S_ISREG(info.st_mode) and info.st_size <= content.MAX_OBJECT_BYTES:
                     size += info.st_size
                     paths.append(path)
-                    if size > content.MAX_MANIFEST_BYTES or len(paths) > 100_000:
+                    if not large_manifests and size > content.MAX_MANIFEST_BYTES:
                         raise ValueError("Task workspace results exceed review limits")
 
     visit(root, "")
@@ -152,7 +154,12 @@ def capture_diff(root, store, repository_paths, generation, revision, manifest, 
     else:
         with snapshot_files.store_lock(str(cache)):
             shadow = git_store.Shadow(str(root), str(cache), ".", None)
-            part = shadow.capture(_workspace_paths(root, policy, excluded_roots), "refs/workspace/workspace-review")
+            part = shadow.capture(
+                _workspace_paths(
+                    root, policy, excluded_roots, large_manifests=getattr(store, "large_manifests", False)
+                ),
+                "refs/workspace/workspace-review",
+            )
             # Exports issued from older drawer views still refer to this immutable cut.
             git_store.shadow_git(part["git_dir"], ["update-ref", "refs/workspace-review/" + part["tree"], part["tree"]])
             snapshot_files.write_json(str(pointer), {"key": key, "partition": part})

@@ -275,7 +275,7 @@ fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes
     assert_eq!(
         views
             .iter()
-            .map(|(_, v)| v["lower"].as_str().unwrap())
+            .map(|(_, v)| v["lowers"].as_array().unwrap()[0].as_str().unwrap())
             .collect::<Set<_>>()
             .len(),
         2

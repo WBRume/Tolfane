@@ -1,10 +1,60 @@
 import api from '@/utils/api'
 import type { VerificationProfile, ExpertReview, ReviewEntry, ParallelFile, ParallelPreview } from '@/types/collaboration'
 import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
+import type { PageResponse, PageSummary } from '@contracts/version-tree'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
 // transfer time. Lease and state requests retain the short default timeout.
 const contentRequest = { timeout: 120_000 }
+
+export type CollaborationTrace = {
+  trace_id: string
+  operation_id: string
+  parent_op_id: string | null
+}
+
+export const COLLABORATION_TRACE_HEADERS = {
+  traceId: 'X-Tolfane-Trace-Id',
+  operationId: 'X-Tolfane-Op-Id',
+  parentOpId: 'X-Tolfane-Parent-Op-Id',
+} as const
+
+function traceToken(value: string, limit = 96) {
+  return value.replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, limit) || 'operation'
+}
+
+function newTraceNonce() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+export function createTrace(action: string): CollaborationTrace {
+  const nonce = newTraceNonce()
+  const name = traceToken(String(action || 'operation'), 24)
+  return {
+    trace_id: traceToken(`web:${name}:${nonce}`),
+    operation_id: traceToken(`op:${nonce}`),
+    parent_op_id: null,
+  }
+}
+
+export function traceHeaders(trace?: CollaborationTrace | null): Record<string, string> {
+  if (!trace) return {}
+  const headers: Record<string, string> = {}
+  if (trace.trace_id) headers[COLLABORATION_TRACE_HEADERS.traceId] = trace.trace_id
+  if (trace.operation_id) headers[COLLABORATION_TRACE_HEADERS.operationId] = trace.operation_id
+  if (trace.parent_op_id) headers[COLLABORATION_TRACE_HEADERS.parentOpId] = trace.parent_op_id
+  return headers
+}
+
+export type CollaborationSnapshotTree = {
+  protocol_version: number
+  tree_root: string
+  total_entries: number
+  total_bytes: number
+  page_summaries: PageSummary[]
+}
 
 export type DocumentReview = {
   version: string
@@ -27,42 +77,52 @@ export async function repositoryVerification(workspace: string, repository: stri
   return (await (profile === undefined ? api.get(path) : api.put(path, profile ?? { reset: true }))).data
 }
 
-export function collaborationApi(workspaceId: string, taskId: string) {
+export function collaborationApi(workspaceId: string, taskId: string, trace?: CollaborationTrace | null) {
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/collaboration`
+  const traceHeaderMap = traceHeaders(trace)
+  const hasTrace = Object.keys(traceHeaderMap).length > 0
+  const traced = (config?: Record<string, any>) => {
+    if (!hasTrace) return config
+    return { ...(config || {}), headers: { ...(config?.headers || {}), ...traceHeaderMap } }
+  }
   return {
-    setParent: (version: string, parent: string | null) => api.post(`${path}/review/stack`, { version, parent }),
+    setParent: (version: string, parent: string | null) => api.post(`${path}/review/stack`, { version, parent }, traced()),
     document: async (target: DocumentTarget): Promise<DocumentReview | null> =>
-      (await api.post(`${path}/review/document`, target, contentRequest)).data,
+      (await api.post(`${path}/review/document`, target, traced(contentRequest))).data,
     downloadDocument: async (target: DocumentTarget, version: string): Promise<ArrayBuffer> =>
-      (await api.post(`${path}/review/document`, { ...target, version }, { ...contentRequest, responseType: 'arraybuffer' })).data,
-    leaveDocument: (target: DocumentTarget) => api.post(`${path}/review/document/leave`, target),
+      (await api.post(`${path}/review/document`, { ...target, version }, traced({ ...contentRequest, responseType: 'arraybuffer' }))).data,
+    leaveDocument: (target: DocumentTarget) => api.post(`${path}/review/document/leave`, target, traced()),
     // Both review scopes are computed on the server; only changed files travel.
     expertReviews: async (version?: string): Promise<ExpertReview[]> => {
-      const data = (await api.get(`${path}/review/expert`, { params: { version } })).data
+      const data = (await api.get(`${path}/review/expert`, traced({ params: { version } }))).data
       return Array.isArray(data) ? data : []
     },
     reviewDiff: async (scope: CollaborationReviewScope = 'cumulative', signal?: AbortSignal): Promise<CollaborationReviewDiff> =>
-      (await api.get(`${path}/review/diff`, { ...contentRequest, params: { scope }, signal })).data,
+      (await api.get(`${path}/review/diff`, traced({ ...contentRequest, params: { scope }, signal }))).data,
     parallelFiles: async (snapshot_id: string, signal: AbortSignal, revision?: string): Promise<
       { unchanged: true } | { items: ParallelFile[]; partial: boolean; revision?: string | null }
     > =>
-      (await api.post(`${path}/review/parallel`, { snapshot_id, revision }, { signal })).data,
+      (await api.post(`${path}/review/parallel`, { snapshot_id, revision }, traced({ signal }))).data,
     parallelPreview: async (snapshot_id: string, selection: ParallelFile, signal: AbortSignal): Promise<ParallelPreview> =>
-      (await api.post(`${path}/review/parallel`, { snapshot_id, selection }, { signal })).data,
-    state: async (): Promise<CollaborationState> => (await api.get(path)).data,
-    humanChanges: async (page = 1): Promise<CollaborationHumanChangePage> => (await api.get(`${path}/human-changes`, { params: { page } })).data,
-    humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`)).data,
+      (await api.post(`${path}/review/parallel`, { snapshot_id, selection }, traced({ signal }))).data,
+    state: async (): Promise<CollaborationState> => (await api.get(path, traced())).data,
+    humanChanges: async (page = 1): Promise<CollaborationHumanChangePage> => (await api.get(`${path}/human-changes`, traced({ params: { page } }))).data,
+    humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`, traced())).data,
     post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> =>
-      (await api.post(`${path}/${action}`, payload, ['latest-snapshot', 'handoff'].includes(action) ? contentRequest : undefined)).data,
-    snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, { ...contentRequest, params: base ? { base_snapshot_id: base } : {} })).data,
+      (await api.post(`${path}/${action}`, payload, traced(['latest-snapshot', 'handoff'].includes(action) ? contentRequest : undefined))).data,
+    snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, traced({ ...contentRequest, params: base ? { base_snapshot_id: base } : {} }))).data,
+    snapshotTree: async (id: string): Promise<CollaborationSnapshotTree> =>
+      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/tree`, traced(contentRequest))).data,
+    snapshotPage: async (id: string, params: { task_repository_id: string; page_index: number; cursor?: string }): Promise<PageResponse> =>
+      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/pages`, traced({ ...contentRequest, params }))).data,
     enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery?: CollaborationInitialDelivery }> =>
-      (await api.post(`${path}/enable`, payload, contentRequest)).data,
+      (await api.post(`${path}/enable`, payload, traced(contentRequest))).data,
     initialDelivery: async (id: string): Promise<CollaborationInitialDelivery> =>
-      (await api.get(`${path}/initial-delivery/${encodeURIComponent(id)}`, contentRequest)).data,
-    object: async (hash: string, signal?: AbortSignal): Promise<ArrayBuffer> => (await api.get(`${path}/objects/${hash}`, { ...contentRequest, signal, responseType: 'arraybuffer' })).data,
+      (await api.get(`${path}/initial-delivery/${encodeURIComponent(id)}`, traced(contentRequest))).data,
+    object: async (hash: string, signal?: AbortSignal): Promise<ArrayBuffer> => (await api.get(`${path}/objects/${hash}`, traced({ ...contentRequest, signal, responseType: 'arraybuffer' }))).data,
     exportFiles: async (files: { path: string; sha256: string }[]): Promise<Blob> =>
-      (await api.post(`${path}/review/export`, { files }, { ...contentRequest, responseType: 'blob' })).data,
-    upload: async (hash: string, data: Uint8Array, identity: { client_id: string; instance_id: string; lease_epoch: number }): Promise<void> => { await api.put(`${path}/objects/${hash}`, data, { ...contentRequest, params: identity, headers: { 'Content-Type': 'application/octet-stream' } }) },
+      (await api.post(`${path}/review/export`, { files }, traced({ ...contentRequest, responseType: 'blob' }))).data,
+    upload: async (hash: string, data: Uint8Array, identity: { client_id: string; instance_id: string; lease_epoch: number }): Promise<void> => { await api.put(`${path}/objects/${hash}`, data, traced({ ...contentRequest, params: identity, headers: { 'Content-Type': 'application/octet-stream' } })) },
   }
 }
 

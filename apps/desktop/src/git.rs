@@ -2,12 +2,66 @@ use crate::common::*;
 use crate::process::{capture, program};
 use std::process::Output;
 
+fn git_subcmd(args: &[&str]) -> &'static str {
+    let mut skip_value = false;
+    for &arg in args {
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+        ) {
+            skip_value = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return match arg {
+            "status" => "status",
+            "ls-files" => "ls-files",
+            "ls-tree" => "ls-tree",
+            "rev-parse" => "rev-parse",
+            "ls-remote" => "ls-remote",
+            "cat-file" => "cat-file",
+            "diff" => "diff",
+            "fetch" => "fetch",
+            "apply" => "apply",
+            "worktree" => "worktree",
+            "hash-object" => "hash-object",
+            "check-attr" => "check-attr",
+            _ => "other",
+        };
+    }
+    "other"
+}
+fn metric_key(subcmd: &str) -> &'static str {
+    match subcmd {
+        "status" => "n_git_status",
+        "ls-files" => "n_git_ls-files",
+        "ls-tree" => "n_git_ls-tree",
+        "rev-parse" => "n_git_rev-parse",
+        "ls-remote" => "n_git_ls-remote",
+        "cat-file" => "n_git_cat-file",
+        "diff" => "n_git_diff",
+        "fetch" => "n_git_fetch",
+        "apply" => "n_git_apply",
+        "worktree" => "n_git_worktree",
+        "hash-object" => "n_git_hash-object",
+        "check-attr" => "n_git_check-attr",
+        _ => "n_git_other",
+    }
+}
 pub fn run(
     root: &Path,
     args: &[&str],
     env: &[(&str, &str)],
     input: Option<&[u8]>,
 ) -> Result<Output> {
+    let tracking = crate::collaboration::metrics::counting();
+    let started = tracking.then(Instant::now);
     let mut c = program("git");
     for key in [
         "GIT_DIR",
@@ -29,7 +83,18 @@ pub fn run(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
         .envs(env.iter().copied());
-    capture(&mut c, input, &AtomicBool::new(false), 300)
+    let output = capture(&mut c, input, &AtomicBool::new(false), 300);
+    if let Some(started) = started {
+        let subcmd = git_subcmd(args);
+        crate::collaboration::metrics::count("n_git_calls", 1);
+        crate::collaboration::metrics::count("git_us", started.elapsed().as_micros() as u64);
+        crate::collaboration::metrics::count(
+            "n_git_stdout_bytes",
+            output.as_ref().map_or(0, |o| o.stdout.len() as u64),
+        );
+        crate::collaboration::metrics::count(metric_key(subcmd), 1);
+    }
+    output
 }
 pub fn raw(
     root: &Path,

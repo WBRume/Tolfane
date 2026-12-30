@@ -52,8 +52,8 @@ class RepositoryManifest(BaseModel):
     rel_path: str
     branch_name: str
     base_commit_sha: str
-    files: list[FileEntry] = Field(max_length=100000)
-    deleted: list[str] = Field(default_factory=list, max_length=100000)
+    files: list[FileEntry]
+    deleted: list[str] = Field(default_factory=list)
 
 
 class ManifestDelta(BaseModel):
@@ -90,8 +90,8 @@ class DeliveryReceipt(Fence):
     snapshot_id: str
     local_scan_id: str = Field(min_length=1, max_length=128)
     repository_results: list[RepositoryReceipt]
-    conflicts: list[dict] = Field(default_factory=list, max_length=100000)
-    pending_local_changes: list[dict] = Field(default_factory=list, max_length=100000)
+    conflicts: list[dict] = Field(default_factory=list)
+    pending_local_changes: list[dict] = Field(default_factory=list)
 
 
 class DisableRequest(Fence):

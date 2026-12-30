@@ -149,6 +149,8 @@ fn dispatch(n: &Node, op: &str, p: &Value) -> Result<Value> {
                         | "attach_content"
                         | "record"
                         | "bind"
+                        | "tree_pages"
+                        | "read_page"
                 )
             ) => {}
         _ => storage::activate(n, task)?,
@@ -186,7 +188,11 @@ fn terminal_record(record: Value) -> Value {
         record
     }
 }
-fn submit(n: &Node, req: Request) -> Result<watch::Receiver<Value>> {
+fn submit(
+    n: &Node,
+    req: Request,
+    trace: crate::trace::TraceContext,
+) -> Result<watch::Receiver<Value>> {
     if req.node != n.id {
         return Err(fault(
             409,
@@ -231,22 +237,38 @@ fn submit(n: &Node, req: Request) -> Result<watch::Receiver<Value>> {
         let output = blocking(move || {
             let _slot = permit.ok_or_else(|| anyhow::anyhow!("cancelled"))?;
             ensure!(!execution.cancelled(), "cancelled");
-            let started = std::time::Instant::now();
-            let out = dispatch(
-                &execution,
-                value["op"].as_str().unwrap_or_default(),
-                &value["params"],
-            );
-            if started.elapsed().as_millis() >= 200 {
-                let params = &value["params"];
-                eprintln!(
-                    "workspace-phase task={} op={} action={} ok={} ms={}",
-                    params["task_id"],
-                    value["op"],
-                    params["action"],
+            let op = value["op"].as_str().unwrap_or_default();
+            let params = &value["params"];
+            let ((out, elapsed), counters) = crate::trace::with_scope(trace.clone(), || {
+                let started = std::time::Instant::now();
+                let out = dispatch(&execution, op, params);
+                let elapsed = started.elapsed();
+                if elapsed.as_millis() >= 200 {
+                    eprintln!(
+                        "workspace-phase task={} op={} action={} ok={} ms={}",
+                        params["task_id"],
+                        value["op"],
+                        params["action"],
+                        out.is_ok(),
+                        elapsed.as_millis()
+                    );
+                }
+                (out, elapsed)
+            });
+            let trace_path = crate::trace::trace_jsonl_path();
+            if elapsed.as_millis() >= 200 || trace_path.is_some() {
+                let record = crate::trace::record_json(
+                    &trace,
+                    params["task_id"].as_str().unwrap_or_default(),
+                    op,
+                    params["action"].as_str().unwrap_or_default(),
                     out.is_ok(),
-                    started.elapsed().as_millis()
+                    elapsed,
+                    &counters,
                 );
+                if let Some(path) = trace_path {
+                    let _ = crate::trace::append_jsonl(&path, &record);
+                }
             }
             out
         })
@@ -286,7 +308,19 @@ async fn start(
     let Json(input) = Json::<Request>::from_request(req, &node)
         .await
         .map_err(|_| fault(422, "INVALID_COMMAND", "工作区操作参数不符合契约。"))?;
-    let mut rx = submit(&node, input)?;
+    let request_id = input.id.to_string();
+    let header = |name: &str| {
+        h.get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(crate::trace::sanitize_id)
+    };
+    let ctx = crate::trace::TraceContext {
+        trace_id: header("x-tolfane-trace-id").unwrap_or_else(|| request_id.clone()),
+        op_id: header("x-tolfane-op-id").unwrap_or_else(|| request_id.clone()),
+        parent_op_id: header("x-tolfane-parent-op-id"),
+        request_id,
+    };
+    let mut rx = submit(&node, input, ctx)?;
     if h.get("prefer").is_none_or(|v| v != "respond-async") {
         while rx.borrow().get("status") == Some(&json!("ACTIVE")) {
             rx.changed().await.map_err(anyhow::Error::from)?;

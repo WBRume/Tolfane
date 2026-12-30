@@ -9,7 +9,7 @@ import { formatApiError } from '@/utils/error'
 import { loadLocalRepoMapping, onRepoPreferencesChanged, readRepoPreferences, saveRepoPreferences } from '@/composables/localRepoPreferences'
 import { remoteUrlsMatch } from '@/composables/local-agent/localAgentUtils'
 import { chooseGitRemote, getLocalGitRemotes } from '@/composables/local-agent/localGitRemotes'
-import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } from '@/services/collaborationApi'
+import { collaborationApi, base64Bytes, bytesBase64, createTrace, decodeCollaborationText, type CollaborationTrace } from '@/services/collaborationApi'
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { deliveryDelta, expandManifest, expandStatus, manifestDelta, sameBindings } from '@contracts/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
@@ -73,7 +73,47 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   let refreshQueued = false, localRefreshQueued = false, eventVersion = 0, observedVersion = 0
   let lastLease = 0, leaseRetryAt = 0, lastTarget = '', lastProgress = '', lastHandoff = ''
   let failedPreparation: { submission_id: string; operation_id: string; error_message: string } | null = null
-  const remote = () => collaborationApi(options.workspaceId(), String(options.task()?.id || ''))
+  let operationTrace: CollaborationTrace | null = null
+  let operationMetrics: { ipcCalls: number; ipcBytes: number } | null = null
+  const byteLength = (value: unknown) => {
+    try {
+      const text = typeof value === 'string' ? value : JSON.stringify(value ?? null) ?? ''
+      return new TextEncoder().encode(text).length
+    } catch { return 0 }
+  }
+  const runOperation = async <T>(action: string, run: () => Promise<T>): Promise<T> => {
+    if (operationTrace) return run()
+    const trace = createTrace(action)
+    operationTrace = trace
+    const metrics = { ipcCalls: 0, ipcBytes: 0 }
+    operationMetrics = metrics
+    const started = performance.now()
+    let ok = false
+    try {
+      const result = await run()
+      ok = true
+      return result
+    } finally {
+      const ended = performance.now()
+      const durationMs = Math.max(0, Math.round(ended - started))
+      operationTrace = null
+      operationMetrics = null
+      try {
+        performance.measure(`collaboration.operation.${action}`, {
+          start: started,
+          end: ended,
+          detail: { action, trace_id: trace.trace_id, operation_id: trace.operation_id, parent_op_id: trace.parent_op_id, ipcCalls: metrics.ipcCalls, ipcBytes: metrics.ipcBytes, durationMs, ok },
+        })
+      } catch { /* Performance timeline is observational only. */ }
+    }
+  }
+  const remote = () => collaborationApi(options.workspaceId(), String(options.task()?.id || ''), operationTrace)
+  const executeNative = async (request: { kind: string; payload: Record<string, unknown> }) => {
+    if (operationMetrics) operationMetrics.ipcCalls += 1
+    const response = await desktop!.collaboration!.execute(request)
+    if (operationMetrics) operationMetrics.ipcBytes += byteLength(response)
+    return response
+  }
   let transportStatus: LocalCollaborationStatus | null = null
   async function snapshot(id: string) {
     const api = remote()
@@ -108,12 +148,15 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const wireTarget = target && baseline
       ? permit && download?.base === baseline ? download.wire : manifestDelta(baseline, target)
       : target
+    const trace = operationTrace
+      ? { trace_id: operationTrace.trace_id, operation_id: operationTrace.operation_id, parent_op_id: operationTrace.parent_op_id }
+      : {}
     if (permit?.purpose === 'stage') {
       const manifest = target ?? local.value?.target
       if (!manifest || manifest.snapshot_id !== snapshotId) throw new Error('COLLABORATION_CONTEXT_CHANGED')
       const wire = wireTarget ?? (baseline ? manifestDelta(baseline, manifest) : manifest)
-      await desktop.collaboration.execute({ kind: 'stage_delivery', payload: {
-        task_id: manifest.task_id, target: wire, permit, json_transport: true,
+      await executeNative({ kind: 'stage_delivery', payload: {
+        task_id: manifest.task_id, target: wire, permit, json_transport: true, ...trace,
       } })
       check(token)
       const apply = performance.now()
@@ -122,7 +165,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       check(token)
     }
     const ipcStart = performance.now()
-    const response = await desktop.collaboration.execute({ kind, payload: { ...payload, permit,
+    const response = await executeNative({ kind, payload: { ...trace, ...payload, permit,
       json_transport: true,
       ...(wireTarget ? { target: wireTarget } : {}),
       delta_transport: true, status_token: transportStatus?.transport?.token,
@@ -239,6 +282,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
 
   const dedicated = new Map<string, string>()
   async function dedicate(repositoryId: string) {
+    return runOperation('dedicate', () => dedicateCore(repositoryId))
+  }
+  async function dedicateCore(repositoryId: string) {
     const row = mappedRepositories().find(r => r.task_repository_id === repositoryId)
     if (!row || busy.value) return
     const token = generation
@@ -306,6 +352,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
 
   async function checkMappings() {
+    return runOperation('checkMappings', () => checkMappingsCore())
+  }
+  async function checkMappingsCore() {
     if (busy.value || !available || participating.value && !preparationRequired.value) return
     const token = generation
     busy.value = true; error.value = ''
@@ -315,6 +364,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
 
   async function selectMapping(repositoryId: string) {
+    return runOperation('selectMapping', () => selectMappingCore(repositoryId))
+  }
+  async function selectMappingCore(repositoryId: string) {
     if (!desktop || busy.value || participating.value && !preparationRequired.value) return
     const repo = state.value?.repositories.find(row => row.task_repository_id === repositoryId)
     if (!repo) return
@@ -751,6 +803,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
 
   async function enable(intent?: CheckoutIntent) {
+    return runOperation('enable', () => enableCore(intent))
+  }
+  async function enableCore(intent?: CheckoutIntent) {
     if (busy.value || !available || !state.value || state.value.repository_configured === false) return
     if (state.value.enabled && intent) return
     if (state.value.enabled) { if (!participating.value) await claimDriver(); else await recover(); return }
@@ -842,6 +897,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
 
   async function restore(selected: CollaborationConflict[], conflictSetId: string, decision: 'accept' | 'keep' = 'accept') {
+    return runOperation('restore', () => restoreCore(selected, conflictSetId, decision))
+  }
+  async function restoreCore(selected: CollaborationConflict[], conflictSetId: string, decision: 'accept' | 'keep' = 'accept') {
     if (!selected.length || busy.value || (!receivedOnce.value && (!participating.value || !driver.value || !state.value?.snapshot_id || phase.value !== 'CONFLICT_PENDING'))) return
     const token = generation
     busy.value = true; error.value = ''
@@ -900,6 +958,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     } catch (reason) { if (token === generation) error.value = describeError(reason) }
   }
   async function handoffLocalChanges() {
+    return runOperation('handoffLocalChanges', () => handoffLocalChangesCore())
+  }
+  async function handoffLocalChangesCore() {
     if (busy.value || !participating.value || !driver.value || state.value?.driver_connected === false || local.value?.state === 'RECOVERY_REQUIRED' || phase.value !== 'READY') return
     error.value = ''
     const operationId = localStorage.getItem(standaloneKey) || `manual-${crypto.randomUUID()}`, token = generation
@@ -932,6 +993,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     await downloadTaskExport(blob, `${backup.task_repository_id}-${backup.path.replace(/[\\/]/g, '_')}`)
   }
   async function claimDriver() {
+    return runOperation('claimDriver', () => claimDriverCore())
+  }
+  async function claimDriverCore() {
     if (!state.value?.enabled || busy.value || !available) return
     establishing.value = true
     busy.value = true
@@ -966,6 +1030,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (ready) await refresh()
   }
   async function recover() {
+    return runOperation('recover', () => recoverCore())
+  }
+  async function recoverCore() {
     if (busy.value || !driver.value || !state.value || state.value.driver_connected === false) return
     busy.value = true; error.value = ''; setStage('checkingMappings')
     const token = generation
@@ -1006,6 +1073,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (participating.value) void refresh()
   }
   async function suspendLocal() {
+    return runOperation('suspendLocal', () => suspendLocalCore())
+  }
+  async function suspendLocalCore() {
     const bindingId = local.value?.binding_id
     if (!bindingId) return
     await native('suspend', { task_id: String(options.task()?.id), binding_id: bindingId })
@@ -1013,6 +1083,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     transportStatus = null
   }
   async function leave(explicit = false): Promise<boolean> {
+    return runOperation('leave', () => leaveCore(explicit))
+  }
+  async function leaveCore(explicit = false): Promise<boolean> {
     if (leaving.value) return false
     if (!participating.value) return true
     leaving.value = true; generation++; refreshQueued = false; localRefreshQueued = false; eventVersion = 0
@@ -1041,6 +1114,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     check(token)
   }
   async function receiveReviewed(action: 'receive' | 'rework' = 'receive') {
+    return runOperation('receiveReviewed', () => receiveReviewedCore(action))
+  }
+  async function receiveReviewedCore(action: 'receive' | 'rework' = 'receive') {
     const assessment = state.value?.joint
     if (!assessment || !driver.value || busy.value) return
     if (action === 'receive' && assessment.status !== 'review') return
@@ -1072,6 +1148,9 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     } finally { if (token === generation) busy.value = false }
   }
   async function receiveOnce() {
+    return runOperation('receiveOnce', () => receiveOnceCore())
+  }
+  async function receiveOnceCore() {
     if (!available || busy.value || participating.value || !state.value || state.value.joint?.allow === false) return
     const token = generation
     busy.value = true; error.value = ''; receivedOnce.value = false

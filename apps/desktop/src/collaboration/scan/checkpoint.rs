@@ -5,7 +5,12 @@ use super::*;
 
 type Fingerprint = [u8; 32];
 
-pub(super) struct Checkpoint {
+const HEADER_BYTES: usize = 32;
+const FINGERPRINT_BYTES: usize = 32;
+const MAX_FINGERPRINTS: usize = 2_000_000;
+const MAX_BYTES: u64 = (HEADER_BYTES + MAX_FINGERPRINTS * FINGERPRINT_BYTES) as u64;
+
+pub(crate) struct Checkpoint {
     path: PathBuf,
     scope: String,
     known: Vec<Fingerprint>,
@@ -57,24 +62,28 @@ impl Checkpoint {
         };
         if !meta.is_file()
             || link(&meta)
-            || meta.len() > 32 * 100001
-            || meta.len() < 64
-            || meta.len() % 32 != 0
+            || meta.len() > MAX_BYTES
+            || meta.len() < (HEADER_BYTES + FINGERPRINT_BYTES) as u64
+            || meta.len() % FINGERPRINT_BYTES as u64 != 0
         {
             return;
         }
         let Ok(buf) = fs::read(&self.path) else {
             return;
         };
-        if buf.len() != meta.len() as usize {
+        if buf.len() as u64 != meta.len() || buf.len() < HEADER_BYTES {
             return;
         }
-        let (checksum, rows) = buf.split_at(32);
+        let (checksum, rows) = buf.split_at(HEADER_BYTES);
+        if rows.len() % FINGERPRINT_BYTES != 0 || rows.len() / FINGERPRINT_BYTES > MAX_FINGERPRINTS
+        {
+            return;
+        }
         if Sha256::digest(rows)[..] != *checksum {
             return;
         }
         self.known = rows
-            .chunks_exact(32)
+            .chunks_exact(FINGERPRINT_BYTES)
             .map(|v| v.try_into().unwrap())
             .collect();
     }
@@ -97,11 +106,33 @@ impl Checkpoint {
             }
         }
         rows.sort_unstable();
-        let mut bytes = Vec::with_capacity(32 + rows.len() * 32);
+        self.persist(&rows);
+    }
+    fn persist(&self, rows: &[Fingerprint]) {
+        if rows.len() > MAX_FINGERPRINTS {
+            return;
+        }
+        let mut bytes = Vec::with_capacity(HEADER_BYTES + rows.len() * FINGERPRINT_BYTES);
         bytes.extend_from_slice(&Sha256::digest(rows.as_flattened()));
         bytes.extend_from_slice(rows.as_flattened());
         // Caching is optional. A failed write cannot authorize a receipt.
         let _ = atomic(&self.path, bytes);
+    }
+    #[cfg(test)]
+    pub(crate) fn persist_rows(&self, rows: &[[u8; 32]]) {
+        self.persist(rows);
+    }
+    #[cfg(test)]
+    pub(crate) fn path_for_test(&self) -> &Path {
+        &self.path
+    }
+    #[cfg(test)]
+    pub(crate) fn known_len(&self) -> usize {
+        self.known.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn known_contains(&self, row: &[u8; 32]) -> bool {
+        self.known.binary_search(row).is_ok()
     }
 }
 

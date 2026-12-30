@@ -2,9 +2,10 @@ mod advance;
 mod binding;
 pub use binding::task_path;
 mod delivery;
+mod gix_ops;
 mod merge;
 mod metadata;
-mod metrics;
+pub(crate) mod metrics;
 mod objects;
 pub(crate) mod precheckout;
 mod projection;
@@ -47,6 +48,96 @@ fn files_of(r: &Value) -> BTreeMap<&str, &Value> {
         .map(|v| (s(&v["path"]), v))
         .collect()
 }
+/// Compact fingerprint of everything in a binding that changes what a scan
+/// would produce. Avoids hashing large manifests: baseline/delivery file
+/// arrays only change through commands that clear the operation context.
+fn scan_binding_key(b: &Value) -> String {
+    let repos: Vec<_> = arr(&b["repositories"])
+        .iter()
+        .map(|r| {
+            json!([
+                r["task_repository_id"],
+                r["repository_id"],
+                r["rel_path"],
+                r["branch_name"],
+                r["repo_url"],
+                r["configured_git_url"],
+                r["local_worktree_path"],
+                r["mapped_repo_root"],
+                r["git_dir"],
+                r["common_git_dir"],
+                r["task_branch"],
+                r["generation"],
+                r["base_commit_sha"],
+                r["installed_head"],
+                r["owner_tree"],
+                r["files"].as_array().map(|f| f.len()),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let deliveries: Vec<_> = b["deliveries"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| {
+                    json!([
+                        k,
+                        v["target"],
+                        v["tree"],
+                        v["files"].as_array().map(|f| f.len()),
+                    ])
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let meta = &b["metadata"];
+    let target = if b["target"].is_object() {
+        json!([
+            b["target"]["snapshot_id"],
+            b["target"]["session_generation"],
+            b["target"]["workspace_revision"],
+        ])
+    } else {
+        Value::Null
+    };
+    let baseline = if b["baseline"].is_object() {
+        json!([
+            b["baseline"]["snapshot_id"],
+            b["baseline"]["session_generation"],
+            b["baseline"]["session_revision"],
+            b["baseline"]["workspace_revision"],
+            arr(&b["baseline"]["repositories"])
+                .iter()
+                .map(|r| json!([
+                    r["task_repository_id"],
+                    r["files"].as_array().map(|f| f.len()),
+                ]))
+                .collect::<Vec<_>>(),
+        ])
+    } else {
+        Value::Null
+    };
+    let applied: Vec<_> = b["applied"]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    sha(json!([
+        b["task_id"],
+        b["binding_id"],
+        b["large_manifest"],
+        meta["snapshot_id"],
+        meta["session_generation"],
+        meta["session_revision"],
+        meta["workspace_revision"],
+        meta["source"],
+        target,
+        baseline,
+        deliveries,
+        applied,
+        repos,
+    ])
+    .to_string())
+}
 fn identifier(id: &str) -> Result<&str> {
     ensure!(valid(id, 128), "INVALID_COLLABORATION_ID");
     Ok(id)
@@ -72,6 +163,26 @@ struct DirectoryRepo {
     local_worktree_path: PathBuf,
 }
 
+struct CachedRepoScan {
+    key: String,
+    epoch: u64,
+    head: String,
+}
+struct CachedScan {
+    binding_key: String,
+    manifest: Value,
+    metrics: Vec<Value>,
+    repos: Vec<CachedRepoScan>,
+}
+/// Short-lived context for one user operation spanning `prepare ->
+/// stage_delivery -> reconcile`. Cleared on task switch, cancel, suspend,
+/// binding changes or process restart (a new `Collaboration`).
+struct OperationContext {
+    task_id: String,
+    binding_id: String,
+    scan: Option<CachedScan>,
+}
+
 pub struct Collaboration {
     home: PathBuf,
     dir: PathBuf,
@@ -83,6 +194,8 @@ pub struct Collaboration {
     owners: std::sync::Mutex<HashMap<PathBuf, (metadata::Stamp, DirectoryOwner)>>,
     candidates: HashMap<String, precheckout::Candidate>,
     cuts: HashMap<String, (Value, Value, Value)>,
+    op: Option<OperationContext>,
+    proof_cache: delivery::ProofCache,
 }
 impl Collaboration {
     pub fn new(home: &Path, app: Option<tauri::AppHandle>) -> Result<Self> {
@@ -100,7 +213,13 @@ impl Collaboration {
             owners: Default::default(),
             candidates: HashMap::new(),
             cuts: HashMap::new(),
+            op: None,
+            proof_cache: delivery::ProofCache::default(),
         })
+    }
+    fn clear_operation(&mut self) {
+        self.op = None;
+        self.proof_cache.clear();
     }
     fn detach(&mut self, t: &str, keep: bool) {
         self.index.close(t, keep);
@@ -109,6 +228,7 @@ impl Collaboration {
         }
         self.transports.remove(t);
         self.cuts.remove(t);
+        self.clear_operation();
     }
     fn roots(&self) -> Result<Vec<PathBuf>> {
         resources::roots(&read(self.dir.parent().unwrap().join("host.json"))?)
@@ -297,7 +417,23 @@ impl Collaboration {
         )
     }
     pub fn execute(&mut self, command: &Value) -> Result<Value> {
-        metrics::measure(&self.dir.clone(), s(&command["kind"]), || {
+        let p = &command["payload"];
+        let field = |key: &str| {
+            p.get(key)
+                .and_then(Value::as_str)
+                .or_else(|| command.get(key).and_then(Value::as_str))
+                .map(str::to_owned)
+        };
+        let meta = metrics::TraceMeta {
+            trace_id: field("trace_id"),
+            operation_id: field("operation_id"),
+            parent_op_id: field("parent_op_id"),
+            task_id: field("task_id"),
+        };
+        // Digest memoization and duplicate ls-remote suppression only span
+        // this one top-level command; the guard clears them on every exit.
+        let _operation = delivery::begin_operation();
+        metrics::measure_with_meta(&self.dir.clone(), s(&command["kind"]), meta, || {
             self.execute_inner(command)
         })
     }
@@ -362,6 +498,10 @@ impl Collaboration {
         }
     }
     fn dispatch(&mut self, kind: &str, p: &mut Value) -> Result<Value> {
+        if kind == "prepare" {
+            // A new prepare starts a fresh operation context; proofs stay.
+            self.op = None;
+        }
         match kind {
             "cache_objects" => return self.objects.receive(&p["objects"]),
             "read_object" => {
@@ -390,11 +530,21 @@ impl Collaboration {
         }
         let t = identifier(s(&p["task_id"]))?.to_owned();
         let mut b = self.load(&t)?;
+        // A different task, a new binding or a missing binding starts a new
+        // operation: drop cached scan reuse and immutable proof proofs.
+        if self
+            .op
+            .as_ref()
+            .is_some_and(|o| o.task_id != t || b.is_null() || o.binding_id != s(&b["binding_id"]))
+        {
+            self.clear_operation();
+        }
         self.recover_advance(&mut b)?;
         if kind == "task_path" {
             return Ok(json!(binding::resolve(&b, p)?));
         }
         if kind == "cancel_checkout" {
+            self.clear_operation();
             self.cuts.remove(&t);
             if b.is_null() {
                 self.index.close(&t, false)
@@ -470,35 +620,174 @@ impl Collaboration {
                 self.persist(&b)?;
                 Ok(json!({"version":g["version"]}))
             }
-            "reconcile" => self.reconcile(&mut b, p, None),
-            "restore" => self.restore(&mut b, p),
+            "reconcile" => {
+                // Re-verify the fresh apply permit and staged evidence before
+                // handing the staged scan to reconcile; it still repeats
+                // every live check around the write itself.
+                let result = self
+                    .prepare_reconcile(&b, p)
+                    .and_then(|_| self.reconcile(&mut b, p, None));
+                self.op = None;
+                result
+            }
+            "restore" => {
+                let result = if b["target"].is_object() {
+                    let mut request = p.clone();
+                    request["target"] = b["target"].clone();
+                    self.prepare_reconcile(&b, &request)
+                        .and_then(|_| self.restore(&mut b, p))
+                } else {
+                    self.restore(&mut b, p)
+                };
+                self.op = None;
+                result
+            }
             "accept_input" => {
-                ensure!(idle(&b), "COLLABORATION_DELIVERY_REQUIRED");
-                let saved = read(self.capture_path(&t, s(&p["operation_id"])))?;
-                let captured = saved.get("manifest").unwrap_or(&saved);
-                let m = &p["target"];
-                delivery::authorize(&b, m, &p["permit"], "input")?;
-                ensure!(
-                    m["source"] == "HUMAN_HANDOFF",
-                    "COLLABORATION_INPUT_RECEIPT_MISMATCH"
-                );
-                self.validate(&b, m, captured, None)?;
-                ensure!(
-                    arr(&captured["repositories"]).len() == arr(&m["repositories"]).len()
-                        && transport::changes(captured, m).is_empty()
-                        && transport::changes(m, captured).is_empty(),
-                    "COLLABORATION_INPUT_RECEIPT_MISMATCH"
-                );
-                b["baseline"] = m.clone();
-                b["metadata"] = transport::metadata(m);
-                self.persist(&b)?;
-                self.status(&b, None, false)
+                let result = (|| -> Result<Value> {
+                    ensure!(idle(&b), "COLLABORATION_DELIVERY_REQUIRED");
+                    let saved = read(self.capture_path(&t, s(&p["operation_id"])))?;
+                    let captured = saved.get("manifest").unwrap_or(&saved);
+                    let m = &p["target"];
+                    delivery::authorize(&b, m, &p["permit"], "input")?;
+                    ensure!(
+                        m["source"] == "HUMAN_HANDOFF",
+                        "COLLABORATION_INPUT_RECEIPT_MISMATCH"
+                    );
+                    self.validate(&b, m, captured, None)?;
+                    ensure!(
+                        arr(&captured["repositories"]).len() == arr(&m["repositories"]).len()
+                            && transport::changes(captured, m).is_empty()
+                            && transport::changes(m, captured).is_empty(),
+                        "COLLABORATION_INPUT_RECEIPT_MISMATCH"
+                    );
+                    b["baseline"] = m.clone();
+                    b["metadata"] = transport::metadata(m);
+                    self.persist(&b)?;
+                    self.status(&b, None, false)
+                })();
+                self.op = None;
+                result
             }
             _ => bail!("UNSUPPORTED_COLLABORATION_OPERATION"),
         }
     }
+    /// Reuse the scan verified earlier in this operation (prepare or
+    /// stage_delivery) only while the cached stamps, cached path set, HEAD
+    /// and binding fingerprint still describe the live repository. Metadata
+    /// verification only: no file content is re-read and no Git runs.
     fn scan(&mut self, b: &Value, force: bool) -> Result<Value> {
-        self.index.scan(b, &mut self.objects, false, force)
+        let t = s(&b["task_id"]).to_owned();
+        let binding = s(&b["binding_id"]).to_owned();
+        let binding_key = scan_binding_key(b);
+        let mut identity = Vec::new();
+        for r in arr(&b["repositories"]) {
+            identity.push((
+                format!("{t}:{}:{}", rid(r), path(r).display()),
+                path(r).to_path_buf(),
+                gix_ops::head_oid(path(r))?,
+            ));
+        }
+        if !force {
+            if let Some(cached) = self.op.as_ref().and_then(|op| op.scan.as_ref()) {
+                if cached.binding_key == binding_key && cached.repos.len() == identity.len() {
+                    let mut fresh = true;
+                    for (key, root, head) in &identity {
+                        let Some(entry) = cached.repos.iter().find(|e| &e.key == key) else {
+                            fresh = false;
+                            break;
+                        };
+                        if entry.head != *head
+                            || !self.index.scan_fresh(key, entry.epoch, head, root)?
+                        {
+                            fresh = false;
+                            break;
+                        }
+                    }
+                    if fresh {
+                        metrics::count("n_scan_reused", 1);
+                        self.index.metrics = cached.metrics.clone();
+                        return Ok(cached.manifest.clone());
+                    }
+                }
+            }
+        }
+        let manifest = self.index.scan(b, &mut self.objects, false, force)?;
+        let mut repos = Vec::new();
+        for (key, _, head) in &identity {
+            repos.push(CachedRepoScan {
+                key: key.clone(),
+                epoch: self.index.scan_epoch(key),
+                head: head.clone(),
+            });
+        }
+        let metrics = self.index.metrics.clone();
+        self.op = Some(OperationContext {
+            task_id: t,
+            binding_id: binding,
+            scan: Some(CachedScan {
+                binding_key,
+                manifest: manifest.clone(),
+                metrics,
+                repos,
+            }),
+        });
+        Ok(manifest)
+    }
+    /// Called before reconcile/restore writes. Requires a fresh apply permit
+    /// (verify re-authorizes and probes the remote + live repository identity)
+    /// and proves that the staged local observation still matches HEAD, the
+    /// scan epoch, the cached path set and every live stamp. A concurrent IDE
+    /// write between stage and apply is rejected here.
+    fn prepare_reconcile(&mut self, b: &Value, p: &Value) -> Result<()> {
+        if !b["stagedDelivery"].is_object() {
+            return Ok(());
+        }
+        let writing = p["preview"] != true || p["progressive"] == true;
+        if !writing {
+            return Ok(());
+        }
+        let Some(stage) = delivery::verify(b, &p["target"], &p["permit"])? else {
+            return Ok(());
+        };
+        let t = s(&b["task_id"]);
+        let mut epochs = Vec::new();
+        for r in arr(&b["repositories"]) {
+            let key = format!("{t}:{}:{}", rid(r), path(r).display());
+            let root = path(r);
+            let head = gix_ops::head_oid(root)?;
+            ensure!(
+                stage["heads"][rid(r)] == json!(head),
+                "交付版本已变化，请重新核验"
+            );
+            let epoch = stage["epochs"][rid(r)].as_u64().unwrap_or(0);
+            ensure!(
+                epoch != 0 && self.index.scan_epoch(&key) == epoch && self.index.scan_cached(&key),
+                "交付版本已变化，请重新核验"
+            );
+            let index_path = absolute(Path::new(s(&r["git_index_path"])))?;
+            ensure!(
+                stage["indexes"][rid(r)] == json!(sha(fs::read(&index_path)?)),
+                "暂存区在核对后发生了变化，请重新接收"
+            );
+            ensure!(
+                self.index.cache_stamps_match(&key, root)?,
+                "本地文件在核对后发生变化，请重新接收"
+            );
+            epochs.push((key, epoch));
+        }
+        // Surface the metrics of the scan whose verified result reconcile is
+        // about to reuse, without running another scan.
+        if let Some(cached) = self.op.as_ref().and_then(|op| op.scan.as_ref()) {
+            if epochs.iter().all(|(key, epoch)| {
+                cached
+                    .repos
+                    .iter()
+                    .any(|repo| &repo.key == key && repo.epoch == *epoch)
+            }) {
+                self.index.metrics = cached.metrics.clone();
+            }
+        }
+        Ok(())
     }
     fn sequence(&self, b: &Value, m: &Value) -> Result<Value> {
         let file = self
@@ -545,7 +834,7 @@ impl Collaboration {
         v["local_scan_seq"] = self.sequence(b, &local)?;
         for r in v["repositories"].as_array_mut().into_iter().flatten() {
             if r["generation"].is_string() {
-                let tip = crate::git::git(path(r), &["rev-parse", "HEAD"])?;
+                let tip = gix_ops::head_oid(path(r))?;
                 r["staging"] = json!(advance::staging(r, &b["deliveries"][rid(r)], &tip)?);
                 r["local_head"] = json!(tip);
             }

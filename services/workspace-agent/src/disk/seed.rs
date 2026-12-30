@@ -47,7 +47,7 @@ impl Source {
         self.seed.is_some()
     }
     pub(super) fn candidate(t: &Task, tracked: &inventory::Modes) -> Result<Option<Self>> {
-        if tracked.is_empty() || tracked.len() > 100_000 || blobs::private_root(t)?.try_exists()? {
+        if tracked.is_empty() || blobs::private_root(t)?.try_exists()? {
             return Ok(None);
         }
         let Some((checkout, lower, binding)) = pristine(t)? else {

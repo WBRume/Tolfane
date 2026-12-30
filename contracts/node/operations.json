@@ -191,7 +191,7 @@
   },
   "task.collaboration": {
     "task_id": "str",
-    "action": "read_objects|bind|capture|capture_initial|committed|checkpoint|workspace_review|tracked|apply|attach_content|record|has|describe|validate|input_journals|read_journal|write_journal",
+    "action": "read_objects|bind|capture|capture_initial|committed|checkpoint|workspace_review|tracked|apply|attach_content|record|has|describe|validate|input_journals|read_journal|write_journal|tree_pages|read_page",
     "data": "dict"
   },
   "task.joint": {

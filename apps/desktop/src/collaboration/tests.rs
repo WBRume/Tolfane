@@ -787,3 +787,687 @@ fn concurrent_install_drains_successes_and_preserves_a_late_edit() -> Result<()>
     }
     Ok(())
 }
+
+struct MetricsEnv(Option<std::ffi::OsString>);
+impl MetricsEnv {
+    fn enable() -> Self {
+        let previous = std::env::var_os("TOLFANE_COLLAB_METRICS");
+        std::env::set_var("TOLFANE_COLLAB_METRICS", "1");
+        Self(previous)
+    }
+}
+impl Drop for MetricsEnv {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var("TOLFANE_COLLAB_METRICS", value),
+            None => std::env::remove_var("TOLFANE_COLLAB_METRICS"),
+        }
+    }
+}
+
+#[test]
+fn baseline_guard_rejects_cross_root_or_traversal_path() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("allowed");
+    fs::create_dir_all(root.join("nested"))?;
+    assert!(workspace_core::inside(root.join("nested/a.txt"), std::slice::from_ref(&root)).is_ok());
+    assert!(
+        workspace_core::inside(tmp.path().join("outside.txt"), std::slice::from_ref(&root))
+            .is_err()
+    );
+    assert!(workspace_core::inside(
+        tmp.path().join("allowed-sibling/escape.txt"),
+        std::slice::from_ref(&root)
+    )
+    .is_err());
+    assert!(workspace_core::inside(
+        root.join("nested/../../outside.txt"),
+        std::slice::from_ref(&root)
+    )
+    .is_err());
+    assert!(workspace_core::data_path(&root, "nested/a.txt").is_ok());
+    for path in [
+        "../escape.txt",
+        "nested/../../escape.txt",
+        "./nested/a.txt",
+        "/etc/passwd",
+        "C:/Windows/System32/config",
+        "nested//a.txt",
+        ".git/config",
+        "nested/GIT~1/HEAD",
+        "a\\..\\..\\escape.txt",
+    ] {
+        assert!(workspace_core::data_path(&root, path).is_err(), "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn baseline_metrics_records_trace_and_git_counts() -> Result<()> {
+    use crate::collaboration::metrics;
+
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("metrics");
+    fs::create_dir_all(&dir)?;
+    let repo = tmp.path().join("repo");
+    let head = crate::tests::repo(&repo)?;
+    let enabled = MetricsEnv::enable();
+    let meta = metrics::TraceMeta {
+        trace_id: Some("trace-01:abc.DEF".into()),
+        operation_id: Some("operation-42".into()),
+        parent_op_id: Some("parent-7".into()),
+        task_id: Some("task-9".into()),
+    };
+    let value = metrics::measure_with_meta(&dir, "baseline_case", meta, || {
+        let direct = crate::git::run(&repo, &["rev-parse", "HEAD"], &[], None)?;
+        assert!(direct.status.success());
+        assert_eq!(crate::git::git(&repo, &["rev-parse", "HEAD"])?, head);
+        Ok(json!({"ok":true}))
+    })?;
+    assert_eq!(value["ok"], true);
+    let file = dir.join("timings.jsonl");
+    let line = fs::read_to_string(&file)?
+        .lines()
+        .last()
+        .context("missing metrics row")?
+        .to_owned();
+    let row: Value = serde_json::from_str(&line)?;
+    assert_eq!(row["op"], "baseline_case");
+    assert_eq!(row["ok"], true);
+    assert!(row["ts"].as_i64().is_some());
+    assert!(row["us"].as_u64().is_some());
+    assert_eq!(row["trace_id"], "trace-01:abc.DEF");
+    assert_eq!(row["operation_id"], "operation-42");
+    assert_eq!(row["parent_op_id"], "parent-7");
+    assert_eq!(row["task_id"], "task-9");
+    assert_eq!(row["phases"]["n_git_calls"], 2);
+    assert_eq!(row["phases"]["n_git_rev-parse"], 2);
+    assert!(row["phases"]["git_us"].as_u64().is_some());
+    assert!(row["phases"]["n_git_stdout_bytes"]
+        .as_u64()
+        .is_some_and(|n| n > 0));
+
+    let bad = metrics::TraceMeta {
+        trace_id: Some("bad trace/../secret?token=abc".into()),
+        operation_id: Some("op\nsecret".into()),
+        parent_op_id: Some("parent@host".into()),
+        task_id: Some("x".repeat(97)),
+    };
+    metrics::measure_with_meta(&dir, "baseline_bad", bad, || Ok(json!({"ok":true})))?;
+    let text = fs::read_to_string(&file)?;
+    let bad_line = text.lines().last().context("missing sanitized row")?;
+    let bad_row: Value = serde_json::from_str(bad_line)?;
+    assert_eq!(bad_row["op"], "baseline_bad");
+    assert!(bad_row["trace_id"].is_null());
+    assert!(bad_row["operation_id"].is_null());
+    assert!(bad_row["parent_op_id"].is_null());
+    assert!(bad_row["task_id"].is_null());
+    assert!(!text.contains("secret"));
+    assert!(!text.contains("token=abc"));
+    assert!(!text.contains("parent@host"));
+    drop(enabled);
+    Ok(())
+}
+
+fn checkpoint_rows(count: usize) -> Vec<[u8; 32]> {
+    (0..count)
+        .map(|index| {
+            let mut row = [0u8; 32];
+            row[..8].copy_from_slice(&(index as u64).to_be_bytes());
+            row
+        })
+        .collect()
+}
+
+fn checkpoint_fixture(dir: &Path) -> Result<scan::Checkpoint> {
+    let repo = json!({
+        "task_repository_id": "api",
+        "generation": "one",
+        "local_worktree_path": dir.join("api").display().to_string(),
+        "git_dir": dir.join("git").display().to_string(),
+        "common_git_dir": dir.join("common").display().to_string(),
+        "task_branch": "main",
+        "base_commit_sha": "a".repeat(40),
+    });
+    scan::Checkpoint::new(dir, "task", &repo).context("checkpoint fixture")
+}
+
+#[test]
+fn checkpoint_round_trips_100001_and_200000_fingerprints() -> Result<()> {
+    for count in [100_001usize, 200_000] {
+        let tmp = tempfile::tempdir()?;
+        let checkpoint = checkpoint_fixture(tmp.path())?;
+        let rows = checkpoint_rows(count);
+        checkpoint.persist_rows(&rows);
+        let meta = fs::metadata(checkpoint.path_for_test())?;
+        assert_eq!(meta.len(), 32 + (count as u64) * 32);
+        let mut loaded = checkpoint_fixture(tmp.path())?;
+        loaded.load();
+        assert_eq!(loaded.known_len(), count);
+        assert!(loaded.known_contains(&rows[0]));
+        assert!(loaded.known_contains(&rows[count / 2]));
+        assert!(loaded.known_contains(&rows[count - 1]));
+        assert!(!loaded.known_contains(&[0xFF; 32]));
+    }
+    Ok(())
+}
+
+#[test]
+fn checkpoint_rejects_truncated_corrupted_and_oversized_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let checkpoint = checkpoint_fixture(tmp.path())?;
+    let rows = checkpoint_rows(100);
+    checkpoint.persist_rows(&rows);
+    let path = checkpoint.path_for_test().to_owned();
+    let valid = fs::read(&path)?;
+    let check = |bytes: &[u8]| -> Result<usize> {
+        fs::write(&path, bytes)?;
+        let mut loaded = checkpoint_fixture(tmp.path())?;
+        loaded.load();
+        Ok(loaded.known_len())
+    };
+    assert_eq!(check(&valid)?, 100);
+    assert_eq!(check(&valid[..valid.len() - 1])?, 0);
+    assert_eq!(check(&valid[..valid.len() - 32])?, 0);
+    assert_eq!(check(&valid[..32])?, 0);
+    assert_eq!(check(&[])?, 0);
+    let mut corrupt_row = valid.clone();
+    corrupt_row[32 + 40] ^= 0xFF;
+    assert_eq!(check(&corrupt_row)?, 0);
+    let mut corrupt_checksum = valid.clone();
+    corrupt_checksum[0] ^= 1;
+    assert_eq!(check(&corrupt_checksum)?, 0);
+    let oversized = fs::File::create(&path)?;
+    oversized.set_len(32 + 2_000_001u64 * 32)?;
+    let mut loaded = checkpoint_fixture(tmp.path())?;
+    loaded.load();
+    assert_eq!(loaded.known_len(), 0);
+    Ok(())
+}
+
+fn validate_files(count: usize) -> Value {
+    Value::Array(
+        (0..count)
+            .map(|index| {
+                json!({
+                    "path": format!("dir/file-{index:06}.txt"),
+                    "sha256": "a".repeat(64),
+                    "content_sha256": "b".repeat(64),
+                    "size": 1,
+                    "mode": "100644",
+                })
+            })
+            .collect(),
+    )
+}
+
+fn validate_manifest(files: Value) -> (Value, Value) {
+    let metadata = json!({
+        "task_repository_id": "api",
+        "repository_id": "api",
+        "repo_url": "https://example.invalid/api.git",
+        "repo_slug": "api",
+        "rel_path": "api",
+        "branch_name": "main",
+        "base_commit_sha": "a".repeat(40),
+    });
+    let mut baseline_repo = metadata.clone();
+    baseline_repo["files"] = files.clone();
+    let mut target_repo = metadata.clone();
+    target_repo["files"] = files;
+    let b = json!({
+        "task_id": "task",
+        "large_manifest": false,
+        "baseline": {"snapshot_id": "", "repositories": [baseline_repo]},
+        "repositories": [metadata],
+    });
+    let m = json!({
+        "protocol_version": 2,
+        "task_id": "task",
+        "repositories": [target_repo],
+    });
+    (b, m)
+}
+
+#[test]
+fn validate_accepts_100001_paths_and_rejects_oversize_and_escape() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (collaboration, _) = fixture(tmp.path())?;
+    let (b, m) = validate_manifest(validate_files(100_001));
+    collaboration.validate(&b, &m, &b["baseline"], None)?;
+    let (b, m) = validate_manifest(Value::Array(vec![json!({
+        "path": "large.bin",
+        "sha256": "a".repeat(64),
+        "content_sha256": "b".repeat(64),
+        "size": 64 * 1024 * 1024 + 1,
+        "mode": "100644",
+    })]));
+    let error = collaboration
+        .validate(&b, &m, &b["baseline"], None)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("COLLABORATION_FILE_TOO_LARGE"),
+        "unexpected error: {error}"
+    );
+    let (b, m) = validate_manifest(Value::Array(vec![json!({
+        "path": "../escape.txt",
+        "sha256": "a".repeat(64),
+        "content_sha256": "b".repeat(64),
+        "size": 1,
+        "mode": "100644",
+    })]));
+    let error = collaboration
+        .validate(&b, &m, &b["baseline"], None)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("INVALID_COLLABORATION_PATH"),
+        "unexpected error: {error}"
+    );
+    Ok(())
+}
+
+fn timing_rows(c: &Collaboration, tag: &str) -> Vec<Value> {
+    fs::read_to_string(c.dir.join("timings.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|row| {
+            row["operation_id"]
+                .as_str()
+                .is_some_and(|v| v.starts_with(tag))
+        })
+        .collect()
+}
+
+fn git_count(row: &Value) -> u64 {
+    row["phases"]["n_git_calls"].as_u64().unwrap_or(0)
+}
+
+fn evidence_count(row: &Value) -> u64 {
+    [
+        "n_evidence_usn",
+        "n_evidence_notify",
+        "n_evidence_full_rescan",
+    ]
+    .iter()
+    .map(|key| row["phases"][key].as_u64().unwrap_or(0))
+    .sum()
+}
+
+#[test]
+fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(tmp.path())?;
+    let initial = run(&mut c, "prepare", &p)?;
+    assert_eq!(initial["state"], "PREPARED");
+    // Warm binding: a receive whose target snapshot is identical to baseline.
+    let mut m = initial["baseline"].clone();
+    m["snapshot_id"] = json!(id());
+    m["source"] = json!("FINAL");
+    m["workspace_revision"] = json!(2);
+    let tag = format!("hot-{}-", id());
+    let mut prep = p.clone();
+    prep["operation_id"] = json!(format!("{tag}prepare"));
+    let stage = json!({
+        "task_id":"task",
+        "operation_id":format!("{tag}stage"),
+        "target":m,
+        "permit":permit(&m, "stage"),
+    });
+    let mut rec = deliver(&m);
+    rec["operation_id"] = json!(format!("{tag}reconcile"));
+    let _metrics = MetricsEnv::enable();
+    let prepared = run(&mut c, "prepare", &prep)?;
+    assert_eq!(prepared["state"], "PREPARED", "{}", prepared["errors"]);
+    let scan = &prepared["scan_metrics"][0];
+    assert_eq!(
+        (&scan["files_read"], &scan["paths_checked"]),
+        (&json!(0), &json!(0))
+    );
+    run(&mut c, "stage_delivery", &stage)?;
+    let receipt = run(&mut c, "reconcile", &rec)?;
+    assert_eq!(receipt["state"], "READY", "{}", receipt["errors"]);
+    assert_eq!(receipt["local_changes"], json!([]));
+    let scan = &receipt["scan_metrics"][0];
+    assert_eq!(
+        (&scan["files_read"], &scan["paths_checked"]),
+        (&json!(0), &json!(0))
+    );
+    drop(_metrics);
+
+    let rows = timing_rows(&c, &tag);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let mut total = 0;
+    let mut saw_scan_evidence = false;
+    for row in &rows {
+        let calls = git_count(row);
+        assert!(
+            calls <= 3,
+            "top-level {} used {calls} git calls: {row}",
+            row["op"]
+        );
+        total += calls;
+        // Zero content reads and zero full-tree re-reads in every top-level phase.
+        assert_eq!(row["phases"]["n_read"].as_u64().unwrap_or(0), 0, "{row}");
+        let read = row["phases"]["n_restored"].as_u64().unwrap_or(0);
+        assert_eq!(read, 0, "{row}");
+        for legacy in [
+            "n_git_rev-parse",
+            "n_git_ls-tree",
+            "n_git_diff",
+            "n_git_apply",
+        ] {
+            assert!(row["phases"][legacy].is_null(), "{legacy} ran in {row}");
+        }
+        if row["op"] == "prepare" {
+            assert_eq!(evidence_count(row), 1, "{row}");
+            saw_scan_evidence = true;
+        }
+    }
+    assert!(saw_scan_evidence && total <= 3, "total {total}: {rows:?}");
+    // Stage reuses prepare's verified scan and reconcile reuses the stage;
+    // neither top-level command spawns Git at all.
+    let stage_row = rows
+        .iter()
+        .find(|row| row["op"] == "stage_delivery")
+        .unwrap();
+    let reconcile_row = rows.iter().find(|row| row["op"] == "reconcile").unwrap();
+    assert_eq!(git_count(stage_row), 0, "{stage_row}");
+    assert_eq!(git_count(reconcile_row), 0, "{reconcile_row}");
+    Ok(())
+}
+
+fn projected_permit(
+    m: &Value,
+    purpose: &str,
+    tip: &str,
+    tree: &str,
+    patch: &[u8],
+    expires: i64,
+) -> Value {
+    let mut g = json!({
+        "binding_id":"binding",
+        "expires":expires,
+        "version":"one",
+        "projections":[["api", tip, tree, B64.encode(patch)]],
+        "purpose":purpose,
+    });
+    let sig = SigningKey::from_bytes(&[2u8; 32]).sign(&delivery::message(m, &g));
+    g["signature"] = json!(B64.encode(sig.to_bytes()));
+    g
+}
+
+fn fresh_permit(m: &Value, purpose: &str, tip: &str, tree: &str, patch: &[u8]) -> Value {
+    projected_permit(
+        m,
+        purpose,
+        tip,
+        tree,
+        patch,
+        chrono::Utc::now().timestamp_millis() + 50000,
+    )
+}
+
+#[test]
+fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permits() -> Result<()> {
+    use crate::git::{git, raw};
+    let tmp = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(tmp.path())?;
+    let root = tmp.path().join("api");
+    let setup = run(&mut c, "prepare", &p)?;
+    assert_eq!(setup["state"], "PREPARED");
+    let head = git(&root, &["rev-parse", "HEAD"])?;
+    p["repositories"][0]["base_commit_sha"] = json!(head);
+    let peer = tmp.path().join("peer");
+    git(&root, &["clone", "-q", "--", ".", &peer.to_string_lossy()])?;
+    let task_branch = git(&root, &["branch", "--show-current"])?;
+    // Rename the cloned task branch to the delivered branch name so the peer
+    // advertises refs/heads/main at the new tip but never the task branch.
+    if git(&peer, &["branch", "--show-current"])? == task_branch {
+        git(&peer, &["branch", "-m", "main"])?;
+    }
+    fs::write(peer.join("a.txt"), "upstream\n")?;
+    git(
+        &peer,
+        &[
+            "-c",
+            "user.name=Peer",
+            "-c",
+            "user.email=peer@example.invalid",
+            "commit",
+            "-qam",
+            "B",
+        ],
+    )?;
+    let tip = git(&peer, &["rev-parse", "HEAD"])?;
+    fs::write(peer.join("a.txt"), "result\n")?;
+    git(&peer, &["add", "a.txt"])?;
+    let tree = git(&peer, &["write-tree"])?;
+    let patch = raw(
+        &peer,
+        &["diff", "--cached", "--binary", "--full-index"],
+        &[],
+        None,
+    )?;
+    let mut b = c.load("task")?;
+    b["repositories"][0]["configured_git_url"] = json!(peer);
+    c.persist(&b)?;
+    let m = change(&mut c, &setup, "a.txt", b"owner\n")?;
+    // First advancing receive warms the immutable proof cache.
+    run(
+        &mut c,
+        "stage_delivery",
+        &json!({
+            "task_id":"task",
+            "target":m,
+            "permit":fresh_permit(&m, "stage", &tip, &tree, &patch),
+        }),
+    )?;
+    let first = run(
+        &mut c,
+        "reconcile",
+        &json!({
+            "task_id":"task",
+            "operation_id":id(),
+            "target":m,
+            "permit":fresh_permit(&m, "apply", &tip, &tree, &patch),
+        }),
+    )?;
+    assert_eq!(first["state"], "READY", "{}", first["errors"]);
+    assert_eq!(git(&root, &["rev-parse", "HEAD"])?, tip);
+    assert_eq!(fs::read(root.join("a.txt"))?, b"result\n");
+    assert_eq!(
+        c.proof_cache.len(),
+        1,
+        "proof cache stores one immutable proof"
+    );
+
+    // A non-advancing (target == head) repeat receive: the patch proof is a
+    // cache hit, edge checks use gix, and git only does network ls-remote,
+    // untracked listing and the stage scan itself.
+    let tag = format!("warm-{}-", id());
+    let _metrics = MetricsEnv::enable();
+    let mut stage_payload = json!({
+        "task_id":"task",
+        "operation_id":format!("{tag}stage"),
+        "target":m,
+        "permit":fresh_permit(&m, "stage", &tip, &tree, &patch),
+    });
+    run(&mut c, "stage_delivery", &stage_payload)?;
+    let mut rec = json!({
+        "task_id":"task",
+        "operation_id":format!("{tag}reconcile"),
+        "target":m,
+        "permit":fresh_permit(&m, "apply", &tip, &tree, &patch),
+    });
+    let second = run(&mut c, "reconcile", &rec)?;
+    assert_eq!(second["state"], "READY", "{}", second["errors"]);
+    assert_eq!(second["local_changes"], json!([]));
+    assert_eq!(c.proof_cache.len(), 1, "no duplicate proof entries");
+    drop(_metrics);
+    let rows = timing_rows(&c, &tag);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let stage_row = rows.iter().find(|r| r["op"] == "stage_delivery").unwrap();
+    let reconcile_row = rows.iter().find(|r| r["op"] == "reconcile").unwrap();
+    assert_eq!(stage_row["phases"]["n_proof_cache_hit"], 1, "{stage_row}");
+    assert!(
+        stage_row["phases"]["n_proof_cache_miss"].is_null(),
+        "{stage_row}"
+    );
+    assert!(git_count(stage_row) <= 3 && git_count(reconcile_row) <= 3);
+    assert!(reconcile_row["phases"]["n_proof_cache_hit"].is_null());
+    for row in &rows {
+        for legacy in [
+            "n_git_rev-parse",
+            "n_git_ls-tree",
+            "n_git_diff",
+            "n_git_apply",
+        ] {
+            assert!(row["phases"][legacy].is_null(), "{legacy} ran in {row}");
+        }
+    }
+
+    // Changing any proof parameter (the claimed target tree) misses the cache
+    // and runs the complete temporary-index proof again; failures are not cached.
+    let bad = run(
+        &mut c,
+        "stage_delivery",
+        &json!({
+            "task_id":"task",
+            "target":m,
+            "permit":fresh_permit(&m, "stage", &tip, &"f".repeat(40), &patch),
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        bad.to_string().contains("独立补丁与验收版本不一致"),
+        "{bad}"
+    );
+    assert_eq!(c.proof_cache.len(), 1, "failed proof is never cached");
+
+    // Stage followed by a concurrent IDE write: reconcile must refuse with
+    // the stale-stage error before any write, leaving the IDE bytes intact.
+    stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
+    run(&mut c, "stage_delivery", &stage_payload)?;
+    fs::write(root.join("a.txt"), "saved by the IDE\n")?;
+    // Wrong-purpose and expired apply permits are rejected first, without
+    // consuming the stage or touching the concurrently written file.
+    let wrong = run(
+        &mut c,
+        "reconcile",
+        &json!({"task_id":"task","operation_id":id(),"target":m,
+            "permit":fresh_permit(&m, "stage", &tip, &tree, &patch)}),
+    )
+    .unwrap_err();
+    assert!(
+        wrong.to_string().contains("COLLABORATION_PERMIT_REQUIRED"),
+        "{wrong}"
+    );
+    let expired = run(
+        &mut c,
+        "reconcile",
+        &json!({"task_id":"task","operation_id":id(),"target":m,
+            "permit":projected_permit(&m, "apply", &tip, &tree, &patch,
+                chrono::Utc::now().timestamp_millis() - 1)}),
+    )
+    .unwrap_err();
+    assert!(
+        expired
+            .to_string()
+            .contains("COLLABORATION_PERMIT_REQUIRED"),
+        "{expired}"
+    );
+    let race = run(&mut c, "reconcile", &rec).unwrap_err();
+    assert!(
+        race.to_string().contains("本地文件在核对后发生变化"),
+        "{race}"
+    );
+    assert_eq!(fs::read(root.join("a.txt"))?, b"saved by the IDE\n");
+    assert_eq!(git(&root, &["rev-parse", "HEAD"])?, tip);
+
+    // Restoring the delivered bytes requires a fresh stage; a new permit
+    // against the refreshed stage then succeeds.
+    fs::write(root.join("a.txt"), "result\n")?;
+    stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
+    run(&mut c, "stage_delivery", &stage_payload)?;
+    rec["permit"] = fresh_permit(&m, "apply", &tip, &tree, &patch);
+    let recovered = run(&mut c, "reconcile", &rec)?;
+    assert_eq!(recovered["state"], "READY", "{}", recovered["errors"]);
+    assert_eq!(fs::read(root.join("a.txt"))?, b"result\n");
+
+    // Index-only tampering between stage and apply is caught by the recorded
+    // index digest before reconcile proceeds; the stage must be refreshed.
+    stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
+    run(&mut c, "stage_delivery", &stage_payload)?;
+    git(&root, &["update-index", "--assume-unchanged", "a.txt"])?;
+    rec["permit"] = fresh_permit(&m, "apply", &tip, &tree, &patch);
+    let index_race = run(&mut c, "reconcile", &rec).unwrap_err();
+    assert!(
+        index_race.to_string().contains("暂存区在核对后发生了变化"),
+        "{index_race}"
+    );
+    git(&root, &["update-index", "--no-assume-unchanged", "a.txt"])?;
+    stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
+    run(&mut c, "stage_delivery", &stage_payload)?;
+    rec["permit"] = fresh_permit(&m, "apply", &tip, &tree, &patch);
+    let after_index = run(&mut c, "reconcile", &rec)?;
+    assert_eq!(after_index["state"], "READY", "{}", after_index["errors"]);
+
+    // Suspend, task switch and restart all drop the immutable proof cache.
+    assert_eq!(c.proof_cache.len(), 1);
+    run(&mut c, "suspend", &p)?;
+    assert_eq!(c.proof_cache.len(), 0);
+    drop(c);
+    let c = Collaboration::new(tmp.path(), None)?;
+    assert_eq!(c.proof_cache.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn digest_memoization_scopes_to_one_operation_and_still_verifies_every_signature() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(tmp.path())?;
+    let status = run(&mut c, "prepare", &p)?;
+    let m = change(&mut c, &status, "a.txt", b"cloud\n")?;
+    let g = permit(&m, "stage");
+    let mut tampered = m.clone();
+    tampered["repositories"][0]["files"][0]["sha256"] = json!("0".repeat(64));
+    let _metrics = MetricsEnv::enable();
+    let marker = id();
+    metrics::measure(&c.dir, "digestcase", || {
+        let _scope = delivery::begin_operation();
+        delivery::authorize(&status, &m, &g, "stage")?;
+        delivery::authorize(&status, &m, &g, "stage")?;
+        delivery::authorize(&status, &m, &g, "stage")?;
+        // A different files array reusing the same snapshot id must never be
+        // served the cached digest: the signature no longer matches.
+        assert!(
+            delivery::authorize(&status, &tampered, &g, "stage").is_err(),
+            "tampered file list must still fail signature verification"
+        );
+        Ok(json!({"marker": marker}))
+    })?;
+    // A new top-level command starts empty: memoized digests never leak into
+    // a later operation (and expire with the guard).
+    metrics::measure(&c.dir, "digestcaseb", || {
+        let _scope = delivery::begin_operation();
+        delivery::authorize(&status, &m, &g, "stage")?;
+        Ok(json!({"marker": marker}))
+    })?;
+    drop(_metrics);
+    let text = fs::read_to_string(c.dir.join("timings.jsonl"))?;
+    let rows: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let row = |op: &str| rows.iter().rev().find(|row| row["op"] == op).cloned();
+    let first = row("digestcase").context("digest row")?;
+    // Three identical authorizations share one measurement; the tampered
+    // clone is a distinct files array, measured on its own and then rejected.
+    assert_eq!(first["phases"]["n_digest_cache_miss"], 2, "{first}");
+    assert_eq!(first["phases"]["n_digest_cache_hit"], 2, "{first}");
+    let second = row("digestcaseb").context("second digest row")?;
+    assert_eq!(second["phases"]["n_digest_cache_miss"], 1, "{second}");
+    assert!(second["phases"]["n_digest_cache_hit"].is_null(), "{second}");
+    Ok(())
+}

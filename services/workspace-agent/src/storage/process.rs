@@ -194,7 +194,55 @@ fn timeout_code(operation: &str, idle: bool) -> String {
     };
     format!("GIT_{op}_{}TIMEOUT", if idle { "IDLE_" } else { "" })
 }
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut skip_value = false;
+    for &arg in args {
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+        ) {
+            skip_value = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        let safe = (1..=32).contains(&arg.len())
+            && arg
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        return if safe { arg } else { "other" };
+    }
+    "other"
+}
 fn run(
+    node: &Node,
+    root: &Path,
+    args: &[&str],
+    data: &[u8],
+    env: &[(&str, &str)],
+    policy: Policy,
+) -> Result<(bool, fs::File)> {
+    let subcmd = subcommand(args);
+    let started = Instant::now();
+    let result = run_inner(node, root, args, data, env, policy);
+    let stdout_bytes = match &result {
+        Ok((_, file)) => file.metadata().map_or(0, |m| m.len()),
+        Err(_) => 0,
+    };
+    crate::trace::record_git(
+        subcmd,
+        started.elapsed().as_micros() as u64,
+        data.len() as u64,
+        stdout_bytes,
+    );
+    result
+}
+fn run_inner(
     node: &Node,
     root: &Path,
     args: &[&str],

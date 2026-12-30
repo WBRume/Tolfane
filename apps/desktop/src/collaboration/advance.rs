@@ -1,6 +1,7 @@
 //! Prepare detached indexes. Never reset a user's working tree or replay a
 //! commit on their behalf. Git's index lock and compare-and-swap on the
 //! task ref fence the short installation phase.
+use super::gix_ops;
 use super::*;
 use crate::git::{git, raw};
 use projection::{head, hooks};
@@ -77,11 +78,17 @@ pub fn prepare(r: &Value, target: &str, owner: &str, dir: &Path) -> Result<Value
         r["generation"].is_string() && s(&r["task_branch"]).starts_with("task/"),
         "非本任务创建的分支，请在 IDE 手动更新"
     );
-    git(root, &["merge-base", "--is-ancestor", head(r), target])
-        .context("目标历史已改写，当前工作目录保持不变")?;
+    // gix ancestry traversal and config lookup replace `git merge-base` and
+    // `git for-each-ref`; only the network `ls-remote` publication probe
+    // remains on the native authentication-capable Git path.
+    ensure!(
+        gix_ops::is_ancestor(root, head(r), target)
+            .context("目标历史已改写，当前工作目录保持不变")?,
+        "目标历史已改写，当前工作目录保持不变"
+    );
     let branch = format!("refs/heads/{}", s(&r["task_branch"]));
     ensure!(
-        git(root, &["for-each-ref", "--format=%(upstream)", &branch])?.is_empty()
+        gix_ops::branch_upstream(root, s(&r["task_branch"]))?.is_none()
             && git(root, &["ls-remote", "--refs", "--", url(r), &branch])?.is_empty(),
         "任务分支已推送，请在原 IDE 合并最新基线"
     );
@@ -199,8 +206,12 @@ impl Collaboration {
                 continue;
             }
             let root = path(r);
-            let branch = git(root, &["symbolic-ref", "--short", "HEAD"])?;
-            let tip = git(root, &["rev-parse", "HEAD"])?;
+            let info = gix_ops::repo_identity(root)?;
+            let branch = info
+                .head_branch()
+                .context("任务分支发生变化，请核对备份")?
+                .to_owned();
+            let tip = info.head_oid;
             ensure!(
                 branch == plan["branch"]
                     && r["generation"] == plan["generation"]
@@ -232,7 +243,7 @@ impl Collaboration {
                     ensure!(
                         sha(fs::read(&file)?) == plan["next_index"]
                             && sha(fs::read(&idx)?) == plan["index"]
-                            && git(root, &["rev-parse", "HEAD"])? == tip,
+                            && gix_ops::head_oid(root)? == tip,
                         "中断后暂存区或分支已变化，请核对备份"
                     );
                     fs::rename(&file, &idx)?;
@@ -260,20 +271,15 @@ impl Collaboration {
 
 pub fn staging(r: &Value, entry: &Value, tip: &str) -> Result<&'static str> {
     let root = path(r);
-    let delta = git(root, &["diff", "--cached", "--name-only", "HEAD", "--"])?;
-    if delta.is_empty() {
+    // Compare the index against HEAD's tree and the delivered owner tree in
+    // process instead of spawning `git diff --cached` on every status call.
+    if gix_ops::index_matches_head(root)? {
         if r["owner_tree"].is_string() && tip != head(r) {
             return Ok("committed");
         }
         return Ok("unstaged");
     }
-    if entry["tree"].is_string()
-        && git(
-            root,
-            &["diff", "--cached", "--name-only", s(&entry["tree"]), "--"],
-        )?
-        .is_empty()
-    {
+    if entry["tree"].is_string() && gix_ops::index_matches_tree(root, s(&entry["tree"]))? {
         return Ok("exact");
     }
     Ok("partial")

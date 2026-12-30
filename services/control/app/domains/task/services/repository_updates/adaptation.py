@@ -36,16 +36,29 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
     sm.dispatch(db, task, sm.Trigger.INPUT_SUBMITTED, event_key=f"adapt-input:{attempt_id}", actor_id=actor_id)
     # Git's Windows repository discovery also needs room for .git/config.lock.
     # Keep the candidate under its operation while avoiding another UUID directory level.
-    if workspace_host.task_profile(task):
+    use_host = bool(workspace_host.task_profile(task))
+    if use_host:
         candidate = _host_candidate(task, operation_id, attempt_id)
         for repo in plan["repositories"]:
+            repo.setdefault("operation_id", operation_id)
             root = service.disk(task, candidate, "adapt_create", repo)
     else:
         candidate_root = _candidate_root(task, operation_id, attempt_id)
         candidate_root.mkdir(parents=True)
         for repo in plan["repositories"]:
-            files.create_adaptation(service.stage(task, plan, repo), candidate_root / repo["rel_path"], repo["target"])
+            repo.setdefault("operation_id", operation_id)
+            files.create_adaptation(
+                service.source(task, repo["rel_path"]),
+                candidate_root / repo["rel_path"],
+                repo,
+                operation_id=operation_id,
+            )
         root = str(candidate_root.resolve())
+    ref_for = (
+        (lambda _repo, side: f"refs/worktree/workspace/{side}")
+        if use_host
+        else (lambda repo, side: files.git.candidate_ref(repo, side))
+    )
     prompt = (
         "继续当前任务会话，沿用此前的需求、讨论和决策，将任务成果适配到远端新版本。\n"
         f"本轮候选工作目录：{root}\n"
@@ -53,8 +66,7 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
         "会话的原工作目录用于保留上下文。请保护原任务代码和 Git 引用。\n"
         "下面的仓库引用分别保存旧任务产出和共同基线。使用 git diff 对照引用理解原任务意图。\n"
         + "\n".join(
-            f"{repo['rel_path']} {files.git.candidate_ref(repo, 'task')} {files.git.candidate_ref(repo, 'base')}"
-            for repo in plan["repositories"]
+            f"{repo['rel_path']} {ref_for(repo, 'task')} {ref_for(repo, 'base')}" for repo in plan["repositories"]
         )
         + "\n"
         "再结合当前新版本重做必要修改，不要直接覆盖新架构。可用 git show 查看旧文件。\n"
@@ -182,6 +194,7 @@ def settle(db, job_id):
                 raise UpdateError("原任务会话已变化，无法应用本次适配。", "SOURCE_CHANGED")
             root = _validated_root(task, plan, job)
             for repo in plan["repositories"]:
+                repo.setdefault("operation_id", plan["id"])
                 if workspace_host.task_profile(task):
                     service.disk(task, _host_candidate(task, plan["id"], job.id), "adapt_check", repo)
                 else:

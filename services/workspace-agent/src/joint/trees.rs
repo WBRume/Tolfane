@@ -708,6 +708,8 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
     Ok(current)
 }
 
+#[allow(dead_code)]
+pub(super) mod chain;
 #[cfg(target_os = "linux")]
 pub(super) mod layers;
 fn build(node: &Node, a: &Author, parent: &Path, rows: Inventory) -> Result<tempfile::TempDir> {

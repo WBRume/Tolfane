@@ -15,6 +15,7 @@ mod relay;
 mod server;
 mod state;
 mod storage;
+mod trace;
 
 use anyhow::Result;
 pub use config::Settings;

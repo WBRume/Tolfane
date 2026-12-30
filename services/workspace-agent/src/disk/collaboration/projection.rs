@@ -69,15 +69,21 @@ pub(super) fn projection(
     t: &Task,
     repos: &[Value],
     output: &[Value],
+    trees: &[RepoTree],
 ) -> Result<(String, Vec<Value>, Vec<Value>)> {
+    ensure!(
+        trees.len() == repos.len() && trees.len() == output.len(),
+        "projection tree mismatch"
+    );
     #[cfg(target_os = "linux")]
-    let key = if let ([repo], [row], [_]) = (repos, output, t.entries()?) {
+    let key = if let ([repo], [_row], [_]) = (repos, output, t.entries()?) {
         let entry = t.repo(required(repo, "rel_path")?)?.entry;
+        let tree = trees.first().context("missing tree root")?;
         Some(sha(serde_json::to_vec(&(
             required(entry, "key")?,
             required(repo, "rel_path")?,
             repository::oid(required(repo, "base_commit_sha")?)?,
-            &row["files"],
+            &tree.tree_root,
         ))?))
     } else {
         None

@@ -1,25 +1,42 @@
 //! Streaming Git object import. Object IDs and checkout policy select durable
 //! content mappings independent of any particular worktree admin directory.
 use super::*;
-use std::io::{BufRead, BufReader, Seek};
+use std::io::{BufRead, BufReader, Read, Seek};
 
-struct BatchFile<'a> {
-    name: &'a str,
-    mode: &'a str,
-    oid: &'a str,
+const KNOWN_CACHE_LIMIT: usize = 500_000;
+
+struct BatchFile {
+    name: String,
+    mode: String,
+    oid: String,
     size: usize,
 }
 pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Value>> {
     let packed = pack::catalog(t.node, t.id)?;
     let mut output = vec![];
-    let mut count = 0;
     for item in request {
         let scope = required(item, "rel_path")?;
         let repo = t.repo(scope)?;
         let commit = repository::oid(required(item, "base_commit_sha")?)?;
-        let tree = repo.bytes(&["ls-tree", "-rz", "-l", commit, "--"])?;
+        let tree = storage::git_output(
+            t.node,
+            &repo.path,
+            &["ls-tree", "-rz", "-l", commit, "--"],
+            &[],
+            &[],
+        )?;
+        let mut reader = BufReader::new(tree);
         let mut paths = vec![];
-        for row in std::str::from_utf8(&tree)?.split_terminator('\0') {
+        let mut record = Vec::new();
+        loop {
+            t.check()?;
+            record.clear();
+            let read = reader.read_until(0, &mut record)?;
+            if read == 0 {
+                break;
+            }
+            ensure!(record.pop() == Some(0), "invalid ls-tree record");
+            let row = std::str::from_utf8(&record).context("invalid ls-tree record")?;
             let (header, name) = row.split_once('\t').context("invalid ls-tree record")?;
             if !collaboration::under(t, scope, name)? {
                 continue;
@@ -34,22 +51,21 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
             let oid = repository::oid(cols.next().context("oid")?)?;
             let size = cols.next().context("size")?.parse::<usize>()?;
             ensure!(size <= blobs::MAX as usize, "committed file exceeds 64 MiB");
+            ensure!(cols.next().is_none(), "invalid ls-tree record");
             paths.push(BatchFile {
-                name,
-                mode,
-                oid,
+                name: name.to_owned(),
+                mode: mode.to_owned(),
+                oid: oid.to_owned(),
                 size,
             });
         }
-        count += paths.len();
-        ensure!(count <= 100_000, "manifest file limit");
-        paths.sort_by_key(|f| f.name);
+        paths.sort_by(|left, right| left.name.cmp(&right.name));
         let forms = if canonical {
             BTreeMap::new()
         } else {
             handoff::forms(
                 &repo,
-                &paths.iter().map(|e| e.name).collect::<Vec<_>>(),
+                &paths.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
                 Some(commit),
             )?
         };
@@ -89,7 +105,10 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
             import(t, &repo, &missing, &mut known, &packed)?;
         }
         // Bound retained identities when a long-running task changes bases.
-        if known.as_object().is_some_and(|o| o.len() > 200_000) {
+        if known
+            .as_object()
+            .is_some_and(|o| o.len() > KNOWN_CACHE_LIMIT)
+        {
             let active = paths.iter().map(|e| e.key(&forms)).collect::<BTreeSet<_>>();
             known
                 .as_object_mut()
@@ -100,7 +119,7 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
             t.node.put(ns, &key, &known)?;
         }
         let mut files = Vec::with_capacity(paths.len());
-        for path in paths {
+        for path in &paths {
             let mut row = known[&path.key(&forms)].clone();
             row["path"] = json!(path.name);
             row["mode"] = json!(path.mode);
@@ -112,12 +131,12 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
     }
     Ok(output)
 }
-impl BatchFile<'_> {
+impl BatchFile {
     fn key(&self, forms: &BTreeMap<String, String>) -> String {
-        if self.mode != "120000" && forms.get(self.name).is_some_and(|s| s == "crlf") {
+        if self.mode != "120000" && forms.get(&self.name).is_some_and(|s| s == "crlf") {
             format!("{}:crlf", self.oid)
         } else {
-            self.oid.to_owned()
+            self.oid.clone()
         }
     }
 }
@@ -135,7 +154,7 @@ fn import(
         let mut input = String::new();
         let (mut size, mut n) = (0, 0);
         for (_, path) in paths {
-            input.push_str(path.oid);
+            input.push_str(&path.oid);
             input.push('\n');
             size += path.size;
             n += 1;
