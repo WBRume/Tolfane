@@ -146,6 +146,7 @@ class ExecutionMonitor:
         self.adapter._user_message_id = self.checkpoint["prompt_id"]
         self.adapter._execution_checkpoint = self.checkpoint
         self.seen_types: set[str] = set()
+        self._tool_names: dict[tuple[str, str], str] = {}
         self._text_occurrences: Counter[tuple[str, str]] = Counter()
         self._text_keys: dict[str, str] = {}
         self.delivered: set[str] = set()
@@ -509,6 +510,19 @@ class ExecutionMonitor:
             if model.get("id"):
                 name = f"{model['providerID']}/{model['id']}" if model.get("providerID") else model["id"]
                 await self.emit(AgentEvent(type="model", payload={"model": name}, provider="opencode"))
+        # OpenCode streams the name before the arguments. Pair within this
+        # assistant message, never treating a partial input as an invocation.
+        if kind and kind.startswith("session.tool.") and data.get("id"):
+            tool_id = str(data["id"])
+            invocation = (mid, tool_id)
+            if kind == "session.tool.input.started":
+                self._tool_names[invocation] = str(data.get("name") or "")
+                return None
+            if kind in {"session.tool.called", "session.tool.success", "session.tool.failed", "session.tool.progress"}:
+                name = self._tool_names.get(invocation) or data.get("name")
+                event = {**event, "data": {**data, "callID": tool_id, "name": name}}
+                if kind in {"session.tool.success", "session.tool.failed"}:
+                    self._tool_names.pop(invocation, None)
         for unified in map_opencode_event(event):
             if unified.type == "result":
                 continue  # A model step is not a terminal execution.

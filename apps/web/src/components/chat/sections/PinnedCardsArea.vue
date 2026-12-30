@@ -11,6 +11,7 @@ import type { HitlCard } from '@/composables/chat/types'
  */
 const props = withDefaults(defineProps<{
   showThinking: boolean
+  toolProgress?: string
   thinkingContent: string
   thinkingExpanded: boolean
   engineRunning: boolean
@@ -29,13 +30,13 @@ const { t } = useI18n()
 const thinkingBase = computed(() => t('chat.thinking').replace(/\.{3,}$/, ''))
 
 const hasCards = () => (
-  props.hitlCards.length > 0 || (props.showThinking && Boolean(props.thinkingContent))
+  Boolean(props.toolProgress) || props.hitlCards.length > 0 || (props.showThinking && Boolean(props.thinkingContent))
 )
 </script>
 
 <template>
   <div class="pinned-cards-area" v-if="hasCards()">
-    <!-- AI 思考面板 -->
+    <div v-if="toolProgress && !(showThinking && thinkingContent)" class="tool-progress" role="status">{{ toolProgress }}</div>
     <div
       v-if="props.showThinking && props.thinkingContent"
       class="pinned-card thinking-card"
@@ -55,7 +56,7 @@ const hasCards = () => (
             <Brain class="w-4 h-4" />
           </span>
           <span class="thinking-label">
-            {{ thinkingBase }}<span v-if="props.engineRunning" class="thinking-dots" aria-hidden="true"></span><span v-else>...</span>
+            {{ toolProgress || thinkingBase }}<span v-if="props.engineRunning" class="thinking-dots" aria-hidden="true"></span><span v-else>...</span>
           </span>
         </div>
         <span class="thinking-toggle" aria-hidden="true">
@@ -80,6 +81,7 @@ const hasCards = () => (
 </template>
 
 <style scoped>
+.tool-progress { font-size: 13px; color: var(--el-text-color-regular); padding: 6px 12px; overflow-wrap: anywhere; }
 .pinned-cards-area {
   /* 与悬浮的会话工具栏之间留出呼吸间距，避免卡片像贴在工具栏下沿 */
   padding: 28px 16px 8px;

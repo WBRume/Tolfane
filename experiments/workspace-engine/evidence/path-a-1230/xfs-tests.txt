@@ -1,0 +1,23 @@
+
+running 18 tests
+test disk::tests::batch_isolation_recovery_and_immutable_names ... ok
+test disk::tests::batched_snapshot_deduplicates_and_restores ... ok
+test disk::tests::cancelled_request_does_not_cancel_compensation ... ok
+test disk::tests::captured_delivery_excludes_private_files_and_undo_restores_index_after_hibernation ... ok
+test disk::tests::changed_documents_scope_and_workspace_review ... ok
+test disk::tests::committed_preview_authorizes_only_matching_git_bytes_in_the_initial_pack ... ok
+test disk::tests::exact_pack_reuse_checks_every_byte_and_keeps_visibility_private ... ok
+test disk::tests::handoff_checks_entire_input_before_install_and_replays_once ... ok
+test disk::tests::independent_cut_during_preview_keeps_repository_maintenance_exclusive ... ok
+test disk::tests::initial_store_is_all_or_nothing_and_never_clobbers_a_racing_directory ... ok
+test disk::tests::linked_conflict_review_and_adaptation_install_only_after_confirmation ... ok
+test disk::tests::patch_evidence_and_initialization_leave_index_untouched ... ok
+test disk::tests::private_delta_pack_restarts_without_exposing_or_replacing_bytes ... ok
+test disk::tests::private_names_and_portability_guards ... ok
+test disk::tests::private_turn_and_compensation_preserve_repository_free_files ... ok
+test disk::tests::reject_redirected_blob_shard_at_publication ... ok
+test disk::tests::runtime_skills_preserved_and_rejected_writes_are_atomic ... ok
+test disk::tests::spec_version_is_immutable_and_task_scoped ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 4.15s
+

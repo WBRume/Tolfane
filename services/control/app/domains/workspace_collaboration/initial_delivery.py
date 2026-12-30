@@ -38,8 +38,23 @@ def checkout_delta(db, task_id: str, anchor: str, target: dict) -> dict:
         .order_by(CollaborationSnapshot.created_at.desc(), CollaborationSnapshot.id.desc())
         .first()
     )
-    if row is None or row.manifest_json["repository_set_digest"] != target["repository_set_digest"]:
+    if row is None:
         return target
+    if row.manifest_json["repository_set_digest"] != target["repository_set_digest"]:
+        # A checkout first received after the branch moved has no INITIAL
+        # record for that tip. Only accept an exact canonical tree witness.
+        from app.domains.task.models.task import Task
+        from . import content, review, service
+
+        task = db.get(Task, task_id)
+        repositories = service.repository_metadata(db, task)
+        if content.digest(repositories) != target["repository_set_digest"]:
+            return target
+        canonical = review.build_baseline(task, service._ensure_store(db, task), repositories, canonical=True)
+        proofs, changes = between(canonical, target["repositories"])
+        if checkout_anchor(target, proofs) != anchor:
+            return target
+        return {**target, "delta": {"base_snapshot_id": anchor}, "repositories": changes}
     delivery = row.manifest_json.get("checkout_delivery")
     if not delivery:
         return target

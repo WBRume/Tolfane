@@ -8,6 +8,8 @@ struct Scope {
     paths: Set<String>,
     providers: Set<String>,
     callers: Set<String>,
+    definitions: Map<String, Set<String>>,
+    references: Map<String, Set<String>>,
     prose: bool,
 }
 
@@ -28,13 +30,17 @@ impl Scope {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
+    schema: u32,
+    weight: usize,
     head: String,
     scopes: Map<String, Scope>,
     participants: Set<String>,
 }
 
+const INDEX_SCHEMA: u32 = 2;
 fn index(node: &Node, author: &Author) -> Result<Index> {
     let mut idx = Index {
+        schema: INDEX_SCHEMA,
         head: author.head.clone(),
         ..Default::default()
     };
@@ -77,17 +83,40 @@ fn index(node: &Node, author: &Author) -> Result<Index> {
         for (left, right) in [(&old, &new), (&new, &old)] {
             // A partial or unsupported parse cannot invalidate an author's
             // edits. Keep the actual path edge even without symbol evidence.
-            if let Ok((facts, _)) = ownership::changes(key, left, right) {
-                scope.providers.extend(facts.provides);
+            if let Ok((facts, cost)) = ownership::changes(key, left, right) {
+                idx.weight += cost + facts.writes.len();
+                let mut definitions = facts.provides;
                 if let Some(exports) = facts.exports {
-                    scope
-                        .providers
-                        .extend(exports.intersection(&facts.writes).cloned());
+                    definitions.extend(exports.intersection(&facts.writes).cloned());
                 }
-                scope.callers.extend(facts.calls);
-                scope
-                    .callers
-                    .extend(facts.reads.difference(&facts.writes).cloned());
+                let mut references = facts.calls;
+                references.extend(facts.reads.difference(&facts.writes).cloned());
+                if let Some(module) = key.rsplit('/').next().and_then(|s| s.strip_suffix(".py")) {
+                    definitions = definitions
+                        .into_iter()
+                        .map(|name| format!("{module}::{name}"))
+                        .collect();
+                    references.extend(facts.reads);
+                    references.extend(facts.writes);
+                    references = syntax::python_references(
+                        compose::text(right).unwrap_or_default(),
+                        &references,
+                    )
+                    .unwrap_or_default();
+                }
+                for (names, paths) in [
+                    (&definitions, &mut scope.definitions),
+                    (&references, &mut scope.references),
+                ] {
+                    for symbol in names {
+                        paths
+                            .entry(symbol.clone())
+                            .or_default()
+                            .insert(repo.relative(key).unwrap().to_lowercase());
+                    }
+                }
+                scope.providers.extend(definitions);
+                scope.callers.extend(references);
             }
         }
     }
@@ -133,6 +162,24 @@ pub(super) fn publish(node: &Node, a: &Author) -> Result<()> {
     Ok(())
 }
 
+// The graph is a disposable projection. If its schema changes, rebuild
+// each entry from immutable facts, guarded against a concurrent publication.
+fn indexed(node: &Node, stable: &str, edges: &str, id: &str, row: Value) -> Result<Index> {
+    if row["schema"] == INDEX_SCHEMA {
+        return Ok(serde_json::from_value(row)?);
+    }
+    let a: Author =
+        serde_json::from_value(node.get(stable, id)?.context("Missing stable version")?)?;
+    let fresh = index(node, &a)?;
+    let expected = serde_json::to_string(&a)?;
+    let new = serde_json::to_string(&fresh)?;
+    let changed=node.db.lock().execute(
+        "UPDATE state SET v=?1 WHERE ns=?2 AND k=?3 AND EXISTS (SELECT 1 FROM state WHERE ns=?4 AND k=?3 AND v=?5)",
+        params![new,edges,id,stable,expected])?;
+    ensure!(changed == 1, "Concurrent graph update");
+    Ok(fresh)
+}
+
 pub(super) fn component(node: &Node, owner: &Author) -> Result<Vec<Author>> {
     let mut members = vec![owner.clone()];
     if !owner.participating || !owner.failed.is_empty() || owner.head != owner.installed {
@@ -142,7 +189,7 @@ pub(super) fn component(node: &Node, owner: &Author) -> Result<Vec<Author>> {
     let mut pending = node
         .list(&edges)?
         .into_iter()
-        .map(|(k, v)| Ok((k, serde_json::from_value::<Index>(v)?)))
+        .map(|(k, v)| Ok((k.clone(), indexed(node, &stable, &edges, &k, v)?)))
         .collect::<Result<Map<_, _>>>()?;
     let Some(root) = pending.remove(&owner.id).filter(|v| v.head == owner.head) else {
         return Ok(members);
@@ -179,4 +226,75 @@ pub(super) fn component(node: &Node, owner: &Author) -> Result<Vec<Author>> {
     }
     members[1..].sort_by(|a, b| a.id.cmp(&b.id));
     Ok(members)
+}
+
+pub(super) fn signals(
+    node: &Node,
+    members: &[Author],
+) -> Result<(ownership::Weights, ownership::Edges)> {
+    let mut data = Map::new();
+    for m in members {
+        let row = node
+            .get(&namespaces(m).1, &m.id)?
+            .filter(|r| r["head"] == m.installed);
+        if let Some(r) = row {
+            data.insert(m.id.clone(), serde_json::from_value::<Index>(r)?);
+        }
+    }
+    let mut edges = Set::new();
+    let mut weights = Map::new();
+    for (id, src) in &data {
+        weights.insert(
+            id.clone(),
+            src.weight
+                + src
+                    .scopes
+                    .values()
+                    .map(|s| s.paths.len() * 4)
+                    .sum::<usize>(),
+        );
+        for (key, scope) in &src.scopes {
+            for (peer, other) in &data {
+                if peer == id {
+                    continue;
+                }
+                let Some(dest) = other.scopes.get(key) else {
+                    continue;
+                };
+                for symbol in scope.providers.intersection(&dest.callers) {
+                    if !scope.definitions[symbol]
+                        .iter()
+                        .any(|file| dest.references[symbol].iter().any(|caller| caller != file))
+                    {
+                        continue;
+                    }
+                    if !dest.providers.contains(symbol)
+                        && !data.iter().any(|(k, v)| {
+                            k != id
+                                && v.scopes
+                                    .get(key)
+                                    .is_some_and(|s| s.providers.contains(symbol))
+                        })
+                    {
+                        edges.insert((
+                            id.clone(),
+                            peer.clone(),
+                            symbol.rsplit("::").next().unwrap_or(symbol).to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok((weights, edges))
+}
+
+pub(super) fn symbols(node: &Node, a: &Author, repo: &Repo) -> Result<Value> {
+    let Some(row) = node
+        .get(&namespaces(a).1, &a.id)?
+        .filter(|r| r["head"] == a.installed)
+    else {
+        bail!("Stale symbol index")
+    };
+    Ok(row["scopes"][digest(&repo.identity())].clone())
 }

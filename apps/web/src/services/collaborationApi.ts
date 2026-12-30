@@ -1,5 +1,5 @@
 import api from '@/utils/api'
-import type { ExpertReview, ReviewEntry, ParallelFile, ParallelPreview } from '@/types/collaboration'
+import type { VerificationProfile, ExpertReview, ReviewEntry, ParallelFile, ParallelPreview } from '@/types/collaboration'
 import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
@@ -21,9 +21,16 @@ export async function listExpertReviews(workspaceId: string, signal?: AbortSigna
   return Array.isArray(data) ? data : []
 }
 
+export async function repositoryVerification(workspace: string, repository: string, profile?: VerificationProfile | null):
+  Promise<{ editable: boolean; profile: VerificationProfile | null }> {
+  const path = `/workspaces/${encodeURIComponent(workspace)}/reviews/verification/${encodeURIComponent(repository)}`
+  return (await (profile === undefined ? api.get(path) : api.put(path, profile ?? { reset: true }))).data
+}
+
 export function collaborationApi(workspaceId: string, taskId: string) {
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/collaboration`
   return {
+    setParent: (version: string, parent: string | null) => api.post(`${path}/review/stack`, { version, parent }),
     document: async (target: DocumentTarget): Promise<DocumentReview | null> =>
       (await api.post(`${path}/review/document`, target, contentRequest)).data,
     downloadDocument: async (target: DocumentTarget, version: string): Promise<ArrayBuffer> =>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import JointVerification from './JointVerification.vue'
 import DeliveryOrder from './DeliveryOrder.vue'
 import { deliveryHasRebased, deliveryRankText, deliveryStatusMeta, deliveryTitle, hasJointReceipt } from '@/composables/collaboration/delivery'
 import { computed, proxyRefs, ref, watch } from 'vue'
@@ -56,7 +57,8 @@ const otherWorkspaceOpenCount = computed(() =>
 const visible = computed(() => {
   const j = joint.value
   if (!j) return false
-  if (j.expert || j.delivery) return true
+  const stack = j.path_a?.stack
+  if (j.expert || j.delivery || j.verification?.length || stack?.reason || stack?.candidates?.length) return true
   if (j.status === 'verified' || j.status === 'pending') return false
   return true
 })
@@ -312,6 +314,8 @@ watch(
       </div>
     </div>
 
+    <JointVerification v-if="joint" :key="taskId" :assessment="joint" :task-id="taskId" :workspace-id="workspaceId"
+      :repositories="c.state?.repositories || []" @refresh="c.refresh()" />
     <DeliveryOrder v-if="joint?.delivery?.repositories.length" :plan="joint.delivery" :installed="Boolean(readyDeliveries.length)" compact />
 
     <div v-if="readyDeliveries.length" class="pr-delivery-bar">

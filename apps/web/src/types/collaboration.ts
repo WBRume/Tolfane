@@ -17,7 +17,7 @@ export type CollaborationManifest = {
   session_generation: number; session_revision: number; repository_set_digest: string
   source: string; repositories: CollaborationRepository[]
   session_turn_id?: string; turn_index?: number; turn_title?: string; turn_created_at?: string
-  delta?: { base_snapshot_id: string }
+  delta?: { base_snapshot_id: string; base_repository_set_digest?: string }
 }
 export type CollaborationInitialDelivery = {
   checkout: { task_repository_id: string; base_commit_sha: string; files_digest: string }[]
@@ -57,7 +57,7 @@ export type ReviewEntry = {
 }
 export type ExpertReview = {
   shadow_pending?: boolean
-  shadow?: { version: string; status: 'passed' | 'failed' | 'unavailable'; summary: string; elapsed_ms: number }
+  shadow?: ShadowReport
   references?: Array<{ source: string; summary: string }>
   editorial?: {
     kind: 'sentence' | 'chapters' | 'mixed'
@@ -87,13 +87,27 @@ export type DeliveryPlan = {
     limited: boolean
   }>
 }
+export type VerificationProfile = {
+  enabled: boolean; compile: string; tests: string; timeout_seconds: number
+}
+export type ShadowReport = {
+  version: string; repository?: string; status: 'pending' | 'skipped' | 'passed' | 'failed' | 'unavailable'
+  summary: string; elapsed_ms: number; provider?: string; commands?: string[]; cases?: string[]; diagnosis?: string
+}
+export type StackBinding = {
+  parent?: string; installed?: string; revision?: string; previous?: string; reason?: string
+  names?: Record<string, string>
+  candidates?: Array<{ task: string; recommended: boolean; receiving: boolean; source: 'provider' | 'method' | 'caller' }>
+}
 export type JointAssessment = {
+  integration_verified?: boolean
+  verification?: ShadowReport[]
   delivery?: DeliveryPlan | null
   expert?: { version: string; status: 'expert_pending' | 'expert_aligning' | 'expert_blocked' | 'expert_aligned' } | null
   status: string; version: string; snapshot_id: string
   accepted: boolean; allow: boolean; participants: number; paths: string[]; path_count?: number
   checks: Array<{ label: string; status: string; count: number }>
-  path_a?: { mode: 'independent' | 'leader_follower' | 'stacked_base'; leader?: string; order: string[]; edges: Array<Record<string, unknown>>; version?: string }
+  path_a?: { stack?: StackBinding; mode: 'independent' | 'leader_follower' | 'stacked_base'; leader?: string; order: string[]; edges: Array<Record<string, unknown>>; version?: string }
 }
 export type CollaborationPerformance = {
   trace_id: string; stage: string; duration_ms: number; outcome: string; metadata: Record<string, unknown>; created_at?: string | null

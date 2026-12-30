@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import gzip
 from contextlib import nullcontext
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -144,6 +145,83 @@ def review_queue(ws_id: str, user: User = Depends(get_current_user), db: Session
     if not workspace_service.get_workspace_member(db, ws_id, user.id):
         raise HTTPException(403, "No access to this workspace")
     return followup.inbox(db, ws_id, user.id)
+
+
+class VerificationProfile(BaseModel, extra="forbid", strict=True):
+    enabled: bool
+    compile: str = Field(default="", max_length=1024)
+    tests: str = Field(default="", max_length=1024)
+    timeout_seconds: int = Field(default=120, ge=1, le=1800)
+
+
+    @field_validator("compile", "tests")
+    @classmethod
+    def single_line(cls, value: str) -> str:
+        if len(value.encode()) > 1024 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+            raise ValueError("命令须为不超过 1024 字节的单行文本")
+        return value
+
+
+class ResetVerification(BaseModel, extra="forbid", strict=True):
+    reset: Literal[True]
+
+
+def _verification(db, ws_id, repo_id, user_id, profile=None):
+    from app.domains.auth.models.user import Workspace
+    from app.domains.workspace.models.workspace_repository import WorkspaceRepository
+    from app.workspace_node import client
+
+    member = workspace_service.get_workspace_member(db, ws_id, user_id)
+    if not member:
+        raise HTTPException(403, "无法访问此工作区")
+    ws = db.get(Workspace, ws_id)
+    if not db.query(WorkspaceRepository.id).filter_by(workspace_id=ws_id, repository_id=repo_id).first():
+        raise HTTPException(404, "仓库不在当前工作区")
+    editable = member.is_expert or ws.owner_id == user_id
+    params = {}
+    if profile is not None:
+        if not editable:
+            raise HTTPException(403, "仅工作区负责人或专家可以设置验证命令")
+        if isinstance(profile, VerificationProfile) and profile.enabled and not (profile.compile.strip() or profile.tests.strip()):
+            raise HTTPException(422, "至少填写一个验证命令")
+        params["verification"] = profile.model_dump()
+    value = client.call("workspace.verification", profile=ws.workspace_host, workspace_id=ws_id,
+                        repository_id=repo_id, **params)
+    return {"editable": bool(editable), "profile": value}
+
+
+@reviews.get("/verification/{repo_id}")
+def get_verification(ws_id: str, repo_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _verification(db, ws_id, repo_id, user.id)
+
+
+@reviews.put("/verification/{repo_id}")
+def set_verification(ws_id: str, repo_id: str, data: VerificationProfile | ResetVerification, user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    return _verification(db, ws_id, repo_id, user.id, data)
+
+
+class StackDecision(BaseModel, extra="forbid"):
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parent: str | None = Field(max_length=36, min_length=1)
+
+
+@router.post("/review/stack")
+async def stack_decision(ws_id: str, task_id: str, data: StackDecision, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    def decide(tx, task, viewer, decision):
+        member = workspace_service.get_workspace_member(tx, ws_id, viewer)
+        if not member or not (member.is_expert or (
+            task.creator_id == viewer and workspace_service.user_has_permission(
+                tx, ws_id, viewer, WorkspacePermission.START_TASK
+            )
+        )):
+            raise HTTPException(403, "仅任务开发者或工作区专家可调整依赖")
+        if (joint.context(task) or {}).get("running") or task.baselined_at is not None:
+            raise HTTPException(409, "请在本轮结束后调整依赖")
+        return joint.call(task, "stack", **decision.model_dump())
+
+    return await _locked(db, ws_id, task_id, user, decide, data, write=False)
 
 
 class ExpertDecision(BaseModel, extra="forbid"):

@@ -31,6 +31,7 @@ LEGAL = {
     sm.Trigger.ROUND_FINISHED: ({S.RUNNING, S.AWAITING_INPUT}, S.ROUND_COMPLETED),
     sm.Trigger.ROUND_FINISHED_WITHOUT_INPUT: ({S.AWAITING_INPUT}, S.ROUND_COMPLETED),
     sm.Trigger.EXECUTION_INTERRUPTED: ({S.RUNNING, S.AWAITING_INPUT}, S.INTERRUPTED),
+    sm.Trigger.PROVIDER_UNAVAILABLE: ({S.RUNNING, S.AWAITING_INPUT}, S.INTERRUPTED),
     sm.Trigger.EXECUTION_LOST: ({S.RUNNING, S.AWAITING_INPUT}, S.INTERRUPTED),
     sm.Trigger.INTERRUPT: ({S.RUNNING, S.AWAITING_INPUT}, S.INTERRUPTED),
     sm.Trigger.SYSTEM_INTERRUPT: ({S.RUNNING, S.AWAITING_INPUT}, S.INTERRUPTED),
@@ -91,7 +92,9 @@ def test_complete_state_transition_matrix(db, state, trigger):
     assert audit.trigger == trigger.value
     expected_kind = None
     if expected == S.INTERRUPTED:
-        expected_kind = "MANUAL" if trigger == sm.Trigger.INTERRUPT else "ABNORMAL"
+        expected_kind = {
+            sm.Trigger.INTERRUPT: "MANUAL", sm.Trigger.PROVIDER_UNAVAILABLE: "PROVIDER",
+        }.get(trigger, "ABNORMAL")
     assert task.interrupt_kind == audit.result_json["interrupt_kind"] == expected_kind
     if changed:
         assert db.query(TaskEventOutbox).one().payload_json["interrupt_kind"] == expected_kind

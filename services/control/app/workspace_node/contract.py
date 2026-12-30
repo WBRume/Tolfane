@@ -4,6 +4,7 @@ from typing import Literal
 
 Operation = Literal[
     "workspace.create",
+    "workspace.verification",
     "workspace.baselines",
     "workspace.existing_dirs",
     "workspace.prepare",

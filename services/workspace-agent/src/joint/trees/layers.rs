@@ -59,10 +59,18 @@ pub(super) fn anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)
             ));
         }
     }
+    let start = std::time::Instant::now();
     let (base, links) = compute_anchor(node, a)?;
+    let index = start.elapsed();
     let hash = digest(&base);
     node.put("joint.anchor", &hash, &json!(base))?;
     publish(node, a, &base, &hash)?;
+    eprintln!(
+        "workspace-phase task={} object_index_ms={} layer_ms={}",
+        a.id,
+        index.as_millis(),
+        (start.elapsed() - index).as_millis()
+    );
     node.put("joint.commits", &key, &json!({"digest":hash,"links":links}))?;
     Ok((base, links))
 }

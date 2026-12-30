@@ -55,9 +55,10 @@ pub fn inventory(t: &Task, request: &[Value], canonical: bool) -> Result<Vec<Val
         };
         // Cache Git object identities, never another task's paths, blob
         // permissions or visibility. Authorization below is task-local even
-        // on a hit. Pin by repository, commit and conversion policy.
+        // on a hit. A fresh ls-tree pins the commit. The same Git object
+        // survives fast-forwards, so share only its content identity by policy.
         let ns = "committed";
-        let key = format!("{}:{commit}:{canonical}", required(repo.entry, "key")?);
+        let key = format!("{}:{canonical}", required(repo.entry, "key")?);
         let gate = t.node.lock(&format!("committed:{key}"));
         let _guard = gate.lock();
         let cached = t.node.get(ns, &key)?.unwrap_or_default();

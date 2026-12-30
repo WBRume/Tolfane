@@ -1,0 +1,18 @@
+{"task": "U", "at": 1798567272045, "exit": 1, "progress": {".": 72, "F": 1}, "wheel": false, "summary": []}
+{"task": "U", "at": 1798567283017, "exit": 0, "progress": {".": 73}, "wheel": false, "summary": []}
+{"task": "U", "at": 1798567289215, "exit": 0, "progress": {}, "wheel": true, "summary": []}
+{"task": "U", "at": 1798567952490, "exit": 1, "progress": {".": 155, "F": 1}, "wheel": false, "summary": []}
+{"task": "U", "at": 1798567965317, "exit": 0, "progress": {".": 156}, "wheel": false, "summary": []}
+{"task": "U", "at": 1798567971957, "exit": 0, "progress": {}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798567402859, "exit": 1, "progress": {".": 73, "F": 3}, "wheel": false, "summary": []}
+{"task": "D", "at": 1798567427541, "exit": 0, "progress": {".": 76}, "wheel": false, "summary": []}
+{"task": "D", "at": 1798567435590, "exit": 0, "progress": {}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798567456929, "exit": 0, "progress": {".": 76}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798567591414, "exit": 0, "progress": {".": 79}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798567904801, "exit": 1, "progress": {".": 79, "F": 1}, "wheel": false, "summary": []}
+{"task": "D", "at": 1798567918202, "exit": 0, "progress": {".": 80}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798568030566, "exit": 0, "progress": {".": 85}, "wheel": true, "summary": []}
+{"task": "D", "at": 1798568097351, "exit": 1, "progress": {".": 77, "F": 8}, "wheel": false, "summary": []}
+{"task": "D", "at": 1798568129522, "exit": 0, "progress": {"s": 6, ".": 80}, "wheel": true, "summary": []}
+{"task": "S", "at": 1798568328441, "exit": 0, "progress": {".": 52}, "wheel": false, "summary": []}
+{"task": "S", "at": 1798568334552, "exit": 0, "progress": {}, "wheel": true, "summary": []}

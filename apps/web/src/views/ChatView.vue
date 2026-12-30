@@ -326,6 +326,7 @@ watch(
       <PinnedCardsArea
         :show-thinking="vm.showThinking"
         :thinking-content="vm.thinkingContent"
+        :tool-progress="vm.toolProgress"
         :thinking-expanded="vm.thinkingExpanded"
         :engine-running="vm.engineRunning"
         :hitl-cards="[]"

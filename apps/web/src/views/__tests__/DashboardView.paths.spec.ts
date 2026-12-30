@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import DashboardView from '../DashboardView.vue'
@@ -14,7 +15,7 @@ describe('Dashboard server path display', () => {
       data: url.endsWith('/workspace') ? { project_path: '/srv/managed/workspace', git_repo_url: 'https://example.test/repo.git' } : {},
     }))
     const view = mount(DashboardView, {
-      global: { mocks: { $t: (key: string) => key }, stubs: { DioramaWorkbench: true } },
+      global: { plugins: [createPinia()], mocks: { $t: (key: string) => key }, stubs: { DioramaWorkbench: true } },
     })
     await flushPromises()
     expect(view.text().includes('/srv/managed/workspace')).toBe(isAdmin)

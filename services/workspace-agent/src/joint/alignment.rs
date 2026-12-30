@@ -37,7 +37,7 @@ pub(super) fn describe(_node: &Node, members: &[Author]) -> Result<Value> {
     Ok(json!({"mode":mode,"leader":order.first(),"order":order,"edges":edges}))
 }
 
-fn same_method(node: &Node, a: &Author, b: &Author, base: &Inventory) -> Result<bool> {
+pub(super) fn same_method(node: &Node, a: &Author, b: &Author, base: &Inventory) -> Result<bool> {
     for (key, blob) in &a.delta {
         let Some(other) = a.path_for(b, key) else {
             continue;
@@ -51,11 +51,12 @@ fn same_method(node: &Node, a: &Author, b: &Author, base: &Inventory) -> Result<
         let old = trees::read(node, &a.id, base.get(key))?;
         let left = trees::read(node, &a.id, blob.as_ref())?;
         let right = trees::read(node, &b.id, peer.as_ref())?;
-        if let (Ok((x, _)), Ok((y, _))) = (
-            ownership::changes(key, &old, &left),
-            ownership::changes(key, &old, &right),
+        if let (Some(before), Some(left), Some(right)) = (
+            compose::text(&old),
+            compose::text(&left),
+            compose::text(&right),
         ) {
-            if !x.provides.is_disjoint(&y.provides) {
+            if syntax::same_callable(key, before, left, right).unwrap_or(false) {
                 return Ok(true);
             }
         }
@@ -63,65 +64,49 @@ fn same_method(node: &Node, a: &Author, b: &Author, base: &Inventory) -> Result<
     Ok(false)
 }
 
-pub(super) fn parent(node: &Node, a: &Author, prev: &Author) -> Result<Option<StackedParent>> {
-    if a.delta.is_empty() || prev.turns == 0 || prev.base != a.base || !prev.rules.is_empty() {
-        return Ok(None);
-    }
-    let base = sessions::anchor(node, a)?;
-    let plan = prev.review_plan(node)?;
-    // Never auto-stack an unresolved conflict or an unverified composition.
-    if plan.members.len() < 2 || !review::groups(node, &plan)?.is_empty() {
-        return Ok(None);
-    }
-    let prior = prev.stacked_parent.as_ref().map(|s| &s.task);
-    let mut peers = plan.members[1..]
-        .iter()
-        .filter(|p| {
-            !p.open
-                && p.stacked_parent.is_none()
-                && p.turns >= 2
-                && p.rules.is_empty()
-                && p.base == a.base
-                && p.head == p.installed
-                && p.participating
-                && p.failed.is_empty()
-                && prior.map_or_else(
-                    || (p.first_seal, &p.id) < (prev.first_seal, &a.id),
-                    |id| id == &p.id,
-                )
-        })
-        .collect::<Vec<_>>();
-    peers.sort_by_key(|p| (p.first_seal, &p.id));
-    for peer in peers {
-        if !same_method(node, a, peer, &base)? {
+pub(super) fn pin(
+    node: &Node,
+    a: &Author,
+    base: &Inventory,
+    peer: &Author,
+) -> Result<StackedParent> {
+    let mut overlay = Delta::new();
+    for (key, blob) in &peer.installed_delta {
+        let Some(k) = peer.path_for(a, key) else {
             continue;
-        }
-        let mut overlay = Delta::new();
-        for (key, blob) in &peer.delta {
-            let Some(k) = peer.path_for(a, key) else {
-                continue;
-            };
-            ensure!(!a.links.contains(&k), "Read-only tracked link");
-            let body = trees::read(node, &peer.id, blob.as_ref())?;
-            overlay.insert(k, trees::seal(node, &a.id, &body)?);
-        }
-        let mut commits = Map::new();
-        let view = match project(node, a, &base, &overlay, &a.delta, false, &mut commits) {
-            Ok(d) => d,
-            Err(e) if e.to_string().contains("STACK_CONFLICT") => continue,
-            Err(e) => return Err(e),
         };
-        let pinned = StackedParent {
-            task: peer.id.clone(),
-            head: peer.head.clone(),
-            overlay,
-            commits,
-            view,
-        };
-        ensure!(plan.fresh(node)?, "Stack source changed");
-        return Ok(Some(pinned));
+        ensure!(!a.links.contains(&k), "Read-only tracked link");
+        let body = trees::read(node, &peer.id, blob.as_ref())?;
+        overlay.insert(k, trees::seal(node, &a.id, &body)?);
     }
-    Ok(None)
+    ensure!(!overlay.is_empty(), "Missing parent changes");
+    let mut pin = StackedParent {
+        task: peer.id.clone(),
+        head: peer.installed.clone(),
+        overlay,
+        commits: Map::new(),
+        view: Delta::new(),
+    };
+    refresh(node, a, base, &mut pin)?;
+    Ok(pin)
+}
+pub(super) fn refresh(
+    node: &Node,
+    a: &Author,
+    base: &Inventory,
+    pin: &mut StackedParent,
+) -> Result<()> {
+    pin.commits.clear();
+    pin.view = project(
+        node,
+        a,
+        base,
+        &pin.overlay,
+        &a.delta,
+        false,
+        &mut pin.commits,
+    )?;
+    Ok(())
 }
 
 // Recreate a sparse, trusted Git shadow of the complete changed path set.
@@ -281,9 +266,16 @@ pub(super) fn reanchor(node: &Node, task: &str, data: &Value) -> Result<Value> {
     }
     a.repositories = repos;
     trees::validate_scope(node, &a)?;
+    let started = Instant::now();
     let (base, links) = trees::anchor(node, &a)?;
+    let anchored = started.elapsed();
     a.links = links;
     let current = trees::installed(node, &a, &base)?;
+    eprintln!(
+        "workspace-phase task={task} anchor_ms={} installed_ms={}",
+        anchored.as_millis(),
+        (started.elapsed() - anchored).as_millis()
+    );
     ensure!(
         expected == digest(&current),
         "Updated tree does not match the authorized capture"
@@ -294,7 +286,33 @@ pub(super) fn reanchor(node: &Node, task: &str, data: &Value) -> Result<Value> {
     a.rules.clear();
     a.positions.clear();
     a.failed.clear();
-    a.stacked_parent = None;
+    if let Some(mut pin) = a.stacked_parent.take() {
+        let prior = Author::lookup(node, task)?;
+        let old = sessions::anchor(node, &prior)?;
+        let moved = trees::diff(&old, &base);
+        let affected = moved
+            .into_iter()
+            .filter(|(k, _)| pin.overlay.contains_key(k))
+            .collect();
+        let rebased = project(
+            node,
+            &a,
+            &old,
+            &affected,
+            &pin.overlay,
+            false,
+            &mut Map::new(),
+        )?;
+        let new = trees::inventory(&old, &rebased);
+        let target = trees::inventory(&old, &affected);
+        pin.overlay = trees::diff(&target, &new);
+        if pin.overlay.is_empty() {
+            stack::detach(node, &a, "merged")?;
+        } else {
+            refresh(node, &a, &base, &mut pin)?;
+            a.stacked_parent = Some(pin);
+        }
+    }
     a.participating = !a.delta.is_empty();
     if !retry {
         a.advance(node, &stamp)?;

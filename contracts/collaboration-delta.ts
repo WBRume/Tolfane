@@ -1,31 +1,57 @@
 /** Delta manifests retain the full repository identity, but carry only changed paths. */
 type File = { path: string; sha256: string; content_sha256: string; size: number; mode: string }
 type Repository = { task_repository_id: string; files: File[]; deleted?: string[] }
-type Manifest = { task_id: string; snapshot_id: string; repository_set_digest: string; repositories: Repository[]; delta?: { base_snapshot_id: string } }
+type Manifest = { task_id: string; snapshot_id: string; repository_set_digest: string; repositories: Repository[]; delta?: { base_snapshot_id: string; base_repository_set_digest?: string } }
 const equal = (a?: File, b?: File) => a?.content_sha256 === b?.content_sha256 && a?.mode === b?.mode
+
+const scopeFields = ['repository_id', 'repo_url', 'repo_slug', 'rel_path', 'branch_name'] as const
+
+export function sameBindings(base: Repository[], next: Repository[]) {
+  const ids = new Set(next.map(r => r.task_repository_id))
+  return base.length === next.length && ids.size === base.length && base.every(old => {
+    const row = next.find(item => item.task_repository_id === old.task_repository_id)
+    return row && scopeFields.every(k => (old as any)[k] === (row as any)[k])
+  })
+}
+
+export function deliveryDelta<T extends Manifest>(base: T, target: T): T {
+  if (base.repository_set_digest === target.repository_set_digest) return manifestDelta(base, target)
+  if (!base.snapshot_id || !base.repository_set_digest || base.task_id !== target.task_id
+    || !sameBindings(base.repositories, target.repositories)) return target
+  return patch(base, target, true)
+}
 
 export function manifestDelta<T extends Manifest>(base: T, target: T): T {
   if (base.task_id !== target.task_id || base.repository_set_digest !== target.repository_set_digest) return target
-  return { ...target, delta: { base_snapshot_id: base.snapshot_id }, repositories: target.repositories.map(repo => {
+  return patch(base, target, false)
+}
+
+function patch<T extends Manifest>(base: T, target: T, advance: boolean): T {
+  const delta = { base_snapshot_id: base.snapshot_id, ...(advance ? { base_repository_set_digest: base.repository_set_digest } : {}) }
+  return { ...target, delta, repositories: target.repositories.map(repo => {
     const previous = base.repositories.find(item => item.task_repository_id === repo.task_repository_id)
     if (previous?.files === repo.files) return { ...repo, files: [], deleted: [] }
     const before = new Map(previous?.files.map(file => [file.path, file]))
     const now = new Set(repo.files.map(file => file.path))
-    return { ...repo, files: repo.files.filter(file => !equal(file, before.get(file.path))), deleted: [...before.keys()].filter(name => !now.has(name)) }
+    return { ...repo, files: repo.files.filter(file => {
+      const old = before.get(file.path)
+      return !equal(file, old) || (advance && (file.sha256 !== old?.sha256 || file.size !== old?.size))
+    }), deleted: [...before.keys()].filter(name => !now.has(name)) }
   }) }
 }
 
 export function expandManifest<T extends Manifest>(base: T | null | undefined, incoming: T): T {
   if (!incoming.delta) return incoming
+  const advance = Boolean(incoming.delta.base_repository_set_digest)
   if (!base || base.snapshot_id !== incoming.delta.base_snapshot_id || base.task_id !== incoming.task_id
-    || base.repository_set_digest !== incoming.repository_set_digest || base.repositories.length !== incoming.repositories.length) throw new Error('COLLABORATION_DELTA_BASE_MISMATCH')
+    || base.repository_set_digest !== (incoming.delta.base_repository_set_digest || incoming.repository_set_digest) || base.repositories.length !== incoming.repositories.length) throw new Error('COLLABORATION_DELTA_BASE_MISMATCH')
   const seen = new Set<string>()
   const repositories = incoming.repositories.map(repo => {
     const previous = base.repositories.find(item => item.task_repository_id === repo.task_repository_id)
     if (!previous || seen.has(repo.task_repository_id)) throw new Error('COLLABORATION_DELTA_REPOSITORY_MISMATCH')
     seen.add(repo.task_repository_id)
     const old = previous as unknown as Record<string, unknown>, next = repo as unknown as Record<string, unknown>
-    for (const key of ['repository_id', 'repo_url', 'repo_slug', 'rel_path', 'branch_name', 'base_commit_sha']) {
+    for (const key of advance ? scopeFields : [...scopeFields, 'base_commit_sha']) {
       if (old[key] !== next[key]) throw new Error('COLLABORATION_DELTA_REPOSITORY_MISMATCH')
     }
     const { deleted = [], ...metadata } = repo

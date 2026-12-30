@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import JointVerification from './JointVerification.vue'
 import DeliveryOrder from './DeliveryOrder.vue'
 import { computed, shallowRef, watch } from 'vue'
 import {
@@ -15,7 +16,7 @@ import {
   reviewPhaseGroup,
   useExpertReviewCenter,
 } from '@/composables/collaboration/useExpertReviewCenter'
-import type { CollaborationPerformance, JointAssessment, ReviewEntry } from '@/types/collaboration'
+import type { CollaborationRepository, CollaborationPerformance, JointAssessment, ReviewEntry } from '@/types/collaboration'
 import ExpertReviewDetail from './ExpertReviewDetail.vue'
 
 const props = defineProps<{
@@ -29,6 +30,7 @@ const props = defineProps<{
   canRework?: boolean
   installed?: boolean
   busy?: boolean
+  repositories?: CollaborationRepository[]
   performance?: CollaborationPerformance[]
 }>()
 
@@ -39,6 +41,7 @@ const emit = defineEmits<{
   'open-task': [taskId: string]
   'receive-reviewed': []
   rework: []
+  refresh: []
   decided: []
 }>()
 
@@ -138,7 +141,7 @@ const otherWorkspaceCount = computed(() =>
 )
 
 const showStandaloneJointCard = computed(() =>
-  Boolean(!visibleDetail.value && props.joint && (props.joint.status !== 'verified' || showDeliveryInTask.value)),
+  Boolean(!visibleDetail.value && props.joint && (props.joint.status !== 'verified' || showDeliveryInTask.value || props.joint.path_a?.stack?.reason || props.joint.verification?.length)),
 )
 
 const performanceRows = computed(() => (props.performance || []).slice(-8).reverse())
@@ -371,6 +374,8 @@ watch(
 
       <!-- 无专家互斥、但有合入顺序或联合校验门禁时的统一流畅滚动区 -->
       <div v-else-if="!activeVersion && (showDeliveryInTask || showStandaloneJointCard) && joint" class="review-standalone-scroll">
+        <JointVerification v-if="scope === 'task'" :key="taskId" :assessment="joint" :workspace-id="workspaceId"
+          :task-id="taskId" :repositories="repositories || []" @refresh="emit('refresh')" />
         <DeliveryOrder v-if="showDeliveryInTask && joint.delivery" :plan="joint.delivery" :installed="installed" />
 
         <div v-if="joint.checks.length || !showDeliveryInTask" class="standalone-joint-card">

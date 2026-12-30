@@ -175,46 +175,66 @@ pub fn inventory<'a>(
     root: &Path,
     names: impl Iterator<Item = &'a String>,
 ) -> Result<BTreeMap<String, Stamp>> {
-    let mut out = BTreeMap::new();
     let mut groups: BTreeMap<&str, Vec<(&str, &String)>> = BTreeMap::new();
     for name in names {
         let (dir, leaf) = name.rsplit_once('/').unwrap_or(("", name));
         groups.entry(dir).or_default().push((leaf, name));
     }
-    #[cfg(windows)]
-    let mut parents = Directories::new(root)?;
-    for (dir, files) in groups {
+    // Keep each parent/child chain on one worker. Every entry still passes
+    // through the handle-based reparse, identity and ChangeTime checks.
+    let groups = groups.into_iter().collect::<Vec<_>>();
+    let scan = |part: &[(&str, Vec<(&str, &String)>)]| -> Result<BTreeMap<String, Stamp>> {
+        let mut out = BTreeMap::new();
         #[cfg(windows)]
-        let mut entries = match parents.enter(dir)? {
-            Some(handle) => enumerate(handle)?,
-            None => continue,
-        };
-        #[cfg(unix)]
-        let mut entries = {
-            let path = root.join(dir);
-            let path = match absolute(&path) {
-                Ok(p) => p,
-                Err(e)
-                    if e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotADirectory) =>
-                {
-                    continue
-                }
-                Err(_) => bail!("COLLABORATION_SYMLINK_UNSUPPORTED"),
+        let mut parents = Directories::new(root)?;
+        for (dir, files) in part {
+            #[cfg(windows)]
+            let mut entries = match parents.enter(dir)? {
+                Some(handle) => enumerate(handle)?,
+                None => continue,
             };
-            if !path.is_dir() {
-                continue;
-            }
-            enumerate(&path)?
-        };
-        for (leaf, name) in files {
-            if let Some(m) = entries.remove(leaf) {
-                out.insert(
-                    name.clone(),
-                    m.context("COLLABORATION_SYMLINK_UNSUPPORTED")?,
-                );
+            #[cfg(unix)]
+            let mut entries = {
+                let path = root.join(dir);
+                let path = match absolute(&path) {
+                    Ok(p) => p,
+                    Err(e)
+                        if e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotADirectory) =>
+                    {
+                        continue
+                    }
+                    Err(_) => bail!("COLLABORATION_SYMLINK_UNSUPPORTED"),
+                };
+                if !path.is_dir() {
+                    continue;
+                }
+                enumerate(&path)?
+            };
+            for &(leaf, name) in files {
+                if let Some(m) = entries.remove(leaf) {
+                    out.insert(
+                        name.clone(),
+                        m.context("COLLABORATION_SYMLINK_UNSUPPORTED")?,
+                    );
+                }
             }
         }
+        Ok(out)
+    };
+    if groups.len() < 96 {
+        return scan(&groups);
     }
-    Ok(out)
+    std::thread::scope(|scope| {
+        let width = groups.len().div_ceil(6);
+        let mut threads = vec![];
+        for chunk in groups.chunks(width) {
+            threads.push(std::thread::Builder::new().spawn_scoped(scope, move || scan(chunk))?);
+        }
+        let mut all = BTreeMap::new();
+        for thread in threads {
+            all.append(&mut thread.join().map_err(|_| anyhow!("目录核验中断"))??);
+        }
+        Ok(all)
+    })
 }

@@ -1,8 +1,41 @@
-import { describe, expect, it } from 'vitest'
-import { expandManifest, expandStatus, manifestDelta, statusDelta } from '@contracts/collaboration-delta'
+import { readLatest } from '../requestErrors'
+import { describe, expect, it, vi } from 'vitest'
+import { deliveryDelta, expandManifest, expandStatus, manifestDelta, statusDelta } from '@contracts/collaboration-delta'
 
 const base = { task_id: 'task', snapshot_id: 'base', repository_set_digest: 'set', repositories: [{ task_repository_id: 'r', branch_name: 'feature/test', base_commit_sha: 'abc', files: [{ path: 'file', sha256: 'old', content_sha256: 'old', size: 3, mode: '100644' }] }] }
 describe('collaboration delta transport', () => {
+  it('waits only for a busy snapshot read and stops on navigation or stale permits', async () => {
+    vi.useFakeTimers()
+    try {
+      const conflict = (code: string) => ({ response: { status: 409, data: { detail: { code } } } })
+      const read = vi.fn().mockRejectedValueOnce(conflict('TASK_BUSY')).mockResolvedValueOnce(base)
+      const waiting = vi.fn()
+      const done = readLatest(read, vi.fn(), waiting)
+      await vi.runAllTimersAsync()
+      expect(await done).toBe(base)
+      expect(waiting).toHaveBeenCalledTimes(1)
+      const reject = vi.fn().mockRejectedValue(conflict('STALE_STATE'))
+      await expect(readLatest(reject, vi.fn(), waiting)).rejects.toBeDefined()
+      expect(reject).toHaveBeenCalledTimes(1)
+      const stop = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error('left') })
+      read.mockRejectedValueOnce(conflict('TASK_BUSY'))
+      const left = expect(readLatest(read, stop, waiting)).rejects.toThrow('left')
+      await vi.runAllTimersAsync()
+      await left
+      expect(read).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+  it('binds a moved delivery to the previous digest and never rebases input or a different branch', () => {
+    const next = { ...base, repository_set_digest: 'new', snapshot_id: 'tip',
+      repositories: [{ ...base.repositories[0], base_commit_sha: 'def' }] }
+    expect(manifestDelta(base, next)).toBe(next)
+    const wire = deliveryDelta(base, next)
+    expect(wire.repositories[0].files).toEqual([])
+    expect(expandManifest(base, wire)).toEqual(next)
+    expect(() => expandManifest({ ...base, repository_set_digest: 'another' }, wire)).toThrow()
+    next.repositories[0].branch_name = 'different'
+    expect(deliveryDelta(base, next)).toBe(next)
+  })
   it('a new target or preview reuses the prior baseline instead of transferring another full manifest', () => {
     const target = { ...base, snapshot_id: 'cloud', repositories: [{ ...base.repositories[0], files: [...base.repositories[0].files, { path: 'new', sha256: 'new', content_sha256: 'new', size: 3, mode: '100644' }] }] }
     const previous = { baseline: base, target: null, transport: { token: 'old-token' } }

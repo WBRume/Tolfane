@@ -25,7 +25,8 @@ const joint = computed(() => c.value.state?.joint || null)
 const hasVisibleJoint = computed(() => {
   const j = joint.value
   if (!j) return false
-  if (j.expert || j.delivery) return true
+  const stack = j.path_a?.stack
+  if (j.expert || j.delivery || j.verification?.length || stack?.reason || stack?.candidates?.length) return true
   if (j.status === 'verified' || j.status === 'pending') return false
   return true
 })

@@ -520,6 +520,9 @@ impl Collaboration {
             b["metadata"] = metadata(m);
         }
         self.persist(b)?;
+        if !locks.is_empty() && arr(&b["conflicts"]).is_empty() && arr(&b["errors"]).is_empty() {
+            self.index.after_advance(&self.dir, b);
+        }
         self.status(b, Some(local), false)
     }
     pub(super) fn restore(&mut self, b: &mut Value, p: &Value) -> Result<Value> {

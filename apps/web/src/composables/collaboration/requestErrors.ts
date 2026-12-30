@@ -13,6 +13,21 @@ export function taskBusy(error: unknown) {
   return response?.status === 409 && response.data?.detail?.code === 'TASK_BUSY'
 }
 
+// Only the read-only snapshot query can wait behind a target branch update.
+// Never extend an existing grant or retry the subsequent prepare/apply commands.
+export async function readLatest<T>(read: () => Promise<T>, check: () => void, waiting: () => void) {
+  const deadline = performance.now() + 75_000
+  for (let i = 0; ; i++) {
+    check()
+    try { return await read() }
+    catch (error) {
+      if (!taskBusy(error) || performance.now() >= deadline) throw error
+      if (i === 0) waiting()
+      await new Promise(resolve => setTimeout(resolve, Math.min(250 * (i + 1), 1500)))
+    }
+  }
+}
+
 export function timedOut(error: unknown) {
   const code = (error as RequestFailure | null)?.code
   return code === 'ECONNABORTED' || code === 'ETIMEDOUT'

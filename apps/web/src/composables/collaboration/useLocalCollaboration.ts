@@ -1,6 +1,6 @@
 import { useProvisioningStore } from '@/stores/provisioning'
 import type { CheckoutIntent } from '@/components/task-create/lib/localCollaborationIntent'
-import { connectionFailed, sessionChanged, retryTransport, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
+import { connectionFailed, sessionChanged, readLatest, retryTransport, localErrorKey, taskBusy, timedOut, writerActive, initialVersionAdvanced } from './requestErrors'
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -11,7 +11,7 @@ import { remoteUrlsMatch } from '@/composables/local-agent/localAgentUtils'
 import { chooseGitRemote, getLocalGitRemotes } from '@/composables/local-agent/localGitRemotes'
 import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } from '@/services/collaborationApi'
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
-import { expandManifest, expandStatus, manifestDelta } from '@contracts/collaboration-delta'
+import { deliveryDelta, expandManifest, expandStatus, manifestDelta, sameBindings } from '@contracts/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
 import { hasJointReceipt } from './delivery'
 import { checkoutBase } from './checkoutAnchor'
@@ -106,7 +106,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (snapshotId) performance.measure(kind === 'prepare' ? 'collaboration.first-connect.permit' : 'collaboration.delivery.permit', { start: permitStart })
     const baseline = transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? local.value.baseline : null
     const wireTarget = target && baseline
-      ? download?.base === baseline ? download.wire : manifestDelta(baseline, target)
+      ? permit && download?.base === baseline ? download.wire : manifestDelta(baseline, target)
       : target
     if (permit?.purpose === 'stage') {
       const manifest = target ?? local.value?.target
@@ -363,7 +363,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     // A viewed manifest is only metadata. Download relative to the native baseline,
     // even when the server wire delta was empty relative to an already viewed input.
     const base = checkoutDelta ? null : local.value?.baseline
-    if (base) manifest = manifestDelta(base, manifest)
+    if (base) manifest = deliveryDelta(base, manifest)
     const api = remote()
     const hashes = [...new Set(manifest.repositories.flatMap(repo => repo.files.map(file => file.sha256)))]
     const sizes = new Map(manifest.repositories.flatMap(repo => repo.files.map(file => [file.sha256, file.size] as const)))
@@ -715,11 +715,26 @@ function createController(options: { workspaceId: () => string; task: () => Reco
 
   async function attach(payload: Record<string, unknown>, token: number, intent?: CheckoutIntent) {
     let interruptions = 0
+    let refreshed = false
     for (let attempt = 0; ; attempt++) {
       check(token)
       if (intent && !intent.active()) throw new Error('COLLABORATION_CONTEXT_CHANGED')
       try { return await remote().enable(payload) }
       catch (error) {
+        // A rejected attach has no lease. Only resume an already protected
+        // checkout after confirming the same repositories and branch. Never
+        // reuse an operation id for a different request or retry a write.
+        if (!refreshed && !intent && local.value?.suspended && local.value.baseline &&
+          (error as { response?: { data?: { detail?: { code?: string } } } }).response?.data?.detail?.code === 'CHECKOUT_BASE_MISMATCH') {
+          const current = await remote().state()
+          check(token)
+          if (current.enabled || !sameBindings(local.value.baseline.repositories, current.repositories)) throw error
+          refreshed = true
+          state.value = current
+          payload = { ...payload, operation_id: crypto.randomUUID(), checkout: current.repositories.map(
+            ({ task_repository_id, base_commit_sha }) => ({ task_repository_id, base_commit_sha })) }
+          continue
+        }
         // A queued writer can span the entire first turn. The existing, expiring
         // window intent owns this wait. Never claim the checkout twice or mint
         // another operation ID after an ambiguous network failure.
@@ -1067,7 +1082,10 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const start = performance.now()
       const base = before && !before.snapshot_id && crypto.subtle ? await checkoutBase(before) : before
       check(token)
-      const wire = await remote().post<CollaborationManifest>('latest-snapshot', { base_snapshot_id: base?.snapshot_id || null }); check(token)
+      const wire = await readLatest(() => remote().post<CollaborationManifest>('latest-snapshot', {
+        base_snapshot_id: base?.snapshot_id || null,
+      }), () => check(token), () => setStage('waitingForBaseline'))
+      check(token)
       performance.measure(wire.delta ? 'collaboration.receive.delta' : 'collaboration.receive.full', { start })
       const manifest = expandManifest(base, wire)
       const download = await cacheManifest(manifest, token); check(token)

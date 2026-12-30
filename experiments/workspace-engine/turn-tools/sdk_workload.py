@@ -5,7 +5,7 @@ import os
 import tempfile
 
 SDK = 'python/sdk/src/deepseek_harness/'
-CASES = {'保留大小写':'F1','保留空白':'F2','统一标识':'F3','结构化诊断':'L1','日志脱敏':'L2','错误码边界':'S1','结束原因':'S2','取消样本':'C',
+CASES = {'节流等待':'BW','节流结余':'TW','期限策略':'P','重试预算':'K','保留大小写':'F1','保留空白':'F2','统一标识':'F3','结构化诊断':'L1','日志脱敏':'L2','错误码边界':'S1','结束原因':'S2','取消样本':'C',
          '严格解码':'E1','兼容数字串':'E2','归一化故障':'E3','限流中断':'Q','响应提取':'S3','指令回执':'S4','收件校验':'L3','复盘时间':'S5','预算余量':'S6','重连窗口':'S7','重试调度':'L4','超时调度':'L5'}
 POLICY = {
  'E1':'return value if type(value) is int and -(2**31) <= value < 2**31 else None',
@@ -59,6 +59,8 @@ async def execute(session,prompt,repo,tool,shell,text,python):
         if old not in src:raise ValueError(f'源文件未包含预期内容 {rel} {old[:42]}')
         await write(rel,src.replace(old,new))
     await read(name)
+    if role in ('K','P'):
+        await shell(python, '-c', 'import time; time.sleep(7)')
     text('已读取 SDK 源码，开始核对接口和调用方。')
     await shell('git','status','--short')
     if role in POLICY: text('正在核对错误码入参、诊断函数和调用方的处理方式。')
@@ -162,6 +164,27 @@ async def execute(session,prompt,repo,tool,shell,text,python):
             await shell(python,'-c','import time;time.sleep(42)')
         else:
             await shell(python,'-m','pytest','-p','no:cacheprovider','-q',test,'python/sdk/tests/test_s7_contract.py')
+    if role=='BW':
+        visible = path(SDK+'throttle_balance.py').exists()
+        if '核对无父' in prompt:
+            assert not visible
+        if '核对有父' in prompt:
+            assert visible
+        await write(SDK+'balance_cap.py','try:\n    from .throttle_balance import throttle_balance\nexcept ImportError:\n    throttle_balance = None\n\n'
+                    'def balance_cap_ms(deadline: int, now: int, cap: int) -> int:\n'
+                    '    budget = throttle_balance(deadline, now) if throttle_balance else max(0, deadline-now)\n'
+                    '    return min(max(0, cap), budget)\n')
+        await write(SDK+'balance_wait.py','from .balance_cap import balance_cap_ms\n\n'
+                    'def pause_s(end: int, now: int, cap: int) -> float:\n    return balance_cap_ms(end, now, cap)/1000\n')
+        await write(test,'from deepseek_harness.balance_wait import pause_s\n\ndef test_pause():\n'
+                    '    assert pause_s(1500, 0, 4000) == 1.5\n    assert pause_s(1, 2, 4) == 0\n'
+                    '    assert pause_s(5, 2, 1) == .001\n    assert pause_s(5, 2, -1) == 0\n')
+        await write(docs,'# 节流等待\n\n第 %d 轮，非负毫秒取限额，调用方统一为秒。\n'%n)
+        text('已核对父任务预算实现。' if visible else '已确认本轮独立运行，未引入其他任务预算实现。')
+    if role=='TW':
+        await write(SDK+'throttle_balance.py','def throttle_balance(deadline: int, now: int) -> int:\n    if type(deadline) is not int or type(now) is not int:\n        raise TypeError("integer milliseconds expected")\n    return max(deadline-now,0)\n')
+        await write(test,'from deepseek_harness.throttle_balance import throttle_balance\nimport pytest\n\ndef test_deadline():\n    assert throttle_balance(40,32)==8\n    assert throttle_balance(2,2)==0\n    assert throttle_balance(2,4)==0\n    with pytest.raises(TypeError):\n        throttle_balance(4,False)\n')
+        await write(docs,'# 请求余量\n\n以整数毫秒计算，截止时刻起含该时刻返回零，拒绝布尔值。\n')
     if role=='S6':
         await write(SDK+'remaining.py','def remaining(deadline: int, now: int) -> int:\n    if type(deadline) is not int or type(now) is not int:\n        raise TypeError("integer milliseconds expected")\n    return max(deadline-now,0)\n')
         await write(test,'from deepseek_harness.remaining import remaining\nimport pytest\n\ndef test_deadline():\n    assert remaining(40,32)==8\n    assert remaining(2,2)==0\n    assert remaining(2,4)==0\n    with pytest.raises(TypeError):\n        remaining(4,False)\n')
@@ -215,6 +238,69 @@ def test_invalid_reason(reason):
         finish_reason([{"type":"turn/end","data":{"reason":{"kind":reason}}}])
 ''')
         await write(docs,'# 结束原因\n\n协议层拒绝空白结束原因，避免将畸形响应显示成成功。\n')
+    if role == 'P':
+        await write(SDK+'deadline_policy.py', """def request_budget_ms(deadline: int, now: int, ceiling: int) -> int:
+    if any(type(value) is not int for value in (deadline, now, ceiling)):
+        raise ValueError("integer timestamps required")
+    return min(max(0, deadline - now), max(0, ceiling))
+
+def page_budget(deadline, now):
+    return request_budget_ms(deadline, now, 1500)
+""" + ("\nREVISION = 2\n" if n > 1 else ""))
+        await write(SDK+'page_timeout.py', """from .deadline_policy import request_budget_ms
+
+def page_timeout(deadline, now):
+    return request_budget_ms(deadline, now, 800) / 1000
+""")
+        await write(test, """import pytest
+from deepseek_harness.deadline_policy import request_budget_ms
+from deepseek_harness.page_timeout import page_timeout
+
+def test_deadline():
+    assert request_budget_ms(2000, 0, 120) == 120
+    assert page_timeout(1000, 1200) == 0
+    assert page_timeout(10000, 0) == .8
+    with pytest.raises(ValueError):
+        request_budget_ms(True, 0, 12)
+""")
+        await write(docs, '# 分页超时\n按调用时的剩余毫秒数计算预算，过期时不再发起调用。\n')
+        if n == 2:
+            await shell(python,'-c','import time;time.sleep(65)')
+    if role == 'K':
+        await write(SDK+'retry_deadline.py', """def retry_delay(deadline, now, attempt):
+    from .deadline_policy import request_budget_ms
+    if type(attempt) is not int or attempt < 0:
+        raise ValueError("invalid attempt")
+    return request_budget_ms(deadline, now, 50 * 2**min(attempt, 5))
+""")
+        await write(SDK+'retry_plan.py', """from .retry_deadline import retry_delay
+
+def delay_schedule(clock, deadline):
+    return [retry_delay(deadline, tick, i) for i, tick in enumerate(clock)]
+""")
+        await write(test, """from deepseek_harness.retry_plan import delay_schedule
+from deepseek_harness.retry_deadline import retry_delay
+import pytest
+
+def test_budget():
+    assert delay_schedule([], 900) == []
+    try:
+        from deepseek_harness.deadline_policy import request_budget_ms
+    except ModuleNotFoundError:
+        return
+    assert delay_schedule([1, 400, 450, 500], 500) == [50,100,50,0]
+    with pytest.raises(ValueError):
+        retry_delay(500, 0, -1)
+""")
+        version = 'none'
+        if path(SDK+'deadline_policy.py').is_file():
+            version = '2' if 'REVISION = 2' in await read(SDK+'deadline_policy.py') else '1'
+        expected = next((v for v in ('none','1','2') if ('验算版本 '+v) in prompt),'none')
+        assert version == expected,(version,expected)
+        if version != 'none':
+            await shell(python,'-c','from deepseek_harness.retry_plan import delay_schedule; assert delay_schedule([0,90,120],100)==[50,10,0]')
+        await write(docs, '# 重试预算\n超出剩余时间后不再重试。第 '+str(n)+' 轮。\n')
+        text('已核对上游版本 '+version+'，完成调用方回归。')
     if role=='L1':
         if n==1:
             await write(SDK+'diagnostics.py','''from dataclasses import dataclass

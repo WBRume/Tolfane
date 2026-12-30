@@ -1,0 +1,156 @@
+{"tag": "shot", "t": 1798564922598, "key": "V1-P-create"}
+{"tag": "init", "t": 1798564922599, "name": "V1 · P · 期限策略", "local": false}
+{"tag": "entered", "t": 1798564923299, "task": "5cf5bb2c"}
+{"tag": "submit", "t": 1798564923557, "task": "5cf5bb2c"}
+{"tag": "shot", "t": 1798564963601, "key": "V1-P-tool"}
+{"tag": "shot", "t": 1798564969512, "key": "V1-K-create"}
+{"tag": "init", "t": 1798564969513, "name": "V1 · K · 重试预算", "local": false}
+{"tag": "entered", "t": 1798564970071, "task": "84c4b17e"}
+{"tag": "submit", "t": 1798564970122, "task": "84c4b17e"}
+{"tag": "shot", "t": 1798564980590, "key": "V1-K-running"}
+{"tag": "shot", "t": 1798565044255, "key": "V1-skipped"}
+{"tag": "shot", "t": 1798565054635, "key": "V1-config"}
+{"tag": "shot", "t": 1798565095074, "key": "V1-timeout"}
+{"tag": "shot", "t": 1798565106859, "key": "V1-pass"}
+{"tag": "follow", "t": 1798565108494, "task": "5cf5bb2c"}
+{"tag": "follow", "t": 1798565116152, "task": "84c4b17e"}
+{"tag": "shot", "t": 1798565149039, "key": "V1-open-pin"}
+{"tag": "follow", "t": 1798565157999, "task": "84c4b17e"}
+{"tag": "shot", "t": 1798565186387, "key": "V1-still-pinned"}
+{"tag": "shot", "t": 1798565202040, "key": "V1-pinned-card"}
+{"tag": "follow", "t": 1798565222268, "task": "84c4b17e"}
+{"tag": "shot", "t": 1798565224129, "key": "V2-F1-create"}
+{"tag": "init", "t": 1798565224129, "name": "V2 · F1 · 保留大小写", "local": false}
+{"tag": "entered", "t": 1798565224489, "task": "8c0a64dd"}
+{"tag": "submit", "t": 1798565224544, "task": "8c0a64dd"}
+{"tag": "shot", "t": 1798565226915, "key": "V2-F2-create"}
+{"tag": "init", "t": 1798565226916, "name": "V2 · F2 · 保留空白", "local": false}
+{"tag": "entered", "t": 1798565227626, "task": "91f1c49a"}
+{"tag": "submit", "t": 1798565227672, "task": "91f1c49a"}
+{"tag": "shot", "t": 1798565241330, "key": "V1-updated"}
+{"tag": "shot", "t": 1798565290242, "key": "V2-failed-card"}
+{"tag": "shot", "t": 1798565299094, "key": "V2-expert"}
+{"tag": "receive", "t": 1798565328717, "name": "V1-P", "task": "5cf5bb2c"}
+{"tag": "receive", "t": 1798565354652, "name": "P-isolated", "task": "5cf5bb2c"}
+{"tag": "receive", "t": 1798565372091, "name": "P-first", "task": "5cf5bb2c"}
+{"tag": "end", "t": 1798565391630, "name": "P-first"}
+{"tag": "shot", "t": 1798565402202, "key": "V1-P-receipt"}
+{"tag": "receive", "t": 1798565402202, "name": "P-empty", "task": "5cf5bb2c"}
+{"tag": "end", "t": 1798565410721, "name": "P-empty"}
+{"tag": "shot", "t": 1798565411335, "key": "V1-P-empty"}
+{"tag": "receive", "t": 1798565427826, "name": "P-empty2", "task": "5cf5bb2c"}
+{"tag": "end", "t": 1798565435819, "name": "P-empty2"}
+{"tag": "shot", "t": 1798565497847, "key": "V3-S3-create"}
+{"tag": "init", "t": 1798565497848, "name": "V3 · S3 · 响应提取", "local": true}
+{"tag": "entered", "t": 1798565498252, "task": "ec7d3196"}
+{"tag": "submit", "t": 1798565498308, "task": "ec7d3196"}
+{"tag": "shot", "t": 1798565549312, "key": "V3-initial"}
+{"tag": "receive", "t": 1798565584467, "name": "S3-reanchor", "task": "ec7d3196"}
+{"tag": "receive", "t": 1798565649117, "name": "S3-receive-advanced", "task": "ec7d3196"}
+{"tag": "end", "t": 1798565686429, "name": "S3-receive-advanced"}
+{"tag": "shot", "t": 1798565709694, "key": "V3-advanced"}
+{"tag": "shot", "t": 1798565724366, "key": "V1-parent-merged"}
+{"tag": "receive", "t": 1798565746820, "name": "K-first", "task": "84c4b17e"}
+{"tag": "end", "t": 1798565782488, "name": "K-first"}
+{"tag": "shot", "t": 1798565783211, "key": "V1-K-after"}
+{"tag": "receive", "t": 1798566305415, "name": "S3-K-advance", "task": "ec7d3196"}
+{"tag": "receive", "t": 1798566388676, "name": "S3-K-ready", "task": "ec7d3196"}
+{"tag": "end", "t": 1798566406635, "name": "S3-K-ready"}
+{"tag": "shot", "t": 1798566417415, "key": "V3-K-advanced"}
+{"tag": "shot", "t": 1798566457830, "key": "V4-QX-create"}
+{"tag": "init", "t": 1798566457830, "name": "V4 · QX · 限额换算", "local": false}
+{"tag": "entered", "t": 1798566459181, "task": "fb1defcf"}
+{"tag": "submit", "t": 1798566459257, "task": "fb1defcf"}
+{"tag": "shot", "t": 1798566465514, "key": "V4-S6-create"}
+{"tag": "init", "t": 1798566465515, "name": "V4 · S6 · 预算余量", "local": true}
+{"tag": "entered", "t": 1798566466004, "task": "4c68d127"}
+{"tag": "submit", "t": 1798566466068, "task": "4c68d127"}
+{"tag": "shot", "t": 1798566529033, "key": "V5-BW-create"}
+{"tag": "init", "t": 1798566529033, "name": "V5 · BW · 节流等待", "local": false}
+{"tag": "shot", "t": 1798566529139, "key": "V5-TW-create"}
+{"tag": "init", "t": 1798566529140, "name": "V5 · TW · 节流结余", "local": true}
+{"tag": "entered", "t": 1798566529532, "task": "aa00be58"}
+{"tag": "submit", "t": 1798566529580, "task": "aa00be58"}
+{"tag": "entered", "t": 1798566529614, "task": "e232592c"}
+{"tag": "submit", "t": 1798566529672, "task": "e232592c"}
+{"tag": "shot", "t": 1798566582505, "key": "V5-short"}
+{"tag": "follow", "t": 1798566584210, "task": "aa00be58"}
+{"tag": "shot", "t": 1798566599489, "key": "V5-TW-ide"}
+{"tag": "shot", "t": 1798566618941, "key": "V5-guard-round2"}
+{"tag": "shot", "t": 1798566633008, "key": "V5-manual"}
+{"tag": "follow", "t": 1798566634714, "task": "aa00be58"}
+{"tag": "shot", "t": 1798566658965, "key": "V5-manual-active"}
+{"tag": "shot", "t": 1798566666699, "key": "V5-detach-next"}
+{"tag": "follow", "t": 1798566668347, "task": "aa00be58"}
+{"tag": "shot", "t": 1798566679111, "key": "V5-detached"}
+{"tag": "shot", "t": 1798566725851, "key": "V5-detached-done"}
+{"tag": "shot", "t": 1798566728488, "key": "V5-TW-folder"}
+{"tag": "shot", "t": 1798566764784, "key": "V5-independent"}
+{"tag": "shot", "t": 1798567174446, "key": "R6-U-create"}
+{"tag": "init", "t": 1798567174447, "name": "R6 · U · 帧计费", "local": false}
+{"tag": "entered", "t": 1798567174864, "task": "b91a5cb7"}
+{"tag": "submit", "t": 1798567174942, "task": "b91a5cb7"}
+{"tag": "shot", "t": 1798567181495, "key": "R6-D-create"}
+{"tag": "init", "t": 1798567181497, "name": "R6 · D · 发送限额", "local": false}
+{"tag": "entered", "t": 1798567181963, "task": "2ea058ef"}
+{"tag": "submit", "t": 1798567182026, "task": "2ea058ef"}
+{"tag": "shot", "t": 1798567262402, "key": "R6-live"}
+{"tag": "shot", "t": 1798567309724, "key": "R6-U-seal"}
+{"tag": "shot", "t": 1798567463731, "key": "R6-live-tool"}
+{"tag": "shot", "t": 1798567500384, "key": "R6-D-seal"}
+{"tag": "follow", "t": 1798567527669, "task": "2ea058ef"}
+{"tag": "shot", "t": 1798567846903, "key": "R6-edge"}
+{"tag": "follow", "t": 1798567850107, "task": "b91a5cb7"}
+{"tag": "follow", "t": 1798567856356, "task": "2ea058ef"}
+{"tag": "shot", "t": 1798567890809, "key": "R6-progress-fixed"}
+{"tag": "shot", "t": 1798567917834, "key": "R6-writing"}
+{"tag": "shot", "t": 1798567948205, "key": "R6-D3-checked"}
+{"tag": "shot", "t": 1798567962334, "key": "R6-pinned"}
+{"tag": "shot", "t": 1798567990022, "key": "R6-U2-done"}
+{"tag": "follow", "t": 1798567992191, "task": "2ea058ef"}
+{"tag": "measured_tool", "t": 1798568002173, "obs": "正在执行命令", "task": "2ea058ef"}
+{"tag": "shot", "t": 1798568003127, "key": "R6-d4-tool"}
+{"tag": "follow", "t": 1798568027770, "task": "b91a5cb7"}
+{"tag": "shot", "t": 1798568042302, "key": "R6-u3-active"}
+{"tag": "stop-parent", "t": 1798568042302, "task": "b91a5cb7"}
+{"tag": "shot", "t": 1798568059730, "key": "R6-stopped"}
+{"tag": "shot", "t": 1798568061780, "key": "R6-D4-result"}
+{"tag": "shot", "t": 1798568070054, "key": "R6-withdrawn"}
+{"tag": "follow", "t": 1798568073633, "task": "2ea058ef"}
+{"tag": "shot", "t": 1798568124660, "key": "R6-removed-files"}
+{"tag": "shot", "t": 1798568126061, "key": "R6-S-create"}
+{"tag": "init", "t": 1798568126061, "name": "R6 · S · 追踪序号", "local": true}
+{"tag": "entered", "t": 1798568126522, "task": "7f22180f"}
+{"tag": "submit", "t": 1798568126602, "task": "7f22180f"}
+{"tag": "measured_tool", "t": 1798568144298, "obs": "正在执行命令", "task": "7f22180f"}
+{"tag": "shot", "t": 1798568144738, "key": "R6-S-progress"}
+{"tag": "shot", "t": 1798568203865, "key": "R6-S-connected"}
+{"tag": "shot", "t": 1798568383860, "key": "R6-S-received"}
+{"tag": "shot", "t": 1798568395804, "key": "R6-S-diff"}
+{"tag": "shot", "t": 1798568405836, "key": "R6-D-solo"}
+{"tag": "receive", "t": 1798568412033, "name": "D-attempt", "task": "2ea058ef"}
+{"tag": "shot", "t": 1798568425625, "key": "R6-dirty-protected"}
+{"tag": "receive", "t": 1798568432114, "name": "D-isolated", "task": "2ea058ef"}
+{"tag": "end", "t": 1798568448264, "name": "D-isolated"}
+{"tag": "shot", "t": 1798568448916, "key": "R6-D-receive"}
+{"tag": "receive", "t": 1798568635034, "name": "D-empty", "task": "2ea058ef"}
+{"tag": "end", "t": 1798568643053, "name": "D-empty"}
+{"tag": "shot", "t": 1798568643778, "key": "R6-D-empty"}
+{"tag": "new-base-ui", "t": 1798568736771, "name": "D-new-base"}
+{"tag": "shot", "t": 1798568746566, "key": "R6-D-ready"}
+{"tag": "receive", "t": 1798568746567, "name": "D-advance", "task": "2ea058ef"}
+{"tag": "end", "t": 1798568761115, "name": "D-advance"}
+{"tag": "shot", "t": 1798568770785, "key": "R6-D-advanced"}
+{"tag": "shot", "t": 1798568824363, "key": "R6-default"}
+{"tag": "receive", "t": 1798568829007, "name": "D-restart", "task": "2ea058ef"}
+{"tag": "end", "t": 1798568841247, "name": "D-restart"}
+{"tag": "shot", "t": 1798568841969, "key": "R6-D-restart"}
+{"tag": "receive", "t": 1798569044592, "name": "S3-at-S", "task": "ec7d3196"}
+{"tag": "end", "t": 1798569076788, "name": "S3-at-S"}
+{"tag": "shot", "t": 1798569093499, "key": "V3-reopened-negative"}
+{"tag": "new-base-ui", "t": 1798569418719, "name": "D-at-S3-new-base"}
+{"tag": "receive", "t": 1798569418720, "name": "D-at-S3", "task": "2ea058ef"}
+{"tag": "end", "t": 1798569432882, "name": "D-at-S3"}
+{"tag": "shot", "t": 1798569433604, "key": "R6-D-at-S3"}
+{"tag": "shot", "t": 1798569622432, "key": "R6-S-summary"}
+{"tag": "shot", "t": 1798569635067, "key": "R6-S-verified-ui"}

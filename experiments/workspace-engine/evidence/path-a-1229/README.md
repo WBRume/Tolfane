@@ -225,4 +225,4 @@ CPU、I/O 及内存来自宿主机每秒采样，统计初始点击或作业提�
 | 宕机与恢复 | 做了控制服务及执行节点重启、恢复检查和人工停止。未做 Redis 独立故障注入、主机断电、安装中途强杀或持续满盘破坏试验 |
 | 真实外部合入 | 无外部 PR/MR、审批与 CI 结果。所有目标推进和重放均局限于测试镜像 |
 
-测试辅助代码见 [执行器](../../turn-tools/runner.py)、[固定工具负载](../../turn-tools/sdk_workload.py)、[候选交叉测试](../../turn-tools/real_shadow.py)、[补丁重放](../../turn-tools/replay_receipts.py)、[OpenCode 计数采集](../../turn-tools/provider_metrics.py) 和 [统计脚本](../../turn-tools/evidence.py)。它们位于实验目录，未加入业务服务、产品入口或客户端包。
+测试辅助代码见 [执行器](../../turn-tools/runner.py)、[固定工具负载](../../turn-tools/sdk_workload.py)、候选交叉测试（历史版本 `551493fd:experiments/workspace-engine/turn-tools/real_shadow.py`）、[补丁重放](../../turn-tools/replay_receipts.py)、[OpenCode 计数采集](../../turn-tools/provider_metrics.py) 和 [统计脚本](../../turn-tools/evidence.py)。它们位于实验目录，未加入业务服务、产品入口或客户端包。

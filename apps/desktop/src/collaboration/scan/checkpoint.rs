@@ -109,11 +109,22 @@ impl Index {
     // Called after verify_cut and task branch creation. The new generation
     // cannot reuse records from a previous binding to the same directory.
     pub fn seed_checkout(&self, dir: &Path, b: &Value) {
+        self.save_bound_index(dir, b, true)
+    }
+    // Only after a successful, fenced install. Bind the pre-install observations
+    // to the new checkout scope. Changed files still fail the stamp + expected
+    // hash comparison and must be read; no filesystem state is inferred here.
+    pub fn after_advance(&self, dir: &Path, b: &Value) {
+        self.save_bound_index(dir, b, false)
+    }
+    fn save_bound_index(&self, dir: &Path, b: &Value, sealed: bool) {
         let task = s(&b["task_id"]);
         for r in arr(&b["repositories"]) {
             let key = format!("{task}:{}:{}", rid(r), path(r).display());
             if let (Some(cache), Some(cp)) = (
-                self.cache.get(&key).filter(|v| v.sealed),
+                self.cache
+                    .get(&key)
+                    .filter(|v| v.ready && (!sealed || v.sealed)),
                 Checkpoint::new(dir, task, r),
             ) {
                 cp.save(cache);

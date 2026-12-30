@@ -287,6 +287,7 @@ pub(super) fn evidence(node: &Node, a: &Author) -> Result<Value> {
     let namespace = format!("joint.proof.component.{}", a.id);
     if let Some(mut v) = node.get(&namespace, &plan.key)? {
         shadow::attach(node, &mut v);
+        stack::describe(node, &plan, &mut v)?;
         return Ok(v);
     }
     if a.open {

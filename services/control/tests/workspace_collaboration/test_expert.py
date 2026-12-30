@@ -42,7 +42,9 @@ def test_review_endpoint_uses_the_authenticated_workspace_expert(conflict):
         response = client.post(path, json=payload)
         assert response.status_code == 200, response.text
         assert response.json()["reviewer_id"] == "z"
-        assert client.post(path, json=payload).status_code == 409
+        retry = client.post(path, json=payload)
+        assert retry.status_code == 200 and retry.json() == response.json()
+        assert client.post(path, json={**payload, "task_id": "y"}).status_code == 409
         actor.id = "y"
         (receipt,) = client.get(path, params={"version": row["version"]}).json()
         assert not receipt["can_review"] and receipt["selected"] == "x"
@@ -145,6 +147,7 @@ def conflict(environment, monkeypatch):
         "revision": "t",
         "runs": [],
         "paths": [],
+        "path_count": 0,
         "members": {k: k for k in "txy"},
         "disputes": [{"path": "a.ts", "line": 2, "slot": slot, "choices": choices}],
     }
@@ -169,10 +172,13 @@ def test_owner_inbox_and_delivery_gate(conflict):
         expert.decide(db, task, "z", req)
     with pytest.raises(service.CollaborationError):
         permit.issue(db, task, "u", grant)
-    expert.decide(db, task, "u", req)
+    accepted = expert.decide(db, task, "u", req)
+    assert expert.decide(db, task, "u", req) == accepted
     assert db.query(UserNotification).count() == 4
     with pytest.raises(service.CollaborationError):
-        expert.decide(db, task, "u", req)
+        expert.decide(db, task, "z", req)
+    with pytest.raises(service.CollaborationError):
+        expert.decide(db, task, "u", SimpleNamespace(version=req.version, task_id="t", note="另一结论"))
     with pytest.raises(service.CollaborationError):
         permit.issue(db, task, "u", grant)
     state = service.get_state(db, task)

@@ -247,6 +247,22 @@ fn content_batch_validation_restart_and_missing() -> Result<()> {
     Ok(())
 }
 #[test]
+fn changed_tip_only_accepts_same_binding_and_signed_delivery() -> Result<()> {
+    let before = json!({"task_id":"t","snapshot_id":"base","repository_set_digest":"old","repositories":[
+        {"task_repository_id":"repo","base_commit_sha":"before","branch_name":"main","files":[{"path":"keep"}]}]});
+    let mut delta = json!({"task_id":"t","snapshot_id":"advanced","repository_set_digest":"new","repositories":[
+        {"task_repository_id":"repo","base_commit_sha":"after","branch_name":"main","files":[],"deleted":[]}],
+        "delta":{"base_snapshot_id":"base","base_repository_set_digest":"old"}});
+    assert!(transport::expand(&before, delta.clone()).is_err());
+    let target = transport::expand_patch(&before, delta.clone(), true)?;
+    assert_eq!(target["repositories"][0]["files"][0]["path"], "keep");
+    assert_eq!(target["repositories"][0]["base_commit_sha"], "after");
+    delta["repositories"][0]["branch_name"] = json!("other");
+    assert!(transport::expand_patch(&before, delta, true).is_err());
+    Ok(())
+}
+
+#[test]
 fn delta_add_delete_and_wrong_base() -> Result<()> {
     let before = json!({"task_id":"t","snapshot_id":"base","repositories":[{"task_repository_id":"a","files":[{"path":"old"}]}]});
     let after = json!({"task_id":"t","snapshot_id":"new","repositories":[{"task_repository_id":"a","files":[{"path":"new","content_sha256":"a"}]}]});

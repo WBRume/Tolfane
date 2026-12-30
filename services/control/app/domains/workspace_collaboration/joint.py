@@ -51,6 +51,36 @@ def baseline_request(db, task, job):
     )
 
 
+def _receiving(db, task):
+    from app.domains.task.models.task import Task
+    from .models import CollaborationState
+
+    return [ident for (ident,) in db.query(Task.id).join(
+        CollaborationState, CollaborationState.task_id == Task.id
+    ).filter(Task.workspace_id == task.workspace_id, Task.id != task.id,
+             Task.baselined_at.is_(None), CollaborationState.enabled.is_(True)).all()]
+
+
+def _path_details(db, task, result):
+    from app.domains.task.models.task import Task
+
+    path = result.get("path_a")
+    if not path:
+        return None
+    path["version"] = result["key"]
+    binding = path.get("stack") or {}
+    options = binding.get("candidates", [])
+    ids = {item["task"] for item in options}
+    ids.update(binding.get(key) for key in ("installed", "parent", "previous") if binding.get(key))
+    if ids:
+        names = dict(db.query(Task.id, Task.name).filter(Task.workspace_id == task.workspace_id, Task.id.in_(ids)).all())
+        receiving = set(_receiving(db, task))
+        for item in options:
+            item["receiving"] = item["task"] in receiving
+        binding["names"] = names
+    return path
+
+
 def prepare(db, task, job, token):
     from . import documents, followup, service
 
@@ -102,6 +132,7 @@ def prepare(db, task, job, token):
         **execution,
         workspace=task.workspace_id,
         repositories=service.repository_metadata(db, task),
+        receiving=_receiving(db, task) if current else [],
         input_id=state.input_snapshot_id,
         inventory=inventory,
         generation=state.session_generation,
@@ -251,7 +282,9 @@ def assessment(db, task, state, *, issue=False):
         "accepted": accepted,
         "allow": status == "verified" or accepted,
         "participants": len(result["members"]),
-        "path_a": result.get("path_a"),
+        "path_a": _path_details(db, task, result),
+        "integration_verified": result["status"] == "verified",
+        "verification": result.get("verification", []),
         "paths": result["paths"],
         "path_count": result["path_count"],
         "checks": [{k: r[k] for k in ("label", "status", "count")} for r in result["runs"][:24]],

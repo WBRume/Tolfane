@@ -145,7 +145,7 @@ def _reviews(db, task, facts, *, viewer=None, notify=False):
             row["question"] = f"同一组任务在 {item['path'].split('/')[-1]} 第 {spans} 行有不同实现，采用哪项需求？"
         if not frozen and item["slot"] in facts.get("shadow_versions", {}):
             row["shadow"] = facts.get("shadows", {}).get(item["slot"])
-            row["shadow_pending"] = row["shadow"] is None
+            row["shadow_pending"] = not row["shadow"] or row["shadow"]["status"] == "pending"
         if editorial := item.get("editorial"):
             row.update(question=editorial["question"], editorial=editorial)
         if notify and not selected and not frozen:

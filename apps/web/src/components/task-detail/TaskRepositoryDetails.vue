@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import RepositoryVerification from '@/components/collaboration/RepositoryVerification.vue'
 import { useI18n } from 'vue-i18n'
 import type { TaskRepositoryDetail } from '@/types/taskInspection'
 
-defineProps<{ repositories: TaskRepositoryDetail[]; showPaths?: boolean }>()
+defineProps<{ workspaceId: string; repositories: TaskRepositoryDetail[]; showPaths?: boolean }>()
 const { t } = useI18n()
 </script>
 
@@ -32,6 +33,8 @@ const { t } = useI18n()
           <dt>{{ t('task_inspection.commit_message') }}</dt><dd class="commit-message">{{ repo.base_commit.message || t('task_inspection.empty_message') }}</dd>
         </template>
       </dl>
+      <RepositoryVerification v-if="repo.repository_id" :workspace-id="workspaceId"
+        :repository-id="repo.repository_id" :name="repo.repo_name" />
       <p v-if="repo.base_commit_sha && !repo.base_commit" class="section-hint">{{ t('task_inspection.commit_unavailable') }}</p>
       <p v-else-if="!repo.base_commit_sha && repo.state !== 'PENDING'" class="section-hint">{{ t('task_inspection.history_unavailable') }}</p>
       <p v-if="repo.error_message" class="error-message">{{ repo.error_message }}</p>

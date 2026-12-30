@@ -35,6 +35,7 @@ def test_review_acceptance_is_scoped_to_revision_driver_and_lease(environment, m
         "members": {"a": "revision"},
         "runs": [],
         "paths": [],
+        "path_count": 0,
     }
     monkeypatch.setattr(joint, "call", lambda *a, **k: facts)
     request = SimpleNamespace(snapshot_id=snapshot, binding_id=state["binding_id"])
@@ -77,6 +78,7 @@ def test_clean_delivery_requires_no_business_verdict_and_approval_expires_on_new
         "members": {task.id: "revision"},
         "runs": [{"label": "replay", "status": "passed", "count": 1}],
         "paths": ["repo/x.ts"],
+        "path_count": 1,
     }
     repo = {
         "repository": "r",

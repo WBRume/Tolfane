@@ -462,7 +462,7 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     if len(checkout) != len(request.checkout) or checkout != {
         repo["task_repository_id"]: repo["base_commit_sha"] for repo in repos
     }:
-        _fail("CHECKOUT_BASE_MISMATCH", "Mapped checkouts must use the task's base commits")
+        _fail("CHECKOUT_BASE_MISMATCH", "任务基线已更新，请核对本地仓库版本后重新连接。")
     delivery = {}
     if managed(state):
         _check_session(state, task)

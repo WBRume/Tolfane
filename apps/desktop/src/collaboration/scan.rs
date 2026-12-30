@@ -47,11 +47,15 @@ pub fn identity(r: &Value) -> Result<()> {
     verified_head(r).map(drop)
 }
 pub fn verified_head(r: &Value) -> Result<String> {
+    verified_tree(r).map(|(head, _)| head)
+}
+fn verified_tree(r: &Value) -> Result<(String, String)> {
     let root = path(r);
     absolute(root)?;
     let v = git(
         root,
         &[
+            "--no-replace-objects",
             "rev-parse",
             "--path-format=absolute",
             "HEAD",
@@ -84,12 +88,52 @@ pub fn verified_head(r: &Value) -> Result<String> {
                 || dunce::canonicalize(f[4])? == Path::new(s(&r["git_dir"]))),
         "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
     );
-    Ok(f[0].into())
+    Ok((f[0].into(), f[1].into()))
 }
-pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, String)>> {
+
+fn git_links(root: &Path, tree: &str) -> Result<BTreeSet<String>> {
+    let head = raw(
+        root,
+        &["--no-replace-objects", "ls-tree", "-r", "-z", tree],
+        &[],
+        None,
+    )?;
+    let mut links = BTreeSet::new();
+    for row in std::str::from_utf8(&head)?.split_terminator('\0') {
+        let (meta, name) = row
+            .split_once('\t')
+            .context("COLLABORATION_INDEX_CONFLICT")?;
+        if meta.starts_with("120000 ") && !name.split('/').any(private) {
+            links.insert(safe(name)?.to_owned());
+        }
+    }
+    Ok(links)
+}
+pub fn tracked(root: &Path, clean: bool) -> Result<Modes> {
+    let (list, links) = metrics::parallel(
+        || index_files(root, clean, false),
+        || git_links(root, "HEAD"),
+    )?;
+    verify_links(root, &list, &links)?;
+    Ok(list)
+}
+
+fn index_files(root: &Path, clean: bool, include_others: bool) -> Result<Modes> {
     let mut index: Modes = BTreeMap::new();
-    let data = raw(root, &["ls-files", "--stage", "-v", "-z"], &[], None)?;
+    let mut args = vec!["ls-files", "--stage", "-v", "-z"];
+    if include_others {
+        args.extend(["--others", "--exclude-standard"]);
+    }
+    let data = raw(root, &args, &[], None)?;
     for row in std::str::from_utf8(&data)?.split_terminator('\0') {
+        if let Some(name) = row.strip_prefix("? ").filter(|_| include_others) {
+            if !name.split('/').any(private) && !env(name) {
+                index
+                    .entry(safe(name)?.into())
+                    .or_insert(("100644".into(), String::new()));
+            }
+            continue;
+        }
         let (meta, name) = row
             .split_once('\t')
             .context("COLLABORATION_INDEX_CONFLICT")?;
@@ -108,21 +152,15 @@ pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, Str
         );
         index.insert(safe(name)?.into(), (f[1].into(), f[2].into()));
     }
-    let head = raw(root, &["ls-tree", "-r", "-z", "HEAD"], &[], None)?;
-    let mut links = BTreeSet::new();
-    for row in std::str::from_utf8(&head)?.split_terminator('\0') {
-        if let Some((meta, name)) = row.split_once('\t') {
-            if meta.starts_with("120000 ") && !name.split('/').any(private) {
-                links.insert(name);
-            }
-        }
-    }
+    Ok(index)
+}
+fn verify_links(root: &Path, index: &Modes, links: &BTreeSet<String>) -> Result<()> {
     if !links.is_empty() || index.values().any(|(m, _)| m == "120000") {
         ensure!(
             git(root, &["config", "--bool", "core.symlinks"]).is_ok_and(|x| x == "false"),
             "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
         );
-        for (name, (mode, _)) in &index {
+        for (name, (mode, _)) in index {
             ensure!(
                 (mode == "120000") == links.contains(name.as_str()),
                 "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
@@ -156,7 +194,7 @@ pub fn tracked(root: &Path, clean: bool) -> Result<BTreeMap<String, (String, Str
             }
         }
     }
-    Ok(index)
+    Ok(())
 }
 pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
     let (v, data) = sample(root, name, mode)?;
@@ -247,6 +285,7 @@ struct Cache {
 #[derive(Default)]
 pub struct Index {
     cache: HashMap<String, Cache>,
+    links: HashMap<String, (String, BTreeSet<String>)>,
     watch: HashMap<String, notify::RecommendedWatcher>,
     dirty: Arc<Mutex<HashMap<String, BTreeSet<String>>>>,
     pub metrics: Vec<Value>,
@@ -262,6 +301,7 @@ impl Index {
 
     pub fn close(&mut self, t: &str, retain: bool) {
         let prefix = format!("{t}:");
+        self.links.retain(|k, _| !k.starts_with(&prefix));
         self.watch.retain(|k, _| !k.starts_with(&prefix));
         self.dirty.lock().retain(|k, _| !k.starts_with(&prefix));
         if !retain {
@@ -343,9 +383,9 @@ impl Index {
         self.metrics.clear();
         let mut total = 0;
         let mut m = if b["target"].is_object() {
-            b["target"].clone()
+            transport::metadata(&b["target"])
         } else if b["baseline"].is_object() {
-            b["baseline"].clone()
+            transport::metadata(&b["baseline"])
         } else {
             b["metadata"].clone()
         };
@@ -354,12 +394,25 @@ impl Index {
         for r in arr(&b["repositories"]) {
             let started = Instant::now();
             let root = path(r);
-            identity(r)?;
             let key = format!("{t}:{}:{}", rid(r), root.display());
             self.watch(t, &key, root);
             let dirty = self.dirty.lock().remove(&key).unwrap_or_default();
             let index = self.cache.entry(key.clone()).or_default();
-            let (list, stamps) = collect_paths(root, clean, index)?;
+            // A tree ID fixes all placeholder types. Only the paths are cached:
+            // HEAD, index, ignore rules, link count and NTFS stamps stay live.
+            let entry = self.links.entry(key.clone()).or_default();
+            let (_, (list, stamps)) = metrics::parallel(
+                || {
+                    let (_, tree) = verified_tree(r)?;
+                    if entry.0 != tree {
+                        let links = git_links(root, &tree)?;
+                        *entry = (tree, links);
+                    }
+                    Ok(())
+                },
+                || collect_paths(root, clean, index),
+            )?;
+            verify_links(root, &list, &entry.1)?;
             metrics::count("n_files", list.len() as u64);
             let content_timer = metrics::phase("content");
             let mut files = BTreeMap::new();
@@ -489,7 +542,8 @@ impl Index {
                 "git-delta"
             };
             self.metrics.push(json!({"task_repository_id":rid(r),"kind":kind,"full_inventory":if clean{!hit}else{!index.ready||force},"paths_checked":count,"restored":restored,"files_read":new,"bytes_read":bytes,"new_blobs":new,"new_blob_bytes":bytes,"files_reused":files.len().saturating_sub(new),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":u8::from(force)}));
-            let mut snapshot = json!({"files":files.values().collect::<Vec<_>>()});
+            let mut snapshot = json!({});
+            snapshot["files"] = Value::Array(files.values().cloned().collect());
             for key in REPO_FIELDS {
                 snapshot[key] = r[key].clone()
             }
@@ -508,7 +562,7 @@ impl Index {
             }
         }
         objects.flush()?;
-        m["repositories"] = json!(repos);
+        m["repositories"] = Value::Array(repos);
         m["source"] = json!(if clean { "INITIAL" } else { "HUMAN_HANDOFF" });
         Ok(m)
     }
@@ -522,28 +576,7 @@ fn collect_paths(
 ) -> Result<(Modes, BTreeMap<String, Stamp>)> {
     let names = || {
         let _timer = metrics::phase("git_list");
-        let list = if clean {
-            tracked(root, true)?
-        } else {
-            let (mut list, others) = metrics::parallel(
-                || tracked(root, false),
-                || {
-                    raw(
-                        root,
-                        &["ls-files", "--others", "--exclude-standard", "-z"],
-                        &[],
-                        None,
-                    )
-                },
-            )?;
-            for name in std::str::from_utf8(&others)?.split_terminator('\0') {
-                if !name.split('/').any(private) && !env(name) {
-                    list.entry(safe(name)?.into())
-                        .or_insert(("100644".into(), String::new()));
-                }
-            }
-            list
-        };
+        let list = index_files(root, clean, !clean)?;
         ensure!(list.len() <= 100000, "COLLABORATION_SNAPSHOT_LIMIT");
         let mut folded = BTreeSet::new();
         for name in list.keys() {

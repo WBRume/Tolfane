@@ -329,6 +329,7 @@ pub fn dispatch(node: &Node, op: &str, p: &Value) -> Result<Value> {
         "workspace.archive" | "workspace.rollback_creation" => {
             workspaces::archive(node, p, op == "workspace.rollback_creation")
         }
+        "workspace.verification" => crate::joint::shadow::settings(node, p),
         "workspace.existing_dirs" => workspaces::existing(node, p),
         "workspace.baselines" => workspaces::baselines(node, p),
         "workspace.preview_prepare" => workspaces::preview(node, p),

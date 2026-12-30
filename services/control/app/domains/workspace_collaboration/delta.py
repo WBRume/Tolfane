@@ -14,12 +14,29 @@ def for_download(db, task_id: str, anchor: str | None, target: dict) -> dict:
         return checkout_delta(db, task_id, anchor, target)
     from . import service
 
-    return between(service.get_snapshot(db, task_id, anchor), target)
+    base = service.get_snapshot(db, task_id, anchor)
+    if base["repository_set_digest"] == target["repository_set_digest"]:
+        return between(base, target)
+    # Only downloads may span a Git tip change. Never expand an upload
+    # against a different repository set, even for the same task.
+    fields = ("task_repository_id", "repository_id", "repo_url", "repo_slug", "rel_path", "branch_name")
+
+    def scopes(m):
+        return {tuple(row.get(k) for k in fields) for row in m["repositories"]}
+
+    if (base["task_id"] != target["task_id"] or scopes(base) != scopes(target)
+            or len(scopes(base)) != len(base["repositories"]) or len(scopes(target)) != len(target["repositories"])):
+        return target
+    return _patch(base, target, advance=True)
 
 
 def between(base: dict, target: dict) -> dict:
     if (base["task_id"], base["repository_set_digest"]) != (target["task_id"], target["repository_set_digest"]):
         return target
+    return _patch(base, target)
+
+
+def _patch(base, target, *, advance=False):
     old = {repo["task_repository_id"]: repo for repo in base["repositories"]}
     repositories = []
     for repo in target["repositories"]:
@@ -28,11 +45,14 @@ def between(base: dict, target: dict) -> dict:
         repositories.append(
             {
                 **repo,
-                "files": [file for name, file in current.items() if not identity.same_file(previous.get(name), file)],
+                "files": [file for name, file in current.items() if (file != previous.get(name) if advance else not identity.same_file(previous.get(name), file))],
                 "deleted": sorted(previous.keys() - current.keys()),
             }
         )
-    return {**target, "delta": {"base_snapshot_id": base["snapshot_id"]}, "repositories": repositories}
+    header = {"base_snapshot_id": base["snapshot_id"]}
+    if advance:
+        header["base_repository_set_digest"] = base["repository_set_digest"]
+    return {**target, "delta": header, "repositories": repositories}
 
 
 def expand(base: dict, incoming: dict) -> dict:

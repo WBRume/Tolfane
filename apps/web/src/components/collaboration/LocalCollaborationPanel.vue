@@ -374,6 +374,8 @@ async function confirmRestore() {
       :workspace-id="workspaceId"
       :task-id="taskId"
       :active-version="reviewVersion"
+      :repositories="c.state?.repositories || []"
+      @refresh="c.refresh()"
       :joint="joint"
       :joint-label="jointLabel"
       :installed="Boolean(joint && hasJointReceipt(joint, c.phase, c.local))"

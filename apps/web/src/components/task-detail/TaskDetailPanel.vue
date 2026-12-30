@@ -37,7 +37,7 @@ const showPaths = computed(() => Boolean(auth.user?.is_admin || detail.value?.ta
           <div v-if="showPaths" class="full-width"><dt>{{ t('task_inspection.task_path') }}</dt><dd>{{ detail.project_path || t('task_inspection.not_recorded') }}</dd></div>
         </dl>
       </div>
-      <TaskRepositoryDetails :repositories="detail.repositories" :show-paths="showPaths" />
+      <TaskRepositoryDetails :workspace-id="workspaceId" :repositories="detail.repositories" :show-paths="showPaths" />
     </template>
   </section>
 </template>

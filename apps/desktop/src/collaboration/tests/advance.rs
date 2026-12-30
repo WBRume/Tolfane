@@ -20,6 +20,8 @@ fn real_git_keeps_branch_folder_partial_index_and_private_file() -> Result<()> {
     let upstream = original.replace("(2)", "(3)");
     let result = owner.replace("(2)", "(3)");
     let file = root.join("a.txt");
+    fs::write(root.join("unchanged.txt"), "same")?;
+    git(&root, &["add", "unchanged.txt"])?;
     fs::write(&file, original)?;
     git(&root, &["commit", "-am", "fixture"])?;
     let start = git(&root, &["rev-parse", "HEAD"])?;
@@ -95,6 +97,11 @@ fn real_git_keeps_branch_folder_partial_index_and_private_file() -> Result<()> {
         result.replace("header", "draft")
     );
     assert_eq!(fs::read_to_string(root.join("notes.txt"))?, "personal");
+    drop(c);
+    let mut c = Collaboration::new(lab.path(), None)?;
+    let checked = run(&mut c, "status", &json!({"task_id":"task"}))?;
+    assert!(checked["scan_metrics"][0]["restored"].as_u64().unwrap() >= 1);
+    assert!(checked["scan_metrics"][0]["files_read"].as_u64().unwrap() >= 2);
     let out = run(
         &mut c,
         "capture",

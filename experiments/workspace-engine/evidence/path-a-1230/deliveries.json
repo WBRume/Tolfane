@@ -1,0 +1,92 @@
+[
+  {
+    "role": "P",
+    "base": "41aa89a25c67e7219bf940193ff86439bf8c9fc2",
+    "tree": "300c33c7cb435d9863a3940ac6ea7de5eeecdcc2",
+    "files": 4,
+    "sha256": "d4f0497f9b8ff96dc369259c8765bdef75a49bf48083ff29cfd011e10b802c54",
+    "path": "ide-B-task-378bae2c282e",
+    "at": "2026-12-30T01:31:10.271973"
+  },
+  {
+    "role": "K",
+    "base": "8ba1c7b4d71b2cc8a3e4bb7993c30374ad7cde28",
+    "tree": "4f30b92feefb7751f90424bade0f44676435ad3c",
+    "files": 4,
+    "sha256": "8bd1bd085507281d15d8608a71d5965dc675c6faf96b38009d0cf183bda8caea",
+    "path": "ide-B-task-16e0bfc1724c",
+    "at": "2026-12-30T01:36:34.574889"
+  },
+  {
+    "role": "S3",
+    "base": "41aa89a25c67e7219bf940193ff86439bf8c9fc2",
+    "tree": "e7f9d4ef098d46a791e5ea4e31ab97ce9bc457da",
+    "files": 4,
+    "sha256": "4fd9d741c69d70a5abf81849af5bcc6a531d17a048e49b7b0215fba9a18187d1",
+    "path": "ide-B-task-68d699f79ab3",
+    "at": "2026-12-30T01:32:32.020191"
+  },
+  {
+    "role": "S3-advanced",
+    "base": "3e967abef93e0c149312275084bba271bf1b6f92",
+    "tree": "63810835fc4da4e1d0fbabb226c36693a43e3bf0",
+    "files": 4,
+    "sha256": "4fd9d741c69d70a5abf81849af5bcc6a531d17a048e49b7b0215fba9a18187d1",
+    "path": "ide-B-task-68d699f79ab3",
+    "at": "2026-12-30T01:47:24.196805"
+  },
+  {
+    "role": "TW",
+    "base": "3e967abef93e0c149312275084bba271bf1b6f92",
+    "tree": "572ebbb4aa6d63f0299f6377b6aa91aea53657b5",
+    "files": 3,
+    "sha256": "f1519005cd7cf1789b3c378865005852ca0b8b99bb197e8a1b9b6f3f980f5737",
+    "path": "ide-B-task-7ca48eb534f3",
+    "at": "2026-12-30T01:55:38.443553"
+  },
+  {
+    "role": "S",
+    "base": "3e967abef93e0c149312275084bba271bf1b6f92",
+    "tree": "4517e8aeed4149405972e63a98dc78ea372a075f",
+    "files": 4,
+    "sha256": "af917efba52e44b8fcba69ca5e1e712a9c544bc881b62365a9311bf70b8c623b",
+    "path": "ide-B-task-ec925cda4a8c",
+    "at": "2026-12-30T02:19:47.754401"
+  },
+  {
+    "role": "D",
+    "base": "3e967abef93e0c149312275084bba271bf1b6f92",
+    "tree": "d8ddb783474fb493337f307843a8c4959b2711cc",
+    "files": 4,
+    "sha256": "0766905bdbda8a1121498a12714e446bbe34711f4dee31a472e17b57462fb292",
+    "path": "ide-B-task-af3a234ede66",
+    "at": "2026-12-30T02:23:11.347183"
+  },
+  {
+    "role": "D-advanced",
+    "base": "4e98387c7b22c6a83064c0b65d9c165d93e8aaf4",
+    "tree": "036dd3ac7bd8eca417537fa38e9f7456f2c02718",
+    "files": 4,
+    "sha256": "0766905bdbda8a1121498a12714e446bbe34711f4dee31a472e17b57462fb292",
+    "path": "ide-B-task-af3a234ede66",
+    "at": "2026-12-30T02:26:25.896678"
+  },
+  {
+    "role": "S3-at-S",
+    "base": "4e98387c7b22c6a83064c0b65d9c165d93e8aaf4",
+    "tree": "f7a8055dc83328911e3278b224d8b20909fecf6c",
+    "files": 4,
+    "sha256": "4fd9d741c69d70a5abf81849af5bcc6a531d17a048e49b7b0215fba9a18187d1",
+    "path": "ide-B-task-68d699f79ab3",
+    "at": "2026-12-30T02:31:46.253977"
+  },
+  {
+    "role": "D-at-S3",
+    "base": "3e7f0fa8d4bdb2ad39488c890b376f0918356a3b",
+    "tree": "d4b9512fe4077609bb7d276b7cd6490c3aa14fca",
+    "files": 4,
+    "sha256": "0766905bdbda8a1121498a12714e446bbe34711f4dee31a472e17b57462fb292",
+    "path": "ide-B-task-af3a234ede66",
+    "at": "2026-12-30T02:37:38.735657"
+  }
+]

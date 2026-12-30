@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShadowEvidence from './ShadowEvidence.vue'
 import { computed, shallowRef, watch } from 'vue'
 import {
   AlertTriangle,
@@ -230,10 +231,7 @@ function trackStage(stepPhase?: string): { filled: number; active: number; faile
         </div>
 
         <h3 class="question-title">{{ item.question }}</h3>
-        <p v-if="item.shadow" class="shadow-evidence" :data-result="item.shadow.status">
-          <strong>{{ item.selected ? '裁决前' : '' }}{{ { passed: '组合测试通过', failed: '组合测试未通过', unavailable: '组合测试未完成' }[item.shadow.status] }}</strong>
-          {{ item.shadow.summary }}
-        </p>
+        <ShadowEvidence v-if="item.shadow" :report="item.shadow" :historical="!!item.selected" />
       </header>
 
       <div v-if="item.references?.length" class="past-decisions-card">

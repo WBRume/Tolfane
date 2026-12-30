@@ -69,12 +69,14 @@ pub(crate) fn routes(node: Node) -> Router {
         .route("/relays/{id}", get(relay::open))
         .route("/relays/{id}/read", post(relay::read))
         .merge(binary::routes())
+        .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(DefaultBodyLimit::max(96 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(node.clone(), auth))
         .route(
             "/tools/{id}",
             post(relay::invoke).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
+        .merge(joint::shadow::routes())
         .with_state(node)
 }
 async fn health(State(node): State<Node>) -> Reply<Json<Value>> {

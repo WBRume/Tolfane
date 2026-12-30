@@ -5,6 +5,11 @@
     "workspace_id?": "str?",
     "exclusive?": "bool"
   },
+  "workspace.verification": {
+    "workspace_id": "str",
+    "repository_id": "str",
+    "verification?": "dict"
+  },
   "workspace.baselines": {
     "workspace_path": "str",
     "workspace_id": "str"
@@ -191,7 +196,7 @@
   },
   "task.joint": {
     "task_id": "str",
-    "action": "reserve|hold|targets|reanchor|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document",
+    "action": "reserve|hold|targets|reanchor|prime|prepare|bind|evidence|checkpoint|delivery|withdraw|document|stack",
     "data": "dict"
   }
 }

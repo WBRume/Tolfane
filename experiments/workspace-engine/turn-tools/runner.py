@@ -6,20 +6,8 @@ import uvicorn
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 import sdk_workload
-import shadow_worker
-from contextlib import asynccontextmanager
 
-@asynccontextmanager
-async def lifecycle(app):
-    worker=asyncio.create_task(shadow_worker.consume(sessions,python))
-    try:
-        yield
-    finally:
-        worker.cancel()
-        await asyncio.gather(worker,return_exceptions=True)
-
-
-app = FastAPI(lifespan=lifecycle,openapi_url=None, docs_url=None, redoc_url=None)
+app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 sessions, active, clients = {}, {}, set()
 root = Path('/data/traceforge/joint-work')
 home = Path(__file__).parent.resolve()
@@ -99,17 +87,18 @@ async def run(s, msg):
         timing = dict(ran=now())
         tool_state = dict(status='running',input=args)
         parts.append(dict(type='tool',tool=name,id=uid,callID=uid,time=timing,state=tool_state))
-        emit(sid,'tool.called',callID=uid,tool=name,input=args,assistantMessageID=mid)
+        emit(sid,'tool.input.started',id=uid,name=name,assistantMessageID=mid)
+        emit(sid,'tool.called',id=uid,input=args,assistantMessageID=mid)
         record('start',task=task,tool=name,op=str(args)[:135])
         try:
             value = str(await run_tool())
             output = value[-1800:]
             tool_state.update(status='completed',result=output)
-            emit(sid,'tool.success',callID=uid,tool=name,content=[dict(type='text',text=output)])
+            emit(sid,'tool.success',id=uid,assistantMessageID=mid,content=[dict(type='text',text=output)])
             return value
         except BaseException as exc:
             tool_state.update(status='error',error=str(exc)[-1300:])
-            emit(sid,'tool.failed',callID=uid,tool=name,error=str(exc)[-1300:])
+            emit(sid,'tool.failed',id=uid,assistantMessageID=mid,error=str(exc)[-1300:])
             raise
         finally:
             timing['completed']=now()

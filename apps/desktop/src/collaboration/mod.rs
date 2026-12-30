@@ -56,7 +56,7 @@ fn idle(b: &Value) -> bool {
 }
 // Occupancy must be checked against every live or suspended binding.
 // Deserialize just the ownership fields, never cache a stale list of roots.
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct DirectoryOwner {
     task_id: String,
     task_root: PathBuf,
@@ -67,7 +67,7 @@ struct DirectoryOwner {
     suspended: bool,
     repositories: Vec<DirectoryRepo>,
 }
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct DirectoryRepo {
     local_worktree_path: PathBuf,
 }
@@ -80,6 +80,7 @@ pub struct Collaboration {
     index: scan::Index,
     transports: HashMap<String, Value>,
     overlay: Option<(String, Value)>,
+    owners: std::sync::Mutex<HashMap<PathBuf, (metadata::Stamp, DirectoryOwner)>>,
     candidates: HashMap<String, precheckout::Candidate>,
     cuts: HashMap<String, (Value, Value, Value)>,
 }
@@ -96,6 +97,7 @@ impl Collaboration {
             index,
             transports: HashMap::new(),
             overlay: None,
+            owners: Default::default(),
             candidates: HashMap::new(),
             cuts: HashMap::new(),
         })
@@ -126,7 +128,7 @@ impl Collaboration {
         let dir = self.dir.join("bindings");
         let mut paths = vec![];
         if dir.exists() {
-            for e in fs::read_dir(dir)? {
+            for e in fs::read_dir(&dir)? {
                 let path = e?.path();
                 if path.extension().is_some_and(|x| x == "json") {
                     paths.push(path);
@@ -134,8 +136,45 @@ impl Collaboration {
             }
         }
         metrics::count("n_owner_files", paths.len() as u64);
-        // A binding can contain an entire repository manifest. Read the live
-        // files on every check, with at most three being parsed at a time.
+        // Cache only the ownership projection, never directory membership.
+        // Re-enumerate the binding directory and check NTFS identity on every call.
+        let mut cached = vec![];
+        let mut fresh = HashMap::new();
+        #[cfg(windows)]
+        if !paths.is_empty() {
+            let names: Vec<_> = paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            let stamps = metadata::inventory(&dir, names.iter())?;
+            let previous = self.owners.lock().map_err(|_| anyhow!("目录索引已失效"))?;
+            paths.retain(|path| {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    return true;
+                };
+                let Some(stamp) = stamps.get(name).filter(|s| s.reliable()) else {
+                    return true;
+                };
+                if let Some((_, v)) = previous.get(path).filter(|(s, _)| s == stamp) {
+                    cached.push(v.clone());
+                    fresh.insert(path.clone(), (stamp.clone(), v.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+            metrics::count("n_owner_reused", cached.len() as u64);
+        }
+        #[cfg(windows)]
+        let before = metadata::inventory(
+            &dir,
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .iter(),
+        )?;
+
         let read_owners = |batch: &[PathBuf]| -> Result<Vec<DirectoryOwner>> {
             batch
                 .iter()
@@ -147,19 +186,38 @@ impl Collaboration {
                 })
                 .collect()
         };
-        if paths.len() < 6 {
-            return read_owners(&paths);
+        let rows = if paths.len() < 6 {
+            read_owners(&paths)?
+        } else {
+            let size = paths.len().div_ceil(3);
+            let (a, rest) = paths.split_at(size);
+            let (b, c) = rest.split_at(size);
+            let (mut rows, (second, third)) = metrics::parallel(
+                || read_owners(a),
+                || metrics::parallel(|| read_owners(b), || read_owners(c)),
+            )?;
+            rows.extend(second);
+            rows.extend(third);
+            rows
+        };
+        #[cfg(windows)]
+        if !paths.is_empty() {
+            let names: Vec<_> = paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            let after = metadata::inventory(&dir, names.iter())?;
+            ensure!(
+                before == after && after.len() == paths.len(),
+                "目录绑定已变化，请重新核验"
+            );
+            for ((key, row), name) in paths.iter().zip(&rows).zip(names) {
+                fresh.insert(key.clone(), (after[&name].clone(), row.clone()));
+            }
         }
-        let size = paths.len().div_ceil(3);
-        let (a, rest) = paths.split_at(size);
-        let (b, c) = rest.split_at(size);
-        let (mut rows, (second, third)) = metrics::parallel(
-            || read_owners(a),
-            || metrics::parallel(|| read_owners(b), || read_owners(c)),
-        )?;
-        rows.extend(second);
-        rows.extend(third);
-        Ok(rows)
+        *self.owners.lock().map_err(|_| anyhow!("目录索引已失效"))? = fresh;
+        cached.extend(rows);
+        Ok(cached)
     }
     fn managed(&self) -> Result<Value> {
         let mut roots = BTreeSet::new();
@@ -353,7 +411,8 @@ impl Collaboration {
             ensure!(!b.is_null(), "COLLABORATION_BINDING_MISSING")
         }
         if p["target"]["delta"].is_object() {
-            p["target"] = transport::expand(&b["baseline"], p["target"].clone())?
+            let signed = matches!(kind, "stage_delivery" | "reconcile") && p["permit"].is_object();
+            p["target"] = transport::expand_patch(&b["baseline"], p["target"].clone(), signed)?
         }
         if matches!(
             kind,

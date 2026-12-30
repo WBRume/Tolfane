@@ -1,3 +1,4 @@
+import { useToolProgress } from './message/useToolProgress'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ShallowUnwrapRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -210,6 +211,7 @@ export function useChatViewModel() {
     onStatusCardsDrop: () => cards.dropStatusCards(),
     hasExecutingJob: () => jobs.hasExecutingJob(),
   })
+  const tools = useToolProgress(engine.engineRunning, () => taskState.currentTask.value?.id)
   const isUndoing = computed(() => Boolean(undoingMessageId.value))
   const isChatLocked = computed(() => (
     !canStartTask.value || localResource.blocked.value || taskState.isTerminalStatus.value
@@ -584,8 +586,8 @@ export function useChatViewModel() {
       },
     },
     terminalLogs: {
-      appendToolUse: terminalLogs.appendToolUse,
-      appendToolResult: terminalLogs.appendToolResult,
+      appendToolUse: payload => { terminalLogs.appendToolUse(payload); tools.update(payload) },
+      appendToolResult: payload => { terminalLogs.appendToolResult(payload); tools.update(payload, true) },
       appendLog: terminalLogs.appendLog,
       clear: history.clearTerminalHistory,
     },
@@ -1172,6 +1174,7 @@ export function useChatViewModel() {
 
     // 引擎与运行面板
     engineRunning: computed(() => engine.engineRunning.value || submissions.busy.value),
+    toolProgress: tools.label,
     thinkingContent: engine.thinkingContent,
     showThinking: engine.showThinking,
     thinkingExpanded: engine.thinkingExpanded,

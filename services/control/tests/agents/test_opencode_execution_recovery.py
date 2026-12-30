@@ -423,3 +423,38 @@ def test_human_readable_runtime_units_and_invalid_values():
     for value in (0, -1, float("inf"), float("nan")):
         with pytest.raises(ValueError):
             Settings(_env_file=None, **required, AGENT_MAX_RUNTIME_HOURS=value)
+
+
+@pytest.mark.asyncio
+async def test_interleaved_split_tool_events_before_first_text_and_replay():
+    events = []
+
+    async def collect(event):
+        events.append(event)
+
+    adapter = OpenCodeAdapter("http://agent")
+    monitor = ExecutionMonitor(adapter, "ses_test", AgentRunRequest(), collect)
+    monitor.checkpoint["phase"] = "submitted"
+    monitor.prompt_delivered = True
+
+    async def frame(kind, call_id, **fields):
+        await monitor.handle_event({"type": "session.tool." + kind, "data": {
+            "sessionID": "ses_test", "assistantMessageID": "a", "id": call_id, **fields}})
+
+    try:
+        await frame("input.started", "a1", name="read")
+        await frame("input.started", "a2", name="shell")
+        assert not events
+        await frame("called", "a2", input={"command": "git status"})
+        await frame("called", "a1", input={"filePath": "src/code.py"})
+        assert [(ev.type, ev.payload["tool_name"]) for ev in events] == [("tool_use", "shell"), ("tool_use", "read")]
+        await frame("success", "a1", content=[])
+        await frame("failed", "a2", error="stopped")
+        assert [ev.payload["tool_use_id"] for ev in events] == ["a2", "a1", "a1", "a2"]
+        assert events[-1].payload["is_error"]
+        await monitor.restore_messages([{"id": "a", "type": "assistant", "content": [
+            {"type": "tool", "name": "read", "id": "a1", "state": {"input": {}, "status": "completed"}}
+        ]}])
+        assert len(events) == 4
+    finally:
+        await adapter.close()

@@ -269,11 +269,7 @@ fn compute_anchor(node: &Node, a: &Author) -> Result<(Inventory, Set<String>)> {
         let objects = node
             .get(
                 "committed",
-                &format!(
-                    "{}:{}:true",
-                    crate::storage::repo_key(&repo.repo_url),
-                    repo.base_commit_sha
-                ),
+                &format!("{}:true", crate::storage::repo_key(&repo.repo_url)),
             )?
             .unwrap_or_default();
         let entries = git_bytes(

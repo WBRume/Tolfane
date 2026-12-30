@@ -123,6 +123,131 @@ fn call(kind: &str) -> bool {
             | "invocation_expression"
     )
 }
+// Keep Python's direct import identity. A fallback declared in a caller,
+// an unrelated property or a same-named local helper is not its provider.
+pub(super) fn python_references(text: &str, changed: &Set<String>) -> Result<Set<String>> {
+    let tree = parse("py", text)?;
+    let mut refs = Set::new();
+    let mut modules = Map::new();
+    for stmt in nodes(tree.root_node()) {
+        let source = match stmt.kind() {
+            "import_from_statement" => stmt.child_by_field_name("module_name"),
+            "import_statement" => None,
+            _ => continue,
+        };
+        let mut cursor = stmt.walk();
+        for item in stmt.children_by_field_name("name", &mut cursor) {
+            let name = src(item.child_by_field_name("name").unwrap_or(item), text);
+            let alias = item
+                .child_by_field_name("alias")
+                .map(|n| src(n, text))
+                .unwrap_or(name);
+            let short = |s: &str| s.rsplit('.').next().unwrap_or_default().to_owned();
+            if let Some(from) = source {
+                if changed.contains(name) || changed.contains(alias) {
+                    refs.insert(format!("{}::{name}", short(src(from, text))));
+                }
+            } else {
+                modules.insert(alias, short(name));
+            }
+        }
+    }
+    for attr in nodes(tree.root_node()).filter(|n| n.kind() == "attribute") {
+        let Some((prefix, name)) = src(attr, text).rsplit_once('.') else {
+            continue;
+        };
+        if changed.contains(name) {
+            if let Some(module) = modules.get(prefix) {
+                refs.insert(format!("{module}::{name}"));
+            }
+        }
+    }
+    Ok(refs)
+}
+
+// Identify the actual callable in the common source. An enclosing class,
+// another overload or a same-named method in a different class is not a hit.
+pub(super) fn same_callable(path: &str, base: &str, left: &str, right: &str) -> Result<bool> {
+    use similar::{capture_diff_slices, Algorithm, DiffTag};
+    if base.is_empty()
+        || [base, left, right]
+            .iter()
+            .any(|s| s.lines().take(12001).count() > 12000)
+    {
+        return Ok(false);
+    }
+    let lines: Vec<_> = base.split_inclusive('\n').collect();
+    let mut offsets = vec![0];
+    for line in &lines {
+        offsets.push(offsets.last().unwrap() + line.len());
+    }
+    let edits = |text: &str| {
+        let target: Vec<_> = text.split_inclusive('\n').collect();
+        let mut ranges = vec![];
+        for op in capture_diff_slices(Algorithm::Patience, &lines, &target) {
+            if op.tag() == DiffTag::Equal {
+                continue;
+            }
+            let old = op.old_range();
+            let lo = offsets[old.start];
+            let hi = offsets[old.end];
+            let before = &base.as_bytes()[lo..hi];
+            let after = target[op.new_range()].concat();
+            let common = before
+                .iter()
+                .copied()
+                .zip(after.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let rest = before[common..]
+                .iter()
+                .rev()
+                .copied()
+                .zip(after.as_bytes()[common..].iter().rev().copied())
+                .take_while(|(a, b)| a == b)
+                .count();
+            ranges.push(lo + common..hi - rest);
+        }
+        ranges
+    };
+    let (x, y) = (edits(left), edits(right));
+    let mut hit = false;
+    visit(path, base, |root, code, _| {
+        // Vue template expressions use a synthetic parse buffer, not a source span.
+        let Some(offset) = (code.as_ptr() as usize).checked_sub(base.as_ptr() as usize) else {
+            return;
+        };
+        if offset > base.len() || code.len() > base.len() - offset {
+            return;
+        }
+        for n in nodes(root).filter(|n| {
+            matches!(
+                n.kind(),
+                "function_declaration"
+                    | "method_declaration"
+                    | "method_definition"
+                    | "function_definition"
+                    | "constructor_declaration"
+                    | "arrow_function"
+                    | "function_expression"
+                    | "function_item"
+                    | "generator_function_declaration"
+            )
+        }) {
+            let a = offset + n.start_byte();
+            let b = offset + n.end_byte();
+            if [&x, &y]
+                .iter()
+                .all(|ranges| ranges.iter().any(|r| r.start < b && r.end > a))
+            {
+                hit = true;
+                break;
+            }
+        }
+    })?;
+    Ok(hit)
+}
+
 pub(super) fn facts(path: &str, text: &str, rows: Option<&Set<usize>>) -> Result<Facts> {
     let mut facts = Facts::default();
     if !supports(path) || text.is_empty() {

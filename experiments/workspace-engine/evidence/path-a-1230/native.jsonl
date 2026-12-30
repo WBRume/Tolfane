@@ -1,0 +1,231 @@
+{"ts": 1798564934696, "op": "describe", "us": 626, "ok": true, "phases": {}}
+{"ts": 1798564934703, "op": "binding", "us": 1081, "ok": true, "phases": {"binding": 183, "encode": 286}}
+{"ts": 1798564977684, "op": "describe", "us": 399, "ok": true, "phases": {}}
+{"ts": 1798564977688, "op": "binding", "us": 193, "ok": true, "phases": {"binding": 187, "encode": 1}}
+{"ts": 1798565107916, "op": "describe", "us": 419, "ok": true, "phases": {}}
+{"ts": 1798565107920, "op": "binding", "us": 170, "ok": true, "phases": {"binding": 165, "encode": 0}}
+{"ts": 1798565115511, "op": "describe", "us": 295, "ok": true, "phases": {}}
+{"ts": 1798565115515, "op": "binding", "us": 207, "ok": true, "phases": {"binding": 201, "encode": 0}}
+{"ts": 1798565236779, "op": "describe", "us": 335, "ok": true, "phases": {}}
+{"ts": 1798565236783, "op": "binding", "us": 167, "ok": true, "phases": {"binding": 162, "encode": 0}}
+{"ts": 1798565240137, "op": "describe", "us": 375, "ok": true, "phases": {}}
+{"ts": 1798565240141, "op": "binding", "us": 150, "ok": true, "phases": {"binding": 145, "encode": 1}}
+{"ts": 1798565262808, "op": "describe", "us": 335, "ok": true, "phases": {}}
+{"ts": 1798565262811, "op": "binding", "us": 167, "ok": true, "phases": {"binding": 162, "encode": 0}}
+{"ts": 1798565300278, "op": "describe", "us": 333, "ok": true, "phases": {}}
+{"ts": 1798565300282, "op": "binding", "us": 170, "ok": true, "phases": {"binding": 164, "encode": 0}}
+{"ts": 1798565328904, "op": "binding", "us": 170, "ok": true, "phases": {"binding": 162, "encode": 1}}
+{"ts": 1798565328908, "op": "inspect_mappings", "us": 1855203, "ok": true, "phases": {"encode": 4, "mapping_status": 388374, "n_owner_files": 153, "n_owner_reused": 0, "ownership": 891935}}
+{"ts": 1798565354820, "op": "dedicate", "us": 6176053, "ok": true, "phases": {"binding": 98, "create_worktree": 5437804, "encode": 4}}
+{"ts": 1798565372267, "op": "binding", "us": 105, "ok": true, "phases": {"binding": 99, "encode": 1}}
+{"ts": 1798565372271, "op": "inspect_mappings", "us": 1834997, "ok": true, "phases": {"encode": 6, "mapping_status": 1041436, "n_owner_files": 153, "n_owner_reused": 153, "ownership": 4115}}
+{"ts": 1798565374113, "op": "prepare", "us": 8428112, "ok": true, "phases": {"binding": 108, "content": 2967892, "encode": 76556, "git_import": 2091467, "git_list": 209703, "inventory": 198974, "mapping_status": 1141651, "n_bytes": 0, "n_files": 26322, "n_import_blobs": 0, "n_owner_files": 460, "n_owner_reused": 459, "n_read": 26322, "n_restored": 0, "n_reused_blobs": 26322, "ownership": 21562, "persist": 29867, "scan": 3540041, "status": 310253, "task_branch": 1267667, "verify_checkout": 2967475, "verify_cut": 927457, "verify_stamps": 374943, "verify_status": 927240}}
+{"ts": 1798565383264, "op": "missing_objects", "us": 2033, "ok": true, "phases": {"encode": 4, "missing": 2009, "n_objects": 4}}
+{"ts": 1798565383410, "op": "cache_objects", "us": 247962, "ok": true, "phases": {"encode": 4}}
+{"ts": 1798565384434, "op": "stage_delivery", "us": 2735923, "ok": true, "phases": {"authorize": 37007, "binding": 259193, "content": 93867, "encode": 4, "git_list": 972209, "inventory": 226759, "missing": 104853, "n_bytes": 0, "n_files": 26322, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 472093, "persist": 57318, "preflight": 867779, "prove": 596504, "remote": 393335, "scan": 1277119, "stage": 1766662, "validate": 528795}}
+{"ts": 1798565387799, "op": "reconcile", "us": 3264333, "ok": true, "phases": {"authorize": 141126, "binding": 293361, "checkout_batch": 434784, "encode": 145773, "file_install": 182104, "install": 1189975, "missing": 114841, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 363204, "plan": 234492, "remote": 405927, "status": 372653, "validate": 555755, "verify_installed": 10224}}
+{"ts": 1798565391124, "op": "suspend", "us": 441497, "ok": true, "phases": {"binding": 318999, "encode": 12, "n_owner_files": 154, "n_owner_reused": 153, "ownership": 14655, "persist": 33677}}
+{"ts": 1798565402239, "op": "binding", "us": 293473, "ok": true, "phases": {"binding": 258176, "encode": 20968}}
+{"ts": 1798565402649, "op": "prepare", "us": 2188597, "ok": true, "phases": {"binding": 253519, "checkpoint": 83497, "content": 95802, "encode": 122148, "git_list": 906815, "inventory": 222066, "n_bytes": 940, "n_files": 26326, "n_owner_files": 308, "n_owner_reused": 307, "n_read": 4, "n_restored": 0, "ownership": 19067, "persist": 32781, "scan": 1280211, "status": 332058}}
+{"ts": 1798565405723, "op": "stage_delivery", "us": 1923389, "ok": true, "phases": {"authorize": 34575, "binding": 263911, "content": 101193, "encode": 5, "git_list": 1038477, "inventory": 254775, "missing": 1, "n_bytes": 0, "n_cached_projections": 1, "n_files": 26326, "n_objects": 0, "n_read": 0, "n_restored": 0, "overlays": 39737, "persist": 60414, "preflight": 871684, "prove": 590647, "remote": 442666, "scan": 1350699, "stage": 1400892, "validate": 86449}}
+{"ts": 1798565407988, "op": "reconcile", "us": 2153971, "ok": true, "phases": {"authorize": 140798, "binding": 252427, "encode": 82346, "install": 427268, "missing": 1, "n_objects": 0, "n_unchanged_repos": 1, "n_verified": 4, "n_writes": 0, "persist": 201953, "plan": 174411, "remote": 391122, "status": 316735, "validate": 97139}}
+{"ts": 1798565410147, "op": "suspend", "us": 399025, "ok": true, "phases": {"binding": 266483, "encode": 13, "n_owner_files": 154, "n_owner_reused": 153, "ownership": 15216, "persist": 32945}}
+{"ts": 1798565427983, "op": "binding", "us": 250524, "ok": true, "phases": {"binding": 219678, "encode": 20481}}
+{"ts": 1798565428367, "op": "prepare", "us": 1842698, "ok": true, "phases": {"binding": 206562, "content": 78494, "encode": 102884, "git_list": 774984, "inventory": 208537, "n_bytes": 0, "n_files": 26326, "n_owner_files": 308, "n_owner_reused": 307, "n_read": 0, "n_restored": 0, "ownership": 18403, "persist": 33646, "scan": 1052804, "status": 298765}}
+{"ts": 1798565431189, "op": "stage_delivery", "us": 1726909, "ok": true, "phases": {"authorize": 32387, "binding": 213262, "content": 89050, "encode": 4, "git_list": 916752, "inventory": 222167, "missing": 1, "n_bytes": 0, "n_cached_projections": 1, "n_files": 26326, "n_objects": 0, "n_read": 0, "n_restored": 0, "overlays": 21114, "persist": 59641, "preflight": 806254, "prove": 548931, "remote": 408496, "scan": 1220022, "stage": 1254997, "validate": 93187}}
+{"ts": 1798565433235, "op": "reconcile", "us": 2071032, "ok": true, "phases": {"authorize": 132275, "binding": 241808, "encode": 91249, "install": 405937, "missing": 1, "n_objects": 0, "n_unchanged_repos": 1, "n_verified": 4, "n_writes": 0, "persist": 199549, "plan": 168801, "remote": 379982, "status": 288154, "validate": 70115}}
+{"ts": 1798565435311, "op": "suspend", "us": 339132, "ok": true, "phases": {"binding": 214445, "encode": 16, "n_owner_files": 154, "n_owner_reused": 153, "ownership": 14574, "persist": 25835}}
+{"ts": 1798565482594, "op": "describe", "us": 420, "ok": true, "phases": {}}
+{"ts": 1798565482619, "op": "binding", "us": 107, "ok": true, "phases": {"binding": 101, "encode": 1}}
+{"ts": 1798565490453, "op": "inspect_mappings", "us": 899828, "ok": true, "phases": {"encode": 4, "mapping_status": 336321, "n_owner_files": 154, "n_owner_reused": 154, "ownership": 4743}}
+{"ts": 1798565497652, "op": "plan_precheckout", "us": 771437, "ok": true, "phases": {}}
+{"ts": 1798565498426, "op": "reserve_checkout", "us": 4611923, "ok": true, "phases": {"create_worktree": 4611104, "warm_hit": 0}}
+{"ts": 1798565503043, "op": "plan_precheckout", "us": 466515, "ok": true, "phases": {}}
+{"ts": 1798565503945, "op": "precheckout", "us": 2, "ok": true, "phases": {"warm_hit": 1}}
+{"ts": 1798565504062, "op": "precheckout_scan", "us": 5761530, "ok": true, "phases": {"content": 2947616, "git_import": 997286, "git_list": 203807, "inventory": 223394, "mapping_status": 1695721, "n_bytes": 0, "n_files": 26322, "n_import_blobs": 0, "n_owner_files": 154, "n_owner_reused": 154, "n_read": 26322, "n_restored": 0, "n_reused_blobs": 26322, "ownership": 4440, "scan": 3531389, "verify_checkout": 2947443}}
+{"ts": 1798565509826, "op": "describe", "us": 379, "ok": true, "phases": {}}
+{"ts": 1798565509830, "op": "binding", "us": 113, "ok": true, "phases": {"binding": 104, "encode": 0}}
+{"ts": 1798565509837, "op": "binding", "us": 110, "ok": true, "phases": {"binding": 105, "encode": 0}}
+{"ts": 1798565509841, "op": "claim_precheckout", "us": 608163, "ok": true, "phases": {"binding": 111, "encode": 0, "n_owner_files": 154, "n_owner_reused": 154, "ownership": 4131}}
+{"ts": 1798565510645, "op": "prepare", "us": 4461737, "ok": true, "phases": {"binding": 79, "encode": 91977, "n_owner_files": 309, "n_owner_reused": 308, "ownership": 17967, "persist": 34018, "status": 329180, "task_branch": 1950525, "verify_cut": 1722245, "verify_stamps": 420114, "verify_status": 1722058}}
+{"ts": 1798565515379, "op": "cancel_checkout", "us": 286458, "ok": true, "phases": {"binding": 269475, "encode": 3}}
+{"ts": 1798565515668, "op": "status", "us": 2022673, "ok": true, "phases": {"binding": 271541, "content": 98699, "encode": 84020, "git_list": 1001733, "inventory": 272080, "n_bytes": 0, "n_files": 26322, "n_read": 0, "n_restored": 0, "scan": 1303224, "status": 324129}}
+{"ts": 1798565532462, "op": "missing_objects", "us": 1084071, "ok": true, "phases": {"encode": 2, "missing": 1084056, "n_objects": 4}}
+{"ts": 1798565534444, "op": "stage_delivery", "us": 2833816, "ok": true, "phases": {"authorize": 34951, "binding": 260501, "content": 100775, "encode": 6, "git_list": 953758, "inventory": 263722, "missing": 119883, "n_bytes": 0, "n_files": 26322, "n_git_batches": 4, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 632322, "persist": 53136, "preflight": 814802, "prove": 538919, "remote": 399609, "scan": 1251521, "stage": 1895323, "validate": 516924}}
+{"ts": 1798565537847, "op": "reconcile", "us": 3158636, "ok": true, "phases": {"authorize": 143303, "binding": 282265, "checkout_batch": 415313, "encode": 132819, "file_install": 183499, "install": 1179134, "missing": 114019, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 366460, "plan": 247729, "remote": 385889, "status": 352319, "validate": 518843, "verify_installed": 11733}}
+{"ts": 1798565541426, "op": "status", "us": 2035746, "ok": true, "phases": {"binding": 259187, "checkpoint": 72258, "content": 99518, "encode": 108639, "git_list": 951281, "inventory": 242945, "n_bytes": 15651, "n_files": 26325, "n_read": 4, "n_restored": 0, "scan": 1310994, "status": 319700}}
+{"ts": 1798565544052, "op": "status", "us": 1935942, "ok": true, "phases": {"binding": 254548, "content": 102173, "encode": 89738, "git_list": 922170, "inventory": 239471, "n_bytes": 0, "n_files": 26325, "n_read": 0, "n_restored": 0, "scan": 1223864, "status": 327749}}
+{"ts": 1798565556706, "op": "suspend", "us": 419295, "ok": true, "phases": {"binding": 277362, "encode": 12, "n_owner_files": 155, "n_owner_reused": 154, "ownership": 13968, "persist": 34991}}
+{"ts": 1798565614419, "op": "binding", "us": 327442, "ok": true, "phases": {"binding": 283814, "encode": 29425}}
+{"ts": 1798565622433, "op": "cancel_checkout", "us": 301375, "ok": true, "phases": {"binding": 284131, "encode": 2}}
+{"ts": 1798565649146, "op": "binding", "us": 293485, "ok": true, "phases": {"binding": 247253, "encode": 31514}}
+{"ts": 1798565649570, "op": "prepare", "us": 2164799, "ok": true, "phases": {"binding": 241421, "content": 95672, "encode": 131139, "git_list": 896122, "inventory": 366202, "n_bytes": 0, "n_files": 26325, "n_owner_files": 310, "n_owner_reused": 309, "n_read": 0, "n_restored": 0, "ownership": 17437, "persist": 33435, "scan": 1230437, "status": 360814}}
+{"ts": 1798565670583, "op": "missing_objects", "us": 299586, "ok": true, "phases": {"encode": 2, "missing": 299304, "n_objects": 2000}}
+{"ts": 1798565670890, "op": "missing_objects", "us": 198622, "ok": true, "phases": {"encode": 3, "missing": 198270, "n_objects": 2000}}
+{"ts": 1798565671097, "op": "missing_objects", "us": 206515, "ok": true, "phases": {"encode": 3, "missing": 206276, "n_objects": 2000}}
+{"ts": 1798565671312, "op": "missing_objects", "us": 209060, "ok": true, "phases": {"encode": 3, "missing": 208807, "n_objects": 2000}}
+{"ts": 1798565671528, "op": "missing_objects", "us": 215223, "ok": true, "phases": {"encode": 3, "missing": 214777, "n_objects": 2000}}
+{"ts": 1798565671752, "op": "missing_objects", "us": 214013, "ok": true, "phases": {"encode": 3, "missing": 213771, "n_objects": 2000}}
+{"ts": 1798565671973, "op": "missing_objects", "us": 209981, "ok": true, "phases": {"encode": 3, "missing": 209686, "n_objects": 2000}}
+{"ts": 1798565672190, "op": "missing_objects", "us": 243546, "ok": true, "phases": {"encode": 3, "missing": 243300, "n_objects": 2000}}
+{"ts": 1798565672442, "op": "missing_objects", "us": 224307, "ok": true, "phases": {"encode": 3, "missing": 224000, "n_objects": 2000}}
+{"ts": 1798565672674, "op": "missing_objects", "us": 230717, "ok": true, "phases": {"encode": 3, "missing": 230390, "n_objects": 2000}}
+{"ts": 1798565672912, "op": "missing_objects", "us": 317233, "ok": true, "phases": {"encode": 2, "missing": 316930, "n_objects": 2000}}
+{"ts": 1798565673237, "op": "missing_objects", "us": 248044, "ok": true, "phases": {"encode": 2, "missing": 247809, "n_objects": 2000}}
+{"ts": 1798565673493, "op": "missing_objects", "us": 190645, "ok": true, "phases": {"encode": 3, "missing": 190324, "n_objects": 1717}}
+{"ts": 1798565674496, "op": "stage_delivery", "us": 6917912, "ok": true, "phases": {"authorize": 33462, "binding": 261717, "content": 117311, "encode": 4, "git_list": 908295, "inventory": 211447, "missing": 109342, "n_bytes": 0, "n_files": 26325, "n_git_batches": 4, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 637221, "persist": 49850, "preflight": 4049825, "prove": 529136, "remote": 413830, "scan": 1257245, "stage": 5954667, "validate": 540935}}
+{"ts": 1798565682083, "op": "reconcile", "us": 3498918, "ok": true, "phases": {"authorize": 147632, "binding": 288907, "checkout_batch": 411786, "encode": 187779, "file_install": 179742, "install": 1439434, "missing": 109317, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 386112, "plan": 259051, "remote": 401256, "status": 333892, "validate": 488695, "verify_installed": 10407}}
+{"ts": 1798565685854, "op": "suspend", "us": 418680, "ok": true, "phases": {"binding": 275748, "encode": 9, "n_owner_files": 155, "n_owner_reused": 154, "ownership": 12728, "persist": 30730}}
+{"ts": 1798565710970, "op": "describe", "us": 297, "ok": true, "phases": {}}
+{"ts": 1798565710974, "op": "binding", "us": 102, "ok": true, "phases": {"binding": 95, "encode": 2}}
+{"ts": 1798565725542, "op": "inspect_mappings", "us": 974883, "ok": true, "phases": {"encode": 5, "mapping_status": 415173, "n_owner_files": 155, "n_owner_reused": 155, "ownership": 4027}}
+{"ts": 1798565740650, "op": "dedicate", "us": 5110130, "ok": true, "phases": {"binding": 97, "create_worktree": 4450846, "encode": 3}}
+{"ts": 1798565746851, "op": "binding", "us": 105, "ok": true, "phases": {"binding": 99, "encode": 1}}
+{"ts": 1798565746855, "op": "inspect_mappings", "us": 1574502, "ok": true, "phases": {"encode": 4, "mapping_status": 842821, "n_owner_files": 155, "n_owner_reused": 155, "ownership": 4116}}
+{"ts": 1798565748435, "op": "prepare", "us": 7033414, "ok": true, "phases": {"binding": 84, "content": 2578002, "encode": 88430, "git_import": 1012608, "git_list": 192706, "inventory": 203965, "mapping_status": 701568, "n_bytes": 0, "n_files": 26326, "n_import_blobs": 0, "n_owner_files": 466, "n_owner_reused": 465, "n_read": 26326, "n_restored": 0, "n_reused_blobs": 26326, "ownership": 22847, "persist": 31707, "scan": 3134015, "status": 315869, "task_branch": 1039009, "verify_checkout": 2577777, "verify_cut": 757683, "verify_stamps": 377618, "verify_status": 757485}}
+{"ts": 1798565774076, "op": "missing_objects", "us": 570, "ok": true, "phases": {"encode": 5, "missing": 549, "n_objects": 4}}
+{"ts": 1798565774425, "op": "cache_objects", "us": 250029, "ok": true, "phases": {"encode": 3}}
+{"ts": 1798565775449, "op": "stage_delivery", "us": 2615122, "ok": true, "phases": {"authorize": 34368, "binding": 247144, "content": 102105, "encode": 4, "git_list": 932655, "inventory": 237298, "missing": 106113, "n_bytes": 0, "n_files": 26326, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 444527, "persist": 52704, "preflight": 822385, "prove": 567573, "remote": 408504, "scan": 1224815, "stage": 1681696, "validate": 532033}}
+{"ts": 1798565778766, "op": "reconcile", "us": 3183956, "ok": true, "phases": {"authorize": 149134, "binding": 292937, "checkout_batch": 428577, "encode": 118445, "file_install": 179432, "install": 1202789, "missing": 113436, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 382091, "plan": 254319, "remote": 440039, "status": 327090, "validate": 554426, "verify_installed": 11761}}
+{"ts": 1798565782006, "op": "suspend", "us": 415943, "ok": true, "phases": {"binding": 288661, "encode": 8, "n_owner_files": 156, "n_owner_reused": 155, "ownership": 13208, "persist": 27102}}
+{"ts": 1798566257225, "op": "describe", "us": 407, "ok": true, "phases": {}}
+{"ts": 1798566257230, "op": "binding", "us": 344717, "ok": true, "phases": {"binding": 297012, "encode": 26606}}
+{"ts": 1798566268442, "op": "describe", "us": 921, "ok": true, "phases": {}}
+{"ts": 1798566268447, "op": "binding", "us": 344403, "ok": true, "phases": {"binding": 296758, "encode": 25959}}
+{"ts": 1798566305598, "op": "binding", "us": 307581, "ok": true, "phases": {"binding": 268831, "encode": 22749}}
+{"ts": 1798566306028, "op": "prepare", "us": 25431101, "ok": true, "phases": {"binding": 260488, "checkpoint": 79376, "content": 22521280, "encode": 94217, "git_list": 1031016, "inventory": 212346, "n_bytes": 185793482, "n_files": 26329, "n_owner_files": 312, "n_owner_reused": 155, "n_read": 26329, "n_restored": 0, "ownership": 496963, "persist": 32736, "scan": 24025778, "status": 351102}}
+{"ts": 1798566336654, "op": "suspend", "us": 390709, "ok": true, "phases": {"binding": 274102, "encode": 11, "n_owner_files": 156, "n_owner_reused": 155, "ownership": 13373, "persist": 30705}}
+{"ts": 1798566388881, "op": "binding", "us": 305841, "ok": true, "phases": {"binding": 267049, "encode": 22570}}
+{"ts": 1798566389319, "op": "prepare", "us": 2453473, "ok": true, "phases": {"binding": 267040, "content": 97755, "encode": 106672, "git_list": 1070296, "inventory": 251009, "n_bytes": 0, "n_files": 26329, "n_owner_files": 312, "n_owner_reused": 311, "n_read": 0, "n_restored": 0, "ownership": 20656, "persist": 39949, "scan": 1476283, "status": 371025}}
+{"ts": 1798566392702, "op": "missing_objects", "us": 131695, "ok": true, "phases": {"encode": 4, "missing": 131664, "n_objects": 4}}
+{"ts": 1798566393402, "op": "stage_delivery", "us": 8182660, "ok": true, "phases": {"authorize": 35063, "binding": 268312, "content": 96262, "encode": 6, "git_list": 1126466, "inventory": 244817, "missing": 120021, "n_bytes": 0, "n_files": 26329, "n_git_batches": 4, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 842676, "persist": 58639, "preflight": 4876267, "prove": 713491, "remote": 419056, "scan": 1449365, "stage": 7186793, "validate": 537415}}
+{"ts": 1798566402017, "op": "reconcile", "us": 3854385, "ok": true, "phases": {"authorize": 143781, "binding": 295754, "checkout_batch": 487626, "encode": 166926, "file_install": 227396, "install": 1657914, "missing": 115320, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 387464, "plan": 265624, "remote": 431417, "status": 362699, "validate": 553513, "verify_installed": 15329}}
+{"ts": 1798566406146, "op": "suspend", "us": 412562, "ok": true, "phases": {"binding": 277241, "encode": 15, "n_owner_files": 156, "n_owner_reused": 155, "ownership": 15800, "persist": 33560}}
+{"ts": 1798566465618, "op": "plan_precheckout", "us": 510490, "ok": true, "phases": {}}
+{"ts": 1798566466131, "op": "reserve_checkout", "us": 5215513, "ok": true, "phases": {"create_worktree": 5214832, "warm_hit": 0}}
+{"ts": 1798566471351, "op": "plan_precheckout", "us": 494296, "ok": true, "phases": {}}
+{"ts": 1798566472295, "op": "precheckout", "us": 1, "ok": true, "phases": {"warm_hit": 1}}
+{"ts": 1798566472406, "op": "precheckout_scan", "us": 4768002, "ok": true, "phases": {"content": 3087474, "git_import": 1092221, "git_list": 229783, "inventory": 276134, "mapping_status": 394467, "n_bytes": 0, "n_files": 26330, "n_import_blobs": 0, "n_owner_files": 156, "n_owner_reused": 156, "n_read": 26330, "n_restored": 0, "n_reused_blobs": 26330, "ownership": 4855, "scan": 3783286, "verify_checkout": 3087223}}
+{"ts": 1798566477177, "op": "describe", "us": 425, "ok": true, "phases": {}}
+{"ts": 1798566477182, "op": "binding", "us": 127, "ok": true, "phases": {"binding": 117, "encode": 1}}
+{"ts": 1798566477191, "op": "binding", "us": 117, "ok": true, "phases": {"binding": 112, "encode": 1}}
+{"ts": 1798566477195, "op": "claim_precheckout", "us": 599049, "ok": true, "phases": {"binding": 108, "encode": 0, "n_owner_files": 156, "n_owner_reused": 156, "ownership": 4557}}
+{"ts": 1798566477973, "op": "prepare", "us": 1985855, "ok": true, "phases": {"binding": 110, "encode": 93528, "n_owner_files": 313, "n_owner_reused": 312, "ownership": 20114, "persist": 34044, "status": 345804, "task_branch": 681522, "verify_cut": 486933, "verify_stamps": 486848, "verify_status": 401779}}
+{"ts": 1798566480274, "op": "cancel_checkout", "us": 306055, "ok": true, "phases": {"binding": 290294, "encode": 2}}
+{"ts": 1798566480583, "op": "status", "us": 2339371, "ok": true, "phases": {"binding": 293543, "content": 96210, "encode": 84175, "git_list": 1249911, "inventory": 299742, "n_bytes": 0, "n_files": 26330, "n_read": 0, "n_restored": 0, "scan": 1584263, "status": 341216}}
+{"ts": 1798566525741, "op": "suspend", "us": 383555, "ok": true, "phases": {"binding": 263040, "encode": 9, "n_owner_files": 157, "n_owner_reused": 156, "ownership": 13637, "persist": 31305}}
+{"ts": 1798566528917, "op": "plan_precheckout", "us": 472561, "ok": true, "phases": {}}
+{"ts": 1798566529393, "op": "reserve_checkout", "us": 5389793, "ok": true, "phases": {"create_worktree": 5389084, "warm_hit": 0}}
+{"ts": 1798566534787, "op": "plan_precheckout", "us": 514029, "ok": true, "phases": {}}
+{"ts": 1798566535744, "op": "precheckout", "us": 1, "ok": true, "phases": {"warm_hit": 1}}
+{"ts": 1798566535891, "op": "precheckout_scan", "us": 5162754, "ok": true, "phases": {"content": 3079887, "git_import": 1142650, "git_list": 209640, "inventory": 279136, "mapping_status": 765443, "n_bytes": 0, "n_files": 26330, "n_import_blobs": 0, "n_owner_files": 157, "n_owner_reused": 157, "n_read": 26330, "n_restored": 0, "n_reused_blobs": 26330, "ownership": 4536, "scan": 3748552, "verify_checkout": 3079668}}
+{"ts": 1798566541057, "op": "describe", "us": 416, "ok": true, "phases": {}}
+{"ts": 1798566541062, "op": "binding", "us": 108, "ok": true, "phases": {"binding": 97, "encode": 1}}
+{"ts": 1798566541069, "op": "binding", "us": 90, "ok": true, "phases": {"binding": 86, "encode": 0}}
+{"ts": 1798566541073, "op": "claim_precheckout", "us": 629666, "ok": true, "phases": {"binding": 117, "encode": 0, "n_owner_files": 157, "n_owner_reused": 157, "ownership": 4670}}
+{"ts": 1798566547639, "op": "prepare", "us": 2572158, "ok": true, "phases": {"binding": 98, "encode": 85929, "n_owner_files": 315, "n_owner_reused": 314, "ownership": 19251, "persist": 31538, "status": 336759, "task_branch": 991631, "verify_cut": 774873, "verify_stamps": 501007, "verify_status": 774704}}
+{"ts": 1798566550493, "op": "cancel_checkout", "us": 312299, "ok": true, "phases": {"binding": 293403, "encode": 3}}
+{"ts": 1798566550811, "op": "status", "us": 2076009, "ok": true, "phases": {"binding": 292082, "content": 89745, "encode": 82101, "git_list": 1076480, "inventory": 268610, "n_bytes": 0, "n_files": 26330, "n_read": 0, "n_restored": 0, "scan": 1381000, "status": 284986}}
+{"ts": 1798566569198, "op": "missing_objects", "us": 110344, "ok": true, "phases": {"encode": 3, "missing": 110324, "n_objects": 3}}
+{"ts": 1798566569513, "op": "cache_objects", "us": 247337, "ok": true, "phases": {"encode": 3}}
+{"ts": 1798566570604, "op": "stage_delivery", "us": 2943131, "ok": true, "phases": {"authorize": 35798, "binding": 271568, "content": 95148, "encode": 5, "git_list": 1188997, "inventory": 292833, "missing": 115843, "n_bytes": 0, "n_files": 26330, "n_git_batches": 2, "n_objects": 3, "n_read": 0, "n_restored": 0, "overlays": 472029, "persist": 60184, "preflight": 973277, "prove": 682667, "remote": 452830, "scan": 1510235, "stage": 1996375, "validate": 519150}}
+{"ts": 1798566574169, "op": "reconcile", "us": 3269935, "ok": true, "phases": {"authorize": 151409, "binding": 302649, "checkout_batch": 448091, "encode": 139898, "file_install": 148482, "install": 1232644, "missing": 127382, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 3, "n_writes": 3, "persist": 385070, "plan": 264474, "remote": 427891, "status": 335531, "validate": 544996, "verify_installed": 11016}}
+{"ts": 1798566577914, "op": "status", "us": 2021202, "ok": true, "phases": {"binding": 255274, "checkpoint": 74605, "content": 100074, "encode": 121024, "git_list": 919915, "inventory": 253093, "n_bytes": 576, "n_files": 26333, "n_read": 3, "n_restored": 0, "scan": 1282069, "status": 326027}}
+{"ts": 1798566580338, "op": "status", "us": 2027047, "ok": true, "phases": {"binding": 260908, "content": 71805, "encode": 69721, "git_list": 1032336, "inventory": 284729, "n_bytes": 0, "n_files": 26333, "n_read": 0, "n_restored": 0, "scan": 1298505, "status": 362745}}
+{"ts": 1798566603786, "op": "status", "us": 1688648, "ok": true, "phases": {"binding": 216055, "content": 87605, "encode": 70295, "git_list": 809926, "inventory": 250023, "n_bytes": 0, "n_files": 26333, "n_read": 0, "n_restored": 0, "scan": 1080841, "status": 287956}}
+{"ts": 1798566655888, "op": "status", "us": 2063303, "ok": true, "phases": {"binding": 259782, "content": 104555, "encode": 65083, "git_list": 1048132, "inventory": 264931, "n_bytes": 0, "n_files": 26333, "n_read": 0, "n_restored": 0, "scan": 1374781, "status": 328932}}
+{"ts": 1798566687535, "op": "status", "us": 1892428, "ok": true, "phases": {"binding": 246189, "content": 99545, "encode": 79315, "git_list": 880989, "inventory": 245965, "n_bytes": 0, "n_files": 26333, "n_read": 0, "n_restored": 0, "scan": 1193534, "status": 333702}}
+{"ts": 1798566751178, "op": "suspend", "us": 445814, "ok": true, "phases": {"binding": 303566, "encode": 17, "n_owner_files": 158, "n_owner_reused": 157, "ownership": 17675, "persist": 33125}}
+{"ts": 1798567089056, "op": "describe", "us": 240, "ok": true, "phases": {}}
+{"ts": 1798567089060, "op": "binding", "us": 246568, "ok": true, "phases": {"binding": 217866, "encode": 17755}}
+{"ts": 1798567189444, "op": "describe", "us": 299, "ok": true, "phases": {}}
+{"ts": 1798567189448, "op": "binding", "us": 113, "ok": true, "phases": {"binding": 107, "encode": 1}}
+{"ts": 1798567298248, "op": "describe", "us": 322, "ok": true, "phases": {}}
+{"ts": 1798567298252, "op": "binding", "us": 101, "ok": true, "phases": {"binding": 96, "encode": 1}}
+{"ts": 1798567310024, "op": "describe", "us": 486, "ok": true, "phases": {}}
+{"ts": 1798567310028, "op": "binding", "us": 136, "ok": true, "phases": {"binding": 129, "encode": 1}}
+{"ts": 1798567369131, "op": "describe", "us": 742, "ok": true, "phases": {}}
+{"ts": 1798567369167, "op": "binding", "us": 107, "ok": true, "phases": {"binding": 99, "encode": 1}}
+{"ts": 1798567835974, "op": "describe", "us": 380, "ok": true, "phases": {}}
+{"ts": 1798567835982, "op": "binding", "us": 141, "ok": true, "phases": {"binding": 134, "encode": 1}}
+{"ts": 1798567849458, "op": "describe", "us": 311, "ok": true, "phases": {}}
+{"ts": 1798567849462, "op": "binding", "us": 96, "ok": true, "phases": {"binding": 91, "encode": 0}}
+{"ts": 1798567855744, "op": "describe", "us": 387, "ok": true, "phases": {}}
+{"ts": 1798567855749, "op": "binding", "us": 108, "ok": true, "phases": {"binding": 102, "encode": 1}}
+{"ts": 1798567963755, "op": "describe", "us": 261, "ok": true, "phases": {}}
+{"ts": 1798567963759, "op": "binding", "us": 133, "ok": true, "phases": {"binding": 127, "encode": 1}}
+{"ts": 1798567991476, "op": "describe", "us": 290, "ok": true, "phases": {}}
+{"ts": 1798567991480, "op": "binding", "us": 105, "ok": true, "phases": {"binding": 100, "encode": 1}}
+{"ts": 1798568027213, "op": "describe", "us": 290, "ok": true, "phases": {}}
+{"ts": 1798568027217, "op": "binding", "us": 104, "ok": true, "phases": {"binding": 100, "encode": 1}}
+{"ts": 1798568060222, "op": "describe", "us": 379, "ok": true, "phases": {}}
+{"ts": 1798568060225, "op": "binding", "us": 100, "ok": true, "phases": {"binding": 96, "encode": 0}}
+{"ts": 1798568126144, "op": "plan_precheckout", "us": 419721, "ok": true, "phases": {}}
+{"ts": 1798568126565, "op": "reserve_checkout", "us": 4442754, "ok": true, "phases": {"create_worktree": 4441470, "warm_hit": 0}}
+{"ts": 1798568131014, "op": "plan_precheckout", "us": 462907, "ok": true, "phases": {}}
+{"ts": 1798568131907, "op": "precheckout", "us": 2, "ok": true, "phases": {"warm_hit": 1}}
+{"ts": 1798568132017, "op": "precheckout_scan", "us": 5859277, "ok": true, "phases": {"content": 2545811, "git_import": 987404, "git_list": 195321, "inventory": 206986, "mapping_status": 1599993, "n_bytes": 0, "n_files": 26330, "n_import_blobs": 0, "n_owner_files": 158, "n_owner_reused": 0, "n_read": 26330, "n_restored": 0, "n_reused_blobs": 26330, "ownership": 477376, "scan": 3106601, "verify_checkout": 2545358}}
+{"ts": 1798568137879, "op": "describe", "us": 424, "ok": true, "phases": {}}
+{"ts": 1798568137883, "op": "binding", "us": 126, "ok": true, "phases": {"binding": 117, "encode": 0}}
+{"ts": 1798568137891, "op": "binding", "us": 102, "ok": true, "phases": {"binding": 98, "encode": 0}}
+{"ts": 1798568137895, "op": "claim_precheckout", "us": 537138, "ok": true, "phases": {"binding": 87, "encode": 0, "n_owner_files": 158, "n_owner_reused": 158, "ownership": 5407}}
+{"ts": 1798568138948, "op": "prepare", "us": 3777012, "ok": true, "phases": {"binding": 112, "encode": 101878, "n_owner_files": 317, "n_owner_reused": 316, "ownership": 18375, "persist": 30039, "status": 301929, "task_branch": 1632987, "verify_cut": 1357085, "verify_stamps": 346263, "verify_status": 1356880}}
+{"ts": 1798568143001, "op": "cancel_checkout", "us": 235154, "ok": true, "phases": {"binding": 222246, "encode": 2}}
+{"ts": 1798568143273, "op": "status", "us": 2131571, "ok": true, "phases": {"binding": 219234, "content": 79380, "encode": 97067, "git_list": 1167810, "inventory": 303259, "n_bytes": 0, "n_files": 26330, "n_read": 0, "n_restored": 0, "scan": 1466351, "status": 297759}}
+{"ts": 1798568347795, "op": "missing_objects", "us": 943, "ok": true, "phases": {"encode": 3, "missing": 926, "n_objects": 4}}
+{"ts": 1798568347981, "op": "cache_objects", "us": 213851, "ok": true, "phases": {"encode": 3}}
+{"ts": 1798568348888, "op": "stage_delivery", "us": 2267137, "ok": true, "phases": {"authorize": 35475, "binding": 215657, "content": 88331, "encode": 5, "git_list": 741881, "inventory": 194313, "missing": 99606, "n_bytes": 0, "n_files": 26330, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 424509, "persist": 45472, "preflight": 747426, "prove": 522257, "remote": 393784, "scan": 1013758, "stage": 1448386, "validate": 451257}}
+{"ts": 1798568351707, "op": "reconcile", "us": 3096232, "ok": true, "phases": {"authorize": 139585, "binding": 271076, "checkout_batch": 382148, "encode": 123650, "file_install": 169439, "install": 1171562, "missing": 98766, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 433322, "plan": 254717, "remote": 381459, "status": 306573, "validate": 451935, "verify_installed": 8982}}
+{"ts": 1798568355211, "op": "status", "us": 1721602, "ok": true, "phases": {"binding": 211377, "checkpoint": 86795, "content": 108545, "encode": 97094, "git_list": 685404, "inventory": 175764, "n_bytes": 18317, "n_files": 26334, "n_read": 4, "n_restored": 0, "scan": 1057775, "status": 313775}}
+{"ts": 1798568357232, "op": "status", "us": 1601777, "ok": true, "phases": {"binding": 198709, "content": 102108, "encode": 80378, "git_list": 667871, "inventory": 171227, "n_bytes": 0, "n_files": 26334, "n_read": 0, "n_restored": 0, "scan": 971977, "status": 312028}}
+{"ts": 1798568395900, "op": "suspend", "us": 396007, "ok": true, "phases": {"binding": 281788, "encode": 8, "n_owner_files": 159, "n_owner_reused": 158, "ownership": 11413, "persist": 33778}}
+{"ts": 1798568403857, "op": "describe", "us": 345, "ok": true, "phases": {}}
+{"ts": 1798568403860, "op": "binding", "us": 98, "ok": true, "phases": {"binding": 93, "encode": 1}}
+{"ts": 1798568406652, "op": "inspect_mappings", "us": 896683, "ok": true, "phases": {"encode": 6, "mapping_status": 307176, "n_owner_files": 159, "n_owner_reused": 159, "ownership": 4471}}
+{"ts": 1798568412236, "op": "binding", "us": 129, "ok": true, "phases": {"binding": 121, "encode": 1}}
+{"ts": 1798568412240, "op": "inspect_mappings", "us": 784003, "ok": true, "phases": {"encode": 6, "mapping_status": 258260, "n_owner_files": 159, "n_owner_reused": 159, "ownership": 3516}}
+{"ts": 1798568425677, "op": "dedicate", "us": 5714715, "ok": true, "phases": {"binding": 77, "create_worktree": 5061995, "encode": 3}}
+{"ts": 1798568432149, "op": "binding", "us": 116, "ok": true, "phases": {"binding": 109, "encode": 1}}
+{"ts": 1798568432154, "op": "inspect_mappings", "us": 1093185, "ok": true, "phases": {"encode": 5, "mapping_status": 281646, "n_owner_files": 159, "n_owner_reused": 159, "ownership": 4422}}
+{"ts": 1798568433253, "op": "prepare", "us": 5486291, "ok": true, "phases": {"binding": 86, "content": 2229712, "encode": 80177, "git_import": 1020031, "git_list": 196977, "inventory": 187795, "mapping_status": 273407, "n_bytes": 0, "n_files": 26330, "n_import_blobs": 0, "n_owner_files": 478, "n_owner_reused": 477, "n_read": 26330, "n_restored": 0, "n_reused_blobs": 26330, "ownership": 21873, "persist": 34074, "scan": 2772803, "status": 353829, "task_branch": 554016, "verify_checkout": 2229481, "verify_cut": 371214, "verify_stamps": 371160, "verify_status": 290162}}
+{"ts": 1798568439359, "op": "missing_objects", "us": 252, "ok": true, "phases": {"encode": 4, "missing": 237, "n_objects": 4}}
+{"ts": 1798568439937, "op": "cache_objects", "us": 261221, "ok": true, "phases": {"encode": 3}}
+{"ts": 1798568441061, "op": "stage_delivery", "us": 2606674, "ok": true, "phases": {"authorize": 52918, "binding": 276457, "content": 85825, "encode": 5, "git_list": 841384, "inventory": 208580, "missing": 109238, "n_bytes": 0, "n_files": 26330, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 440965, "persist": 63163, "preflight": 822877, "prove": 555922, "remote": 410558, "scan": 1154707, "stage": 1608424, "validate": 518040}}
+{"ts": 1798568444283, "op": "reconcile", "us": 3444720, "ok": true, "phases": {"authorize": 159255, "binding": 320501, "checkout_batch": 429675, "encode": 111910, "file_install": 182756, "install": 1283199, "missing": 130158, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 404322, "plan": 258299, "remote": 444273, "status": 304458, "validate": 607281, "verify_installed": 11458}}
+{"ts": 1798568447782, "op": "suspend", "us": 409426, "ok": true, "phases": {"binding": 280661, "encode": 17, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 14210, "persist": 32881}}
+{"ts": 1798568635189, "op": "binding", "us": 263033, "ok": true, "phases": {"binding": 226399, "encode": 25606}}
+{"ts": 1798568635565, "op": "prepare", "us": 1869795, "ok": true, "phases": {"binding": 208883, "checkpoint": 81809, "content": 87189, "encode": 130416, "git_list": 694531, "inventory": 186113, "n_bytes": 26315, "n_files": 26334, "n_owner_files": 320, "n_owner_reused": 319, "n_read": 4, "n_restored": 0, "ownership": 17242, "persist": 34979, "scan": 1032903, "status": 311994}}
+{"ts": 1798568638484, "op": "stage_delivery", "us": 1522737, "ok": true, "phases": {"authorize": 35809, "binding": 201919, "content": 85212, "encode": 4, "git_list": 756900, "inventory": 183634, "missing": 1, "n_bytes": 0, "n_cached_projections": 1, "n_files": 26334, "n_objects": 0, "n_read": 0, "n_restored": 0, "overlays": 27785, "persist": 61035, "preflight": 716318, "prove": 493482, "remote": 388035, "scan": 1033686, "stage": 1072701, "validate": 88628}}
+{"ts": 1798568640381, "op": "reconcile", "us": 2204294, "ok": true, "phases": {"authorize": 132908, "binding": 241752, "encode": 86579, "install": 411936, "missing": 1, "n_objects": 0, "n_unchanged_repos": 1, "n_verified": 4, "n_writes": 0, "persist": 201312, "plan": 171289, "remote": 385157, "status": 329170, "validate": 81536}}
+{"ts": 1798568642590, "op": "suspend", "us": 370575, "ok": true, "phases": {"binding": 250250, "encode": 11, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 12663, "persist": 31379}}
+{"ts": 1798568746600, "op": "binding", "us": 264213, "ok": true, "phases": {"binding": 221769, "encode": 28178}}
+{"ts": 1798568746975, "op": "prepare", "us": 1829936, "ok": true, "phases": {"binding": 204044, "content": 80008, "encode": 125484, "git_list": 693937, "inventory": 177556, "n_bytes": 0, "n_files": 26334, "n_owner_files": 320, "n_owner_reused": 319, "n_read": 0, "n_restored": 0, "ownership": 18290, "persist": 55791, "scan": 971673, "status": 311942}}
+{"ts": 1798568749422, "op": "missing_objects", "us": 102832, "ok": true, "phases": {"encode": 2, "missing": 102813, "n_objects": 4}}
+{"ts": 1798568750277, "op": "stage_delivery", "us": 6120859, "ok": true, "phases": {"authorize": 38544, "binding": 209395, "content": 71222, "encode": 6, "git_list": 671211, "inventory": 186215, "missing": 102960, "n_bytes": 0, "n_files": 26334, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 443243, "persist": 58444, "preflight": 3832724, "prove": 503824, "remote": 428995, "scan": 926255, "stage": 5212675, "validate": 517153}}
+{"ts": 1798568757133, "op": "reconcile", "us": 3291898, "ok": true, "phases": {"authorize": 147360, "binding": 241200, "checkout_batch": 377463, "encode": 146251, "file_install": 156678, "install": 1309904, "missing": 104204, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 360608, "plan": 243953, "remote": 370143, "status": 292679, "validate": 489024, "verify_installed": 11922}}
+{"ts": 1798568760671, "op": "suspend", "us": 340598, "ok": true, "phases": {"binding": 213873, "encode": 7, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 11599, "persist": 33206}}
+{"ts": 1798568805431, "op": "describe", "us": 274, "ok": true, "phases": {}}
+{"ts": 1798568805435, "op": "binding", "us": 205388, "ok": true, "phases": {"binding": 174802, "encode": 18131}}
+{"ts": 1798568829157, "op": "binding", "us": 255510, "ok": true, "phases": {"binding": 213603, "encode": 26092}}
+{"ts": 1798568829519, "op": "prepare", "us": 2760391, "ok": true, "phases": {"binding": 219658, "checkpoint": 72312, "content": 172792, "encode": 66746, "git_list": 818686, "inventory": 151080, "n_bytes": 19941, "n_files": 26338, "n_owner_files": 320, "n_owner_reused": 159, "n_read": 19, "n_restored": 26319, "ownership": 450734, "persist": 27921, "scan": 1417600, "status": 440535}}
+{"ts": 1798568833517, "op": "stage_delivery", "us": 2838576, "ok": true, "phases": {"authorize": 35325, "binding": 223061, "content": 97135, "encode": 4, "git_list": 939475, "inventory": 169148, "missing": 6, "n_bytes": 0, "n_files": 26338, "n_git_batches": 2, "n_objects": 0, "n_read": 0, "n_restored": 0, "overlays": 652506, "persist": 46992, "preflight": 1689935, "prove": 1082834, "remote": 745592, "scan": 1370693, "stage": 2352876, "validate": 94281}}
+{"ts": 1798568836748, "op": "reconcile", "us": 3959882, "ok": true, "phases": {"authorize": 144524, "binding": 253966, "encode": 71531, "install": 1897019, "missing": 2, "n_objects": 0, "n_unchanged_repos": 1, "n_verified": 4, "n_writes": 0, "persist": 175460, "plan": 233376, "remote": 617533, "status": 319904, "validate": 90683}}
+{"ts": 1798568840712, "op": "suspend", "us": 341020, "ok": true, "phases": {"binding": 215446, "encode": 11, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 14493, "persist": 27999}}
+{"ts": 1798569038001, "op": "describe", "us": 305, "ok": true, "phases": {}}
+{"ts": 1798569038005, "op": "binding", "us": 308864, "ok": true, "phases": {"binding": 256144, "encode": 30572}}
+{"ts": 1798569044744, "op": "binding", "us": 256097, "ok": true, "phases": {"binding": 218206, "encode": 20602}}
+{"ts": 1798569045107, "op": "prepare", "us": 19472883, "ok": true, "phases": {"binding": 197960, "checkpoint": 79317, "content": 17451909, "encode": 84147, "git_list": 844163, "inventory": 168329, "n_bytes": 185794402, "n_files": 26333, "n_owner_files": 320, "n_owner_reused": 319, "n_read": 26333, "n_restored": 0, "ownership": 15089, "persist": 28660, "scan": 18698403, "status": 311598}}
+{"ts": 1798569065580, "op": "missing_objects", "us": 105612, "ok": true, "phases": {"encode": 2, "missing": 105596, "n_objects": 4}}
+{"ts": 1798569066105, "op": "stage_delivery", "us": 6185988, "ok": true, "phases": {"authorize": 27960, "binding": 202625, "content": 99410, "encode": 3, "git_list": 814415, "inventory": 206171, "missing": 106678, "n_bytes": 0, "n_files": 26333, "n_git_batches": 4, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 623722, "persist": 54219, "preflight": 3633020, "prove": 509575, "remote": 385034, "scan": 1101732, "stage": 5367805, "validate": 459458}}
+{"ts": 1798569072618, "op": "reconcile", "us": 3509868, "ok": true, "phases": {"authorize": 147082, "binding": 244353, "checkout_batch": 402441, "encode": 194935, "file_install": 159752, "install": 1435299, "missing": 103292, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 415435, "plan": 256056, "remote": 378357, "status": 331394, "validate": 444234, "verify_installed": 13520}}
+{"ts": 1798569076357, "op": "suspend", "us": 349750, "ok": true, "phases": {"binding": 240276, "encode": 7, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 9955, "persist": 36003}}
+{"ts": 1798569112878, "op": "describe", "us": 368, "ok": true, "phases": {}}
+{"ts": 1798569112882, "op": "binding", "us": 242962, "ok": true, "phases": {"binding": 215244, "encode": 19814}}
+{"ts": 1798569418757, "op": "binding", "us": 260114, "ok": true, "phases": {"binding": 223441, "encode": 25563}}
+{"ts": 1798569419130, "op": "prepare", "us": 1726143, "ok": true, "phases": {"binding": 209528, "content": 78619, "encode": 83411, "git_list": 712264, "inventory": 178062, "n_bytes": 0, "n_files": 26338, "n_owner_files": 320, "n_owner_reused": 319, "n_read": 0, "n_restored": 0, "ownership": 13976, "persist": 27307, "scan": 967869, "status": 301457}}
+{"ts": 1798569421557, "op": "missing_objects", "us": 98858, "ok": true, "phases": {"encode": 2, "missing": 98841, "n_objects": 4}}
+{"ts": 1798569422603, "op": "stage_delivery", "us": 5965165, "ok": true, "phases": {"authorize": 26513, "binding": 206681, "content": 95576, "encode": 4, "git_list": 706023, "inventory": 176803, "missing": 97754, "n_bytes": 0, "n_files": 26338, "n_git_batches": 2, "n_objects": 4, "n_read": 0, "n_restored": 0, "overlays": 420248, "persist": 46029, "preflight": 3741946, "prove": 497657, "remote": 377021, "scan": 993872, "stage": 5165859, "validate": 443266}}
+{"ts": 1798569429024, "op": "reconcile", "us": 3194400, "ok": true, "phases": {"authorize": 124320, "binding": 244028, "checkout_batch": 389537, "encode": 144503, "file_install": 159467, "install": 1327396, "missing": 97124, "n_git_batches": 2, "n_install_workers": 1, "n_objects": 4, "n_writes": 4, "persist": 355356, "plan": 217510, "remote": 380033, "status": 282051, "validate": 446099, "verify_installed": 9613}}
+{"ts": 1798569432448, "op": "suspend", "us": 316775, "ok": true, "phases": {"binding": 203849, "encode": 9, "n_owner_files": 160, "n_owner_reused": 159, "ownership": 11761, "persist": 32372}}
+{"ts": 1798569620917, "op": "describe", "us": 295, "ok": true, "phases": {}}
+{"ts": 1798569620920, "op": "binding", "us": 239594, "ok": true, "phases": {"binding": 199792, "encode": 25221}}

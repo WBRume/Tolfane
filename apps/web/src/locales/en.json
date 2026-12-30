@@ -5428,6 +5428,7 @@
     "mappingCheckPassed": "HEAD matches the task base and the working tree is clean.",
     "checkingMappings": "Checking local HEAD and working-tree cleanliness",
     "capturingBaseline": "Creating the initial Git synchronization baseline",
+    "waitingForBaseline": "Waiting for the task baseline to finish updating",
     "resumingBaseline": "Reusing the Git baseline and checking incremental changes",
     "downloadingChanges": "Receiving cloud changes",
     "applyingChanges": "Comparing and applying conflict-free files",

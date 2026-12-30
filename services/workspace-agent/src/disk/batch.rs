@@ -59,6 +59,13 @@ impl Batch {
             initial: None,
         })
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn index_delta(&mut self, t: &Task) -> Result<()> {
+        if let Some(delta) = &mut self.delta {
+            delta.index(t)?;
+        }
+        Ok(())
+    }
     pub fn capture(&mut self, t: &Task, path: &Path) -> Result<blobs::Hashes> {
         let mut tmp = NamedTempFile::new_in(&self.staging)?;
         let hash = blobs::copy(t, path, &mut tmp, "")?;
@@ -126,7 +133,7 @@ impl Batch {
             Err(e) => return Err(e.into()),
         }
         #[cfg(target_os = "linux")]
-        let sync_file = self.volume.is_none();
+        let sync_file = self.volume.is_none() || self.delta.is_some();
         #[cfg(not(target_os = "linux"))]
         let sync_file = true;
         if sync_file {
@@ -156,7 +163,7 @@ impl Batch {
         // First persist the actual bytes. No content-addressed name can
         // become visible with missing bytes, even across a power failure.
         #[cfg(target_os = "linux")]
-        if !self.pending.is_empty() {
+        if self.delta.is_none() && !self.pending.is_empty() {
             self.barrier()?;
         }
         let pending = std::mem::take(&mut self.pending);
@@ -195,6 +202,20 @@ impl Batch {
         }
         // Then persist the final directory entries, including objects
         // reused after an interrupted previous publication.
+        #[cfg(target_os = "linux")]
+        if self.delta.is_some() {
+            // Private deltas fsync each new loose blob before closing its
+            // writer. Persist both sides of each rename and the shard chain,
+            // without flushing unrelated Git worktrees on the entire XFS.
+            fs::File::open(absolute(&self.staging)?)?.sync_all()?;
+            let root = blobs::private_root(t)?;
+            for shard in &self.shards {
+                ensure!(shard.parent() == Some(root.as_path()), "foreign shard");
+                fs::File::open(absolute(shard)?)?.sync_all()?;
+            }
+            fs::File::open(absolute(&root)?)?.sync_all()?;
+            return Ok(());
+        }
         #[cfg(target_os = "linux")]
         if self.volume.is_some() {
             return self.barrier();

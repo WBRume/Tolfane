@@ -140,8 +140,10 @@ fn preflight(b: &Value, g: &Value, dir: &Path) -> Result<Value> {
                 && common(cwd)? == Path::new(s(&r["common_git_dir"])),
             "本机仓库与交付版本不匹配"
         );
-        let reference = remote(r, tip)?;
-        if tip != projection::head(r) {
+        if tip == projection::head(r) {
+            metrics::parallel(|| remote(r, tip), || prove(cwd, tip, tree, &patch))?;
+        } else {
+            let reference = remote(r, tip)?;
             git(
                 cwd,
                 &[
@@ -155,8 +157,8 @@ fn preflight(b: &Value, g: &Value, dir: &Path) -> Result<Value> {
                     &reference,
                 ],
             )?;
+            prove(cwd, tip, tree, &patch)?;
         }
-        prove(cwd, tip, tree, &patch)?;
         let plan = advance::prepare(r, tip, tree, dir)?;
         plans[key] = plan;
     }

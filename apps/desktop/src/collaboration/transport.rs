@@ -38,15 +38,27 @@ pub fn status_fields(b: &Value) -> Value {
 pub fn metadata(v: &Value) -> Value {
     without(v, &["repositories"])
 }
-pub fn expand(base: &Value, mut v: Value) -> Result<Value> {
+pub fn expand(base: &Value, v: Value) -> Result<Value> {
     if v["delta"].is_null() {
         return Ok(v);
     }
+    expand_patch(base, v, false)
+}
+
+pub(super) fn expand_patch(base: &Value, mut v: Value, signed_delivery: bool) -> Result<Value> {
+    let prior = &v["delta"]["base_repository_set_digest"];
+    let advance = signed_delivery
+        && prior.is_string()
+        && prior == &base["repository_set_digest"]
+        && v["repository_set_digest"].is_string()
+        && prior != &v["repository_set_digest"];
     ensure!(
         base.is_object()
             && base["snapshot_id"] == v["delta"]["base_snapshot_id"]
             && base["task_id"] == v["task_id"]
-            && base["repository_set_digest"] == v["repository_set_digest"]
+            && (advance
+                || (prior.is_null()
+                    && base["repository_set_digest"] == v["repository_set_digest"]))
             && arr(&base["repositories"]).len() == arr(&v["repositories"]).len(),
         "COLLABORATION_DELTA_BASE_MISMATCH"
     );
@@ -59,7 +71,9 @@ pub fn expand(base: &Value, mut v: Value) -> Result<Value> {
         ensure!(
             !old.is_null()
                 && ids.insert(rid(r).to_owned())
-                && REPO_FIELDS.iter().all(|k| old[k] == r[k]),
+                && REPO_FIELDS
+                    .iter()
+                    .all(|k| (advance && *k == "base_commit_sha") || old[k] == r[k]),
             "COLLABORATION_DELTA_REPOSITORY_MISMATCH"
         );
         if r["deleted"].as_array().is_some_and(Vec::is_empty)

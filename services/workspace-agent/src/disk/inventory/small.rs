@@ -81,6 +81,9 @@ pub(super) fn drain(
     if pending.is_empty() {
         return Ok(());
     }
+    if pending.len() >= LIMIT {
+        batch.index_delta(t)?;
+    }
     let source = &*batch;
     let prepare = |chunk: &[Entry]| -> Result<Vec<_>> {
         let mut out = Vec::with_capacity(chunk.len());

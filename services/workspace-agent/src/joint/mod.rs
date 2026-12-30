@@ -14,7 +14,8 @@ mod private_git;
 mod proof;
 mod review;
 mod sessions;
-mod shadow;
+pub(crate) mod shadow;
+mod stack;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -108,6 +109,8 @@ struct Prepare {
     generation: u64,
     repositories: Vec<Repo>,
     input_id: String,
+    #[serde(default)]
+    receiving: Set<String>,
     inventory: Option<String>,
     document: Option<String>,
     #[serde(default)]
@@ -240,7 +243,11 @@ impl Author {
                 ])
             })
             .collect();
-        let key = digest(&("stable-ranges-v3", &stamp));
+        let key = digest(&(
+            "stable-ranges-v4",
+            &stamp,
+            shadow::configuration(node, self)?,
+        ));
         let alignment = alignment::describe(node, &members)?;
         Ok(Plan {
             members,
@@ -387,9 +394,9 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
         a.advance(node, &format!("input:{}", p.input_id))?;
         a.installed = a.head.clone();
         a.installed_delta = a.delta.clone();
-        if let Some(prev) = old.filter(|m| m.participating && a.document.is_none()) {
-            a.stacked_parent = alignment::parent(node, &a, prev)?;
-        }
+    }
+    if let Some(prev) = old.filter(|m| m.participating && a.document.is_none()) {
+        a.stacked_parent = stack::next(node, &a, prev, &baseline, &p.receiving)?;
     }
     let mut view = a.clone();
     if let Some(stack) = &a.stacked_parent {
@@ -432,6 +439,7 @@ fn checkpoint(node: &Node, task: &str, data: &Value) -> Result<Value> {
         a.open = false;
         a.participating = false;
         a.save(node)?;
+        stack::withdraw(node, &a)?;
         integration::remove(node, &a)?;
         return Ok(json!({"revision":a.installed,"cancelled":true,
             "inventory":digest(&trees::inventory(&base,&a.installed_delta))}));
@@ -513,8 +521,9 @@ fn withdraw(node: &Node, task: &str) -> Result<Value> {
         let mut a = Author::lookup(node, task)?;
         a.open = false;
         a.participating = false;
-        integration::remove(node, &a)?;
         a.save(node)?;
+        stack::withdraw(node, &a)?;
+        integration::remove(node, &a)?;
     }
     Ok(json!(true))
 }
@@ -581,6 +590,7 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
         "bind" => bind(node, task, data),
         "checkpoint" => checkpoint(node, task, data),
         "withdraw" => withdraw(node, task),
+        "stack" => stack::command(node, &Author::lookup(node, task)?, data),
         "reanchor" => alignment::reanchor(node, task, data),
         "targets" => {
             let author = Author::lookup(node, task)?;

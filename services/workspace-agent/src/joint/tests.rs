@@ -484,3 +484,156 @@ fn stacked_child_reads_parent_snapshot_and_keeps_an_independent_delta() -> Resul
     assert_eq!(lab.read("b", FILE)?, own.replace("rate = 1", "rate = 2"));
     Ok(())
 }
+
+#[test]
+fn parent_keeps_last_seal_during_another_turn_then_withdraws() -> Result<()> {
+    let src="def price(x):\n    rate = 1\n    fee = 0\n    taxed = x * rate\n    adjusted = taxed + fee\n    return adjusted\n";
+    let lab = Lab::new(src)?;
+    lab.start("ab")?;
+    lab.edit("a", "rate = 1", "rate = 2")?;
+    lab.write("a", "shop/contract.md", "new contract\n")?;
+    lab.cut("a")?;
+    lab.edit("b", "return adjusted", "return abs(adjusted)")?;
+    lab.cut("b")?;
+    lab.prepare("a", "a2", &[])?;
+    lab.edit("a", "rate = 2", "rate = 3")?;
+    lab.prepare("b", "b2", &[])?;
+    assert!(lab.read("b", FILE)?.contains("rate = 2"));
+    lab.cut("b")?;
+    lab.prepare("b", "b3", &[])?;
+    assert!(lab.read("b", FILE)?.contains("rate = 2"));
+    lab.cut("a")?;
+    assert!(lab.read("b", FILE)?.contains("rate = 2"));
+    lab.cut("b")?;
+    lab.prepare("b", "b4", &[])?;
+    assert!(lab.read("b", FILE)?.contains("rate = 3"));
+    lab.cut("b")?;
+    dispatch(&lab.node, "a", "withdraw", &json!({}))?;
+    lab.prepare("b", "b5", &[])?;
+    assert!(lab.read("b", FILE)?.contains("rate = 1"));
+    assert!(lab.read("b", FILE)?.contains("abs(adjusted)"));
+    assert!(!lab.work("b").join("shop/contract.md").exists());
+    Ok(())
+}
+#[test]
+fn cross_file_provider_and_short_receipt_guard() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    lab.start("ab")?;
+    lab.write(
+        "b",
+        "shop/caller.py",
+        "from discount import discount\nresult = discount(23)\n",
+    )?;
+    lab.cut("b")?;
+    lab.write(
+        "a",
+        "shop/discount.py",
+        "def discount(x):\n    return int(x)\n",
+    )?;
+    lab.cut("a")?;
+    let mut input = lab.input("b", "b2")?;
+    input["receiving"] = json!(["a"]);
+    dispatch(&lab.node, "b", "prepare", &input)?;
+    assert!(Author::lookup(&lab.node, "b")?.stacked_parent.is_none());
+    lab.cut("b")?;
+    let facts = lab.facts("b")?;
+    assert_eq!(facts["verification"][0]["status"], "skipped");
+    lab.prepare("b", "b3", &[])?;
+    assert!(lab.work("b").join("shop/discount.py").exists());
+    lab.cut("b")?;
+    let plan = Author::lookup(&lab.node, "b")?.review_plan(&lab.node)?;
+    dispatch(
+        &lab.node,
+        "b",
+        "stack",
+        &json!({"parent":null,"version":plan.key}),
+    )?;
+    lab.prepare("b", "b4", &[])?;
+    assert!(!lab.work("b").join("shop/discount.py").exists());
+    Ok(())
+}
+
+#[test]
+fn cancelled_parent_does_not_leak_into_next_checkout() -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    lab.start("ab")?;
+    lab.write(
+        "b",
+        "shop/subtotal.py",
+        "from discount import coupon\nvalue = coupon(5)\n",
+    )?;
+    lab.cut("b")?;
+    lab.write(
+        "a",
+        "shop/discount.py",
+        "def coupon(n):\n    return n - 1\n",
+    )?;
+    lab.cut("a")?;
+    lab.prepare("b", "b2", &[])?;
+    assert!(lab.work("b").join("shop/discount.py").exists());
+    lab.cut("b")?;
+    lab.prepare("a", "a2", &[])?;
+    let a = Author::lookup(&lab.node, "a")?;
+    dispatch(
+        &lab.node,
+        "a",
+        "checkpoint",
+        &json!({"job":a.job,"epoch":a.epoch,"stop":true,"cancel":true}),
+    )?;
+    assert_eq!(lab.facts("b")?["path_a"]["stack"]["reason"], "withdrawn");
+    lab.prepare("b", "b3", &[])?;
+    assert!(!lab.work("b").join("shop/discount.py").exists());
+    assert!(lab.work("b").join("shop/subtotal.py").exists());
+    Ok(())
+}
+
+#[test]
+fn unrelated_python_module_is_not_a_parent_even_when_a_local_fallback_has_the_same_name(
+) -> Result<()> {
+    let lab = Lab::new(SOURCE)?;
+    lab.start("abc")?;
+    lab.write("b","shop/consume.py", "try:\n    from .frames import cost\nexcept ImportError:\n    def cost(n):\n        return n+1\nvalue=cost(8)\n")?;
+    lab.cut("b")?;
+    lab.write("c", "shop/elsewhere.py", "def cost(n):\n    return n*10\n")?;
+    lab.cut("c")?;
+    assert_eq!(
+        Author::lookup(&lab.node, "b")?
+            .review_plan(&lab.node)?
+            .members
+            .len(),
+        1
+    );
+    lab.write("a", "shop/frames.py", "def cost(n):\n    return n+1\n")?;
+    lab.cut("a")?;
+    lab.prepare("b", "b2", &[])?;
+    assert!(lab.work("b").join("shop/frames.py").exists());
+    assert!(!lab.work("b").join("shop/elsewhere.py").exists());
+    Ok(())
+}
+
+#[test]
+fn callable_scope_ignores_class_and_other_overloads() -> Result<()> {
+    let src = "class A { int fee(int x){ return x+1; } int fee(){ return 2; } }";
+    let a = src.replace("x+1", "x+3");
+    assert!(!syntax::same_callable(
+        "A.java",
+        src,
+        &a,
+        &src.replace("return 2", "return 3")
+    )?);
+    assert!(syntax::same_callable(
+        "A.java",
+        src,
+        &a,
+        &src.replace("return x", "return 2*x")
+    )?);
+    let py =
+        "class A:\n    def fee(self):\n        return 1\n    def tax(self):\n        return 2\n";
+    assert!(!syntax::same_callable(
+        "a.py",
+        py,
+        &py.replace('1', "3"),
+        &py.replace('2', "4")
+    )?);
+    Ok(())
+}

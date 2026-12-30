@@ -600,7 +600,19 @@ fn initial_store_is_all_or_nothing_and_never_clobbers_a_racing_directory() -> Re
     assert_eq!(pack.read(&key, true)?.unwrap(), b"alpha");
     assert_eq!(fs::read(blobs::public(&t, &key)?)?, b"alpha");
     assert_eq!(fs::read(blobs::private(&t, &key)?)?, b"alpha");
+    let reuse = || -> Result<_> {
+        let mut delta = batch::Batch::new(&t, batch::Store::Private)?;
+        delta.index_delta(&t)?;
+        fs::write(&file, b"alpha")?;
+        delta.small(&fs::File::open(&file)?, 5)?;
+        delta.ingest(&t, &b"new loose object"[..])?;
+        Ok(delta)
+    };
+    reuse()?.finish(&t)?;
+    assert_eq!(fs::read(root.join("initial.data"))?, b"alpha");
+    let pending = reuse()?;
     fs::write(root.join("initial.data"), b"other")?;
+    assert!(pending.finish(&t).is_err());
     assert!(pack.read(&key, true).is_err());
     assert_eq!(fs::read(blobs::private(&t, &sha(b"beta"))?)?, b"beta");
     Ok(())
