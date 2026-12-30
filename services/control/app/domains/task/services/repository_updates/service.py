@@ -127,10 +127,13 @@ def remove_candidates(task, operation_id, *, keep_journal=False):
         if not target.is_dir():
             return
         for child in target.iterdir():
-            if child.name == "candidate" or (child.name.startswith("a-") and len(child.name) == 34
-                    and all(c in "0123456789abcdef" for c in child.name[2:])):
-                if child.is_dir() and not child.is_symlink():
-                    shutil.rmtree(child)
+            candidate = child.name == "candidate" or (
+                child.name.startswith("a-")
+                and len(child.name) == 34
+                and all(c in "0123456789abcdef" for c in child.name[2:])
+            )
+            if candidate and child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
         return
     if target.exists():
         shutil.rmtree(target)

@@ -44,6 +44,7 @@ def checkout_delta(db, task_id: str, anchor: str, target: dict) -> dict:
         # A checkout first received after the branch moved has no INITIAL
         # record for that tip. Only accept an exact canonical tree witness.
         from app.domains.task.models.task import Task
+
         from . import content, review, service
 
         task = db.get(Task, task_id)
@@ -95,11 +96,13 @@ def from_checkout(initial: dict, delivery: dict, target: dict, anchor: str) -> d
         if not forced <= now.keys():
             return target
         removed = (before.keys() | set(delta.get("deleted", []))) - now.keys()
-        repositories.append({
-            **repo,
-            "files": [f for name, f in now.items() if name in forced or before.get(name) != f],
-            "deleted": sorted(removed),
-        })
+        repositories.append(
+            {
+                **repo,
+                "files": [f for name, f in now.items() if name in forced or before.get(name) != f],
+                "deleted": sorted(removed),
+            }
+        )
     return {**target, "delta": {"base_snapshot_id": anchor}, "repositories": repositories}
 
 

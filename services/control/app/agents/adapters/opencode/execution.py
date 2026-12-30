@@ -254,8 +254,11 @@ class ExecutionMonitor:
             # A restart must see the same terminal decision, even if the task
             # transaction has not yet recorded the recoverable interruption.
             self.checkpoint.update(
-                phase="rejected", rejection_message=str(exc), rejection_code=exc.failure_code,
-                provider_status=exc.status_code, retry_after_seconds=exc.retry_after_seconds,
+                phase="rejected",
+                rejection_message=str(exc),
+                rejection_code=exc.failure_code,
+                provider_status=exc.status_code,
+                retry_after_seconds=exc.retry_after_seconds,
             )
             await self.save()
             raise
@@ -484,6 +487,33 @@ class ExecutionMonitor:
             self._text_keys[segment] = key
         return key
 
+    def _pair_tool_event(self, event, kind, data, mid):
+        """Remember streamed tool names and pair them by call ID within one assistant message."""
+        if not (kind and kind.startswith("session.tool.") and data.get("id")):
+            return event
+        tool_id = str(data["id"])
+        invocation = (mid, tool_id)
+        if kind == "session.tool.input.started":
+            self._tool_names[invocation] = str(data.get("name") or "")
+            return None
+        if kind in {"session.tool.called", "session.tool.success", "session.tool.failed", "session.tool.progress"}:
+            name = self._tool_names.get(invocation) or data.get("name")
+            event = {**event, "data": {**data, "callID": tool_id, "name": name}}
+            if kind in {"session.tool.success", "session.tool.failed"}:
+                self._tool_names.pop(invocation, None)
+        return event
+
+    def _event_key(self, unified, mid: str) -> str:
+        if unified.type == "text" and (message_id := unified.payload.get("provider_message_id") or mid):
+            return self._live_text_key(message_id, unified.payload)
+        if unified.type in {"tool_use", "tool_result"}:
+            return f"{unified.type}:{unified.payload.get('tool_use_id')}"
+        if unified.type == "ask_user":
+            return f"ask:{unified.payload.get('ask_user_id')}"
+        if unified.type == "ask_user_resolved":
+            return f"resolved:{unified.payload.get('ask_user_id')}"
+        return ""
+
     async def handle_event(self, event):
         kind = event.get("type")
         if kind == "server.connected":
@@ -512,30 +542,13 @@ class ExecutionMonitor:
                 await self.emit(AgentEvent(type="model", payload={"model": name}, provider="opencode"))
         # OpenCode streams the name before the arguments. Pair within this
         # assistant message, never treating a partial input as an invocation.
-        if kind and kind.startswith("session.tool.") and data.get("id"):
-            tool_id = str(data["id"])
-            invocation = (mid, tool_id)
-            if kind == "session.tool.input.started":
-                self._tool_names[invocation] = str(data.get("name") or "")
-                return None
-            if kind in {"session.tool.called", "session.tool.success", "session.tool.failed", "session.tool.progress"}:
-                name = self._tool_names.get(invocation) or data.get("name")
-                event = {**event, "data": {**data, "callID": tool_id, "name": name}}
-                if kind in {"session.tool.success", "session.tool.failed"}:
-                    self._tool_names.pop(invocation, None)
+        event = self._pair_tool_event(event, kind, data, mid)
+        if event is None:
+            return None
         for unified in map_opencode_event(event):
             if unified.type == "result":
                 continue  # A model step is not a terminal execution.
-            key = ""
-            if unified.type == "text" and (message_id := unified.payload.get("provider_message_id") or mid):
-                key = self._live_text_key(message_id, unified.payload)
-            elif unified.type in {"tool_use", "tool_result"}:
-                key = f"{unified.type}:{unified.payload.get('tool_use_id')}"
-            elif unified.type == "ask_user":
-                key = f"ask:{unified.payload.get('ask_user_id')}"
-            elif unified.type == "ask_user_resolved":
-                key = f"resolved:{unified.payload.get('ask_user_id')}"
-            await self.emit(unified, key)
+            await self.emit(unified, self._event_key(unified, mid))
         return None
 
     async def _observe_next_result(self, queue):

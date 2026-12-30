@@ -7,10 +7,23 @@ from app.domains.workspace_collaboration import delta, service
 
 def test_only_download_may_span_tips_with_identical_scope(monkeypatch):
     files = [{"path": name, "sha256": name} for name in ("keep", "edited", "deleted")]
-    base = {"task_id": "t", "repository_set_digest": "b", "snapshot_id": "s",
-            "repositories": [{"task_repository_id": "tr", "repository_id": "r", "branch_name": "master",
-                              "base_commit_sha": "before", "repo_url": "https://example.org/r.git",
-                              "repo_slug": "r", "rel_path": ".", "files": files}]}
+    base = {
+        "task_id": "t",
+        "repository_set_digest": "b",
+        "snapshot_id": "s",
+        "repositories": [
+            {
+                "task_repository_id": "tr",
+                "repository_id": "r",
+                "branch_name": "master",
+                "base_commit_sha": "before",
+                "repo_url": "https://example.org/r.git",
+                "repo_slug": "r",
+                "rel_path": ".",
+                "files": files,
+            }
+        ],
+    }
     target = deepcopy(base)
     target.update(repository_set_digest="a", snapshot_id="next")
     repo = target["repositories"][0]

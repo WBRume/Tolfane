@@ -86,9 +86,11 @@ def retire_closed(db, task_id=None):
         tasks = ticket.result_json["tasks"]
         if task_id is not None and task_id not in tasks:
             continue
-        if db.query(Task.id).filter(
-            Task.id.in_(tasks), Task.status.notin_([TaskStatus.COMPLETED, TaskStatus.FAILED])
-        ).first():
+        if (
+            db.query(Task.id)
+            .filter(Task.id.in_(tasks), Task.status.notin_([TaskStatus.COMPLETED, TaskStatus.FAILED]))
+            .first()
+        ):
             continue
         version = ticket.result_json["version"]
         ticket.status = "EXPIRED"
@@ -278,7 +280,8 @@ def _continuation_prompt(db, task, relevant):
                 "本任务负责争议部分": task.id == selected["task_id"],
                 **(
                     {"基线区间": [[start + 1, end] for start, end in rule["ranges"]]}
-                    if "ranges" in rule else {"本任务独立代码": rule["projections"][task.id]}
+                    if "ranges" in rule
+                    else {"本任务独立代码": rule["projections"][task.id]}
                 ),
                 "已确认代码": selected["source"],
                 "专家备注": receipt["note"],

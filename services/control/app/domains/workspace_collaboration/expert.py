@@ -214,11 +214,7 @@ def view(db, task, user_id, version=None):
     facts = joint.call(task, "evidence")
     if version and facts.get("status") == "pending":
         service._fail("TASK_BUSY", "正在核对当前冲突版本")
-    return [
-        row
-        for row in _reviews(db, task, facts, viewer=user_id)
-        if not version or row["version"] == version
-    ]
+    return [row for row in _reviews(db, task, facts, viewer=user_id) if not version or row["version"] == version]
 
 
 def decide(db, task, user_id, request):

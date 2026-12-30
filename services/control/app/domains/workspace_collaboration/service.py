@@ -405,7 +405,10 @@ def _open_workspace(db, task, state, repos):
         metrics.trace_id(task.id, state.state_version),
         "initial_snapshot",
         started,
-        metadata={"repositories": len(repos), "files": sum(len(repo.get("files", [])) + len(repo.get("deleted", [])) for repo in cut.get("changes", []))},
+        metadata={
+            "repositories": len(repos),
+            "files": sum(len(repo.get("files", [])) + len(repo.get("deleted", [])) for repo in cut.get("changes", [])),
+        },
     )
     return state, initial_delivery.response(initial, delivery)
 
@@ -443,6 +446,7 @@ def enable(db: Session, task: Task, user_id: str, request: EnableRequest) -> dic
     # immediately with TASK_BUSY so the same operation id can retry.
     state = _state(db, task.id, nowait=True)
     from app.domains.task.services.provisioning.first_turn import input_pending, launching
+
     started = metrics.now()
 
     if input_pending(task) or (not managed(state) and launching(task) and task.status == "RUNNING"):

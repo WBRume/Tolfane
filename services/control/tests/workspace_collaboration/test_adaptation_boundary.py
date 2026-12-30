@@ -1,4 +1,5 @@
 """An update is an extra candidate, never a switch away from the sealed author."""
+
 from types import SimpleNamespace
 
 import pytest

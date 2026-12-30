@@ -53,12 +53,21 @@ def baseline_request(db, task, job):
 
 def _receiving(db, task):
     from app.domains.task.models.task import Task
+
     from .models import CollaborationState
 
-    return [ident for (ident,) in db.query(Task.id).join(
-        CollaborationState, CollaborationState.task_id == Task.id
-    ).filter(Task.workspace_id == task.workspace_id, Task.id != task.id,
-             Task.baselined_at.is_(None), CollaborationState.enabled.is_(True)).all()]
+    return [
+        ident
+        for (ident,) in db.query(Task.id)
+        .join(CollaborationState, CollaborationState.task_id == Task.id)
+        .filter(
+            Task.workspace_id == task.workspace_id,
+            Task.id != task.id,
+            Task.baselined_at.is_(None),
+            CollaborationState.enabled.is_(True),
+        )
+        .all()
+    ]
 
 
 def _path_details(db, task, result):
@@ -73,7 +82,9 @@ def _path_details(db, task, result):
     ids = {item["task"] for item in options}
     ids.update(binding.get(key) for key in ("installed", "parent", "previous") if binding.get(key))
     if ids:
-        names = dict(db.query(Task.id, Task.name).filter(Task.workspace_id == task.workspace_id, Task.id.in_(ids)).all())
+        names = dict(
+            db.query(Task.id, Task.name).filter(Task.workspace_id == task.workspace_id, Task.id.in_(ids)).all()
+        )
         receiving = set(_receiving(db, task))
         for item in options:
             item["receiving"] = item["task"] in receiving

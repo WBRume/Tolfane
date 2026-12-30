@@ -199,7 +199,9 @@ def _write(db, task, target, trigger, job_id):
         run_id = None
     interrupt_kind = None
     if target == S.INTERRUPTED:
-        interrupt_kind = {Trigger.INTERRUPT: "MANUAL", Trigger.PROVIDER_UNAVAILABLE: "PROVIDER"}.get(trigger, "ABNORMAL")
+        interrupt_kind = {Trigger.INTERRUPT: "MANUAL", Trigger.PROVIDER_UNAVAILABLE: "PROVIDER"}.get(
+            trigger, "ABNORMAL"
+        )
     affected = (
         db.query(Task)
         .filter_by(id=task.id, status_seq=sequence)

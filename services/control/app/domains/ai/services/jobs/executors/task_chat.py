@@ -48,6 +48,7 @@ from app.domains.task.models.task import Task
 from app.engine.session import TaskAgentEngine, get_engine
 
 logger = get_logger(__name__, category="ai_session")
+_background_tasks: set[asyncio.Task] = set()
 
 
 # ────────────────────────── 引擎回调 ──────────────────────────
@@ -432,7 +433,9 @@ async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool =
 
             # Capture only after the provider turn reaches a stable boundary.
             # The checkpoint is fenced and runs outside the provider response.
-            asyncio.create_task(publish_stable_checkpoint(job_id, token))
+            task = asyncio.create_task(publish_stable_checkpoint(job_id, token))
+            _background_tasks.add(task)
+            task.add_done_callback(_background_tasks.discard)
         await finalize_task_chat_job_from_engine(job_id, engine)
         # provider outcome 只能来自引擎收到的真实 provider result；
         # “run/send_message 正常返回”不构成 outcome，引擎异常路径赋的

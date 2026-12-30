@@ -105,17 +105,11 @@ def _ready(job_id, token, sid) -> bool:
             raise ValueError("Task skills changed during launch")
         if not user_has_permission(db, task.workspace_id, task.creator_id, WorkspacePermission.START_TASK):
             raise ValueError("Workspace permission revoked")
-        if ready:
-            if not meta.get("initial_workspace_checkpoint"):
-                # Resource preparation publishes launch_ready before the
-                # immutable checkpoint transaction can commit. Keep the
-                # launch owner polling through that short overlap instead of
-                # converting a valid concurrent start into an exception.
-                return False
-            return True
-        if not meta.get("initial_workspace_checkpoint"):
-            return False
-        return True
+        # Resource preparation publishes launch_ready before the immutable
+        # checkpoint transaction can commit. Keep the launch owner polling
+        # through that short overlap instead of converting a valid concurrent
+        # start into an exception.
+        return bool(meta.get("initial_workspace_checkpoint"))
 
 
 def _account_for_rules(job_id):

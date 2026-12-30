@@ -153,7 +153,6 @@ class VerificationProfile(BaseModel, extra="forbid", strict=True):
     tests: str = Field(default="", max_length=1024)
     timeout_seconds: int = Field(default=120, ge=1, le=1800)
 
-
     @field_validator("compile", "tests")
     @classmethod
     def single_line(cls, value: str) -> str:
@@ -182,11 +181,16 @@ def _verification(db, ws_id, repo_id, user_id, profile=None):
     if profile is not None:
         if not editable:
             raise HTTPException(403, "仅工作区负责人或专家可以设置验证命令")
-        if isinstance(profile, VerificationProfile) and profile.enabled and not (profile.compile.strip() or profile.tests.strip()):
+        if (
+            isinstance(profile, VerificationProfile)
+            and profile.enabled
+            and not (profile.compile.strip() or profile.tests.strip())
+        ):
             raise HTTPException(422, "至少填写一个验证命令")
         params["verification"] = profile.model_dump()
-    value = client.call("workspace.verification", profile=ws.workspace_host, workspace_id=ws_id,
-                        repository_id=repo_id, **params)
+    value = client.call(
+        "workspace.verification", profile=ws.workspace_host, workspace_id=ws_id, repository_id=repo_id, **params
+    )
     return {"editable": bool(editable), "profile": value}
 
 
@@ -196,8 +200,13 @@ def get_verification(ws_id: str, repo_id: str, user: User = Depends(get_current_
 
 
 @reviews.put("/verification/{repo_id}")
-def set_verification(ws_id: str, repo_id: str, data: VerificationProfile | ResetVerification, user: User = Depends(get_current_user),
-                     db: Session = Depends(get_db)):
+def set_verification(
+    ws_id: str,
+    repo_id: str,
+    data: VerificationProfile | ResetVerification,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     return _verification(db, ws_id, repo_id, user.id, data)
 
 
@@ -207,15 +216,18 @@ class StackDecision(BaseModel, extra="forbid"):
 
 
 @router.post("/review/stack")
-async def stack_decision(ws_id: str, task_id: str, data: StackDecision, user: User = Depends(get_current_user),
-                         db: Session = Depends(get_db)):
+async def stack_decision(
+    ws_id: str, task_id: str, data: StackDecision, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
     def decide(tx, task, viewer, decision):
         member = workspace_service.get_workspace_member(tx, ws_id, viewer)
-        if not member or not (member.is_expert or (
-            task.creator_id == viewer and workspace_service.user_has_permission(
-                tx, ws_id, viewer, WorkspacePermission.START_TASK
+        if not member or not (
+            member.is_expert
+            or (
+                task.creator_id == viewer
+                and workspace_service.user_has_permission(tx, ws_id, viewer, WorkspacePermission.START_TASK)
             )
-        )):
+        ):
             raise HTTPException(403, "仅任务开发者或工作区专家可调整依赖")
         if (joint.context(task) or {}).get("running") or task.baselined_at is not None:
             raise HTTPException(409, "请在本轮结束后调整依赖")
@@ -512,16 +524,21 @@ def initial_delivery(
 
 @router.post("/objects/batch")
 def download_objects(
-    ws_id: str, task_id: str, data: MissingObjectsRequest,
-    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    ws_id: str,
+    task_id: str,
+    data: MissingObjectsRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     from base64 import b64encode
 
     task = _task(db, ws_id, task_id, user)
     store = content.ObjectStore(task)
     hashes = data.hashes
-    if not 1 <= len(hashes) <= 128 or len(set(hashes)) != len(hashes) or any(
-        not content.HASH.fullmatch(x) for x in hashes
+    if (
+        not 1 <= len(hashes) <= 128
+        or len(set(hashes)) != len(hashes)
+        or any(not content.HASH.fullmatch(x) for x in hashes)
     ):
         raise HTTPException(422, "Invalid digest batch")
     try:

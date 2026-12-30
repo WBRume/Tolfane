@@ -235,9 +235,7 @@ async def recover_deliveries() -> None:
 
     for job_id in await run_db_txn(pending):
         await settle_job(job_id)
-    from . import followup
-
-    from . import advancement
+    from . import advancement, followup
 
     advancement.kick()
     await followup.recover()

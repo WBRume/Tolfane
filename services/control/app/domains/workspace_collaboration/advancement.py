@@ -158,25 +158,25 @@ def republish(db, task, state, plan):
 def _adopt(db, task_id, expected):
     task = db.get(Task, task_id)
     if not task or not _eligible(task):
-        return
+        return None
     state = db.get(CollaborationState, task.id)
     if not state or followup.hold(db, task, state) or state.sync_phase not in {"READY", "DELIVERY_PENDING"}:
-        return
+        return None
     rows = service.repository_metadata(db, task)
     before = {r["task_repository_id"]: r["base_commit_sha"] for r in rows}
     if before == expected or before.keys() != expected.keys():
-        return
+        return None
     facts = joint.call(task, "evidence")
     if facts["status"] == "pending":
         return "computing"
     if facts["status"] not in {"verified", "review", "covered"} or facts.get("disputes"):
-        return
+        return None
     updates.idle(db, task)
     started = metrics.now()
     preview = updates.prepare(db, task, task.creator_id, automatic=True)
     if {r["id"]: r["target"] for r in preview["repositories"]} != expected:
         updates.discard(db, task, task.creator_id, preview["id"], preview["version"])
-        return
+        return None
     args = (db, task, task.creator_id, preview["id"], preview["version"])
     if preview["state"] == "CONFLICTS":
         adaptation.create(
@@ -192,13 +192,14 @@ def _adopt(db, task_id, expected):
         started,
         metadata={"before": before, "after": expected, "preview": preview["state"]},
     )
+    return None
 
 
 async def _advance_one(attempted):
     started = monotonic()
     for batch in await run_db_txn(_groups):
         if _stopping:
-            return
+            return None
         task_id, entries = batch[0]
         try:
             heads = await run_db_txn(partial(_probe, task_id=task_id))
@@ -210,7 +211,7 @@ async def _advance_one(attempted):
             continue
         for ident, repos in batch:
             if _stopping:
-                return
+                return None
             if ident in attempted or targets == [r[3] for r in repos]:
                 continue
             attempted.add(ident)
@@ -227,9 +228,7 @@ async def _advance_one(attempted):
                 continue
             except updates.UpdateError as exc:
                 if exc.code not in {"WRITER_ACTIVE", "DISCONNECT_REQUIRED"}:
-                    log.warning(
-                        "Baseline adoption deferred task={} code={} reason={}", ident, exc.code, str(exc)[:160]
-                    )
+                    log.warning("Baseline adoption deferred task={} code={} reason={}", ident, exc.code, str(exc)[:160])
             except Exception:
                 log.exception("Cannot rebase sealed workspace {}", ident)
             if monotonic() - started >= 10:

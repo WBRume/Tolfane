@@ -93,7 +93,8 @@ def test_complete_state_transition_matrix(db, state, trigger):
     expected_kind = None
     if expected == S.INTERRUPTED:
         expected_kind = {
-            sm.Trigger.INTERRUPT: "MANUAL", sm.Trigger.PROVIDER_UNAVAILABLE: "PROVIDER",
+            sm.Trigger.INTERRUPT: "MANUAL",
+            sm.Trigger.PROVIDER_UNAVAILABLE: "PROVIDER",
         }.get(trigger, "ABNORMAL")
     assert task.interrupt_kind == audit.result_json["interrupt_kind"] == expected_kind
     if changed:

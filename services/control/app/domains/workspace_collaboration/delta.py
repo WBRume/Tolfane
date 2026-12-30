@@ -24,8 +24,12 @@ def for_download(db, task_id: str, anchor: str | None, target: dict) -> dict:
     def scopes(m):
         return {tuple(row.get(k) for k in fields) for row in m["repositories"]}
 
-    if (base["task_id"] != target["task_id"] or scopes(base) != scopes(target)
-            or len(scopes(base)) != len(base["repositories"]) or len(scopes(target)) != len(target["repositories"])):
+    if (
+        base["task_id"] != target["task_id"]
+        or scopes(base) != scopes(target)
+        or len(scopes(base)) != len(base["repositories"])
+        or len(scopes(target)) != len(target["repositories"])
+    ):
         return target
     return _patch(base, target, advance=True)
 
@@ -45,7 +49,11 @@ def _patch(base, target, *, advance=False):
         repositories.append(
             {
                 **repo,
-                "files": [file for name, file in current.items() if (file != previous.get(name) if advance else not identity.same_file(previous.get(name), file))],
+                "files": [
+                    file
+                    for name, file in current.items()
+                    if (file != previous.get(name) if advance else not identity.same_file(previous.get(name), file))
+                ],
                 "deleted": sorted(previous.keys() - current.keys()),
             }
         )

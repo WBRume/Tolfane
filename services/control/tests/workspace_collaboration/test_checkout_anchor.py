@@ -1,4 +1,5 @@
 """Exact checkout transport and ambiguity handling independent of an HTTP server."""
+
 from app.domains.workspace_collaboration import initial_delivery as delivery
 
 
@@ -48,6 +49,7 @@ def test_ambiguous_deletion_and_mismatched_task_fail_back_to_full_manifest():
     assert delivery.from_checkout(initial, proof, target, anchor) is target
     target["task_id"] = "other"
     assert delivery.from_checkout(initial, proof, target, anchor) is target
+
 
 def test_manual_download_uses_same_checked_anchor_and_preserves_full_fallback(monkeypatch):
     from types import SimpleNamespace
