@@ -103,30 +103,40 @@ fn hash_entry(hash: &mut Sha256, name: &Path, path: &Path, m: &fs::Metadata) -> 
 pub(crate) fn signature(node: &Node, path: &Path, oid: &str) -> Result<String> {
     let mut hash = Sha256::new();
     hash.update(oid);
+    let mut walk_entries = 0u64;
     for item in walkdir::WalkDir::new(path)
         .min_depth(1)
         .follow_links(false)
         .sort_by_file_name()
     {
-        checkpoint(node)?;
-        let entry = item?;
-        let name = entry.path().strip_prefix(path)?;
-        if name == Path::new(".ready") {
-            continue;
+        walk_entries = walk_entries.saturating_add(1);
+        let step = (|| -> Result<()> {
+            checkpoint(node)?;
+            let entry = item?;
+            let name = entry.path().strip_prefix(path)?;
+            if name == Path::new(".ready") {
+                return Ok(());
+            }
+            ensure!(
+                name == Path::new("index") || name.starts_with("tree"),
+                "Unrecognized template file"
+            );
+            let m = entry.metadata()?;
+            ensure!(
+                m.is_dir()
+                    || ((m.is_file() || m.is_symlink() || m.file_type().is_char_device())
+                        && m.nlink() == 1),
+                "Unsupported baseline entry"
+            );
+            hash_entry(&mut hash, name, entry.path(), &m)?;
+            Ok(())
+        })();
+        if let Err(error) = step {
+            crate::trace::add_counter("walk_entries", walk_entries);
+            return Err(error);
         }
-        ensure!(
-            name == Path::new("index") || name.starts_with("tree"),
-            "Unrecognized template file"
-        );
-        let m = entry.metadata()?;
-        ensure!(
-            m.is_dir()
-                || ((m.is_file() || m.is_symlink() || m.file_type().is_char_device())
-                    && m.nlink() == 1),
-            "Unsupported baseline entry"
-        );
-        hash_entry(&mut hash, name, entry.path(), &m)?;
     }
+    crate::trace::add_counter("walk_entries", walk_entries);
     Ok(hex::encode(hash.finalize()))
 }
 
@@ -163,9 +173,7 @@ pub(crate) fn seal_layer_readonly(root: &Path) -> Result<()> {
         if m.file_type().is_symlink() || m.file_type().is_char_device() {
             continue;
         }
-        let mode = if m.is_dir() {
-            0o755
-        } else if m.permissions().mode() & 0o111 != 0 {
+        let mode = if m.is_dir() || m.permissions().mode() & 0o111 != 0 {
             0o755
         } else {
             0o644
@@ -248,4 +256,38 @@ pub(crate) fn verify_delta_seal(
         "Delta layer seal changed"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trace::{self, TraceContext};
+
+    #[test]
+    fn signature_reports_real_walk_entries_per_call() -> Result<()> {
+        let scan = tempfile::tempdir()?;
+        fs::create_dir_all(scan.path().join("tree/sub"))?;
+        fs::write(scan.path().join("tree/a.txt"), b"a")?;
+        fs::write(scan.path().join("tree/sub/b.txt"), b"b")?;
+        let state = tempfile::tempdir()?;
+        let node = crate::Node::open(crate::Settings::testing(
+            state.path().join("node"),
+            "worktree",
+        ))?;
+        let ctx = TraceContext {
+            trace_id: "trace".into(),
+            op_id: "op".into(),
+            parent_op_id: None,
+            request_id: "req".into(),
+        };
+        let (result, counters) = trace::with_scope(ctx, || -> Result<()> {
+            signature(&node, scan.path(), &"a".repeat(64))?;
+            signature(&node, scan.path(), &"b".repeat(64))?;
+            Ok(())
+        });
+        result?;
+        // tree, tree/a.txt, tree/sub, tree/sub/b.txt on each of two calls.
+        assert_eq!(counters.walk_entries, 8);
+        Ok(())
+    }
 }

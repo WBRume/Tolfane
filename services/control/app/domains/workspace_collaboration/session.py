@@ -73,10 +73,67 @@ def request_cloud_input(db, task, state, submission_id):
     return service.get_state(db, task)
 
 
-def download(db, task, user_id, base_snapshot_id):
-    from .delta import for_download
+def _latest_target(db, task):
+    """Select the latest target once without expanding persisted inventories.
 
-    return for_download(db, task.id, base_snapshot_id, latest_snapshot(db, task, user_id, None))
+    Returns the persisted snapshot row and, for a freshly captured unmanaged
+    DOWNLOAD, its in-memory manifest. Existing snapshots are materialized only by
+    callers that actually need the full manifest.
+    """
+    service._check_task(task)
+    state = service._state(db, task.id)
+    if service.managed(state):
+        service._check_session(state, task)
+        service._check_repositories(db, state, task)
+        snapshot_id = (
+            state.progress_snapshot_id or state.snapshot_id
+            if state.sync_phase in service.ACTIVE_PHASES
+            else state.snapshot_id
+        )
+        if not snapshot_id:
+            service._fail("SNAPSHOT_NOT_READY", "No published cloud version is available yet")
+        return service.snapshot_record(db, task.id, snapshot_id), None
+    service._assert_no_writer(db, task.id, read_only=True)
+    repositories = service.repository_metadata(db, task)
+    service._ensure_store(db, task)
+    captured = service._inventory(task, task.project_path, repositories, stable=True)
+    digest = content.digest(captured)
+    previous = (
+        db.query(CollaborationSnapshot)
+        .filter_by(task_id=task.id, content_digest=digest, source="DOWNLOAD")
+        .order_by(CollaborationSnapshot.created_at.desc(), CollaborationSnapshot.id.desc())
+        .first()
+    )
+    if previous and (previous.manifest_json["session_generation"], previous.manifest_json["session_revision"]) == (
+        task.session_generation,
+        task.session_revision,
+    ):
+        return previous, None
+    # Transient metadata only: no driver or collaboration state is created.
+    from .models import CollaborationState
+
+    metadata = CollaborationState(
+        workspace_revision=state.workspace_revision if state else 0,
+        session_generation=task.session_generation or 0,
+        session_revision=task.session_revision or 0,
+        repository_set_digest=content.digest(repositories),
+    )
+    manifest = service._snapshot(db, task, metadata, "DOWNLOAD", captured)
+    return service.snapshot_record(db, task.id, manifest["snapshot_id"]), manifest
+
+
+def download(db, task, user_id, base_snapshot_id):
+    from .delta import for_download, for_download_snapshot
+
+    if base_snapshot_id and base_snapshot_id.startswith("checkout:"):
+        return for_download(db, task.id, base_snapshot_id, latest_snapshot(db, task, user_id, None))
+    row, manifest = _latest_target(db, task)
+    if base_snapshot_id:
+        if manifest is not None:
+            return for_download(db, task.id, base_snapshot_id, manifest)
+        return for_download_snapshot(db, task.id, base_snapshot_id, row.id)
+    target = manifest if manifest is not None else manifest_store.read_manifest(db, row)
+    return for_download(db, task.id, None, target)
 
 
 def release_driver(db, task, user_id, request):
@@ -102,42 +159,5 @@ def disconnect_driver(state) -> None:
 
 def latest_snapshot(db, task, _user_id, _request):
     """Downloading never enables collaboration, takes a lease or acknowledges delivery."""
-    service._check_task(task)
-    state = service._state(db, task.id)
-    if service.managed(state):
-        service._check_session(state, task)
-        service._check_repositories(db, state, task)
-        snapshot_id = (
-            state.progress_snapshot_id or state.snapshot_id
-            if state.sync_phase in service.ACTIVE_PHASES
-            else state.snapshot_id
-        )
-        if not snapshot_id:
-            service._fail("SNAPSHOT_NOT_READY", "No published cloud version is available yet")
-        return service.get_snapshot(db, task.id, snapshot_id)
-    service._assert_no_writer(db, task.id, read_only=True)
-    repositories = service.repository_metadata(db, task)
-    service._ensure_store(db, task)
-    captured = service._inventory(task, task.project_path, repositories, stable=True)
-    digest = content.digest(captured)
-    previous = (
-        db.query(CollaborationSnapshot)
-        .filter_by(task_id=task.id, content_digest=digest, source="DOWNLOAD")
-        .order_by(CollaborationSnapshot.created_at.desc(), CollaborationSnapshot.id.desc())
-        .first()
-    )
-    if previous and (previous.manifest_json["session_generation"], previous.manifest_json["session_revision"]) == (
-        task.session_generation,
-        task.session_revision,
-    ):
-        return manifest_store.read_manifest(db, previous)
-    # Transient metadata only: no driver or collaboration state is created.
-    from .models import CollaborationState
-
-    metadata = CollaborationState(
-        workspace_revision=state.workspace_revision if state else 0,
-        session_generation=task.session_generation or 0,
-        session_revision=task.session_revision or 0,
-        repository_set_digest=content.digest(repositories),
-    )
-    return service._snapshot(db, task, metadata, "DOWNLOAD", captured)
+    row, manifest = _latest_target(db, task)
+    return manifest if manifest is not None else manifest_store.read_manifest(db, row)

@@ -409,10 +409,15 @@ pub fn layer_record(node: &Node, id: &str) -> Result<Option<LayerRecord>> {
 
 pub fn chain_record(node: &Node, scope: &str, logical_root: &str) -> Result<Option<ChainRecord>> {
     let id = chain_id(scope, logical_root);
-    node.get(CHAINS, &id)?
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(Into::into)
+    let Some(raw) = node.get(CHAINS, &id)? else {
+        return Ok(None);
+    };
+    let chain: ChainRecord = serde_json::from_value(raw)?;
+    ensure!(
+        chain.id == id && chain.scope_key == scope && chain.logical_root == logical_root,
+        "Chain binding mismatch"
+    );
+    Ok(Some(chain))
 }
 
 pub fn latest_chain(node: &Node, scope: &str) -> Result<Option<ChainRecord>> {
@@ -422,29 +427,15 @@ pub fn latest_chain(node: &Node, scope: &str) -> Result<Option<ChainRecord>> {
     else {
         return Ok(None);
     };
-    node.get(CHAINS, &id)?
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(Into::into)
-}
-
-/// Newest chain record that realizes `logical_root`, regardless of scope.
-/// Used only to give the private Git index a top layer to refresh against.
-pub fn chain_for_logical_root(node: &Node, logical_root: &str) -> Result<Option<ChainRecord>> {
-    let mut best: Option<ChainRecord> = None;
-    for (_, raw) in node.list(CHAINS)? {
-        let Ok(chain) = serde_json::from_value::<ChainRecord>(raw) else {
-            continue;
-        };
-        if chain.logical_root == logical_root
-            && best
-                .as_ref()
-                .is_none_or(|current| chain.generation > current.generation)
-        {
-            best = Some(chain);
-        }
-    }
-    Ok(best)
+    let Some(raw) = node.get(CHAINS, &id)? else {
+        return Ok(None);
+    };
+    let chain: ChainRecord = serde_json::from_value(raw)?;
+    ensure!(
+        chain.id == id && chain.scope_key == scope,
+        "Chain binding mismatch"
+    );
+    Ok(Some(chain))
 }
 
 pub fn chain_layers_paths(node: &Node, chain: &ChainRecord) -> Result<Vec<PathBuf>> {
@@ -814,6 +805,8 @@ pub(super) fn stage_delta(
 #[cfg(target_os = "linux")]
 #[allow(unused_imports)]
 pub use super::layers::{compact_scope, ensure_chain, publish_chain};
+#[cfg(target_os = "linux")]
+pub(super) mod reclaim;
 
 #[cfg(target_os = "linux")]
 fn entry_at(layer: &Path, rel: &str) -> Result<Option<fs::Metadata>> {
@@ -1324,6 +1317,45 @@ mod tests {
         let mut document = author.clone();
         document.document = Some("notes.md".into());
         assert_ne!(scope_key(&document), scope);
+        Ok(())
+    }
+
+    #[test]
+    fn chain_lookup_rejects_cross_scope_and_wrong_binding_records() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let node = Node::open(Settings::testing(dir.path().to_owned(), "worktree"))?;
+        let scope_a = hx('a');
+        let scope_b = hx('b');
+        let root = hx('1');
+        let chain = ChainRecord {
+            id: chain_id(&scope_a, &root),
+            scope_key: scope_a.clone(),
+            logical_root: root.clone(),
+            layers: vec![hx('c')],
+            base_entries: 1,
+            base_bytes: 1,
+            generation: 1,
+        };
+        node.put(CHAINS, &chain.id, &json!(&chain))?;
+        assert_eq!(
+            chain_record(&node, &scope_a, &root)?.map(|c| c.id),
+            Some(chain.id.clone())
+        );
+        assert!(chain_record(&node, &scope_b, &root)?.is_none());
+        // Same key with another scope's identity is rejected.
+        let bad = ChainRecord {
+            id: chain_id(&scope_b, &root),
+            scope_key: scope_b.clone(),
+            ..chain.clone()
+        };
+        node.put(CHAINS, &chain_id(&scope_a, &root), &json!(&bad))?;
+        assert!(chain_record(&node, &scope_a, &root).is_err());
+        // Scope head pointing at a chain from another scope is rejected.
+        node.put(CHAINS, &bad.id, &json!(&bad))?;
+        node.put(SCOPE_LATEST, &scope_a, &json!(&bad.id))?;
+        node.put(SCOPE_LATEST, &scope_b, &json!(&bad.id))?;
+        assert!(latest_chain(&node, &scope_a).is_err());
+        assert!(latest_chain(&node, &scope_b)?.is_some());
         Ok(())
     }
 }

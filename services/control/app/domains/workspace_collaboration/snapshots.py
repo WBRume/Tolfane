@@ -22,7 +22,20 @@ def get_snapshot(db: Session, task_id: str, snapshot_id: str) -> dict:
 
 def get_snapshot_tree(db: Session, task: Task, snapshot_id: str) -> dict:
     check_task(task)
-    return manifest_store.snapshot_tree(db, snapshot_record(db, task.id, snapshot_id))
+    row = snapshot_record(db, task.id, snapshot_id)
+    tree = manifest_store.snapshot_tree(db, row)
+    header = {
+        key: value
+        for key, value in (row.manifest_json or {}).items()
+        if key not in {"repositories", "checkout_delivery", "snapshot_id", "task_id"}
+    }
+    return {
+        **tree,
+        **header,
+        "snapshot_id": row.id,
+        "task_id": row.task_id,
+        "repositories": tree["repositories"],
+    }
 
 
 def get_snapshot_page(

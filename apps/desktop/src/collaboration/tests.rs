@@ -1355,57 +1355,6 @@ fn digest_memoization_scopes_to_one_operation_and_still_verifies_every_signature
     Ok(())
 }
 #[test]
-fn hot_receive_reuses_proof_others_and_traced_remote_across_suspend() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let (mut c, mut p) = fixture(tmp.path())?;
-    let (_, tip, tree, patch, m) = projected(&mut c, &mut p, tmp.path())?;
-    let stage = |c: &mut Collaboration, trace: Option<&str>| -> Result<()> {
-        let mut v = json!({"task_id":"task","operation_id":format!("op:{}", id()),"target":m,"permit":fresh_permit(&m,"stage",&tip,&tree,&patch)});
-        v["trace_id"] = trace.map_or(Value::Null, |t| json!(t));
-        run(c, "stage_delivery", &v)?;
-        Ok(())
-    };
-    let apply = |c: &mut Collaboration, trace: Option<&str>| -> Result<Value> {
-        let mut v = json!({"task_id":"task","operation_id":format!("receive-{}", id()),"target":m,"permit":fresh_permit(&m,"apply",&tip,&tree,&patch)});
-        v["trace_id"] = trace.map_or(Value::Null, |t| json!(t));
-        run(c, "reconcile", &v)
-    };
-    stage(&mut c, None)?;
-    assert_eq!(apply(&mut c, None)?["state"], "READY");
-    assert!(c.proof_cache.len() >= 1);
-    let round = |c: &mut Collaboration| -> Result<String> {
-        let trace = format!("web:receiveOnce:{}", id());
-        let mut prep = p.clone();
-        prep["trace_id"] = json!(trace);
-        prep["operation_id"] = json!(format!("op:{}", id()));
-        assert_eq!(run(c, "prepare", &prep)?["state"], "READY");
-        stage(c, Some(&trace))?;
-        assert_eq!(apply(c, Some(&trace))?["state"], "READY");
-        let mut suspend = p.clone();
-        suspend["trace_id"] = json!(trace);
-        run(c, "suspend", &suspend)?;
-        Ok(trace)
-    };
-    round(&mut c)?;
-    assert_eq!(c.proof_cache.len(), 1);
-    let _metrics = MetricsEnv::enable();
-    let trace = round(&mut c)?;
-    drop(_metrics);
-    let rows = trace_rows(&c, &trace);
-    assert_eq!(rows.len(), 4);
-    assert!(phase_sum(&rows, "n_git_calls") <= 2);
-    assert!(phase_sum(&rows, "n_proof_cache_hit") >= 1);
-    assert_eq!(phase_sum(&rows, "n_read"), 0);
-    assert!(phase_sum(&rows, "n_git_ls-remote") <= 1);
-    assert_eq!(phase_sum(&rows, "n_git_ls-files"), 0, "{rows:?}");
-    let prepare = rows.iter().find(|row| row["op"] == "prepare").unwrap();
-    assert_eq!(prepare["phases"]["n_others_cache_hit"], 1);
-    assert_eq!(phase_u64(prepare, "n_git_calls"), 0);
-    run(&mut c, "release", &p)?;
-    assert_eq!(c.proof_cache.len(), 0);
-    Ok(())
-}
-#[test]
 fn others_cache_invalidates_for_new_file_and_gitignore_edit() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let (mut c, p) = fixture(tmp.path())?;

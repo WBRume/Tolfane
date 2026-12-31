@@ -252,7 +252,11 @@ impl Collaboration {
                     updates.insert(name, actual);
                 }
             }
-            update(local, key, updates);
+            if !updates.is_empty() {
+                self.pending_sequence_digest = None;
+                self.pending_sequence_context = false;
+                update(local, key, updates);
+            }
             let current = files_of(repo(local, key));
             let groups = paths(&current, &cloud);
             for name in base
@@ -315,6 +319,10 @@ impl Collaboration {
         p: &Value,
         rows: &[Change],
     ) -> Result<()> {
+        if !rows.is_empty() {
+            self.pending_sequence_digest = None;
+            self.pending_sequence_context = false;
+        }
         let restore = b["resolutions"].is_object();
         let op = identifier(s(&p["operation_id"]))?;
         delivery::authorize(b, m, &p["permit"], "apply")?;
@@ -409,8 +417,11 @@ impl Collaboration {
             })
         });
         let materialize_baseline = || {
+            if !has_delivery_files {
+                return None;
+            }
             let _t = metrics::phase("reconcile_baseline");
-            has_delivery_files.then(|| projection::materialize(&b["baseline"], &b["deliveries"]))
+            projection::materialize_if_changed(&b["baseline"], &b["deliveries"])
         };
         let (staged, physical_owned) = if writing && b["stagedDelivery"].is_object() {
             metrics::parallel(
@@ -470,10 +481,12 @@ impl Collaboration {
                     .is_some_and(|files| !files.is_empty())
             })
         });
-        let effective_owned = entries_have_files.then(|| {
+        let effective_owned = if entries_have_files {
             let _t = metrics::phase("reconcile_effective");
-            projection::materialize(m, entries)
-        });
+            projection::materialize_if_changed(m, entries)
+        } else {
+            None
+        };
         let effective = effective_owned.as_ref().unwrap_or(m);
         let (issues, changes) = {
             let _span = metrics::phase("plan");
@@ -561,8 +574,8 @@ impl Collaboration {
                 b.as_object_mut().unwrap().remove("stagedDelivery");
                 self.persist(b)?
             }
-            let mut status = self.status(b, Some(local), false)?;
-            status["preview"] = m.clone();
+            let mut status =
+                self.status_with_preview(b, Some(local), false, transport_request(p), Some(m))?;
             status["preview_conflicts"] = json!(issues);
             return Ok(status);
         }
@@ -595,7 +608,7 @@ impl Collaboration {
         if !locks.is_empty() && arr(&b["conflicts"]).is_empty() && arr(&b["errors"]).is_empty() {
             self.index.after_advance(&self.dir, b);
         }
-        self.status(b, Some(local), false)
+        self.status_for(b, Some(local), false, p)
     }
     pub(super) fn restore(&mut self, b: &mut Value, p: &Value) -> Result<Value> {
         identifier(s(&p["operation_id"]))?;
@@ -661,7 +674,7 @@ impl Collaboration {
             if !same(&actual, &issue["local"]) {
                 errors(b, anyhow!("本地文件已再次保存，请刷新差异后重新确认"));
                 self.persist(b)?;
-                return self.status(b, None, false);
+                return self.status_for(b, None, false, p);
             }
             resolutions[format!("{}:{name}", rid(row))] =
                 json!({"local":actual,"cloud":next,"decision":p["decision"]});

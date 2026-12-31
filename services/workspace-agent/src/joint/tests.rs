@@ -246,12 +246,38 @@ fn packed_initial_cut_stays_pinned_through_joint_edit_and_corruption() -> Result
 #[cfg(target_os = "linux")]
 #[test]
 fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let Some(root) = std::env::var_os("TEST_XFS_ROOT") else {
         return Ok(());
     };
     let dir = tempfile::tempdir_in(root)?;
     let node = Node::open(Settings::testing(dir.path().to_owned(), "xfs_reflink"))?;
     let lab = Lab::with_node(SOURCE, dir, node)?;
+    // Keep an unauthorized branch and object in the host source and in the
+    // bare repository cache. The private task Git must expose only the
+    // authorized base tree, never these unrelated objects.
+    let authorized = git(&lab.node, &lab.source, &["rev-parse", "HEAD"])?;
+    git(
+        &lab.node,
+        &lab.source,
+        &["checkout", "-q", "-b", "unauthorized"],
+    )?;
+    fs::write(lab.source.join("private.txt"), "not authorized\n")?;
+    git(&lab.node, &lab.source, &["add", "private.txt"])?;
+    git(
+        &lab.node,
+        &lab.source,
+        &["commit", "-q", "-m", "unauthorized"],
+    )?;
+    let unauthorized = git(&lab.node, &lab.source, &["rev-parse", "HEAD"])?;
+    let unauthorized_blob = git(&lab.node, &lab.source, &["rev-parse", "HEAD:private.txt"])?;
+    assert_ne!(unauthorized, authorized);
+    git(&lab.node, &lab.source, &["checkout", "-q", "main"])?;
+    assert_eq!(
+        git(&lab.node, &lab.source, &["rev-parse", "HEAD"])?,
+        authorized
+    );
+    assert!(!lab.source.join("private.txt").exists());
     let request = lab.input("b", "warm")?;
     let count = lab.node.list("overlay")?.len();
     let _: crate::protocol::Command = serde_json::from_value(json!({
@@ -280,20 +306,187 @@ fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes
             .len(),
         2
     );
+    let a_shop = lab.work("a").join("shop");
+    let b_shop = lab.work("b").join("shop");
+    let a_git = a_shop.join(".git");
+    let b_git = b_shop.join(".git");
+    for name in ["a", "b"] {
+        let task_git = lab.task(name).join("shop/.git");
+        assert!(
+            task_git.symlink_metadata()?.file_type().is_file(),
+            "{name}: task checkout keeps its host worktree .git pointer"
+        );
+    }
+    let scope = trees::chain::scope_key(&a);
+    assert_eq!(scope, trees::chain::scope_key(&b));
+    let template = lab.node.root.join("node/git-index").join(digest(&(
+        "git-template-v1",
+        &scope,
+        &a.base,
+        &a.repositories[0].rel_path,
+    )));
+    let upper = |name: &str| -> PathBuf {
+        lab.node
+            .root
+            .join("node/views")
+            .join(sha(format!("joint-work/{name}")))
+            .join("upper")
+    };
+    let a_upper_git = upper("a").join("shop/.git");
+    let b_upper_git = upper("b").join("shop/.git");
+    for (task, shop, git_dir, upper_git) in [
+        ("a", &a_shop, &a_git, &a_upper_git),
+        ("b", &b_shop, &b_git, &b_upper_git),
+    ] {
+        assert!(
+            git_dir.symlink_metadata()?.file_type().is_dir(),
+            "{task}: private Git must be a real directory, not a worktree .git file"
+        );
+        assert!(
+            upper_git.symlink_metadata()?.file_type().is_dir(),
+            "{task}: private Git must live in its own overlay upper"
+        );
+        assert_eq!(
+            git(&lab.node, shop, &["rev-parse", "--is-inside-work-tree"])?,
+            "true"
+        );
+        let head = git(&lab.node, shop, &["rev-parse", "HEAD"])?;
+        assert_ne!(head, authorized, "{task}: host commit must not be reused");
+        assert_ne!(
+            head, unauthorized,
+            "{task}: unauthorized commit must not be reused"
+        );
+        assert_eq!(
+            git(&lab.node, shop, &["rev-list", "--all", "--count"])?,
+            "1"
+        );
+        assert_eq!(
+            git(&lab.node, shop, &["log", "-1", "--format=%s"])?,
+            "Workspace input"
+        );
+        assert_eq!(
+            git(&lab.node, shop, &["for-each-ref", "--format=%(refname)"])?,
+            "refs/heads/task"
+        );
+        assert_eq!(git(&lab.node, shop, &["remote"])?, "");
+        assert_eq!(git(&lab.node, shop, &["ls-files"])?, "price.py");
+        assert_eq!(git(&lab.node, shop, &["status", "--porcelain"])?, "");
+        assert!(!git_dir.join("objects/info/alternates").exists());
+        let hooks = git_dir.join("hooks");
+        if hooks.is_dir() {
+            for hook in fs::read_dir(&hooks)? {
+                let hook = hook?;
+                assert!(
+                    !hook.file_type()?.is_file(),
+                    "{task}: private Git must not include host hooks"
+                );
+            }
+        }
+        assert!(git(
+            &lab.node,
+            shop,
+            &["cat-file", "-e", &format!("{unauthorized}^{{commit}}")]
+        )
+        .is_err());
+        assert!(git(&lab.node, shop, &["cat-file", "-e", &unauthorized_blob]).is_err());
+        for name in ["HEAD", "config", "index"] {
+            let meta = fs::symlink_metadata(upper_git.join(name))?;
+            assert!(
+                meta.is_file() && meta.nlink() == 1,
+                "{task}: private {name} must be a private file, not a hardlink"
+            );
+            let seed = fs::symlink_metadata(template.join(name))?;
+            assert_ne!(
+                meta.ino(),
+                seed.ino(),
+                "{task}: private {name} must be cloned, not shared"
+            );
+        }
+    }
+    assert_ne!(
+        fs::symlink_metadata(&a_upper_git)?.ino(),
+        fs::symlink_metadata(&b_upper_git)?.ino(),
+        "each task must own a separate private Git upper"
+    );
+    // Private Git changes stay in one task: they must not reach the peer's
+    // private repository, the shared template or the shared lower layer.
+    let template_config = fs::read(template.join("config"))?;
+    let b_config = fs::read(b_git.join("config"))?;
+    let b_head = git(&lab.node, &b_shop, &["rev-parse", "HEAD"])?;
+    fs::write(a_git.join("private-marker"), "private-a\n")?;
+    git(&lab.node, &a_shop, &["config", "user.name", "Private A"])?;
+    let tree = git(&lab.node, &a_shop, &["rev-parse", "HEAD^{tree}"])?;
+    let private_commit = git(
+        &lab.node,
+        &a_shop,
+        &[
+            "-c",
+            "user.name=Private A",
+            "-c",
+            "user.email=private@example.invalid",
+            "commit-tree",
+            &tree,
+            "-m",
+            "private a",
+        ],
+    )?;
+    git(
+        &lab.node,
+        &a_shop,
+        &["update-ref", "refs/heads/private", &private_commit],
+    )?;
+    assert_eq!(
+        fs::read_to_string(a_git.join("private-marker"))?,
+        "private-a\n"
+    );
+    assert!(!b_git.join("private-marker").exists());
+    assert!(!template.join("private-marker").exists());
+    assert!(!template.join("refs/heads/private").exists());
+    assert_eq!(fs::read(b_git.join("config"))?, b_config);
+    assert_eq!(fs::read(template.join("config"))?, template_config);
+    assert_eq!(git(&lab.node, &b_shop, &["rev-parse", "HEAD"])?, b_head);
+    assert_eq!(
+        git(&lab.node, &b_shop, &["rev-list", "--all", "--count"])?,
+        "1"
+    );
+    assert!(git(&lab.node, &b_shop, &["cat-file", "-e", &private_commit]).is_err());
+    assert_eq!(git(&lab.node, &b_shop, &["status", "--porcelain"])?, "");
     fs::write(lab.work("a").join(FILE), "untrusted")?;
     fs::write(lab.task("a").join(FILE), "own")?;
     assert_eq!(fs::read_to_string(lab.work("b").join(FILE))?, SOURCE);
     assert_eq!(fs::read_to_string(lab.task("b").join(FILE))?, SOURCE);
     assert_eq!(fs::read_to_string(lab.task("a").join(FILE))?, "own");
-    assert!(!lab.work("b").join("shop/.git").exists());
     let base = a.baseline(&lab.node)?;
-    let shared = lab
-        .node
-        .root
-        .join("node/layers")
-        .join(&a.base)
-        .join("tree")
-        .join(FILE);
+    let chain =
+        trees::chain::chain_record(&lab.node, &scope, &a.base)?.context("missing layer chain")?;
+    let layer = chain.layers.last().context("missing base layer")?;
+    assert_eq!(
+        layer,
+        &digest(&("base-v1", &scope, &a.base)),
+        "new base layers use scope + logical_root identity"
+    );
+    for name in ["a", "b"] {
+        assert_eq!(
+            crate::overlay::view_lowers(&lab.node, &lab.work(name))?,
+            vec![format!("node/layers/{layer}/tree")],
+            "{name}: view must mount the real shared base layer"
+        );
+    }
+    let lower_tree = lab.node.root.join("node/layers").join(layer).join("tree");
+    assert_eq!(fs::read_to_string(lower_tree.join(FILE))?, SOURCE);
+    assert!(!lower_tree.join("shop/.git").exists());
+    for entry in walkdir::WalkDir::new(&lower_tree)
+        .follow_links(false)
+        .min_depth(1)
+    {
+        let entry = entry?;
+        assert_ne!(
+            entry.file_name().to_str(),
+            Some(".git"),
+            "shared lower must not contain private Git metadata"
+        );
+    }
+    let shared = lower_tree.join(FILE);
     assert_eq!(fs::read_to_string(&shared)?, SOURCE);
     crate::overlay::recover(&lab.node)?;
     fs::write(shared, SOURCE.replace("* 1", "* 9"))?;
@@ -302,7 +495,94 @@ fn overlay_isolates_agents_and_private_delivery_and_rejects_corrupt_shared_bytes
     assert_eq!(fs::read_to_string(lab.work("a").join(FILE))?, "untrusted");
     release(&lab.node, "a")?;
     assert!(!lab.work("a").exists());
+    assert!(!a_git.exists());
+    assert!(!a_upper_git.exists());
     assert!(lab.work("b").exists());
+    assert_eq!(fs::read(template.join("config"))?, template_config);
+    assert_eq!(git(&lab.node, &b_shop, &["rev-parse", "HEAD"])?, b_head);
+    assert_eq!(fs::read(b_git.join("config"))?, b_config);
+    assert!(!b_git.join("private-marker").exists());
+    assert!(git(&lab.node, &b_shop, &["cat-file", "-e", &private_commit]).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_git_templates_do_not_reuse_across_scopes_with_same_tree() -> Result<()> {
+    let Some(root) = std::env::var_os("TEST_XFS_ROOT") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir_in(root)?;
+    let node = Node::open(Settings::testing(dir.path().to_owned(), "xfs_reflink"))?;
+    let lab = Lab::with_node(SOURCE, dir, node)?;
+    lab.start("a")?;
+    let a = Author::lookup(&lab.node, "a")?;
+    let base = a.baseline(&lab.node)?;
+    let scope_a = trees::chain::scope_key(&a);
+    let b = Author {
+        id: "a".into(),
+        workspace: a.workspace.clone(),
+        repositories: a.repositories.clone(),
+        document: Some("notes.md".into()),
+        ..Default::default()
+    };
+    let scope_b = trees::chain::scope_key(&b);
+    assert_ne!(scope_a, scope_b);
+    trees::layers::publish_chain(&lab.node, &b, &base, &a.base)?;
+    let indexes = || -> Result<Vec<String>> {
+        let dir = lab.node.root.join("node/git-index");
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.path().is_dir() {
+                rows.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        rows.sort();
+        Ok(rows)
+    };
+    let before = indexes()?;
+    assert_eq!(before.len(), 1, "task a primed one scoped template");
+    let b_for_git = Author {
+        id: "a".into(),
+        workspace: b.workspace.clone(),
+        repositories: b.repositories.clone(),
+        document: b.document.clone(),
+        ..Default::default()
+    };
+    assert_eq!(trees::chain::scope_key(&b_for_git), scope_b);
+    super::private_git::prime(&lab.node, &b_for_git, &a.base, &a.links)?;
+    let after = indexes()?;
+    assert_eq!(
+        after.len(),
+        2,
+        "cross-scope private Git template must be separate"
+    );
+    let rel = &a.repositories[0].rel_path;
+    let template_a = lab.node.root.join("node/git-index").join(digest(&(
+        "git-template-v1",
+        &scope_a,
+        &a.base,
+        rel,
+    )));
+    let template_b = lab.node.root.join("node/git-index").join(digest(&(
+        "git-template-v1",
+        &scope_b,
+        &a.base,
+        rel,
+    )));
+    assert!(template_a.is_dir() && template_b.is_dir());
+    assert_ne!(template_a, template_b);
+    assert!(after.contains(
+        &template_b
+            .file_name()
+            .context("template name")?
+            .to_string_lossy()
+            .into_owned()
+    ));
     Ok(())
 }
 

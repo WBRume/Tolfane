@@ -65,6 +65,7 @@ pub struct Inner {
     pub(crate) seed: crate::disk::SeedCache,
     gates: Gates<Mutex<()>>,
     repositories: Gates<RepositoryGate>,
+    joint_scopes: Gates<RwLock<()>>,
     // Fields drop in declaration order. Keep ownership through SQLite close.
     _owner: Owner,
 }
@@ -130,6 +131,7 @@ impl Node {
                 seed: Default::default(),
                 gates: Mutex::default(),
                 repositories: Mutex::default(),
+                joint_scopes: Mutex::default(),
                 workers: Arc::new(Semaphore::new(cfg.workers)),
                 shutdown: watch::channel(false).0,
                 relays: Default::default(),
@@ -190,6 +192,9 @@ impl Node {
     }
     pub(crate) fn repository(&self, key: &str) -> Arc<RepositoryGate> {
         gate(&self.repositories, key)
+    }
+    pub(crate) fn joint_scope(&self, scope: &str) -> Arc<RwLock<()>> {
+        gate(&self.joint_scopes, scope)
     }
     pub fn cancelled(&self) -> bool {
         *self.shutdown.borrow()

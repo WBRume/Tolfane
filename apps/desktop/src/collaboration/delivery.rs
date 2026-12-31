@@ -11,10 +11,10 @@ use std::sync::Arc;
 pub const MAX_PROOF_CACHE: usize = 64;
 const PROOF_POLICY: &str = "reject-links-submodules-v1";
 
-/// Operation-scoped caches: file digest memoization (one top-level command
-/// only) and `ls-remote` suppression shared by commands that carry the same
-/// valid trace id (or operation id fallback). A fresh operation gets a fresh
-/// remote cache, so every new apply phase still probes the remote live.
+/// Command-scoped caches: file digest memoization, remote branch probes and
+/// permit signature checks are shared only by the threads of one top-level
+/// command. Every new command starts empty, so a `stage_delivery` probe can
+/// never stand in for the live apply check in a later `reconcile` command.
 #[derive(Default)]
 struct OperationCache {
     /// Keyed by (snapshot_id, repository_id, files array address, length).
@@ -22,6 +22,8 @@ struct OperationCache {
     /// different manifest object reusing a snapshot id is never served a
     /// digest of other bytes. Cleared at every top-level command.
     digests: HashMap<(String, String, usize, usize), String>,
+    /// Remote branch tip observations are mutable facts and live only for the
+    /// current top-level command; immutable patch proofs live in `ProofCache`.
     remotes: HashMap<(String, String, String), ()>,
     permits: HashMap<(String, String, String), ()>,
 }
@@ -31,114 +33,26 @@ pub(super) struct SharedOperation {
     cache: Mutex<OperationCache>,
 }
 
-#[derive(Default)]
-struct OperationRegistry {
-    states: HashMap<String, (Arc<SharedOperation>, u64)>,
-    tick: u64,
-}
-
-const MAX_OPERATION_STATES: usize = 256;
-
-static OPERATION_REGISTRY: LazyLock<Mutex<OperationRegistry>> =
-    LazyLock::new(|| Mutex::new(OperationRegistry::default()));
-static ROOT_OPERATIONS: LazyLock<Mutex<HashMap<PathBuf, Arc<SharedOperation>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 thread_local! {
     static CURRENT_OPERATION: RefCell<Option<Arc<SharedOperation>>> = const { RefCell::new(None) };
-    static REGISTERED_ROOTS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 pub struct OperationGuard {
     previous: Option<Arc<SharedOperation>>,
-    active: Option<Arc<SharedOperation>>,
 }
 
 impl Drop for OperationGuard {
     fn drop(&mut self) {
-        if let Some(active) = self.active.take() {
-            let roots = REGISTERED_ROOTS.with(|roots| std::mem::take(&mut *roots.borrow_mut()));
-            if !roots.is_empty() {
-                let mut map = ROOT_OPERATIONS.lock();
-                for root in roots {
-                    if map
-                        .get(&root)
-                        .is_some_and(|entry| Arc::ptr_eq(entry, &active))
-                    {
-                        map.remove(&root);
-                    }
-                }
-            }
-        }
         CURRENT_OPERATION.with(|cache| *cache.borrow_mut() = self.previous.take());
     }
 }
 
-fn valid_token(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 96
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
-}
-
-/// Effective association key: a valid trace id is preferred so all commands
-/// of one user operation (`prepare -> stage_delivery -> reconcile`) share the
-/// remote probe cache; otherwise fall back to a valid operation id.
-pub fn operation_key(trace_id: Option<&str>, operation_id: Option<&str>) -> Option<String> {
-    if let Some(trace) = trace_id.filter(|value| valid_token(value)) {
-        return Some(format!("trace:{trace}"));
-    }
-    operation_id
-        .filter(|value| valid_token(value))
-        .map(|value| format!("operation:{value}"))
-}
-
-/// Isolated per-command scope (used by direct tests).
-#[cfg(test)]
+/// Start an isolated top-level command scope. Nested scopes restore the
+/// previous scope on drop; every `Collaboration::execute` starts a fresh one.
 pub fn begin_operation() -> OperationGuard {
-    begin_with(Arc::new(SharedOperation::default()))
-}
-
-pub fn begin_operation_key(key: Option<String>) -> OperationGuard {
-    let shared = match key {
-        None => Arc::new(SharedOperation::default()),
-        Some(key) => {
-            let mut registry = OPERATION_REGISTRY.lock();
-            registry.tick += 1;
-            let tick = registry.tick;
-            if let Some((state, used)) = registry.states.get_mut(&key) {
-                *used = tick;
-                state.clone()
-            } else {
-                if registry.states.len() >= MAX_OPERATION_STATES {
-                    if let Some(oldest) = registry
-                        .states
-                        .iter()
-                        .min_by_key(|(_, (_, used))| *used)
-                        .map(|(name, _)| name.clone())
-                    {
-                        registry.states.remove(&oldest);
-                    }
-                }
-                let state = Arc::new(SharedOperation::default());
-                registry.states.insert(key, (state.clone(), tick));
-                state
-            }
-        }
-    };
-    shared.cache.lock().digests.clear();
-    shared.cache.lock().permits.clear();
-    begin_with(shared)
-}
-
-fn begin_with(shared: Arc<SharedOperation>) -> OperationGuard {
-    let previous = CURRENT_OPERATION.with(|current| current.borrow_mut().replace(shared.clone()));
-    REGISTERED_ROOTS.with(|roots| roots.borrow_mut().clear());
-    OperationGuard {
-        previous,
-        active: Some(shared),
-    }
+    let shared = Arc::new(SharedOperation::default());
+    let previous = CURRENT_OPERATION.with(|current| current.borrow_mut().replace(shared));
+    OperationGuard { previous }
 }
 
 fn current_operation() -> Option<Arc<SharedOperation>> {
@@ -146,7 +60,7 @@ fn current_operation() -> Option<Arc<SharedOperation>> {
 }
 
 /// Carry the active command's shared operation state into a worker thread
-/// spawned by `metrics::parallel` so digest/proof memoization is shared.
+/// spawned by `metrics::parallel` so per-command memoization is shared.
 pub(super) fn operation_context_for_worker() -> Option<Arc<SharedOperation>> {
     current_operation()
 }
@@ -161,48 +75,6 @@ pub(super) fn enter_operation_context(
 
 pub(super) fn restore_operation_thread(previous: Option<Arc<SharedOperation>>) {
     CURRENT_OPERATION.with(|cell| *cell.borrow_mut() = previous);
-}
-
-fn normalized_root(root: &Path) -> PathBuf {
-    if root.as_os_str().is_empty() {
-        return PathBuf::new();
-    }
-    dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
-}
-
-/// Bind the repositories of the active command to its operation state so
-/// worker threads spawned by `metrics::parallel` resolve the same cache.
-pub fn bind_repository_roots(b: &Value) {
-    let Some(op) = current_operation() else {
-        return;
-    };
-    let roots: Vec<PathBuf> = arr(&b["repositories"])
-        .iter()
-        .map(path)
-        .filter(|root| !root.as_os_str().is_empty())
-        .map(normalized_root)
-        .collect();
-    if roots.is_empty() {
-        return;
-    }
-    {
-        let mut map = ROOT_OPERATIONS.lock();
-        for root in &roots {
-            map.insert(root.clone(), op.clone());
-        }
-    }
-    REGISTERED_ROOTS.with(|registered| registered.borrow_mut().extend(roots));
-}
-
-fn operation_for_root(root: &Path) -> Option<Arc<SharedOperation>> {
-    if let Some(op) = current_operation() {
-        return Some(op);
-    }
-    let root = normalized_root(root);
-    if root.as_os_str().is_empty() {
-        return None;
-    }
-    ROOT_OPERATIONS.lock().get(&root).cloned()
 }
 
 fn fallback_operation() -> Arc<SharedOperation> {
@@ -295,7 +167,7 @@ fn cached_digest(m: &Value, r: &Value) -> String {
             rows.len(),
         )
     });
-    let op = operation_for_root(path(r));
+    let op = current_operation();
     if let (Some(key), Some(op)) = (&key, &op) {
         let hit = op.cache.lock().digests.get(key).cloned();
         if let Some(digest) = hit {
@@ -360,9 +232,7 @@ pub fn authorize(b: &Value, m: &Value, g: &Value, purpose: &str) -> Result<()> {
         "COLLABORATION_PERMIT_REQUIRED"
     );
     let msg = message(m, g);
-    let op = arr(&b["repositories"])
-        .first()
-        .and_then(|r| operation_for_root(path(r)));
+    let op = current_operation();
     let key = (
         s(&b["delivery_key"]).to_owned(),
         s(&g["signature"]).to_owned(),
@@ -679,6 +549,7 @@ pub fn verify(b: &Value, m: &Value, g: &Value) -> Result<Option<Value>> {
             && stage["proof"] == sha(g["projections"].to_string()),
         "交付版本已变化，请重新核验"
     );
+    let op = fallback_operation();
     for row in arr(&g["projections"]) {
         let key = s(&row[0]);
         let tip = s(&row[1]);
@@ -691,12 +562,10 @@ pub fn verify(b: &Value, m: &Value, g: &Value) -> Result<Option<Value>> {
                 && entry["path"] == r["local_worktree_path"],
             "交付目录或版本发生变化"
         );
-        // A fresh operation/trace probes the remote freshly; commands of the
-        // same traced operation share the probe result, and duplicate probes
-        // inside this verification (pre-check + reconcile) are suppressed.
-        // The repository identity is always re-read live from disk.
-        let op =
-            operation_for_root(path(r)).unwrap_or_else(|| Arc::new(SharedOperation::default()));
+        // Every top-level command probes the remote freshly: the command-scoped
+        // cache only deduplicates probes inside this command (pre-check +
+        // reconcile verification). Repository identity is always re-read live
+        // from disk.
         metrics::parallel(|| remote(&op, r, tip), || scan::identity(r))?;
     }
     authorize(b, m, g, "apply")?;

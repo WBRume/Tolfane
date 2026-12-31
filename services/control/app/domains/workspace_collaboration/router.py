@@ -97,7 +97,10 @@ def _invoke(db: Session, function, *args, **kwargs):
                 db.commit()
             else:
                 db.rollback()
-            raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
+            detail = {"code": exc.code, "message": str(exc)}
+            if getattr(exc, "retryable", True) is False:
+                detail["retryable"] = False
+            raise HTTPException(exc.status_code, detail) from exc
         except (ValueError, OSError) as exc:
             db.rollback()
             raise HTTPException(409, {"code": "COLLABORATION_CONTENT_ERROR", "message": str(exc)}) from exc
@@ -499,6 +502,122 @@ async def release_driver(
 
 class LatestSnapshotRequest(BaseModel):
     base_snapshot_id: str | None = Field(default=None, max_length=128)
+    # Explicit opt-in for one same-snapshot, empty-diff stage grant. The
+    # response is a {manifest, stage_permit} wrapper only when this field is present.
+    stage_binding_id: str | None = Field(default=None, min_length=1, max_length=128)
+    # Known verified joint review version from GET state, used only to opt into
+    # a combined real stage grant; never trusted without the server assessment.
+    stage_review_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+_STAGE_SOURCES = frozenset({"AGENT_OUTPUT", "PROGRESS", "RESTORE", "DOWNLOAD"})
+
+
+class _StagePermitBusy(service.CollaborationError):
+    retryable = False
+
+
+def _same_snapshot_stage_eligible(manifest, task_id: str, base_snapshot_id: str | None) -> bool:
+    if (
+        not isinstance(manifest, dict)
+        or not base_snapshot_id
+        or base_snapshot_id.startswith("checkout:")
+        or manifest.get("task_id") != task_id
+        or manifest.get("snapshot_id") != base_snapshot_id
+        or manifest.get("source") not in _STAGE_SOURCES
+    ):
+        return False
+    header = manifest.get("delta")
+    if (
+        not isinstance(header, dict)
+        or header.get("base_snapshot_id") != base_snapshot_id
+        or "base_repository_set_digest" in header
+    ):
+        return False
+    repositories = manifest.get("repositories")
+    return (
+        isinstance(repositories, list)
+        and bool(repositories)
+        and all(
+            isinstance(repo, dict) and repo.get("files") == [] and repo.get("deleted") == [] for repo in repositories
+        )
+    )
+
+
+def _joint_stage_request_ready(task, manifest) -> bool:
+    context = joint.context(task)
+    if not isinstance(context, dict):
+        return False
+    return not (
+        context.get("running")
+        or context.get("cancelled")
+        or not context.get("matches")
+        or not context.get("revision")
+        or context.get("accepted")
+        or context.get("document")
+        or context.get("pending")
+        or context.get("snapshot") != manifest.get("snapshot_id")
+    )
+
+
+def _combined_stage_grant(grant, request) -> bool:
+    projections = grant.get("projections") if isinstance(grant, dict) else None
+    return (
+        isinstance(grant, dict)
+        and grant.get("purpose") == "stage"
+        and grant.get("binding_id") == request.stage_binding_id
+        and grant.get("version") == request.stage_review_version
+        and isinstance(grant.get("signature"), str)
+        and bool(grant.get("signature"))
+        and isinstance(projections, list)
+        and bool(projections)
+        and all(
+            isinstance(row, list) and len(row) == 4 and all(isinstance(value, str) and value for value in row)
+            for row in projections
+        )
+    )
+
+
+def _download_with_stage_plan(db, task, user_id, request):
+    manifest = session.download(db, task, user_id, request.base_snapshot_id)
+    if request.stage_binding_id is None:
+        return manifest
+    plan = {"manifest": manifest, "stage_permit": None}
+    if not _same_snapshot_stage_eligible(manifest, task.id, request.base_snapshot_id):
+        return plan
+    target = DeliveryTarget(
+        input_receipt=False,
+        binding_id=request.stage_binding_id,
+        snapshot_id=manifest["snapshot_id"],
+    )
+    combined = request.stage_review_version is not None
+    if joint.context(task) is not None:
+        if not combined or not _joint_stage_request_ready(task, manifest):
+            return plan
+    elif combined:
+        return plan
+    try:
+        if combined:
+            grant = permit.issue(db, task, user_id, target, combined_review_version=request.stage_review_version)
+        else:
+            grant = permit.issue(db, task, user_id, target)
+    except service.CollaborationError as exc:
+        if exc.code == "TASK_BUSY":
+            raise _StagePermitBusy(exc.code, str(exc), exc.status_code) from exc
+        raise
+    if combined:
+        if _combined_stage_grant(grant, request):
+            plan["stage_permit"] = grant
+        return plan
+    if (
+        isinstance(grant, dict)
+        and grant.get("purpose") == "stage"
+        and grant.get("binding_id") == request.stage_binding_id
+        and grant.get("projections") == []
+        and grant.get("version") == content.digest([task.id, manifest["snapshot_id"], request.stage_binding_id])
+    ):
+        plan["stage_permit"] = grant
+    return plan
 
 
 def _download_response(manifest: dict, accept_encoding: str) -> Response:
@@ -531,8 +650,8 @@ async def latest_snapshot(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    manifest = await _locked(db, ws_id, task_id, user, session.download, data.base_snapshot_id, write=False)
-    return await run_in_threadpool(_download_response, manifest, request.headers.get("accept-encoding", ""))
+    result = await _locked(db, ws_id, task_id, user, _download_with_stage_plan, data, write=False)
+    return await run_in_threadpool(_download_response, result, request.headers.get("accept-encoding", ""))
 
 
 @router.get("/snapshots/{snapshot_id}")
@@ -545,8 +664,10 @@ def snapshot(
     db: Session = Depends(get_db),
 ):
     _task(db, ws_id, task_id, user)
-    from .delta import for_download
+    from .delta import for_download, for_download_snapshot
 
+    if base_snapshot_id and not base_snapshot_id.startswith("checkout:"):
+        return _invoke(db, for_download_snapshot, task_id, base_snapshot_id, snapshot_id)
     target = _invoke(db, service.get_snapshot, task_id, snapshot_id)
     return _invoke(db, for_download, task_id, base_snapshot_id, target) if base_snapshot_id else target
 

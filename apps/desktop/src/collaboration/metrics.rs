@@ -108,6 +108,7 @@ pub fn measure_with_meta(
 
 // A bounded pair, never a worker per file or repository. Join on every
 // exit, including failure, and charge both lanes to the originating command.
+// Both threads share only that command's operation-scoped caches.
 pub fn parallel<A: Send, B>(
     worker: impl FnOnce() -> Result<A> + Send,
     current: impl FnOnce() -> Result<B>,

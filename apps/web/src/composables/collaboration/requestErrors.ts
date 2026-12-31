@@ -1,6 +1,6 @@
 type RequestFailure = {
   code?: string
-  response?: { status: number; data?: { detail?: { code?: string } } }
+  response?: { status: number; data?: { detail?: { code?: string; retryable?: boolean } } }
 }
 
 export function sessionChanged(error: unknown) {
@@ -21,7 +21,8 @@ export async function readLatest<T>(read: () => Promise<T>, check: () => void, w
     check()
     try { return await read() }
     catch (error) {
-      if (!taskBusy(error) || performance.now() >= deadline) throw error
+      const retryable = (error as RequestFailure | null)?.response?.data?.detail?.retryable !== false
+      if (!taskBusy(error) || !retryable || performance.now() >= deadline) throw error
       if (i === 0) waiting()
       await new Promise(resolve => setTimeout(resolve, Math.min(250 * (i + 1), 1500)))
     }

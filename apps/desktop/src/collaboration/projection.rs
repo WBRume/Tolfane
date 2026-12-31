@@ -188,6 +188,58 @@ pub fn overlay(root: &Path, base: &str, tree: &str, objects: &mut Objects) -> Re
 pub fn materialize(m: &Value, entries: &Value) -> Value {
     materialize_owned(m.clone(), entries)
 }
+/// True when applying a repository `files` overlay would change any file's
+/// value in the manifest. Order-only differences from re-sorting are not
+/// content changes and do not justify cloning the whole inventory.
+pub(super) fn overlay_changes(manifest: &Value, entries: &Value) -> bool {
+    let Some(entry_rows) = entries.as_object() else {
+        return false;
+    };
+    for r in arr(&manifest["repositories"]) {
+        let Some(entry) = entry_rows.get(rid(r)) else {
+            continue;
+        };
+        let Some(overlay) = entry["files"].as_object() else {
+            continue;
+        };
+        if overlay.is_empty() {
+            continue;
+        }
+        let files = arr(&r["files"]);
+        let find = |name: &str| -> Option<&Value> { files.iter().find(|f| s(&f["path"]) == name) };
+        if overlay.len() <= 8 {
+            for (name, value) in overlay {
+                let existing = find(name);
+                let changed = match value {
+                    Value::Object(_) => existing != Some(value),
+                    _ => existing.is_some(),
+                };
+                if changed {
+                    return true;
+                }
+            }
+            continue;
+        }
+        let current: std::collections::HashMap<&str, &Value> =
+            files.iter().map(|f| (s(&f["path"]), f)).collect();
+        for (name, value) in overlay {
+            let existing = current.get(name.as_str()).copied();
+            let changed = match value {
+                Value::Object(_) => existing != Some(value),
+                _ => existing.is_some(),
+            };
+            if changed {
+                return true;
+            }
+        }
+    }
+    false
+}
+/// Materialize only when the overlay changes content; a no-op overlay keeps
+/// the original immutable manifest instead of cloning and re-sorting it.
+pub(super) fn materialize_if_changed(m: &Value, entries: &Value) -> Option<Value> {
+    overlay_changes(m, entries).then(|| materialize(m, entries))
+}
 pub(super) fn materialize_owned(mut result: Value, entries: &Value) -> Value {
     for r in result["repositories"].as_array_mut().into_iter().flatten() {
         let Some(files) = entries[rid(r)]["files"].as_object() else {

@@ -187,7 +187,17 @@ fn deadline(s: &UnixStream) -> Result<()> {
     s.set_write_timeout(limit)?;
     Ok(())
 }
-fn serve(root: &Path, s: &mut UnixStream) -> Result<()> {
+fn namespace_identity() -> Result<String> {
+    let ns = fs::read_link("/proc/self/ns/mnt")?;
+    let ns = ns.to_str().context("Bad mount namespace")?;
+    ensure!(
+        ns.starts_with("mnt:[") && ns.ends_with(']') && ns.len() > 6,
+        "Bad mount namespace"
+    );
+    let pid = std::process::id();
+    Ok(format!("namespace {pid} {ns}"))
+}
+fn serve(root: &Path, s: &mut UnixStream) -> Result<String> {
     deadline(s)?;
     let mut peer = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
@@ -208,7 +218,11 @@ fn serve(root: &Path, s: &mut UnixStream) -> Result<()> {
     }
     let mut msg = String::new();
     BufReader::new(s.take(8192)).read_line(&mut msg)?;
-    let (prefix, v, on): (String, View, bool) = serde_json::from_str(&msg)?;
+    let raw: serde_json::Value = serde_json::from_str(&msg)?;
+    if raw.as_str() == Some("namespace") {
+        return namespace_identity();
+    }
+    let (prefix, v, on): (String, View, bool) = serde_json::from_value(raw)?;
     let root = if prefix.is_empty() {
         root.to_path_buf()
     } else {
@@ -221,7 +235,8 @@ fn serve(root: &Path, s: &mut UnixStream) -> Result<()> {
         );
         child(root, &prefix)?
     };
-    v.apply(&root, on)
+    v.apply(&root, on)?;
+    Ok("ok".to_owned())
 }
 pub fn views() -> Result<()> {
     let root = absolute(&std::env::current_dir()?)?;
@@ -252,7 +267,7 @@ pub fn views() -> Result<()> {
     for conn in listener.incoming() {
         let mut s = conn?;
         let reply = match serve(&root, &mut s) {
-            Ok(()) => "ok".to_owned(),
+            Ok(reply) => reply,
             Err(e) => format!("{e:#}"),
         };
         let _ = s.write_all(reply.as_bytes());
@@ -310,14 +325,7 @@ pub(crate) fn attach_with(
     attach_chain_with(node, path, &[source.to_path_buf()], seed)
 }
 
-/// Attach an ordered lower chain (`lowers[0]` highest priority). Every layer
-/// is validated by the whitelist before the mount request reaches the broker.
-pub fn attach_chain_with(
-    node: &Node,
-    path: &Path,
-    lowers: &[PathBuf],
-    seed: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
+fn view_for(node: &Node, path: &Path, lowers: &[PathBuf]) -> Result<View> {
     ensure!(!lowers.is_empty(), "Missing layer chain");
     let v = View {
         path: relative(node, path)?,
@@ -326,6 +334,15 @@ pub fn attach_chain_with(
             .map(|lower| relative(node, lower))
             .collect::<Result<Vec<_>>>()?,
     };
+    v.validate()?;
+    Ok(v)
+}
+fn attach_view(
+    node: &Node,
+    path: &Path,
+    v: View,
+    seed: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let (_, _, state) = v.paths(&node.root)?;
     ensure!(
         node.get(VIEWS, &v.path)?.is_none() && !mounted(path)?,
@@ -352,6 +369,37 @@ pub fn attach_chain_with(
     request(node, &v, true)?;
     fresh::remember(node, &v);
     Ok(())
+}
+/// Attach an ordered lower chain (`lowers[0]` highest priority). Every layer
+/// is validated by the whitelist before the mount request reaches the broker.
+/// Author layer chains use `attach_chain_verified` after `ensure_chain` binds
+/// and verifies them for the expected scope and logical root.
+pub fn attach_chain_with(
+    node: &Node,
+    path: &Path,
+    lowers: &[PathBuf],
+    seed: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let v = view_for(node, path, lowers)?;
+    if v.lowers.iter().all(|l| l.starts_with("node/layers/")) {
+        verify_chain_hot(node, lowers)?;
+    }
+    attach_view(node, path, v, seed)
+}
+/// Attach a layer chain whose seals were verified by `ensure_chain` at the
+/// same stable point; only the descriptor binding is re-checked here.
+pub(crate) fn attach_chain_verified(
+    node: &Node,
+    path: &Path,
+    lowers: &[PathBuf],
+    scope: &str,
+    logical_root: &str,
+    seed: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let v = view_for(node, path, lowers)?;
+    let (records, _) = chain_descriptors(node, lowers)?;
+    expected_binding(&records, scope, logical_root)?;
+    attach_view(node, path, v, seed)
 }
 pub fn detach(node: &Node, path: &Path) -> Result<()> {
     let key = relative(node, path)?;
@@ -534,35 +582,55 @@ fn chain_descriptors(
     }
     Ok((records, parents))
 }
-/// Full chain verification: every descriptor, ordering, seal and every entry
-/// of every layer (base layers are fully re-walked). Used by publish/reuse,
-/// recovery, compaction and audits.
-pub fn verify_chain(node: &Node, lowers: &[PathBuf]) -> Result<()> {
-    let (records, parents) = chain_descriptors(node, lowers)?;
-    for (record, parent) in records.iter().zip(&parents) {
+fn expected_binding(records: &[LayerDescriptor], scope: &str, logical_root: &str) -> Result<()> {
+    ensure!(
+        !scope.is_empty() && !logical_root.is_empty(),
+        "Missing expected layer binding"
+    );
+    let top = records.first().context("Empty layer chain")?;
+    ensure!(top.scope_key == scope, "Layer scope mismatch");
+    ensure!(top.logical_root == logical_root, "Layer root mismatch");
+    Ok(())
+}
+fn verify_records(node: &Node, records: &[LayerDescriptor], parents: &[PathBuf]) -> Result<()> {
+    for (record, parent) in records.iter().zip(parents) {
         let expected = expected_seal(node, &record.id)?;
         ensure!(record.seal == expected, "Layer seal changed");
         verify_descriptor(node, record, parent, &expected)?;
     }
     Ok(())
 }
-/// Hot-path verification: delta layers are checked entry by entry `O(k)`;
-/// base layers rely on their sealed descriptor, attested at publish time and
-/// re-walked by `verify_chain`, `recover` and periodic audits.
-pub fn verify_chain_hot(node: &Node, lowers: &[PathBuf]) -> Result<()> {
+fn verify_chain_bound(
+    node: &Node,
+    lowers: &[PathBuf],
+    expected: Option<(&str, &str)>,
+) -> Result<()> {
     let (records, parents) = chain_descriptors(node, lowers)?;
-    for (record, parent) in records.iter().zip(&parents) {
-        let expected = expected_seal(node, &record.id)?;
-        ensure!(record.seal == expected, "Layer seal changed");
-        match record.kind.as_str() {
-            "delta" => {
-                crate::storage::seal::verify_delta_seal(node, parent, &record.id, &expected)?
-            }
-            "base" => ensure!(parent.join("tree").is_dir(), "Missing layer tree"),
-            _ => bail!("Unknown layer kind"),
-        }
+    if let Some((scope, logical_root)) = expected {
+        expected_binding(&records, scope, logical_root)?;
     }
-    Ok(())
+    verify_records(node, &records, &parents)
+}
+/// Full chain verification: every descriptor, ordering, seal and every entry
+/// of every layer (base layers are fully re-walked). Used by recovery, audits
+/// and callers that have no expected view binding.
+pub fn verify_chain(node: &Node, lowers: &[PathBuf]) -> Result<()> {
+    verify_chain_bound(node, lowers, None)
+}
+/// Full physical chain verification bound to the expected authorization scope
+/// and logical root, so a valid chain for another scope/root is never accepted.
+pub fn verify_chain_for(
+    node: &Node,
+    lowers: &[PathBuf],
+    scope: &str,
+    logical_root: &str,
+) -> Result<()> {
+    verify_chain_bound(node, lowers, Some((scope, logical_root)))
+}
+/// Hot-path entry point. Owner write bits remain on published base layers, so
+/// this keeps the same real physical seal verification as `verify_chain`.
+pub fn verify_chain_hot(node: &Node, lowers: &[PathBuf]) -> Result<()> {
+    verify_chain_bound(node, lowers, None)
 }
 /// Ordered lowers configured for the mounted view at `path`.
 pub fn view_lowers(node: &Node, path: &Path) -> Result<Vec<String>> {
@@ -571,6 +639,63 @@ pub fn view_lowers(node: &Node, path: &Path) -> Result<Vec<String>> {
     ensure!(view.path == key, "View binding mismatch");
     view.validate()?;
     Ok(view.lowers)
+}
+/// Real kernel overlay mount check for a task/author view path.
+pub(crate) fn mounted_at(path: &Path) -> Result<bool> {
+    match mounted(path) {
+        Ok(value) => Ok(value),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+fn layer_view_lowers(node: &Node, path: &Path) -> Result<Vec<PathBuf>> {
+    let key = relative(node, path)?;
+    let view: View = serde_json::from_value(node.get(VIEWS, &key)?.context("Missing view")?)?;
+    ensure!(view.path == key, "View binding mismatch");
+    view.validate()?;
+    ensure!(
+        view.lowers.iter().all(|l| l.starts_with("node/layers/")),
+        "Author mount is not a layer chain"
+    );
+    view.lowers
+        .iter()
+        .map(|lower| child(&node.root, lower))
+        .collect()
+}
+/// Prove a persisted author view is a real mounted layer chain bound to the
+/// expected scope and logical root, verifying every seal once.
+pub(crate) fn verify_mounted_chain(
+    node: &Node,
+    path: &Path,
+    scope: &str,
+    logical_root: &str,
+) -> Result<Vec<PathBuf>> {
+    let lowers = layer_view_lowers(node, path)?;
+    verify_chain_for(node, &lowers, scope, logical_root)?;
+    ensure!(mounted_at(path)?, "Author view is not mounted");
+    Ok(lowers)
+}
+/// Re-check the mount and descriptor binding after an already verified chain
+/// lost its in-process receipt, without repeating the physical base walk.
+pub(crate) fn ensure_mounted_binding(
+    node: &Node,
+    path: &Path,
+    lowers: &[PathBuf],
+    scope: &str,
+    logical_root: &str,
+) -> Result<()> {
+    let recorded = layer_view_lowers(node, path)?;
+    ensure!(recorded.as_slice() == lowers, "Author mount changed");
+    let (records, _) = chain_descriptors(node, lowers)?;
+    expected_binding(&records, scope, logical_root)?;
+    ensure!(mounted_at(path)?, "Author view is not mounted");
+    Ok(())
 }
 pub fn recover(node: &Node) -> Result<()> {
     let mut pending = Vec::new();

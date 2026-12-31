@@ -73,23 +73,17 @@ fn changes(node: &Node, author: &Author, upper: &Path) -> Result<Cut> {
     Ok(cut)
 }
 
-fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
-    let root = a.work(node)?;
-    let lowers: Vec<PathBuf> = overlay::view_lowers(node, &root)?
-        .into_iter()
-        .map(|lower| child(&node.root, &lower))
-        .collect::<Result<_>>()?;
-    ensure!(
-        lowers
-            .iter()
-            .all(|lower| lower.starts_with(node.root.join("node/layers"))),
-        "Author mount is not a layer chain"
-    );
-    let upper = overlay::author_upper_chain(node, &root, &lowers)?;
+fn sparse(
+    node: &Node,
+    a: &Author,
+    before: &Inventory,
+    root: &Path,
+    lowers: &[PathBuf],
+) -> Result<Inventory> {
+    let upper = overlay::author_upper_chain(node, root, lowers)?;
     let cut = changes(node, a, &upper)?;
-    // Delta layers are verified entry by entry against their seals; forged
-    // whiteout/opaque markers or unauthorized writes fail the scan.
-    overlay::verify_chain_hot(node, &lowers)?;
+    // The caller hot-verified this ordered chain against the author's expected
+    // scope and logical root once at this stable point before reading upper.
     let anchor = sessions::anchor(node, a)?;
     let mut out = (*anchor).clone();
     let mut bytes = 0;
@@ -106,7 +100,7 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
                 .is_some_and(|(k, _)| k.starts_with(&prefix)),
             "File replaced directory"
         );
-        let file = child(&root, name)?;
+        let file = child(root, name)?;
         let meta = file.symlink_metadata()?;
         trees::safe(&meta)?;
         if trees::generated(a, &anchor, name) {
@@ -121,7 +115,7 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
                 "Write limit exceeded"
             );
             ensure!(
-                trees::read_blob(node, &a.id, &root, name)?.as_ref() == Some(&blob),
+                trees::read_blob(node, &a.id, root, name)?.as_ref() == Some(&blob),
                 "Unstable output"
             );
         }
@@ -132,7 +126,7 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
     crate::trace::add_counter("bytes_read", bytes);
     ensure!(
         changes(node, a, &upper)? == cut
-            && overlay::author_upper_chain(node, &root, &lowers)? == upper,
+            && overlay::author_upper_chain(node, root, lowers)? == upper,
         "Concurrent overlay changes"
     );
     eprintln!(
@@ -148,31 +142,59 @@ fn sparse(node: &Node, a: &Author, before: &Inventory) -> Result<Inventory> {
 pub(super) fn inventory(node: &Node, a: &Author, before: Option<&Inventory>) -> Result<Inventory> {
     let started = std::time::Instant::now();
     if node.strategy == "xfs_reflink" && a.document.is_none() {
+        let root = a.work(node)?;
+        let scope = trees::chain::scope_key(a);
         if let Some(input) = before {
-            // A tampered layer seal must block the snapshot, never silently
-            // degrade into a physical scan of the compromised view.
-            let root = a.work(node)?;
-            if let Ok(names) = overlay::view_lowers(node, &root) {
-                if names.iter().all(|lower| lower.starts_with("node/layers/")) {
-                    let lowers: Vec<PathBuf> = names
+            let prepared = (|| -> Result<Vec<PathBuf>> {
+                let names = overlay::view_lowers(node, &root)?;
+                let lowers: Vec<PathBuf> = names
+                    .into_iter()
+                    .map(|lower| child(&node.root, &lower))
+                    .collect::<Result<_>>()?;
+                ensure!(
+                    lowers
                         .iter()
-                        .map(|lower| child(&node.root, lower))
-                        .collect::<Result<_>>()?;
-                    overlay::verify_chain_hot(node, &lowers)?;
+                        .all(|lower| lower.starts_with(node.root.join("node/layers"))),
+                    "Author mount is not a layer chain"
+                );
+                Ok(lowers)
+            })();
+            match prepared {
+                Ok(lowers) => {
+                    // A tampered or foreign layer chain must block the
+                    // snapshot, never silently degrade into a physical scan.
+                    overlay::verify_chain_for(node, &lowers, &scope, &a.base)?;
+                    match sparse(node, a, input, &root, &lowers) {
+                        Ok(result) => {
+                            eprintln!(
+                                "workspace-phase task={} scan=O(u) upper_ms={} paths={}",
+                                a.id,
+                                started.elapsed().as_millis(),
+                                result.len()
+                            );
+                            return Ok(result);
+                        }
+                        Err(reason) => {
+                            // A lost fresh receipt on a recovered mount may fall
+                            // back to a physical scan, but only after proving the
+                            // real mount and trusted chain binding still exist.
+                            overlay::ensure_mounted_binding(node, &root, &lowers, &scope, &a.base)?;
+                            eprintln!("workspace-phase task={} physical_scan={reason}", a.id)
+                        }
+                    }
+                }
+                Err(reason) => {
+                    // Missing view record or bare mount point must never be
+                    // scanned as an empty tree (which would look like deleting
+                    // every tracked path). Prove a mounted trusted chain first.
+                    overlay::verify_mounted_chain(node, &root, &scope, &a.base)?;
+                    eprintln!("workspace-phase task={} physical_scan={reason}", a.id)
                 }
             }
-            match sparse(node, a, input) {
-                Ok(result) => {
-                    eprintln!(
-                        "workspace-phase task={} scan=O(u) upper_ms={} paths={}",
-                        a.id,
-                        started.elapsed().as_millis(),
-                        result.len()
-                    );
-                    return Ok(result);
-                }
-                Err(reason) => eprintln!("workspace-phase task={} physical_scan={reason}", a.id),
-            }
+        } else {
+            // restore/update scan without sparse input still requires a real
+            // mounted view bound to this author's chain before full_scan.
+            overlay::verify_mounted_chain(node, &root, &scope, &a.base)?;
         }
     }
     trees::full_scan(node, a, before)

@@ -4,20 +4,24 @@ use super::*;
 use crate::storage::{git, git_bytes, reflink};
 use std::fs::File;
 
-fn template(node: &Node, hash: &str, repo: &Repo) -> Result<PathBuf> {
+fn template(node: &Node, scope: &str, hash: &str, repo: &Repo) -> Result<PathBuf> {
     child(
         &node.root,
-        &format!("node/git-index/{}", digest(&(hash, &repo.rel_path))),
+        &format!(
+            "node/git-index/{}",
+            digest(&("git-template-v1", scope, hash, &repo.rel_path))
+        ),
     )
 }
 
 pub(super) fn prime(node: &Node, a: &Author, hash: &str, links: &Set<String>) -> Result<()> {
+    let scope = trees::chain::scope_key(a);
     for repo in &a.repositories {
-        let path = template(node, hash, repo)?;
+        let path = template(node, &scope, hash, repo)?;
         if path.is_dir() {
             continue;
         }
-        let lock = node.lock(&format!("git-input:{hash}"));
+        let lock = node.lock(&format!("git-input:{scope}:{hash}"));
         let _held = lock.lock();
         if path.is_dir() {
             continue;
@@ -99,7 +103,7 @@ pub(super) fn prime(node: &Node, a: &Author, hash: &str, links: &Set<String>) ->
         // Populate stat data against the immutable XFS layer once. Overlay
         // lower files retain their inode, timestamps and size. Git still
         // checks the live stat and falls back to content for changed files.
-        let tree = trees::layers::lower(node, hash)?.join(&repo.rel_path);
+        let tree = trees::layers::lower(node, &scope, hash)?.join(&repo.rel_path);
         git_bytes(
             node,
             &tree,
@@ -147,8 +151,9 @@ pub(super) fn commit_parent(node: &Node, a: &Author, work: &Path, head: &str) ->
 
 pub(super) fn install(node: &Node, a: &Author, work: &Path) -> Result<()> {
     prime(node, a, &a.base, &a.links)?;
+    let scope = trees::chain::scope_key(a);
     for repo in &a.repositories {
-        let src = template(node, &a.base, repo)?;
+        let src = template(node, &scope, &a.base, repo)?;
         let dest = child(work, &repo.key(".git"))?;
         ensure!(!dest.try_exists()?, "Git directory already present");
         fs::create_dir_all(&dest)?;
@@ -168,4 +173,42 @@ pub(super) fn install(node: &Node, a: &Author, work: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Settings;
+
+    #[test]
+    fn template_paths_are_scoped_and_never_probe_legacy_hash_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let node = Node::open(Settings::testing(dir.path().to_owned(), "worktree"))?;
+        let repo = Repo {
+            task_repository_id: String::new(),
+            repository_id: None,
+            rel_path: "shop".into(),
+            repo_url: "https://example.invalid/repo.git".into(),
+            branch_name: "main".into(),
+            base_commit_sha: "a".repeat(40),
+        };
+        let hash = "b".repeat(64);
+        let a = template(&node, "scope-a", &hash, &repo)?;
+        let b = template(&node, "scope-b", &hash, &repo)?;
+        let legacy = child(
+            &node.root,
+            &format!(
+                "node/git-index/{}",
+                digest(&(hash.as_str(), &repo.rel_path))
+            ),
+        )?;
+        assert_ne!(a, b);
+        assert_ne!(a, legacy);
+        assert_ne!(b, legacy);
+        fs::create_dir_all(&a)?;
+        assert!(a.is_dir());
+        assert!(!b.is_dir(), "one scope's template must not satisfy another");
+        assert!(!legacy.exists());
+        Ok(())
+    }
 }

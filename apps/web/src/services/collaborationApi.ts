@@ -1,7 +1,10 @@
 import api from '@/utils/api'
 import type { VerificationProfile, ExpertReview, ReviewEntry, ParallelFile, ParallelPreview } from '@/types/collaboration'
 import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
-import type { PageResponse, PageSummary } from '@contracts/version-tree'
+import type { PageResponse } from '@contracts/version-tree'
+import { assembleSnapshotPages, type CollaborationSnapshotTree as SnapshotTree } from './collaborationSnapshotPages'
+
+export type { CollaborationSnapshotRepository, CollaborationSnapshotTree } from './collaborationSnapshotPages'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
 // transfer time. Lease and state requests retain the short default timeout.
@@ -48,13 +51,6 @@ export function traceHeaders(trace?: CollaborationTrace | null): Record<string, 
   return headers
 }
 
-export type CollaborationSnapshotTree = {
-  tree_root: string
-  total_entries: number
-  total_bytes: number
-  page_summaries: PageSummary[]
-}
-
 export type DocumentReview = {
   version: string
   authors: string[]
@@ -84,6 +80,20 @@ export function collaborationApi(workspaceId: string, taskId: string, trace?: Co
     if (!hasTrace) return config
     return { ...(config || {}), headers: { ...(config?.headers || {}), ...traceHeaderMap } }
   }
+  const snapshotTree = async (id: string): Promise<SnapshotTree> =>
+    (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/tree`, traced(contentRequest))).data
+  const snapshotPage = async (id: string, params: { task_repository_id: string; page_index: number; cursor?: string }): Promise<PageResponse> =>
+    (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/pages`, traced({ ...contentRequest, params }))).data
+  const snapshot = async (id: string, base?: string): Promise<CollaborationManifest> => {
+    if (base) {
+      return (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, traced({ ...contentRequest, params: { base_snapshot_id: base } }))).data
+    }
+    const tree = await snapshotTree(id)
+    return assembleSnapshotPages(id, taskId, tree, (repositoryId, pageIndex, cursor) =>
+      snapshotPage(id, cursor === undefined
+        ? { task_repository_id: repositoryId, page_index: pageIndex }
+        : { task_repository_id: repositoryId, page_index: pageIndex, cursor }))
+  }
   return {
     setParent: (version: string, parent: string | null) => api.post(`${path}/review/stack`, { version, parent }, traced()),
     document: async (target: DocumentTarget): Promise<DocumentReview | null> =>
@@ -109,11 +119,9 @@ export function collaborationApi(workspaceId: string, taskId: string, trace?: Co
     humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`, traced())).data,
     post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> =>
       (await api.post(`${path}/${action}`, payload, traced(['latest-snapshot', 'handoff'].includes(action) ? contentRequest : undefined))).data,
-    snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, traced({ ...contentRequest, params: base ? { base_snapshot_id: base } : {} }))).data,
-    snapshotTree: async (id: string): Promise<CollaborationSnapshotTree> =>
-      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/tree`, traced(contentRequest))).data,
-    snapshotPage: async (id: string, params: { task_repository_id: string; page_index: number; cursor?: string }): Promise<PageResponse> =>
-      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/pages`, traced({ ...contentRequest, params }))).data,
+    snapshot,
+    snapshotTree,
+    snapshotPage,
     enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery?: CollaborationInitialDelivery }> =>
       (await api.post(`${path}/enable`, payload, traced(contentRequest))).data,
     initialDelivery: async (id: string): Promise<CollaborationInitialDelivery> =>

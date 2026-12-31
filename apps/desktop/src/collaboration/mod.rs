@@ -150,60 +150,16 @@ fn sequence_digest(m: &Value) -> Result<String> {
     Ok(storage::repos_files_digest(arr(&m["repositories"])))
 }
 
-/// True when projecting current deliveries onto the baseline would produce
-/// the exact baseline file arrays (no applied files and only no-op overlays).
+/// True when projecting current deliveries onto the baseline is a no-op:
+/// every overlay entry equals the existing file or removes an absent path.
+/// Ordering of the baseline array is not a content change.
 fn received_equals_baseline(b: &Value) -> bool {
-    let deliveries = match b["deliveries"].as_object() {
-        Some(rows) => rows,
-        None => return true,
-    };
-    let mut overlays = 0usize;
-    let mut per_repo = Vec::new();
-    for r in arr(&b["baseline"]["repositories"]) {
-        let id = rid(r);
-        let overlay = deliveries
-            .get(id)
-            .and_then(|entry| entry["files"].as_object());
-        if let Some(overlay) = overlay {
-            overlays += overlay.len();
-            per_repo.push((r, overlay));
-        }
-    }
-    if overlays == 0 {
-        return true;
-    }
-    for (r, overlay) in per_repo {
-        let files = arr(&r["files"]);
-        let mut sorted = true;
-        for window in files.windows(2) {
-            if s(&window[0]["path"]) > s(&window[1]["path"]) {
-                sorted = false;
-                break;
-            }
-        }
-        if !sorted {
-            return false;
-        }
-        for (name, value) in overlay {
-            if !matches!(value, Value::Object(_)) {
-                return false;
-            }
-            let mut found = false;
-            for file in files {
-                if s(&file["path"]) == name.as_str() {
-                    if file != value {
-                        return false;
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                return false;
-            }
-        }
-    }
-    true
+    !projection::overlay_changes(&b["baseline"], &b["deliveries"])
+}
+
+/// Native delta transport applies only when the web request asks for it.
+fn transport_request(p: &Value) -> Option<&Value> {
+    (p["delta_transport"] == true).then_some(p)
 }
 
 fn idle(b: &Value) -> bool {
@@ -274,6 +230,7 @@ struct CachedScan {
     manifest: Value,
     metrics: Vec<Value>,
     repos: Vec<CachedRepoScan>,
+    sequence_digest: Option<String>,
 }
 type ScanIdentity = Vec<(String, PathBuf, String)>;
 /// Short-lived context for one user operation spanning `prepare ->
@@ -291,7 +248,7 @@ pub struct Collaboration {
     instance: String,
     objects: objects::Objects,
     index: scan::Index,
-    transports: HashMap<String, Value>,
+    transports: HashMap<String, transport::CacheEntry>,
     overlay: Option<(String, Value)>,
     owners: std::sync::Mutex<HashMap<PathBuf, (metadata::Stamp, DirectoryOwner)>>,
     binding: Mutex<BindingMemo>,
@@ -300,6 +257,8 @@ pub struct Collaboration {
     candidates: HashMap<String, precheckout::Candidate>,
     cuts: HashMap<String, (Value, Value, Value)>,
     op: Option<OperationContext>,
+    pending_sequence_digest: Option<String>,
+    pending_sequence_context: bool,
     proof_cache: delivery::ProofCache,
 }
 impl Collaboration {
@@ -322,11 +281,15 @@ impl Collaboration {
             candidates: HashMap::new(),
             cuts: HashMap::new(),
             op: None,
+            pending_sequence_digest: None,
+            pending_sequence_context: false,
             proof_cache: delivery::ProofCache::default(),
         })
     }
     fn clear_operation(&mut self) {
         self.op = None;
+        self.pending_sequence_digest = None;
+        self.pending_sequence_context = false;
         self.proof_cache.clear();
     }
     fn detach(&mut self, t: &str, keep: bool) {
@@ -338,6 +301,8 @@ impl Collaboration {
             // until leave/explicit cleanup/capacity eviction.
             self.transports.retain(|task, _| task == t);
             self.op = None;
+            self.pending_sequence_digest = None;
+            self.pending_sequence_context = false;
         } else {
             self.transports.remove(t);
             self.overlay = None;
@@ -695,11 +660,10 @@ impl Collaboration {
             parent_op_id: field("parent_op_id"),
             task_id: field("task_id"),
         };
-        // Digest memoization is per command; remote probes are shared by
-        // commands of the same valid trace id (operation id fallback).
-        let op_key =
-            delivery::operation_key(meta.trace_id.as_deref(), meta.operation_id.as_deref());
-        let _operation = delivery::begin_operation_key(op_key);
+        // Mutable facts (digest memoization, remote probes and permit checks)
+        // are scoped to this top-level command only; immutable patch proofs
+        // stay in `Collaboration::proof_cache` across commands.
+        let _operation = delivery::begin_operation();
         metrics::measure_with_meta(&self.dir.clone(), s(&command["kind"]), meta, || {
             self.execute_inner(command)
         })
@@ -740,6 +704,8 @@ impl Collaboration {
             resources::grant(self.dir.parent().unwrap(), &list, false)?;
         }
         self.index.metrics.clear();
+        self.pending_sequence_digest = None;
+        self.pending_sequence_context = false;
         let mut result = self.dispatch(kind, &mut p);
         let _transport = metrics::phase("encode");
         if matches!(kind, "prepare" | "initialize") {
@@ -754,14 +720,6 @@ impl Collaboration {
             return result;
         }
         let value = result.as_mut().unwrap();
-        if p["delta_transport"] == true {
-            let _t = metrics::phase("transport_status");
-            if kind == "capture" {
-                transport::status(&mut self.transports, &p, &mut value["status"])
-            } else {
-                transport::status(&mut self.transports, &p, value)
-            }
-        }
         if p["json_transport"] == true {
             Ok(Value::String(value.to_string()))
         } else {
@@ -811,7 +769,6 @@ impl Collaboration {
             self.clear_operation();
         }
         self.recover_advance(&mut b)?;
-        delivery::bind_repository_roots(&b);
         if kind == "backups" {
             let out = write::history(&self.dir.join("operations"), &b)?;
             self.store_binding(&t, b);
@@ -911,7 +868,7 @@ impl Collaboration {
             "COLLABORATION_BINDING_MISSING: binding released"
         );
         match kind {
-            "status" => self.status(&*b, None, p["verify_raw"] == true),
+            "status" => self.status_for(&*b, None, p["verify_raw"] == true, p),
             "capture" => self.capture(&*b, p),
             "stage_delivery" => {
                 let m = &p["target"];
@@ -934,6 +891,7 @@ impl Collaboration {
             }
             "restore" => {
                 let result = if b["target"].is_object() {
+                    // restore uses its own request; status encoding happens inside reconcile.
                     let mut request = p.clone();
                     request["target"] = b["target"].clone();
                     self.prepare_reconcile(&*b, &request)?;
@@ -966,7 +924,7 @@ impl Collaboration {
                     b["metadata"] = transport::metadata(m);
                     storage::set_baseline_ref(b)?;
                     self.persist(&*b)?;
-                    self.status(&*b, None, false)
+                    self.status_for(&*b, None, false, p)
                 })();
                 self.op = None;
                 result
@@ -993,7 +951,10 @@ impl Collaboration {
         identity: &[(String, PathBuf, String)],
     ) -> Result<bool> {
         if let Some(cached) = self.op.as_ref().and_then(|op| op.scan.as_ref()) {
-            if cached.binding_key == binding_key && cached.repos.len() == identity.len() {
+            if cached.binding_key == binding_key
+                && cached.manifest.is_object()
+                && cached.repos.len() == identity.len()
+            {
                 for (key, root, head) in identity {
                     let Some(entry) = cached.repos.iter().find(|e| &e.key == key) else {
                         return Ok(false);
@@ -1009,13 +970,13 @@ impl Collaboration {
         }
         Ok(false)
     }
-    fn remember_scan(
+    fn remember_scan_owned(
         &mut self,
         t: &str,
         binding: &str,
         binding_key: &str,
         identity: &[(String, PathBuf, String)],
-        manifest: &Value,
+        manifest: Value,
     ) {
         let mut repos = Vec::new();
         for (key, _, head) in identity {
@@ -1026,16 +987,52 @@ impl Collaboration {
             });
         }
         let metrics = self.index.metrics.clone();
+        self.pending_sequence_digest = None;
+        self.pending_sequence_context = false;
         self.op = Some(OperationContext {
             task_id: t.to_owned(),
             binding_id: binding.to_owned(),
             scan: Some(CachedScan {
                 binding_key: binding_key.to_owned(),
-                manifest: manifest.clone(),
+                manifest,
                 metrics,
                 repos,
+                sequence_digest: None,
             }),
         });
+    }
+    fn remember_scan(
+        &mut self,
+        t: &str,
+        binding: &str,
+        binding_key: &str,
+        identity: &[(String, PathBuf, String)],
+        manifest: &Value,
+    ) {
+        self.remember_scan_owned(t, binding, binding_key, identity, manifest.clone());
+    }
+    /// Scan and retain the manifest in the operation context without cloning
+    /// it; status consumes the retained value through `status_cached`.
+    fn scan_into_context(&mut self, b: &Value, force: bool) -> Result<()> {
+        let (t, binding, identity) = Self::scan_identity(b)?;
+        let binding_key = scan_binding_key(b);
+        self.pending_sequence_digest = None;
+        let manifest = self.index.scan(b, &mut self.objects, false, force)?;
+        self.remember_scan_owned(&t, &binding, &binding_key, &identity, manifest);
+        self.pending_sequence_context = true;
+        Ok(())
+    }
+    fn status_cached(&mut self, b: &Value, force: bool, request: &Value) -> Result<Value> {
+        let local = self
+            .op
+            .as_mut()
+            .and_then(|op| op.scan.as_mut())
+            .and_then(|scan| {
+                scan.manifest
+                    .is_object()
+                    .then(|| std::mem::take(&mut scan.manifest))
+            });
+        self.status_with_preview(b, local, force, transport_request(request), None)
     }
     /// Reuse the scan verified earlier in this operation (prepare or
     /// stage_delivery) only while the cached snapshot guards, cached path set,
@@ -1048,10 +1045,14 @@ impl Collaboration {
             metrics::count("n_scan_reused", 1);
             let cached = self.op.as_ref().and_then(|op| op.scan.as_ref()).unwrap();
             self.index.metrics = cached.metrics.clone();
+            self.pending_sequence_digest = cached.sequence_digest.clone();
+            self.pending_sequence_context = true;
             return Ok(cached.manifest.clone());
         }
+        self.pending_sequence_digest = None;
         let manifest = self.index.scan(b, &mut self.objects, false, force)?;
         self.remember_scan(&t, &binding, &binding_key, &identity, &manifest);
+        self.pending_sequence_context = true;
         Ok(manifest)
     }
     /// Like `scan`, but when the operation cache is fresh consumes the cached
@@ -1066,11 +1067,15 @@ impl Collaboration {
             self.index.metrics = cached.metrics.clone();
             let manifest = std::mem::take(&mut cached.manifest);
             if manifest.is_object() {
+                self.pending_sequence_digest = cached.sequence_digest.take();
+                self.pending_sequence_context = true;
                 return Ok(manifest);
             }
         }
+        self.pending_sequence_digest = None;
         let manifest = self.index.scan(b, &mut self.objects, false, false)?;
         self.remember_scan(&t, &binding, &binding_key, &identity, &manifest);
+        self.pending_sequence_context = true;
         Ok(manifest)
     }
     /// Digest of the live local manifest for durable stage comparison without
@@ -1185,29 +1190,62 @@ impl Collaboration {
         }
         Ok(())
     }
-    fn sequence(&self, b: &Value, m: &Value) -> Result<Value> {
+    fn sequence(&self, b: &Value, m: &Value, precomputed: Option<&str>) -> Result<(Value, String)> {
         let file = self
             .dir
             .join("indexes")
             .join(format!("{}-sequence.json", s(&b["task_id"])));
         let mut prior = load(&file, json!({"digest":"","sequence":0}))?;
-        let digest = sequence_digest(m)?;
+        let digest = match precomputed {
+            Some(digest) => digest.to_owned(),
+            None => sequence_digest(m)?,
+        };
         if prior["digest"] != digest {
             prior["digest"] = json!(digest);
             prior["sequence"] = json!(prior["sequence"].as_u64().unwrap_or_default() + 1);
             save(file, &prior)?
         }
-        Ok(prior["sequence"].clone())
+        Ok((prior["sequence"].clone(), digest))
     }
-    fn status(&mut self, b: &Value, local: Option<Value>, force: bool) -> Result<Value> {
+    fn status_for(
+        &mut self,
+        b: &Value,
+        local: Option<Value>,
+        force: bool,
+        request: &Value,
+    ) -> Result<Value> {
+        self.status_with_preview(b, local, force, transport_request(request), None)
+    }
+    fn status_with_preview(
+        &mut self,
+        b: &Value,
+        local: Option<Value>,
+        force: bool,
+        request: Option<&Value>,
+        preview: Option<&Value>,
+    ) -> Result<Value> {
         let _t = metrics::phase("status_fields");
-        let mut v = transport::status_fields(b);
+        let mut v = if request.is_some() {
+            transport::status_fields_delta(b)
+        } else {
+            transport::status_fields(b)
+        };
         let local = match local.map(Ok).unwrap_or_else(|| self.scan(b, force)) {
             Ok(x) => x,
             Err(e) => {
                 v["state"] = json!("RECOVERY_REQUIRED");
                 v["errors"] = json!([e.to_string()]);
                 v["local_changes"] = json!([]);
+                if let Some(request) = request {
+                    let _transport = metrics::phase("transport_status");
+                    let current = transport::StatusCurrent::new(b, None, None, None);
+                    return Ok(transport::encode_status(
+                        &mut self.transports,
+                        request,
+                        v,
+                        &current,
+                    ));
+                }
                 return Ok(v);
             }
         };
@@ -1240,7 +1278,16 @@ impl Collaboration {
         }
         {
             let _t = metrics::phase("status_sequence");
-            v["local_scan_seq"] = self.sequence(b, &local)?;
+            let context_ready = self.pending_sequence_context;
+            self.pending_sequence_context = false;
+            let precomputed = self.pending_sequence_digest.take();
+            let (sequence, digest) = self.sequence(b, &local, precomputed.as_deref())?;
+            v["local_scan_seq"] = sequence;
+            if context_ready {
+                if let Some(scan) = self.op.as_mut().and_then(|op| op.scan.as_mut()) {
+                    scan.sequence_digest = Some(digest);
+                }
+            }
         }
         {
             let _t = metrics::phase("status_staging");
@@ -1258,14 +1305,35 @@ impl Collaboration {
                 }
             }
         }
-        v["manifest"] = local;
-        if let Some(received) = received_owned {
-            v["received"] = received;
-        }
         v["scan_metrics"] = json!(self.index.metrics);
         v.as_object_mut()
             .unwrap()
             .extend(write::directories(b)?.as_object().unwrap().clone());
+        if let Some(request) = request {
+            let encoded = {
+                let _transport = metrics::phase("transport_status");
+                let current = transport::StatusCurrent::new(
+                    b,
+                    Some(&local),
+                    received_owned.as_ref(),
+                    preview,
+                );
+                transport::encode_status(&mut self.transports, request, v, &current)
+            };
+            if let Some(scan) = self.op.as_mut().and_then(|op| op.scan.as_mut()) {
+                if scan.manifest.is_null() {
+                    scan.manifest = local;
+                }
+            }
+            return Ok(encoded);
+        }
+        v["manifest"] = local;
+        if let Some(received) = received_owned {
+            v["received"] = received;
+        }
+        if let Some(preview) = preview {
+            v["preview"] = preview.clone();
+        }
         Ok(v)
     }
     fn cached_staging(
@@ -1368,7 +1436,7 @@ impl Collaboration {
         let seq = if reused && saved["input_cut_seq"].is_number() {
             saved["input_cut_seq"].clone()
         } else {
-            self.sequence(b, &m)?
+            self.sequence(b, &m, None)?.0
         };
         if !key.is_empty() && !reused {
             save(
@@ -1388,10 +1456,11 @@ impl Collaboration {
                 }
             }
         }
-        let status = self.status(
+        let status = self.status_for(
             b,
             (!reused && !b["deliveries"].is_object()).then(|| m.clone()),
             false,
+            p,
         )?;
         Ok(
             json!({"manifest":if p["delta_transport"]==true{delta}else{m},"objects":objects,"input_cut_seq":seq,"status":status}),

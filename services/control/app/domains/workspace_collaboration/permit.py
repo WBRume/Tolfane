@@ -1,6 +1,7 @@
 """Short-lived grants for exactly one full independent manifest and native binding."""
 
 import base64
+import binascii
 import hashlib
 import json
 import time
@@ -172,7 +173,98 @@ def _settle_review(db, task, state, handoff, prepared, accepted_review, review, 
     return review
 
 
-def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_oid(value):
+    return isinstance(value, str) and len(value) in (40, 64) and all(char in _HEX for char in value)
+
+
+def _valid_patch(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        return bool(base64.b64decode(value, validate=True))
+    except (ValueError, TypeError, binascii.Error):
+        return False
+
+
+def _stage_review_ready(review, expected_version, repositories):
+    # Validate the live review and its projections once, before any signature.
+    if (
+        not isinstance(review, dict)
+        or review.get("status") != "verified"
+        or review.get("allow") is not True
+        or review.get("accepted") is not False
+        or review.get("version") != expected_version
+    ):
+        return False
+    delivery = review.get("delivery")
+    rows = delivery.get("repositories") if isinstance(delivery, dict) and delivery.get("status") == "ready" else None
+    meta = {row[0]: (row[2], row[4]) for row in repositories}
+    if not isinstance(rows, list) or not rows or len(rows) != len(meta):
+        return False
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return False
+        repository = row.get("repository")
+        base, tip, tree, patch = row.get("base"), row.get("target"), row.get("tree"), row.get("patch")
+        expected = meta.get(repository) if isinstance(repository, str) else None
+        if (
+            expected is None
+            or repository in seen
+            or row.get("status") != "ready"
+            or row.get("limited") is not False
+            or row.get("branch") != expected[0]
+            or base != tip
+            or tip != expected[1]
+            or not _is_oid(tip)
+            or not _is_oid(tree)
+            or not _valid_patch(patch)
+        ):
+            return False
+        seen.add(repository)
+    return seen == set(meta)
+
+
+def _stage_review_allowed(expected_version, review, repositories):
+    return expected_version is None or _stage_review_ready(review, expected_version, repositories)
+
+
+def _input_permit(db, task, state, target, user_id, request, repositories, prepared, combined_review_version):
+    if combined_review_version is not None:
+        return None
+    if prepared is not None:
+        from . import service
+
+        service._fail("INPUT_REQUIRED", "Cannot stage an input receipt")
+    return _input_receipt(task, state, target, user_id, request, repositories)
+
+
+def _check_managed(db, task, state, managed):
+    if managed:
+        from . import service
+
+        service._check_session(state, task)
+        service._check_repositories(db, state, task)
+
+
+def _combined_stage_result(managed, review, handoff, prepared, purpose, version, projections, expected):
+    if expected is None:
+        return True
+    return bool(
+        managed
+        and review is not None
+        and not handoff
+        and prepared is None
+        and purpose == "stage"
+        and version == expected
+        and projections
+    )
+
+
+def issue(db, task, user_id, request, *, prepared=None, accepted_review=None, combined_review_version=None):
     from . import service
 
     # Sealing a large output can hold the task row longer than the request.
@@ -186,14 +278,12 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
     permit_timing.mark("proof")
     version = ""
     projections = []
+    review = None
+    handoff = False
     managed = service.managed(state)
-    if managed:
-        service._check_session(state, task)
-        service._check_repositories(db, state, task)
+    _check_managed(db, task, state, managed)
     if getattr(request, "input_receipt", False):
-        if prepared is not None:
-            service._fail("INPUT_REQUIRED", "Cannot stage an input receipt")
-        return _input_receipt(task, state, target, user_id, request, repositories)
+        return _input_permit(db, task, state, target, user_id, request, repositories, prepared, combined_review_version)
     if (target["session_generation"], target["session_revision"]) != (task.session_generation, task.session_revision):
         service._fail("SESSION_CHANGED", "Session changed")
     if managed:
@@ -225,6 +315,8 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
             ):
                 service._fail("DRIVER_REQUIRED", "Manual receipt belongs to the active driver")
             version = review["version"]
+            if not _stage_review_allowed(combined_review_version, review, repositories):
+                return None
             if review.get("delivery"):
                 projections = [
                     [r["repository"], r["target"], r["tree"], r["patch"]] for r in review["delivery"]["repositories"]
@@ -241,6 +333,10 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
     if prepared is not None and (not stage or prepared != version):
         service._fail("JOINT_CHANGED", "Prepared delivery no longer matches the branch or review")
     purpose = "stage" if stage and prepared is None else "apply"
+    if not _combined_stage_result(
+        managed, review, handoff, prepared, purpose, version, projections, combined_review_version
+    ):
+        return None
     permit_timing.mark("review")
     grant = _sign(target, request.binding_id, purpose, version, projections, repositories)
     permit_timing.mark("sign")

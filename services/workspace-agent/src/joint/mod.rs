@@ -7,6 +7,7 @@ mod document;
 mod editorial;
 mod integration;
 pub(crate) mod launch;
+pub(crate) mod maintenance;
 mod opinion;
 mod ownership;
 #[cfg(target_os = "linux")]
@@ -296,7 +297,10 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
                 let mut updated = prev.clone();
                 updated.epoch = p.epoch;
                 updated.session = None;
-                trees::restore(node, &updated, &updated.baseline(node)?)?;
+                let baseline = updated.baseline(node)?;
+                maintenance::with_scope_read(node, &trees::chain::scope_key(&updated), || {
+                    trees::restore(node, &updated, &baseline)
+                })?;
                 updated.save(node)?;
             }
             return Ok(json!(prev.work(node)?));
@@ -346,7 +350,10 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
     } else {
         ensure!(!a.repositories.is_empty(), "Missing repositories");
         let expected = p.inventory.as_deref().context("Missing execution input")?;
-        let (main, links) = trees::anchor(node, &a)?;
+        let (main, links) =
+            maintenance::with_scope_read(node, &trees::chain::scope_key(&a), || {
+                trees::anchor(node, &a)
+            })?;
         a.links = links;
         #[cfg(target_os = "linux")]
         let proven = old.is_none()
@@ -402,7 +409,9 @@ fn prepare(node: &Node, task: &str, p: Prepare) -> Result<Value> {
     if let Some(stack) = &a.stacked_parent {
         view.delta = stack.view.clone();
     }
-    trees::reset(node, &view, &baseline)?;
+    maintenance::with_scope_read(node, &trees::chain::scope_key(&view), || {
+        trees::reset(node, &view, &baseline)
+    })?;
     // Retain the previous immutable publication until its successor seals.
     a.save(node)?;
     Ok(json!(a.work(node)?))
@@ -531,39 +540,49 @@ pub fn release(node: &Node, task: &str) -> Result<()> {
     id(task)?;
     let lock = node.lock(&format!("joint.author.{task}"));
     let _guard = lock.lock();
-    launch::clear(node, task)?;
-    withdraw(node, task)?;
-    #[cfg(target_os = "linux")]
-    if node.strategy == "xfs_reflink" {
-        crate::overlay::detach(node, &child(&node.root, &format!("joint-work/{task}"))?)?;
-    }
-    for (sid, binding) in node.list(SESSION)? {
-        if binding["task"] == task {
-            node.delete(SESSION, &sid)?;
+    let scope = node
+        .get(AUTHOR, task)?
+        .and_then(|raw| serde_json::from_value::<Author>(raw).ok())
+        .map(|author| trees::chain::scope_key(&author));
+    let run = || -> Result<()> {
+        launch::clear(node, task)?;
+        withdraw(node, task)?;
+        #[cfg(target_os = "linux")]
+        if node.strategy == "xfs_reflink" {
+            crate::overlay::detach(node, &child(&node.root, &format!("joint-work/{task}"))?)?;
         }
-    }
-    node.delete(AUTHOR, task)?;
-    for source in [
-        "revision",
-        "proof.v2",
-        "replay",
-        "delivery",
-        "review",
-        "receipts",
-        "approvals",
-    ] {
-        let history = format!("joint.{source}.{task}");
-        node.db
-            .lock()
-            .execute("DELETE FROM state WHERE ns=?1", [&history])?;
-    }
-    for folder in ["node/joint", "joint-work"] {
-        let path = child(&node.root, &format!("{folder}/{task}"))?;
-        if path.try_exists()? {
-            fs::remove_dir_all(path)?;
+        for (sid, binding) in node.list(SESSION)? {
+            if binding["task"] == task {
+                node.delete(SESSION, &sid)?;
+            }
         }
+        node.delete(AUTHOR, task)?;
+        for source in [
+            "revision",
+            "proof.v2",
+            "replay",
+            "delivery",
+            "review",
+            "receipts",
+            "approvals",
+        ] {
+            let history = format!("joint.{source}.{task}");
+            node.db
+                .lock()
+                .execute("DELETE FROM state WHERE ns=?1", [&history])?;
+        }
+        for folder in ["node/joint", "joint-work"] {
+            let path = child(&node.root, &format!("{folder}/{task}"))?;
+            if path.try_exists()? {
+                fs::remove_dir_all(path)?;
+            }
+        }
+        Ok(())
+    };
+    match scope {
+        Some(scope) => maintenance::with_scope_read(node, &scope, run),
+        None => run(),
     }
-    Ok(())
 }
 pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<Value> {
     id(task)?;
@@ -581,7 +600,9 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
                 repositories: serde_json::from_value(data["repositories"].clone())?,
                 ..Default::default()
             };
-            trees::layers::prime(node, &author)?;
+            maintenance::with_scope_read(node, &trees::chain::scope_key(&author), || {
+                trees::layers::prime(node, &author)
+            })?;
             Ok(Value::Null)
         }
         "reserve" => launch::reserve(node, task, data),
@@ -589,9 +610,23 @@ pub fn dispatch(node: &Node, task: &str, action: &str, data: &Value) -> Result<V
         "prepare" => prepare(node, task, serde_json::from_value(data.clone())?),
         "bind" => bind(node, task, data),
         "checkpoint" => checkpoint(node, task, data),
-        "withdraw" => withdraw(node, task),
+        "withdraw" => {
+            let scope = node
+                .get(AUTHOR, task)?
+                .and_then(|raw| serde_json::from_value::<Author>(raw).ok())
+                .map(|author| trees::chain::scope_key(&author));
+            match scope {
+                Some(scope) => maintenance::with_scope_read(node, &scope, || withdraw(node, task)),
+                None => withdraw(node, task),
+            }
+        }
         "stack" => stack::command(node, &Author::lookup(node, task)?, data),
-        "reanchor" => alignment::reanchor(node, task, data),
+        "reanchor" => {
+            let mut probe = Author::checked(node, task, data)?;
+            probe.repositories = serde_json::from_value::<Vec<Repo>>(data["repositories"].clone())?;
+            let scope = trees::chain::scope_key(&probe);
+            maintenance::with_scope_read(node, &scope, || alignment::reanchor(node, task, data))
+        }
         "targets" => {
             let author = Author::lookup(node, task)?;
             ensure!(

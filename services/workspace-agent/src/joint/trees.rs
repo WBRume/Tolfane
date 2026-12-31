@@ -712,6 +712,14 @@ pub(super) fn full_scan(node: &Node, a: &Author, before: Option<&Inventory>) -> 
 pub(super) mod chain;
 #[cfg(target_os = "linux")]
 pub(super) mod layers;
+#[cfg(target_os = "linux")]
+impl Node {
+    /// Startup-only, bounded reclamation of compaction-replaced layers. Called
+    /// by storage::init after exclusive owner lock and recovery, before serving.
+    pub(crate) fn reclaim_startup(&self) -> serde_json::Value {
+        chain::reclaim::startup(self)
+    }
+}
 fn build(node: &Node, a: &Author, parent: &Path, rows: Inventory) -> Result<tempfile::TempDir> {
     let next = tempfile::tempdir_in(parent)?;
     let rows = rows.into_iter().collect::<Vec<_>>();

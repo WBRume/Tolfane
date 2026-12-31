@@ -28,6 +28,11 @@ _TREE_META_KEYS = {
 }
 
 
+def public_repository(repo: dict) -> dict:
+    """Repository metadata without persisted tree-index fields."""
+    return {key: value for key, value in repo.items() if key not in _TREE_META_KEYS}
+
+
 def _compress(raw: bytes) -> bytes:
     return zstandard.ZstdCompressor(level=3).compress(raw)
 
@@ -263,7 +268,10 @@ def read_tree_page(db: Session, task_id: str, tree_root: str, page_index: int) -
     row = db.get(CollaborationTreePage, (task_id, tree_root, page_index))
     if row is None:
         raise ValueError("TREE_PAGE_NOT_FOUND")
-    raw = zstandard.ZstdDecompressor().decompress(row.entries_zstd)
+    try:
+        raw = zstandard.ZstdDecompressor().decompress(row.entries_zstd)
+    except zstandard.ZstdError as exc:
+        raise ValueError("TREE_PAGE_CORRUPT") from exc
     entries = json.loads(raw)
     if not isinstance(entries, list) or not entries or len(entries) > version_tree.MAX_PAGE_ENTRIES:
         raise ValueError("PAGE_HASH_MISMATCH")
@@ -401,14 +409,28 @@ def _diff_repository_pages(
     return change, skipped, max(len(old_summaries), len(new_summaries)) - skipped, loaded
 
 
-def diff_snapshots_by_pages(db: Session, base_snapshot, target_snapshot, *, advance: bool = False) -> dict | None:
-    """Diff two snapshots by skipping identical page hashes before loading pages."""
+def diff_snapshots_by_pages(
+    db: Session,
+    base_snapshot,
+    target_snapshot,
+    *,
+    advance: bool = False,
+    base_root: dict | None = None,
+    target_root: dict | None = None,
+) -> dict | None:
+    """Diff two snapshots by skipping identical page hashes before loading pages.
+
+    Callers that already hold verified tree roots pass them to avoid reading the
+    same metadata twice.
+    """
     if db is None or base_snapshot is None or target_snapshot is None:
         return None
     if base_snapshot.task_id != target_snapshot.task_id:
         return None
-    base_root = read_tree_root(db, base_snapshot)
-    target_root = read_tree_root(db, target_snapshot)
+    if base_root is None:
+        base_root = read_tree_root(db, base_snapshot)
+    if target_root is None:
+        target_root = read_tree_root(db, target_snapshot)
     base_repos = _comparable_scopes(base_root, target_root, advance)
     if base_repos is None:
         return None

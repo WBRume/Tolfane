@@ -346,7 +346,13 @@ impl Collaboration {
             if resume {
                 self.unoccupied(t, arr(&previous["repositories"]))?;
                 previous["large_manifest"] = json!(p["large_manifest"] == true);
-                let local = self.scan(&previous, false)?;
+                let delta = p["delta_transport"] == true;
+                let local = if delta {
+                    self.scan_into_context(&previous, false)?;
+                    None
+                } else {
+                    Some(self.scan(&previous, false)?)
+                };
                 previous["released"] = json!(false);
                 previous["suspended"] = json!(false);
                 previous["binding_id"] = p["binding_id"].clone();
@@ -354,7 +360,11 @@ impl Collaboration {
                     previous["delivery_key"] = p["delivery_key"].clone()
                 }
                 self.persist(&previous)?;
-                let result = self.status(&previous, Some(local), false)?;
+                let result = if delta {
+                    self.status_cached(&previous, false, p)?
+                } else {
+                    self.status_for(&previous, local, false, p)?
+                };
                 self.store_binding(t, previous);
                 return Ok(result);
             }
@@ -454,7 +464,7 @@ impl Collaboration {
                 let local = b["baseline"].clone();
                 self.reconcile(&mut b, &mut request, Some(local))?
             } else {
-                self.status(&b, Some(b["baseline"].clone()), false)?
+                self.status_for(&b, Some(b["baseline"].clone()), false, p)?
             };
             result["initial_capture"] = metrics;
             self.store_binding(t, b);
@@ -527,7 +537,7 @@ impl Collaboration {
             storage::set_baseline_ref(&mut b)?;
             self.persist(&b)?
         }
-        let result = self.status(&b, Some(local), false)?;
+        let result = self.status_for(&b, Some(local), false, p)?;
         self.store_binding(t, b);
         Ok(result)
     }

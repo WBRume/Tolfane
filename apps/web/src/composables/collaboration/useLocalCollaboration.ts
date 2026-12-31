@@ -13,9 +13,29 @@ import { collaborationApi, base64Bytes, bytesBase64, createTrace, decodeCollabor
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationInitialDelivery, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { deliveryDelta, expandManifest, expandStatus, manifestDelta, sameBindings } from '@contracts/collaboration-delta'
 import { downloadTaskExport } from './useTaskFileExport'
-import { hasJointReceipt } from './delivery'
+import { hasJointReceipt, knownStageReview, sameStageReview, stageGrantMatchesReview } from './delivery'
 import { checkoutBase } from './checkoutAnchor'
 
+type Grant = {
+  purpose: 'stage' | 'apply' | 'input'
+  version: string
+  binding_id?: string
+  expires?: number
+  projections?: unknown[]
+  signature?: string
+}
+type ReceiveStagePlan = { manifest: CollaborationManifest; stage_permit?: Grant | null }
+const isReceivePlan = (value: unknown): value is ReceiveStagePlan =>
+  Boolean(value && typeof value === 'object' && 'manifest' in value)
+const sameSnapshotEmptyDiff = (wire: CollaborationManifest, baseline: CollaborationManifest, taskId: string) =>
+  wire.task_id === taskId && wire.snapshot_id === baseline.snapshot_id &&
+  Boolean(wire.delta && wire.delta.base_snapshot_id === baseline.snapshot_id && !wire.delta.base_repository_set_digest) &&
+  wire.repositories.length > 0 &&
+  wire.repositories.every(repo => repo.files.length === 0 && (repo.deleted?.length || 0) === 0)
+async function expectedStageVersion(taskId: string, snapshotId: string, bindingId: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([taskId, snapshotId, bindingId])))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
 const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
 sessionStorage.setItem(INSTANCE_KEY, INSTANCE_ID)
@@ -130,7 +150,6 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     performance.measure('collaboration.snapshot.expand', { start: expand })
     return manifest
   }
-  type Grant = { purpose: 'stage' | 'apply' | 'input'; version: string }
   type Download = { base?: CollaborationManifest | null; wire: CollaborationManifest }
   const native = async <T>(kind: string, payload: Record<string, unknown>, approved?: Grant, download?: Download): Promise<T> => {
     if (!desktop?.collaboration) throw new Error(t('collaboration.desktopRequired'))
@@ -1166,16 +1185,61 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       const start = performance.now()
       const base = before && !before.snapshot_id && crypto.subtle ? await checkoutBase(before) : before
       check(token)
-      const wire = await readLatest(() => remote().post<CollaborationManifest>('latest-snapshot', {
-        base_snapshot_id: base?.snapshot_id || null,
-      }), () => check(token), () => setStage('waitingForBaseline'))
+      const taskId = String(options.task()?.id || '')
+      const bindingId = local.value?.binding_id && (!state.value?.binding_id || state.value.binding_id === local.value.binding_id)
+        ? local.value.binding_id : undefined
+      const stageBindingId = before?.snapshot_id && bindingId && crypto.subtle ? bindingId : undefined
+      const knownReview = stageBindingId ? knownStageReview(state.value?.joint, before, taskId) : null
+      const reviewCurrent = () => !knownReview ||
+        Boolean(before && sameStageReview(knownStageReview(state.value?.joint, before, taskId), knownReview))
+      const payload: Record<string, unknown> = { base_snapshot_id: base?.snapshot_id || null }
+      if (stageBindingId) {
+        payload.stage_binding_id = stageBindingId
+        if (knownReview) payload.stage_review_version = knownReview.version
+      }
+      const response = await readLatest(
+        () => remote().post<CollaborationManifest | ReceiveStagePlan>('latest-snapshot', payload),
+        () => check(token), () => setStage('waitingForBaseline'))
+      check(token)
+      if (String(options.task()?.id || '') !== taskId || !reviewCurrent()) throw new Error('COLLABORATION_CONTEXT_CHANGED')
+      const plan: ReceiveStagePlan = isReceivePlan(response) ? response : { manifest: response as CollaborationManifest }
+      const wire = plan.manifest
+      if (!wire || typeof wire !== 'object') throw new Error('COLLABORATION_CONTEXT_CHANGED')
+      let approved: Grant | undefined
+      if (plan.stage_permit) {
+        const grant = plan.stage_permit
+        const currentBinding = local.value?.binding_id || state.value?.binding_id
+        if (!before?.snapshot_id || !stageBindingId || !sameSnapshotEmptyDiff(wire, before, taskId) ||
+          String(options.task()?.id || '') !== taskId || currentBinding !== stageBindingId ||
+          Boolean(state.value?.binding_id && state.value.binding_id !== stageBindingId) ||
+          local.value?.baseline?.snapshot_id !== before.snapshot_id ||
+          grant.purpose !== 'stage' || grant.binding_id !== stageBindingId ||
+          !Array.isArray(grant.projections) ||
+          typeof grant.version !== 'string' || !/^[a-f0-9]{64}$/.test(grant.version) ||
+          typeof grant.expires !== 'number' || grant.expires <= Date.now() || grant.expires > Date.now() + 60000 ||
+          typeof grant.signature !== 'string' || !grant.signature) {
+          throw new Error('COLLABORATION_CONTEXT_CHANGED')
+        }
+        if (knownReview ? !stageGrantMatchesReview(grant, knownReview)
+          : grant.projections.length !== 0 ||
+            await expectedStageVersion(taskId, before.snapshot_id, stageBindingId) !== grant.version) {
+          throw new Error('COLLABORATION_CONTEXT_CHANGED')
+        }
+        approved = grant
+      }
       check(token)
       performance.measure(wire.delta ? 'collaboration.receive.delta' : 'collaboration.receive.full', { start })
       const manifest = expandManifest(base, wire)
+      if (approved && (!before?.snapshot_id || manifest.task_id !== taskId || manifest.snapshot_id !== before.snapshot_id ||
+        manifest.session_generation !== before.session_generation || manifest.session_revision !== before.session_revision ||
+        manifest.workspace_revision !== before.workspace_revision || manifest.repository_set_digest !== before.repository_set_digest)) {
+        throw new Error('COLLABORATION_CONTEXT_CHANGED')
+      }
       const download = await cacheManifest(manifest, token); check(token)
+      if (!reviewCurrent()) throw new Error('COLLABORATION_CONTEXT_CHANGED')
       input.value = before; cloud.value = manifest
       setStage('applyingChanges')
-      local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `receive-${manifest.snapshot_id}`, target: manifest, preview: false }, undefined, download)
+      local.value = await native<LocalCollaborationStatus>('reconcile', { task_id: manifest.task_id, operation_id: `receive-${manifest.snapshot_id}`, target: manifest, preview: false }, approved, download)
       check(token)
       if (local.value.errors?.length || local.value.state === 'RECOVERY_REQUIRED') throw new Error(local.value.errors?.join('\n') || t('collaboration.failed'))
       receivedOnce.value = true

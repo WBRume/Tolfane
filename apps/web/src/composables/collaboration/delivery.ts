@@ -1,4 +1,66 @@
-import type { DeliveryPlan, JointAssessment, LocalCollaborationStatus } from '@/types/collaboration'
+import type { CollaborationManifest, DeliveryPlan, JointAssessment, LocalCollaborationStatus } from '@/types/collaboration'
+
+const REVIEW_VERSION = /^[a-f0-9]{64}$/
+const GIT_OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+
+export type KnownStageReview = {
+  version: string
+  snapshot_id: string
+  repositories: Array<{ repository: string; branch: string; base: string; target: string; tree: string }>
+}
+
+export function knownStageReview(
+  joint: JointAssessment | null | undefined,
+  baseline: CollaborationManifest | null | undefined,
+  taskId: string,
+): KnownStageReview | null {
+  if (!baseline || baseline.task_id !== taskId || !baseline.snapshot_id) return null
+  if (!joint || joint.status !== 'verified' || joint.allow !== true || joint.accepted) return null
+  if (typeof joint.version !== 'string' || !REVIEW_VERSION.test(joint.version) || joint.snapshot_id !== baseline.snapshot_id) return null
+  const plan = joint.delivery
+  if (!plan || plan.status !== 'ready' || plan.task !== taskId || !Array.isArray(plan.repositories) ||
+    !plan.repositories.length || plan.repositories.length !== baseline.repositories.length) return null
+  const baseRepos = new Map(baseline.repositories.map(repo => [repo.task_repository_id, repo]))
+  const seen = new Set<string>()
+  const repositories: KnownStageReview['repositories'] = []
+  for (const row of plan.repositories) {
+    if (!row || typeof row.repository !== 'string' || seen.has(row.repository)) return null
+    const base = baseRepos.get(row.repository)
+    if (!base || row.branch !== base.branch_name || row.status !== 'ready' || row.limited) return null
+    if (typeof row.base !== 'string' || typeof row.target !== 'string' || typeof row.tree !== 'string') return null
+    if (row.base !== base.base_commit_sha || row.target !== base.base_commit_sha || !GIT_OID.test(row.target) || !GIT_OID.test(row.tree)) return null
+    seen.add(row.repository)
+    repositories.push({ repository: row.repository, branch: row.branch, base: row.base, target: row.target, tree: row.tree })
+  }
+  if (seen.size !== baseRepos.size) return null
+  return { version: joint.version, snapshot_id: joint.snapshot_id, repositories }
+}
+
+export function sameStageReview(left: KnownStageReview | null, right: KnownStageReview | null) {
+  if (!left || !right || left.version !== right.version || left.snapshot_id !== right.snapshot_id ||
+    left.repositories.length !== right.repositories.length) return false
+  const rows = new Map(right.repositories.map(row => [row.repository, row]))
+  return left.repositories.every(row => {
+    const other = rows.get(row.repository)
+    return Boolean(other && other.branch === row.branch && other.base === row.base && other.target === row.target && other.tree === row.tree)
+  })
+}
+
+export function stageGrantMatchesReview(grant: { version?: unknown; projections?: unknown[] }, review: KnownStageReview) {
+  if (!grant || grant.version !== review.version || !Array.isArray(grant.projections) ||
+    grant.projections.length !== review.repositories.length) return false
+  const rows = new Map(review.repositories.map(row => [row.repository, row]))
+  const seen = new Set<string>()
+  for (const projection of grant.projections) {
+    if (!Array.isArray(projection) || projection.length !== 4 ||
+      !projection.every(value => typeof value === 'string' && value.length > 0)) return false
+    const [repository, target, tree] = projection
+    const expected = rows.get(repository)
+    if (!expected || seen.has(repository) || expected.target !== target || expected.tree !== tree) return false
+    seen.add(repository)
+  }
+  return seen.size === rows.size
+}
 
 export function hasJointReceipt(joint: JointAssessment, phase: string, local?: LocalCollaborationStatus | null) {
   if (local?.state === 'RECOVERY_REQUIRED' || local?.conflicts?.length || phase !== 'READY' || !joint.allow || !local) return false

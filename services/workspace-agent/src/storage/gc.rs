@@ -423,6 +423,9 @@ pub fn gc(node: &Node) -> Result<()> {
         return Ok(());
     };
     checkpoint(node)?;
+    if let Err(error) = crate::joint::maintenance::cycle(node) {
+        eprintln!("workspace-phase joint_maintenance=deferred detail={error:#}");
+    }
     let request = node.get("gc", "references")?.unwrap_or_default();
     let fresh = request["received"]
         .as_u64()

@@ -72,7 +72,12 @@ pub fn init(node: &Node) -> Result<()> {
     if xfs(node) {
         crate::overlay::recover(node)?;
     }
-    recovery::startup(node)
+    recovery::startup(node)?;
+    #[cfg(target_os = "linux")]
+    if xfs(node) {
+        let _ = node.reclaim_startup();
+    }
+    Ok(())
 }
 fn xfs(node: &Node) -> bool {
     node.strategy == "xfs_reflink"
