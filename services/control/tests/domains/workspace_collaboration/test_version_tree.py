@@ -1,4 +1,4 @@
-"""Golden, scale, persistence and cursor tests for version tree protocol V3."""
+"""Golden, scale, persistence and cursor tests for the version tree."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.workspace_collaboration import (
     content,
+    delta,
     manifest_store,
     permit,
     schemas,
@@ -31,7 +32,7 @@ from app.domains.workspace_collaboration.models import (
 )
 from tests.task.test_task_chat_history_ordering import _seed_task
 
-GOLDEN_PATH = Path(__file__).resolve().parents[5] / "contracts" / "golden" / "version-tree-v3.json"
+GOLDEN_PATH = Path(__file__).resolve().parents[5] / "contracts" / "golden" / "version-tree.json"
 
 
 def _sha256(value: bytes | str) -> str:
@@ -78,8 +79,8 @@ def _basic_leaves():
             "100644",
             "sha1",
             "b:readme",
-            b"# Tolfine\r\n\r\nv3\r\n",
-            b"# Tolfine\n\nv3\n",
+            b"# Tolfine\r\n\r\ntext\r\n",
+            b"# Tolfine\n\ntext\n",
             "public",
         ),
         _leaf("private/secret.key", "100755", "sha1", "b:key", b"secret\n", b"secret\n", "private"),
@@ -125,7 +126,6 @@ def _large_leaf(index, modified=False):
 
 def _tree_record(tree):
     return {
-        "protocol_version": tree["protocol_version"],
         "tree_root": tree["tree_root"],
         "total_entries": tree["total_entries"],
         "total_bytes": tree["total_bytes"],
@@ -194,12 +194,10 @@ def _build_golden():
     modifications = [_large_leaf(i, True) for i in (3, 127, 380)]
     large_after = [_large_leaf(i, True) if i in (3, 127, 380) else leaf for i, leaf in enumerate(large_before)]
     large_new = vt.build_version_tree(large_after)
-    first_key = "tolfine-version-tree-v3-golden-key"
-    second_key = "tolfine-version-tree-v3-golden-key-that-is-longer-than-the-64-byte-hmac-block"
+    first_key = "tolfine-version-tree-golden-key"
+    second_key = "tolfine-version-tree-golden-key-that-is-longer-than-the-64-byte-hmac-block"
     return {
-        "protocol_version": vt.VERSION_TREE_PROTOCOL,
         "constants": {
-            "version_tree_protocol": vt.VERSION_TREE_PROTOCOL,
             "min_page_entries": vt.MIN_PAGE_ENTRIES,
             "max_page_entries": vt.MAX_PAGE_ENTRIES,
             "max_page_bytes": vt.MAX_PAGE_BYTES,
@@ -207,10 +205,10 @@ def _build_golden():
             "path_anchor_mask": vt.PATH_ANCHOR_MASK,
         },
         "hash_domains": {
-            "leaf": "tolfane:leaf:v3\x00",
-            "page": "tolfane:page:v3\x00",
-            "tree": "tolfane:tree:v3\x00",
-            "cursor_hmac": "tolfane:cursor:v3\x00",
+            "leaf": "tolfane:leaf\x00",
+            "page": "tolfane:page\x00",
+            "tree": "tolfane:tree\x00",
+            "cursor_hmac": "tolfane:cursor\x00",
         },
         "notes": json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))["notes"],
         "cases": {
@@ -262,14 +260,12 @@ def _build_golden():
     }
 
 
-def test_golden_version_tree_v3_matches_byte_for_byte():
+def test_golden_version_tree_matches_byte_for_byte():
     expected = (json.dumps(_build_golden(), indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
     disk = GOLDEN_PATH.read_bytes()
     assert expected == disk
     golden = json.loads(disk)
-    assert golden["protocol_version"] == 3
     assert golden["constants"] == {
-        "version_tree_protocol": 3,
         "min_page_entries": 256,
         "max_page_entries": 2048,
         "max_page_bytes": 2 * 1024 * 1024,
@@ -386,7 +382,7 @@ def test_leaf_validation_and_hash_are_stable():
     base = _leaf("docs/file.txt", "100644", "sha1", "b:leaf", b"hello\r\n", b"hello\n", "public")
     digest = vt.leaf_hash(base)
     hasher = hashlib.sha256()
-    hasher.update(b"tolfane:leaf:v3\0")
+    hasher.update(b"tolfane:leaf\0")
     for field in ("path", "mode", "blob_oid", "oid_alg", "raw_sha256", "content_sha256", "visibility"):
         raw = base[field].encode()
         hasher.update(len(raw).to_bytes(4, "big"))
@@ -498,7 +494,7 @@ def test_supports_all_boundary_sizes_and_schema_content_limits():
     for count in (99_999, 100_000, 100_001, 200_000):
         leaves = [_bulk_leaf(index) for index in range(count)]
         tree = vt.build_version_tree(leaves)
-        assert (tree["protocol_version"], tree["total_entries"], tree["total_bytes"]) == (3, count, count)
+        assert (tree["total_entries"], tree["total_bytes"]) == (count, count)
         assert len(tree["tree_root"]) == 64 and len(tree["pages"]) > 1
         assert tree["pages"][0]["entries"][0]["path"] == "bulk/000000.txt"
         assert tree["pages"][-1]["entries"][-1]["path"] == f"bulk/{count - 1:06}.txt"
@@ -626,7 +622,6 @@ def test_tree_pages_persist_dedup_read_one_page_and_survive_restart(db, monkeypa
     snapshot, digest = _snapshot(db, task, "snapshot-pages", repositories)
 
     root = manifest_store.read_tree_root(db, snapshot)
-    assert root["indexed"] is True and root["protocol_version"] == 3
     repo_meta = root["repositories"][0]
     expected_tree = vt.build_version_tree(vt.leaves_from_repo_files(files))
     assert repo_meta["tree_root"] == expected_tree["tree_root"]
@@ -722,37 +717,34 @@ def test_tree_pages_persist_dedup_read_one_page_and_survive_restart(db, monkeypa
         assert len(called) == len(batches) + 2
 
 
-def test_legacy_snapshot_rebuilds_tree_root_once(db, monkeypatch):
+def test_missing_tree_root_is_rejected_without_lazy_rebuild(db):
     task = _seed_task(db)
     files = _control_files(2600)
     repositories = [_repository(files)]
     digest, packed = manifest_store.pack_repositories(repositories)
     db.add(CollaborationManifest(task_id=task.id, content_digest=digest, repositories_zstd=packed))
     snapshot = CollaborationSnapshot(
-        id="legacy-snapshot",
+        id="missing-tree-snapshot",
         task_id=task.id,
         content_digest=digest,
         source="HUMAN_HANDOFF",
-        manifest_json={"snapshot_id": "legacy-snapshot", "repository_set_digest": "legacy"},
+        manifest_json={"snapshot_id": "missing-tree-snapshot", "task_id": task.id, "repository_set_digest": "set"},
     )
     db.add(snapshot)
     db.commit()
     assert db.get(CollaborationTreeRoot, (task.id, digest)) is None
-    assert db.query(CollaborationTreePage).count() == 0
-    root = manifest_store.read_tree_root(db, snapshot)
+    with pytest.raises(ValueError, match="version tree is missing"):
+        manifest_store.read_tree_root(db, snapshot)
+    with pytest.raises(ValueError, match="version tree is missing"):
+        manifest_store.snapshot_tree(db, snapshot)
+    target = {**snapshot.manifest_json, "repositories": repositories}
+    with pytest.raises(ValueError, match="version tree is missing"):
+        delta.for_download(db, task.id, snapshot.id, target)
+    with pytest.raises(ValueError, match="version tree is missing"):
+        delta.between(target, target, db=db, base_snapshot=snapshot, target_snapshot=snapshot)
     db.commit()
-    assert root["indexed"] and root["repositories"][0]["tree_root"].__len__() == 64
-    assert db.get(CollaborationTreeRoot, (task.id, digest)) is not None
-    page_count = db.query(CollaborationTreePage).count()
-    assert page_count == len(root["repositories"][0]["page_summaries"]) > 0
-    monkeypatch.setattr(
-        manifest_store,
-        "verified_inventory",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("rebuilt twice")),
-    )
-    again = manifest_store.read_tree_root(db, snapshot)
-    assert again["repositories"][0] == root["repositories"][0]
-    assert db.query(CollaborationTreePage).count() == page_count
+    assert db.get(CollaborationTreeRoot, (task.id, digest)) is None
+    assert db.query(CollaborationTreePage).count() == 0
 
 
 def test_snapshot_tree_and_page_endpoints_reject_tampered_and_cross_bound_cursors(db):
@@ -763,9 +755,9 @@ def test_snapshot_tree_and_page_endpoints_reject_tampered_and_cross_bound_cursor
     other, _ = _snapshot(db, task, "snapshot-b", repositories)
 
     tree = service.get_snapshot_tree(db, task, "snapshot-a")
-    assert tree["snapshot_id"] == "snapshot-a" and tree["protocol_version"] == 3
+    assert tree["snapshot_id"] == "snapshot-a"
     repo_ref = tree["repositories"][0]
-    for field in ("tree_root", "total_entries", "total_bytes", "page_summaries", "protocol_version"):
+    for field in ("tree_root", "total_entries", "total_bytes", "page_summaries"):
         assert field in repo_ref
     assert repo_ref["total_entries"] == 6000 and len(repo_ref["page_summaries"]) > 1
 
@@ -999,23 +991,11 @@ def test_permit_reads_persisted_proofs_without_decompressing_inventory(db, monke
         permit._verified_repositories(db, snapshot)
 
 
-def test_legacy_permit_fallback_and_tree_metadata_tamper_rejected(db):
+def test_tree_metadata_tamper_rejected_without_full_manifest_fallback(db):
     task = _seed_task(db)
     files = _control_files(2600)
     repositories = [_repository(files)]
-    digest, packed = manifest_store.pack_repositories(repositories)
-    db.add(CollaborationManifest(task_id=task.id, content_digest=digest, repositories_zstd=packed))
-    snapshot = CollaborationSnapshot(
-        id="snapshot-legacy-permit",
-        task_id=task.id,
-        content_digest=digest,
-        source="HUMAN_HANDOFF",
-        manifest_json={"snapshot_id": "snapshot-legacy-permit"},
-    )
-    db.add(snapshot)
-    db.commit()
-    proof = permit._verified_repositories(db, snapshot)
-    assert proof[0][-1] == manifest_store.files_digest(files)
+    snapshot, digest = _snapshot(db, task, "snapshot-tree-tamper", repositories)
     row = db.get(CollaborationTreeRoot, (task.id, digest))
     meta = json.loads(json.dumps(row.repositories_meta_json))
     meta["repositories"][0]["tree_root"] = "0" * 64

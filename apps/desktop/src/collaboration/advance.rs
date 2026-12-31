@@ -47,12 +47,9 @@ fn reindex(root: &Path, idx: &Path, from: &str, to: &str, output: &Path) -> Resu
     Ok(())
 }
 fn index(r: &Value) -> Result<PathBuf> {
-    let dir = Path::new(s(&r["git_dir"]));
-    let file = absolute(&dir.join("index"))?;
-    ensure!(
-        file == absolute(Path::new(s(&r["git_index_path"])))?,
-        "索引位置发生了变化"
-    );
+    let (stored_index, git_dir) = scan::repository_paths(r, path(r))?;
+    let file = absolute(&git_dir.join("index"))?;
+    ensure!(file == absolute(&stored_index)?, "索引位置发生了变化");
     Ok(file)
 }
 pub fn prepare(r: &Value, target: &str, owner: &str, dir: &Path) -> Result<Value> {

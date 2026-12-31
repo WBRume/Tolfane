@@ -37,37 +37,33 @@ def for_download(db, task_id: str, anchor: str | None, target: dict) -> dict:
         same_set = base_header.get("repository_set_digest") == target["repository_set_digest"]
         if same_set:
             patch = manifest_store.diff_snapshots_by_pages(db, base_row, target_row, advance=False)
-            if patch is not None:
-                merged = _merge_page_patch(target, patch, anchor)
-                if merged is not None:
-                    return merged
-        else:
-            base_root = manifest_store.read_tree_root(db, base_row)
-            if base_root and base_root.get("indexed"):
+            merged = _merge_page_patch(target, patch, anchor) if patch is not None else None
+            return merged if merged is not None else target
+        base_root = manifest_store.read_tree_root(db, base_row)
 
-                def scopes(rows):
-                    return {tuple(row.get(k) for k in _SCOPE_FIELDS) for row in rows}
+        def scopes(rows):
+            return {tuple(row.get(k) for k in _SCOPE_FIELDS) for row in rows}
 
-                base_repos = base_root["repositories"]
-                target_repos = target["repositories"]
-                if (
-                    base_row.task_id != target["task_id"]
-                    or scopes(base_repos) != scopes(target_repos)
-                    or len(scopes(base_repos)) != len(base_repos)
-                    or len(scopes(target_repos)) != len(target_repos)
-                ):
-                    return target
-                patch = manifest_store.diff_snapshots_by_pages(db, base_row, target_row, advance=True)
-                if patch is not None:
-                    merged = _merge_page_patch(
-                        target,
-                        patch,
-                        anchor,
-                        advance=True,
-                        base_repository_set_digest=base_header.get("repository_set_digest"),
-                    )
-                    if merged is not None:
-                        return merged
+        base_repos = base_root["repositories"]
+        target_repos = target["repositories"]
+        if (
+            base_row.task_id != target["task_id"]
+            or scopes(base_repos) != scopes(target_repos)
+            or len(scopes(base_repos)) != len(base_repos)
+            or len(scopes(target_repos)) != len(target_repos)
+        ):
+            return target
+        patch = manifest_store.diff_snapshots_by_pages(db, base_row, target_row, advance=True)
+        if patch is None:
+            return target
+        merged = _merge_page_patch(
+            target,
+            patch,
+            anchor,
+            advance=True,
+            base_repository_set_digest=base_header.get("repository_set_digest"),
+        )
+        return merged if merged is not None else target
     base = service.get_snapshot(db, task_id, anchor)
     if base["repository_set_digest"] == target["repository_set_digest"]:
         return between(base, target)
@@ -93,11 +89,11 @@ def between(base: dict, target: dict, *, db=None, base_snapshot=None, target_sna
         return target
     if db is not None and base_snapshot is not None and target_snapshot is not None:
         patch = manifest_store.diff_snapshots_by_pages(db, base_snapshot, target_snapshot, advance=False)
-        if patch is not None:
-            anchor = base.get("snapshot_id") or getattr(base_snapshot, "id", None)
-            merged = _merge_page_patch(target, patch, anchor)
-            if merged is not None:
-                return merged
+        if patch is None:
+            return target
+        anchor = base.get("snapshot_id") or getattr(base_snapshot, "id", None)
+        merged = _merge_page_patch(target, patch, anchor)
+        return merged if merged is not None else target
     return _patch(base, target)
 
 

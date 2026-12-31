@@ -3,7 +3,7 @@ use super::*;
 use workspace_core::version_tree::{
     build_version_tree, compute_page_hash, compute_tree_root, entry_wire_bytes,
     validate_canonical_path, FileLeaf, PageRange, PageResponse, PageSummary, TreePage, VersionRef,
-    VersionTree, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, VERSION_TREE_PROTOCOL,
+    VersionTree, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES,
 };
 pub(super) mod projection;
 
@@ -204,11 +204,13 @@ fn persist_tree(t: &Task, tree: &VersionTree, repo: &RepoTree) -> Result<()> {
         }
     }
     let meta_key = format!("meta:{}", tree.tree_root);
-    let mut repositories = t
-        .node
-        .get(&ns, &meta_key)?
-        .and_then(|meta| meta["repositories"].as_array().cloned())
-        .unwrap_or_default();
+    let mut repositories = match t.node.get(&ns, &meta_key)? {
+        Some(existing) => existing["repositories"]
+            .as_array()
+            .cloned()
+            .context("invalid tree repositories")?,
+        None => Vec::new(),
+    };
     let info = repository_meta(repo);
     if !repositories.iter().any(|existing| {
         existing["task_repository_id"] == info["task_repository_id"]
@@ -217,7 +219,6 @@ fn persist_tree(t: &Task, tree: &VersionTree, repo: &RepoTree) -> Result<()> {
         repositories.push(info);
     }
     let meta = json!({
-        "protocol_version": VERSION_TREE_PROTOCOL,
         "tree_root": tree.tree_root,
         "total_entries": tree.total_entries,
         "total_bytes": tree.total_bytes,
@@ -234,7 +235,6 @@ fn persist_tree(t: &Task, tree: &VersionTree, repo: &RepoTree) -> Result<()> {
 fn tree_record(tree: &RepoTree) -> Value {
     let mut row = repository_meta(tree);
     row["tree_root"] = json!(tree.tree_root);
-    row["protocol_version"] = json!(VERSION_TREE_PROTOCOL);
     row["total_entries"] = json!(tree.total_entries);
     row["total_bytes"] = json!(tree.total_bytes);
     row
@@ -365,9 +365,7 @@ fn attach(t: &Task, key: &str, id: &str) -> Result<()> {
         } else {
             t.node.put(&ns, id, &json!({"worktree":item["worktree"]}))?;
         }
-        if item["trees"].is_array() {
-            record_snapshot_trees(t, id, key, &item["trees"])?;
-        }
+        record_snapshot_trees(t, id, key, &item["trees"])?;
     }
     Ok(())
 }
@@ -550,9 +548,7 @@ fn root_meta(t: &Task, root: &str) -> Result<Value> {
         .get(&ns, &format!("meta:{root}"))?
         .with_context(|| format!("unknown tree root {root}"))?;
     ensure!(
-        meta["task"] == t.id
-            && meta["protocol_version"] == VERSION_TREE_PROTOCOL
-            && meta["tree_root"] == root,
+        meta["task"] == t.id && meta["tree_root"] == root,
         "tree root metadata mismatch"
     );
     let summaries: Vec<PageSummary> =
@@ -601,7 +597,6 @@ fn version_ref(t: &Task, d: &Value, version: &str, repositories: &[Value]) -> Re
         target_vector: Value::Object(target_vector),
         roots: Value::Object(roots),
         policy: json!({
-            "protocol_version": VERSION_TREE_PROTOCOL,
             "visibility": "public",
             "scope": "task",
         }),
@@ -637,18 +632,17 @@ fn tree_pages(t: &Task, d: &Value) -> Result<Value> {
         } else {
             let root = requested_root.context("missing tree_root or snapshot_id")?;
             let meta = root_meta(t, root)?;
-            let repositories = meta["repositories"].as_array().cloned().unwrap_or_default();
-            let rows = if repositories.is_empty() {
-                vec![json!({"rel_path":"","task_repository_id":"","tree_root":root})]
-            } else {
-                repositories
-                    .into_iter()
-                    .map(|mut repo| {
-                        repo["tree_root"] = json!(root);
-                        repo
-                    })
-                    .collect()
-            };
+            let repositories = meta["repositories"]
+                .as_array()
+                .cloned()
+                .context("missing tree repositories")?;
+            let rows = repositories
+                .into_iter()
+                .map(|mut repo| {
+                    repo["tree_root"] = json!(root);
+                    repo
+                })
+                .collect();
             (root.to_owned(), rows, Some(root.to_owned()))
         };
     if let Some(root) = explicit_root.as_deref() {
@@ -676,7 +670,6 @@ fn tree_pages(t: &Task, d: &Value) -> Result<Value> {
             .context("invalid page summaries")?;
         let mut row = entry;
         row["tree_root"] = json!(root);
-        row["protocol_version"] = json!(VERSION_TREE_PROTOCOL);
         row["total_entries"] = meta["total_entries"].clone();
         row["total_bytes"] = meta["total_bytes"].clone();
         row["page_summaries"] = serde_json::to_value(&summaries)?;
@@ -707,14 +700,12 @@ fn tree_pages(t: &Task, d: &Value) -> Result<Value> {
         let summaries: Vec<PageSummary> = serde_json::from_value(meta["page_summaries"].clone())
             .context("invalid page summaries")?;
         output.insert("tree_root".into(), json!(root));
-        output.insert("protocol_version".into(), json!(VERSION_TREE_PROTOCOL));
         output.insert("total_entries".into(), meta["total_entries"].clone());
         output.insert("total_bytes".into(), meta["total_bytes"].clone());
         output.insert("page_summaries".into(), serde_json::to_value(&summaries)?);
     } else if let Some(row) = selected {
         for key in [
             "tree_root",
-            "protocol_version",
             "total_entries",
             "total_bytes",
             "page_summaries",

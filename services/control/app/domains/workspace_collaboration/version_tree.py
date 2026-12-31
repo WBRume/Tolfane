@@ -1,8 +1,8 @@
-"""Protocol V3 version tree, sharded pages, cursors and page-stream assembly.
+"""Unified version tree, sharded pages, cursors and page-stream assembly.
 
 This module is the byte-for-byte Python counterpart of
 ``crates/workspace-core/src/version_tree.rs`` and is pinned by
-``contracts/golden/version-tree-v3.json``.
+``contracts/golden/version-tree.json``.
 """
 
 from __future__ import annotations
@@ -11,17 +11,16 @@ import hashlib
 import hmac
 import struct
 
-VERSION_TREE_PROTOCOL = 3
 MIN_PAGE_ENTRIES = 256
 MAX_PAGE_ENTRIES = 2048
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_LEAF_SIZE_BYTES = 64 * 1024 * 1024
 PATH_ANCHOR_MASK = 0x03FF
 
-LEAF_HASH_DOMAIN = b"tolfane:leaf:v3\0"
-PAGE_HASH_DOMAIN = b"tolfane:page:v3\0"
-TREE_HASH_DOMAIN = b"tolfane:tree:v3\0"
-CURSOR_HMAC_DOMAIN = b"tolfane:cursor:v3\0"
+LEAF_HASH_DOMAIN = b"tolfane:leaf\0"
+PAGE_HASH_DOMAIN = b"tolfane:page\0"
+TREE_HASH_DOMAIN = b"tolfane:tree\0"
+CURSOR_HMAC_DOMAIN = b"tolfane:cursor\0"
 
 _U64_MAX = (1 << 64) - 1
 _LEAF_FIELDS = (
@@ -245,7 +244,7 @@ def compute_tree_root(summaries: list[dict]) -> str:
 
 
 def build_version_tree(leaves: list[dict]) -> dict:
-    """Build a V3 version tree with content-defined, Prolly-style boundaries."""
+    """Build a version tree with content-defined, Prolly-style boundaries."""
     for leaf in leaves:
         _validate_leaf(leaf)
     canonical = [_canonical_leaf(leaf) for leaf in leaves]
@@ -287,7 +286,6 @@ def build_version_tree(leaves: list[dict]) -> dict:
     total_bytes = sum(summary["total_bytes"] for summary in summaries)
     tree_root = compute_tree_root(summaries)
     return {
-        "protocol_version": VERSION_TREE_PROTOCOL,
         "tree_root": tree_root,
         "total_entries": total_entries,
         "total_bytes": total_bytes,
@@ -332,8 +330,6 @@ def _validate_page_summary(summary, page_hashes: set[str], previous_last: str | 
 
 
 def validate_tree_summary(tree: dict) -> None:
-    if tree.get("protocol_version") != VERSION_TREE_PROTOCOL:
-        _fail("UNSUPPORTED_PROTOCOL_VERSION")
     if not _is_lower_hex_len(tree.get("tree_root"), 64):
         _fail("INVALID_TREE_ROOT")
     total_entries = 0
@@ -590,7 +586,6 @@ class PageStreamAssembler:
             if self.expected_tree_root != tree_root:
                 _fail("TREE_ROOT_MISMATCH")
             return {
-                "protocol_version": VERSION_TREE_PROTOCOL,
                 "tree_root": tree_root,
                 "total_entries": 0,
                 "total_bytes": 0,
@@ -609,7 +604,6 @@ class PageStreamAssembler:
         if tree_root != self.expected_tree_root:
             _fail("TREE_ROOT_MISMATCH")
         return {
-            "protocol_version": VERSION_TREE_PROTOCOL,
             "tree_root": tree_root,
             "total_entries": total_entries,
             "total_bytes": total_bytes,
@@ -618,10 +612,10 @@ class PageStreamAssembler:
 
 
 def leaves_from_repo_files(files: list[dict]) -> list[dict]:
-    """Adapt control-plane manifest files into canonical V3 leaves.
+    """Adapt control-plane manifest files into canonical leaves.
 
-    Full real fields are preserved; older entries missing ``blob_oid``,
-    ``oid_alg`` or ``visibility`` receive deterministic canonical defaults.
+    Full real fields are preserved; entries missing ``blob_oid``, ``oid_alg``
+    or ``visibility`` receive deterministic canonical defaults.
     """
     leaves: list[dict] = []
     for item in files or []:

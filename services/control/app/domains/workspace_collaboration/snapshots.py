@@ -1,4 +1,4 @@
-"""Read-only collaboration snapshot lookup and V3 tree/page access."""
+"""Read-only collaboration snapshot lookup and version-tree page access."""
 
 from sqlalchemy.orm import Session
 

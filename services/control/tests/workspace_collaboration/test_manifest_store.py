@@ -17,7 +17,13 @@ def test_inventories_are_deduplicated_without_losing_snapshot_headers(db):
         {
             "task_repository_id": "repo",
             "files": [
-                {"path": f"src/file-{i}.py", "hash": hashlib.sha256(str(i).encode()).hexdigest(), "size": i}
+                {
+                    "path": f"src/file-{i}.py",
+                    "sha256": hashlib.sha256(str(i).encode()).hexdigest(),
+                    "content_sha256": hashlib.sha256(str(i).encode()).hexdigest(),
+                    "size": i,
+                    "mode": "100644",
+                }
                 for i in range(1000)
             ],
         }
@@ -67,7 +73,23 @@ def test_reusing_inventory_only_reads_the_digest_and_rollback_keeps_no_content(d
         event.remove(engine, "before_cursor_execute", capture)
     assert len(statements) == 1
     assert "repositories_zstd" not in statements[0]
-    new_digest = manifest_store.store_repositories(db, "task-1", [{"files": [{"path": "changed"}]}])
+    new_digest = manifest_store.store_repositories(
+        db,
+        "task-1",
+        [
+            {
+                "files": [
+                    {
+                        "path": "changed",
+                        "sha256": "a" * 64,
+                        "content_sha256": "a" * 64,
+                        "size": 1,
+                        "mode": "100644",
+                    }
+                ]
+            }
+        ],
+    )
     db.rollback()
     assert db.get(CollaborationManifest, ("task-1", digest)) is not None
     assert db.get(CollaborationManifest, ("task-1", new_digest)) is None

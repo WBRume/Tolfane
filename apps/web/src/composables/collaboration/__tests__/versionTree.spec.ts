@@ -10,7 +10,6 @@ import {
   MIN_PAGE_ENTRIES,
   PATH_ANCHOR_MASK,
   PageStreamAssembler,
-  VERSION_TREE_PROTOCOL,
   buildVersionTree,
   computePageHash,
   computeTreeRoot,
@@ -35,7 +34,6 @@ import { collaborationApi } from '@/services/collaborationApi'
 vi.mock('@/utils/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
 
 type GoldenTreeRecord = {
-  protocol_version: number
   tree_root: string
   total_entries: number
   total_bytes: number
@@ -52,9 +50,7 @@ type GoldenInvalidCase = {
 }
 
 type Golden = {
-  protocol_version: number
   constants: {
-    version_tree_protocol: number
     min_page_entries: number
     max_page_entries: number
     max_page_bytes: number
@@ -80,11 +76,11 @@ type Golden = {
 
 function goldenFile(): string {
   const candidates = [
-    resolve(process.cwd(), 'contracts/golden/version-tree-v3.json'),
-    resolve(process.cwd(), '../../contracts/golden/version-tree-v3.json'),
+    resolve(process.cwd(), 'contracts/golden/version-tree.json'),
+    resolve(process.cwd(), '../../contracts/golden/version-tree.json'),
   ]
   const found = candidates.find(candidate => existsSync(candidate))
-  if (!found) throw new Error('contracts/golden/version-tree-v3.json is missing')
+  if (!found) throw new Error('contracts/golden/version-tree.json is missing')
   return found
 }
 
@@ -97,7 +93,6 @@ const h64 = (seed: string) => createHash('sha256').update(seed).digest('hex')
 
 function treeRecord(tree: VersionTree): GoldenTreeRecord {
   return {
-    protocol_version: tree.protocol_version,
     tree_root: tree.tree_root,
     total_entries: tree.total_entries,
     total_bytes: tree.total_bytes,
@@ -156,11 +151,9 @@ function largeTree(): VersionTree {
   return cachedLargeTree
 }
 
-describe('version tree V3 golden vectors', () => {
-  it('exposes the frozen protocol constants and hash metadata', () => {
-    expect(golden.protocol_version).toBe(VERSION_TREE_PROTOCOL)
+describe('version tree golden vectors', () => {
+  it('exposes the frozen constants and hash metadata', () => {
     expect({
-      version_tree_protocol: VERSION_TREE_PROTOCOL,
       min_page_entries: MIN_PAGE_ENTRIES,
       max_page_entries: MAX_PAGE_ENTRIES,
       max_page_bytes: MAX_PAGE_BYTES,
@@ -168,10 +161,10 @@ describe('version tree V3 golden vectors', () => {
       path_anchor_mask: PATH_ANCHOR_MASK,
     }).toEqual(golden.constants)
     expect(golden.hash_domains).toEqual({
-      leaf: 'tolfane:leaf:v3\0',
-      page: 'tolfane:page:v3\0',
-      tree: 'tolfane:tree:v3\0',
-      cursor_hmac: 'tolfane:cursor:v3\0',
+      leaf: 'tolfane:leaf\0',
+      page: 'tolfane:page\0',
+      tree: 'tolfane:tree\0',
+      cursor_hmac: 'tolfane:cursor\0',
     })
     expect(golden.notes).toHaveLength(8)
   })
@@ -179,7 +172,6 @@ describe('version tree V3 golden vectors', () => {
   it('matches empty_tree and basic_and_crlf byte for byte', () => {
     const empty = buildVersionTree(golden.cases.empty_tree.leaves)
     expect(empty.pages).toEqual([])
-    expect(empty.protocol_version).toBe(VERSION_TREE_PROTOCOL)
     expect(treeRecord(empty)).toEqual(golden.cases.empty_tree.tree)
     expect(empty.tree_root).toBe(computeTreeRoot([]))
 
@@ -388,7 +380,6 @@ describe('PageStreamAssembler', () => {
   it('accepts single-page and empty streams only with the matching root', () => {
     const emptyRoot = computeTreeRoot([])
     expect(new PageStreamAssembler(emptyRoot).finalize()).toEqual({
-      protocol_version: VERSION_TREE_PROTOCOL,
       tree_root: emptyRoot,
       total_entries: 0,
       total_bytes: 0,
@@ -513,7 +504,7 @@ describe('PageStreamAssembler', () => {
   })
 })
 
-describe('collaboration delta V3 tree helpers', () => {
+describe('collaboration delta tree helpers', () => {
   it('identifies unchanged trees and changed page ranges from tree_root and page_summaries', () => {
     const beforeRecord = treeRecord(largeTree())
     const afterRecord = golden.cases.large_sharded_dir.after.tree
@@ -523,7 +514,8 @@ describe('collaboration delta V3 tree helpers', () => {
     expect(sameVersionTree(before, after)).toBe(false)
     expect(samePageSummaries(before.page_summaries, beforeRecord.page_summaries)).toBe(true)
     expect(samePageSummaries(before.page_summaries, after.page_summaries)).toBe(false)
-    expect(samePageSummaries(undefined, undefined)).toBe(true)
+    expect(samePageSummaries(undefined, undefined)).toBe(false)
+    expect(sameVersionTree({ tree_root: before.tree_root }, { tree_root: before.tree_root })).toBe(false)
     expect(affectedTreeRanges(before, before)).toEqual([])
     expect(affectedTreeRanges(before, after)).toEqual([{ first_path: 'large/file-0000.dat', last_path: 'large/file-0385.dat' }])
     expect(affectedTreeRanges(before, undefined)).toBeNull()
@@ -636,10 +628,18 @@ describe('collaboration delta V3 tree helpers', () => {
       'large/file-0003.dat', 'large/file-0127.dat', 'large/file-0380.dat',
     ])
     expect(expandManifest(plainBase, plainWire)).toEqual(plainTarget)
+    expect(() => manifestDelta(
+      { ...base, repositories: [{ ...repoBase, page_summaries: undefined }] },
+      target,
+    )).toThrow('INVALID_TREE_METADATA')
+    expect(() => manifestDelta(
+      { ...base, repositories: [{ ...repoBase, tree_root: undefined }] },
+      target,
+    )).toThrow('INVALID_TREE_METADATA')
   })
 })
 
-describe('collaborationApi V3 snapshot pages', () => {
+describe('collaborationApi snapshot pages', () => {
   it('reads snapshotTree and snapshotPage with trace headers and content timeout', async () => {
     const tree = golden.cases.basic_and_crlf.tree
     const page = {

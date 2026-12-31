@@ -35,7 +35,6 @@ function comparePaths(left: string, right: string): number {
 }
 
 export function samePageSummaries(left?: readonly PageSummary[] | null, right?: readonly PageSummary[] | null): boolean {
-  if (!left && !right) return true
   if (!left || !right || left.length !== right.length) return false
   return left.every((summary, index) => {
     const other = right[index]
@@ -49,12 +48,12 @@ export function samePageSummaries(left?: readonly PageSummary[] | null, right?: 
 }
 
 /**
- * Whether two repositories/manifests describe the same V3 tree. `tree_root`
- * identifies the whole tree; `page_summaries` verifies the page layout too.
+ * Whether two repositories/manifests describe the same version tree.
+ * Both sides must carry a matching `tree_root` and `page_summaries`.
  */
 export function sameVersionTree(left?: TreeInventory | null, right?: TreeInventory | null): boolean {
   if (!left || !right || !isHash(left.tree_root) || left.tree_root !== right.tree_root) return false
-  if ((left.page_summaries == null) && (right.page_summaries == null)) return true
+  if (!Array.isArray(left.page_summaries) || !Array.isArray(right.page_summaries)) return false
   return samePageSummaries(left.page_summaries, right.page_summaries)
 }
 
@@ -95,9 +94,10 @@ function trustedTree(meta?: TreeInventory | null): PageSummary[] | null {
 }
 
 /**
- * Path intervals covering changed V3 pages. Returns `[]` when both sides are a
- * trusted tree with the same root, and `null` when tree metadata is missing or
- * untrusted so callers must fall back to a full file scan.
+ * Path intervals covering changed version-tree pages. Returns `[]` when both
+ * sides are a trusted tree with the same root. Returns `null` when tree metadata
+ * is missing or untrusted; callers must reject it instead of falling back to a
+ * full file scan.
  */
 export function affectedTreeRanges(base?: TreeInventory | null, next?: TreeInventory | null): PageRange[] | null {
   const oldPages = trustedTree(base)
@@ -198,14 +198,16 @@ function patch<T extends Manifest>(base: T, target: T, advance: boolean): T {
     const previous = base.repositories.find(item => item.task_repository_id === repo.task_repository_id)
     if (previous?.files === repo.files) return { ...repo, files: [], deleted: [] }
     if (previous) {
-      const previousTree = trustedTree(previous)
-      if (previousTree && sameVersionTree(previous, repo)) return { ...repo, files: [], deleted: [] }
-      if (previousTree) {
+      const treeMetadata = Boolean(previous.tree_root || previous.page_summaries || repo.tree_root || repo.page_summaries)
+      if (treeMetadata) {
+        const previousTree = trustedTree(previous)
+        const nextTree = trustedTree(repo)
+        if (!previousTree || !nextTree) throw new Error('INVALID_TREE_METADATA')
+        if (sameVersionTree(previous, repo)) return { ...repo, files: [], deleted: [] }
         const ranges = affectedTreeRanges(previous, repo)
-        if (ranges) {
-          if (ranges.length === 0) return { ...repo, files: [], deleted: [] }
-          return pageDelta(previous, repo, ranges, advance)
-        }
+        if (ranges === null) throw new Error('INVALID_TREE_METADATA')
+        if (ranges.length === 0) return { ...repo, files: [], deleted: [] }
+        return pageDelta(previous, repo, ranges, advance)
       }
     }
     const before = new Map(previous?.files.map(file => [file.path, file]))

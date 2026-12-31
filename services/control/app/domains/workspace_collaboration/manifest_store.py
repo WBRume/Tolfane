@@ -1,4 +1,4 @@
-"""Store immutable inventories and V3 tree pages; read pages without full decompression."""
+"""Store immutable inventories and version-tree pages; read pages without full decompression."""
 
 import base64
 import hashlib
@@ -20,7 +20,6 @@ from .models import (
 
 PAGE_CURSOR_TTL_MS = 5 * 60 * 1000
 _TREE_META_KEYS = {
-    "protocol_version",
     "tree_root",
     "total_entries",
     "total_bytes",
@@ -62,6 +61,7 @@ def _store_inventory(db: Session, task_id: str, digest: str, materialize) -> str
     ).first()
     if existing is None:
         raw, packed = materialize()
+        _store_tree_index(db, task_id, digest, raw, packed)
         db.execute(
             table.insert().values(
                 task_id=task_id,
@@ -69,22 +69,7 @@ def _store_inventory(db: Session, task_id: str, digest: str, materialize) -> str
                 repositories_zstd=packed,
             )
         )
-        _store_tree_index(db, task_id, digest, raw, packed)
     return digest
-
-
-def _loose_repositories(raw: bytes) -> list[dict]:
-    try:
-        repositories = json.loads(raw)
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(repositories, list):
-        return []
-    return [
-        {key: value for key, value in repo.items() if key not in {"files", "deleted"}}
-        for repo in repositories
-        if isinstance(repo, dict)
-    ]
 
 
 def _build_tree_index(raw: bytes, packed: bytes) -> tuple[dict, list[tuple]]:
@@ -97,22 +82,31 @@ def _build_tree_index(raw: bytes, packed: bytes) -> tuple[dict, list[tuple]]:
         if not isinstance(repo, dict):
             raise ValueError("INVALID_INVENTORY")
         files = repo.get("files") or []
-        tree = version_tree.build_version_tree(version_tree.leaves_from_repo_files(files))
+        leaves = version_tree.leaves_from_repo_files(files)
+        tree = version_tree.build_version_tree(leaves)
+        canonical_files = [
+            {
+                "path": leaf["path"],
+                "sha256": (files[index].get("sha256") if isinstance(files[index], dict) else None)
+                or leaf["raw_sha256"],
+                "content_sha256": leaf["content_sha256"],
+                "size": leaf["size"],
+                "mode": leaf["mode"],
+            }
+            for index, leaf in enumerate(leaves)
+        ]
         meta = {key: value for key, value in repo.items() if key not in {"files", "deleted"}}
         meta.update(
-            protocol_version=version_tree.VERSION_TREE_PROTOCOL,
             tree_root=tree["tree_root"],
             total_entries=tree["total_entries"],
             total_bytes=tree["total_bytes"],
-            files_digest=files_digest(files),
+            files_digest=files_digest(canonical_files),
             page_summaries=[page["summary"] for page in tree["pages"]],
         )
         meta_repositories.append(meta)
         for index, page in enumerate(tree["pages"]):
             pages.append((tree["tree_root"], index, page))
     meta = {
-        "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
-        "indexed": True,
         "packed_sha256": hashlib.sha256(packed).hexdigest(),
         "repositories": meta_repositories,
     }
@@ -160,23 +154,11 @@ def _store_tree_index(db: Session, task_id: str, digest: str, raw: bytes, packed
     ).first()
     if existing is not None:
         return
-    try:
-        meta, pages = _build_tree_index(raw, packed)
-    except (KeyError, TypeError, ValueError, UnicodeError):
-        # Legacy/synthetic inventories without V3 fields remain readable through
-        # verified_inventory; real snapshots always persist full tree metadata.
-        meta = {
-            "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
-            "indexed": False,
-            "packed_sha256": hashlib.sha256(packed).hexdigest(),
-            "repositories": _loose_repositories(raw),
-        }
-        pages = []
+    meta, pages = _build_tree_index(raw, packed)
     db.execute(
         roots.insert().values(
             task_id=task_id,
             content_digest=digest,
-            protocol_version=version_tree.VERSION_TREE_PROTOCOL,
             repositories_meta_json=meta,
         )
     )
@@ -211,7 +193,6 @@ def _validate_repo_meta(repo: dict) -> None:
     if not isinstance(summaries, list):
         raise ValueError("INVALID_TREE_METADATA")
     tree = {
-        "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
         "tree_root": repo.get("tree_root"),
         "total_entries": repo.get("total_entries"),
         "total_bytes": repo.get("total_bytes"),
@@ -233,52 +214,29 @@ def read_tree_root(db: Session, snapshot: CollaborationSnapshot) -> dict | None:
     packed = manifest_row.repositories_zstd
     root_row = db.get(CollaborationTreeRoot, (task_id, digest))
     if root_row is None:
-        raw = _verified_bytes(digest, packed)
-        try:
-            meta, pages = _build_tree_index(raw, packed)
-        except (KeyError, TypeError, ValueError, UnicodeError):
-            meta = {
-                "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
-                "indexed": False,
-                "packed_sha256": hashlib.sha256(packed).hexdigest(),
-                "repositories": _loose_repositories(raw),
-            }
-            pages = []
-        db.execute(
-            CollaborationTreeRoot.__table__.insert().values(
-                task_id=task_id,
-                content_digest=digest,
-                protocol_version=version_tree.VERSION_TREE_PROTOCOL,
-                repositories_meta_json=meta,
-            )
-        )
-        _insert_pages(db, task_id, pages)
-    else:
-        meta = root_row.repositories_meta_json
-        if not isinstance(meta, dict):
-            raise ValueError("INVALID_TREE_METADATA")
-        expected = meta.get("packed_sha256")
-        if expected is not None and hashlib.sha256(packed).hexdigest() != expected:
-            raise ValueError("Collaboration snapshot inventory digest differs")
-        if root_row.protocol_version != version_tree.VERSION_TREE_PROTOCOL:
-            raise ValueError("UNSUPPORTED_PROTOCOL_VERSION")
+        raise ValueError("Collaboration snapshot version tree is missing")
+    meta = root_row.repositories_meta_json
     if not isinstance(meta, dict):
         raise ValueError("INVALID_TREE_METADATA")
-    result = {
+    expected = meta.get("packed_sha256")
+    if not isinstance(expected, str):
+        raise ValueError("INVALID_TREE_METADATA")
+    if hashlib.sha256(packed).hexdigest() != expected:
+        raise ValueError("Collaboration snapshot inventory digest differs")
+    repositories = meta.get("repositories") or []
+    if not isinstance(repositories, list):
+        raise ValueError("INVALID_TREE_METADATA")
+    for repo in repositories:
+        _validate_repo_meta(repo)
+    return {
         "task_id": task_id,
         "content_digest": digest,
-        "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
-        "indexed": bool(meta.get("indexed")),
-        "repositories": meta.get("repositories") or [],
+        "repositories": repositories,
     }
-    if result["indexed"]:
-        for repo in result["repositories"]:
-            _validate_repo_meta(repo)
-    return result
 
 
 def repository_proofs(root: dict) -> tuple:
-    if not root or not root.get("indexed"):
+    if not root:
         raise ValueError("Collaboration snapshot tree index is not available")
     rows = []
     for repo in root.get("repositories", []):
@@ -432,8 +390,8 @@ def _merge_leaf_changes(old_leaves: list[dict], new_leaves: list[dict], advance:
 def _diff_repository_pages(
     db: Session, base_snapshot, target_snapshot, old_repo: dict, repo: dict, advance: bool
 ) -> tuple[dict, int, int, int]:
-    old_summaries = old_repo.get("page_summaries") or []
-    new_summaries = repo.get("page_summaries") or []
+    old_summaries = old_repo["page_summaries"]
+    new_summaries = repo["page_summaries"]
     old_matched, new_matched, skipped = _match_pages(old_summaries, new_summaries)
     old_leaves = _affected_leaves(db, base_snapshot.task_id, old_repo["tree_root"], old_summaries, old_matched)
     new_leaves = _affected_leaves(db, target_snapshot.task_id, repo["tree_root"], new_summaries, new_matched)
@@ -451,8 +409,6 @@ def diff_snapshots_by_pages(db: Session, base_snapshot, target_snapshot, *, adva
         return None
     base_root = read_tree_root(db, base_snapshot)
     target_root = read_tree_root(db, target_snapshot)
-    if not base_root or not target_root or not base_root.get("indexed") or not target_root.get("indexed"):
-        return None
     base_repos = _comparable_scopes(base_root, target_root, advance)
     if base_repos is None:
         return None
@@ -489,7 +445,7 @@ def _snapshot_id(snapshot) -> str | None:
 def _scope_digest(snapshot, snapshot_id: str | None) -> str:
     raw = json.dumps(
         [
-            "tolfine:version-tree-page:v3",
+            "tolfine:version-tree-page",
             snapshot.task_id,
             snapshot_id,
             _snapshot_header(snapshot).get("repository_set_digest"),
@@ -504,7 +460,7 @@ def _scope_digest(snapshot, snapshot_id: str | None) -> str:
 def cursor_key() -> bytes:
     from app.config import settings
 
-    return hashlib.sha256(b"tolfine:page-cursor-v3\0" + settings.JWT_SECRET_KEY.encode()).digest()
+    return hashlib.sha256(b"tolfine:page-cursor\0" + settings.JWT_SECRET_KEY.encode()).digest()
 
 
 def _now_ms() -> int:
@@ -543,16 +499,11 @@ def _check_cursor_shape(cursor: dict) -> None:
 
 
 def snapshot_tree(db: Session, snapshot: CollaborationSnapshot) -> dict:
-    from .driver import CollaborationError
-
     root = read_tree_root(db, snapshot)
-    if not root or not root.get("indexed"):
-        raise CollaborationError("SNAPSHOT_TREE_UNAVAILABLE", "Snapshot version tree is unavailable", 409)
     header = _snapshot_header(snapshot)
     return {
         "snapshot_id": _snapshot_id(snapshot),
         "task_id": snapshot.task_id,
-        "protocol_version": version_tree.VERSION_TREE_PROTOCOL,
         "workspace_revision": header.get("workspace_revision"),
         "session_generation": header.get("session_generation"),
         "session_revision": header.get("session_revision"),
@@ -572,14 +523,12 @@ def snapshot_page(
     from .driver import CollaborationError
 
     root = read_tree_root(db, snapshot)
-    if not root or not root.get("indexed"):
-        raise CollaborationError("SNAPSHOT_TREE_UNAVAILABLE", "Snapshot version tree is unavailable", 409)
     repo = next((item for item in root["repositories"] if item.get("task_repository_id") == task_repository_id), None)
     if repo is None:
         raise CollaborationError("REPOSITORY_NOT_FOUND", "Task repository not found in snapshot", 404)
     if isinstance(page_index, bool) or not isinstance(page_index, int) or page_index < 0:
         raise CollaborationError("PAGE_INDEX_INVALID", "Invalid page index", 400)
-    summaries = repo.get("page_summaries") or []
+    summaries = repo["page_summaries"]
     tree_root = repo["tree_root"]
     if page_index >= len(summaries):
         raise CollaborationError("PAGE_NOT_FOUND", "Version tree page not found", 404)

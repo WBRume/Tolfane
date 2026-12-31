@@ -279,6 +279,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     try { return await native<LocalCollaborationStatus | null>('binding', { task_id: taskId, optional: true }) }
     catch (reason) { if (missingBinding(reason, taskId)) return null; throw reason }
   }
+  async function readBindingSummary() {
+    const taskId = String(options.task()?.id)
+    try { return await native<LocalCollaborationStatus | null>('binding', { task_id: taskId, optional: true, summary: true }) }
+    catch (reason) { if (missingBinding(reason, taskId)) return null; throw reason }
+  }
 
   const dedicated = new Map<string, string>()
   async function dedicate(repositoryId: string) {
@@ -420,8 +425,8 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     const hashes = [...new Set(manifest.repositories.flatMap(repo => repo.files.map(file => file.sha256)))]
     const sizes = new Map(manifest.repositories.flatMap(repo => repo.files.map(file => [file.sha256, file.size] as const)))
     activity.value = { direction: 'download', done: 0, total: 0, bytes: 0, totalBytes: 0 }
-    for (let start = 0; start < hashes.length; start += 2000) {
-      const cached = await native<{ missing: string[] }>('missing_objects', { sha256: hashes.slice(start, start + 2000) })
+    for (let start = 0; start < hashes.length; start += 8000) {
+      const cached = await native<{ missing: string[] }>('missing_objects', { sha256: hashes.slice(start, start + 8000) })
       activity.value.total += cached.missing.length; activity.value.totalBytes += cached.missing.reduce((sum, hash) => sum + (sizes.get(hash) || 0), 0)
       for (let index = 0; index < cached.missing.length;) {
         const keys: string[] = []
@@ -1080,7 +1085,6 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (!bindingId) return
     await native('suspend', { task_id: String(options.task()?.id), binding_id: bindingId })
     if (local.value) local.value = { ...local.value, released: true, suspended: true }
-    transportStatus = null
   }
   async function leave(explicit = false): Promise<boolean> {
     return runOperation('leave', () => leaveCore(explicit))
@@ -1089,6 +1093,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
     if (leaving.value) return false
     if (!participating.value) return true
     leaving.value = true; generation++; refreshQueued = false; localRefreshQueued = false; eventVersion = 0
+    transportStatus = null
     const lease = state.value && { ...identity, lease_epoch: state.value.lease_epoch, operation_id: crypto.randomUUID() }
     try {
       await suspendLocal()
@@ -1106,11 +1111,11 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   async function resumeForDownload(token: number) {
     await loadMappings(); check(token)
-    local.value = await readBinding()
+    const binding = await readBindingSummary()
     check(token)
-    const repositories = local.value?.baseline && local.value?.directory_mode === 'MAPPED' ? mappedRepositories() : await inspectMappings(token)
+    const repositories = binding?.baseline && binding?.directory_mode === 'MAPPED' ? mappedRepositories() : await inspectMappings(token)
     local.value = await native<LocalCollaborationStatus>('prepare', { ...state.value, task_id: String(options.task()?.id),
-      binding_id: local.value?.binding_id || `receive-${options.task()?.id}`, directory_mode: 'MAPPED', repositories })
+      binding_id: binding?.binding_id || `receive-${options.task()?.id}`, directory_mode: 'MAPPED', repositories })
     check(token)
   }
   async function receiveReviewed(action: 'receive' | 'rework' = 'receive') {

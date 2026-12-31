@@ -116,7 +116,7 @@ def validate_export_type(root: Path, relative: str, mode: str, tracked: dict, pl
 
 
 def manifest_exceeds_limit(store, files: int, size: int) -> bool:
-    # No whole-repository path-count cap: V3 sharded pages scale to 200k+ files.
+    # No whole-repository path-count cap: sharded version-tree pages scale to 200k+ files.
     # The total byte boundary only applies when the large-manifest mode is off.
     return not getattr(store, "large_manifests", False) and size > MAX_MANIFEST_BYTES
 

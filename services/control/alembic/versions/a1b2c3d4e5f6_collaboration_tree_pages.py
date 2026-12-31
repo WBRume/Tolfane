@@ -1,4 +1,4 @@
-"""Persist V3 version-tree roots and sharded pages."""
+"""Persist version-tree roots and sharded pages."""
 
 import sqlalchemy as sa
 
@@ -34,7 +34,6 @@ def upgrade() -> None:
         "task_collaboration_tree_roots",
         sa.Column("task_id", sa.String(36), sa.ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False),
         sa.Column("content_digest", sa.String(64), nullable=False),
-        sa.Column("protocol_version", sa.Integer(), nullable=False, server_default="3"),
         sa.Column("repositories_meta_json", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("task_id", "content_digest"),
     )

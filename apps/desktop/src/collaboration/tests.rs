@@ -1,7 +1,6 @@
 mod precheckout;
 use super::*;
 use ed25519_dalek::{pkcs8::EncodePublicKey, Signer, SigningKey};
-
 fn fixture(root: &Path) -> Result<(Collaboration, Value)> {
     let dir = root.join("api");
     let head = crate::tests::repo(&dir)?;
@@ -11,8 +10,7 @@ fn fixture(root: &Path) -> Result<(Collaboration, Value)> {
         .verifying_key()
         .to_public_key_der()
         .unwrap();
-    let payload = json!({"task_id":"task","binding_id":"binding","directory_mode":"MAPPED","delivery_key":B64.encode(key),"repository_set_digest":"set","session_generation":1,"session_revision":1,"workspace_revision":1,
-       "repositories":[{"task_repository_id":"api","repository_id":"api","repo_url":"https://example.invalid/api.git","repo_slug":"api","rel_path":"api","branch_name":"main","local_path":dir,"base_commit_sha":head}]});
+    let payload = json!({"task_id":"task","binding_id":"binding","directory_mode":"MAPPED","delivery_key":B64.encode(key),"repository_set_digest":"set","session_generation":1,"session_revision":1,"workspace_revision":1, "repositories":[{"task_repository_id":"api","repository_id":"api","repo_url":"https://example.invalid/api.git","repo_slug":"api","rel_path":"api","branch_name":"main","local_path":dir,"base_commit_sha":head}]});
     Ok((runtime, payload))
 }
 fn run(c: &mut Collaboration, k: &str, p: &Value) -> Result<Value> {
@@ -94,7 +92,6 @@ fn clean_checkout_survives_transient_ide_notifications() -> Result<()> {
     let scratch = root.join("editor.tmp");
     fs::write(&scratch, "transient")?;
     fs::remove_file(scratch)?;
-    // Deliver deterministic hints even when the OS coalesces the two writes.
     let key = format!("task:api:{}", dunce::canonicalize(&root)?.display());
     c.index.test_events(&key, &["editor.tmp", ".git/index"]);
     let status = run(&mut c, "prepare", &p)?;
@@ -105,7 +102,6 @@ fn clean_checkout_survives_transient_ide_notifications() -> Result<()> {
     );
     Ok(())
 }
-
 #[test]
 fn transient_events_cannot_hide_real_changes_in_multi_repo_checkout() -> Result<()> {
     let t = tempfile::tempdir()?;
@@ -147,7 +143,6 @@ fn transient_events_cannot_hide_real_changes_in_multi_repo_checkout() -> Result<
     }
     Ok(())
 }
-
 #[test]
 fn mapped_capture_frozen_across_restart_and_suspend_resume() -> Result<()> {
     let t = tempfile::tempdir()?;
@@ -248,11 +243,8 @@ fn content_batch_validation_restart_and_missing() -> Result<()> {
 }
 #[test]
 fn changed_tip_only_accepts_same_binding_and_signed_delivery() -> Result<()> {
-    let before = json!({"task_id":"t","snapshot_id":"base","repository_set_digest":"old","repositories":[
-        {"task_repository_id":"repo","base_commit_sha":"before","branch_name":"main","files":[{"path":"keep"}]}]});
-    let mut delta = json!({"task_id":"t","snapshot_id":"advanced","repository_set_digest":"new","repositories":[
-        {"task_repository_id":"repo","base_commit_sha":"after","branch_name":"main","files":[],"deleted":[]}],
-        "delta":{"base_snapshot_id":"base","base_repository_set_digest":"old"}});
+    let before = json!({"task_id":"t","snapshot_id":"base","repository_set_digest":"old","repositories":[{"task_repository_id":"repo","base_commit_sha":"before","branch_name":"main","files":[{"path":"keep"}]}]});
+    let mut delta = json!({"task_id":"t","snapshot_id":"advanced","repository_set_digest":"new","repositories":[{"task_repository_id":"repo","base_commit_sha":"after","branch_name":"main","files":[],"deleted":[]}], "delta":{"base_snapshot_id":"base","base_repository_set_digest":"old"}});
     assert!(transport::expand(&before, delta.clone()).is_err());
     let target = transport::expand_patch(&before, delta.clone(), true)?;
     assert_eq!(target["repositories"][0]["files"][0]["path"], "keep");
@@ -261,7 +253,6 @@ fn changed_tip_only_accepts_same_binding_and_signed_delivery() -> Result<()> {
     assert!(transport::expand_patch(&before, delta, true).is_err());
     Ok(())
 }
-
 #[test]
 fn delta_add_delete_and_wrong_base() -> Result<()> {
     let before = json!({"task_id":"t","snapshot_id":"base","repositories":[{"task_repository_id":"a","files":[{"path":"old"}]}]});
@@ -273,7 +264,6 @@ fn delta_add_delete_and_wrong_base() -> Result<()> {
     assert!(transport::expand(&before, patch).is_err());
     Ok(())
 }
-
 fn change(c: &mut Collaboration, status: &Value, name: &str, bytes: &[u8]) -> Result<Value> {
     let mut target = status["baseline"].clone();
     target["source"] = json!("FINAL");
@@ -488,7 +478,6 @@ fn optional_reads_and_json_transport_preserve_errors() -> Result<()> {
     .is_err());
     Ok(())
 }
-
 #[test]
 fn staged_files_edited_during_recovery_are_never_replaced() -> Result<()> {
     for recreate in [true, false] {
@@ -666,7 +655,6 @@ fn accepted_input_must_match_frozen_bytes() -> Result<()> {
     assert_eq!(result["local_changes"], json!([]));
     Ok(())
 }
-
 #[test]
 fn optional_history_is_read_only_and_corruption_is_not_a_miss() -> Result<()> {
     let t = tempfile::tempdir()?;
@@ -686,7 +674,6 @@ fn optional_history_is_read_only_and_corruption_is_not_a_miss() -> Result<()> {
     assert_eq!(fs::read(file)?, b"corrupt");
     Ok(())
 }
-
 #[test]
 fn optional_object_reads_distinguish_missing_empty_and_corrupt_digests() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -713,7 +700,6 @@ fn optional_object_reads_distinguish_missing_empty_and_corrupt_digests() -> Resu
     .is_err());
     Ok(())
 }
-
 #[test]
 fn cancelled_checkout_does_not_claim_the_repository_or_mutate_its_index() -> Result<()> {
     let t = tempfile::tempdir()?;
@@ -731,11 +717,10 @@ fn cancelled_checkout_does_not_claim_the_repository_or_mutate_its_index() -> Res
     assert_eq!(run(&mut c, "stage_mappings", &other)?["ready"], true);
     Ok(())
 }
-
 mod advance;
-
+mod bench;
+mod hot_cache;
 mod incremental;
-
 #[test]
 fn concurrent_install_drains_successes_and_preserves_a_late_edit() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -787,7 +772,6 @@ fn concurrent_install_drains_successes_and_preserves_a_late_edit() -> Result<()>
     }
     Ok(())
 }
-
 struct MetricsEnv(Option<std::ffi::OsString>);
 impl MetricsEnv {
     fn enable() -> Self {
@@ -804,7 +788,6 @@ impl Drop for MetricsEnv {
         }
     }
 }
-
 #[test]
 fn baseline_guard_rejects_cross_root_or_traversal_path() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -841,11 +824,9 @@ fn baseline_guard_rejects_cross_root_or_traversal_path() -> Result<()> {
     }
     Ok(())
 }
-
 #[test]
 fn baseline_metrics_records_trace_and_git_counts() -> Result<()> {
     use crate::collaboration::metrics;
-
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("metrics");
     fs::create_dir_all(&dir)?;
@@ -886,7 +867,6 @@ fn baseline_metrics_records_trace_and_git_counts() -> Result<()> {
     assert!(row["phases"]["n_git_stdout_bytes"]
         .as_u64()
         .is_some_and(|n| n > 0));
-
     let bad = metrics::TraceMeta {
         trace_id: Some("bad trace/../secret?token=abc".into()),
         operation_id: Some("op\nsecret".into()),
@@ -908,7 +888,6 @@ fn baseline_metrics_records_trace_and_git_counts() -> Result<()> {
     drop(enabled);
     Ok(())
 }
-
 fn checkpoint_rows(count: usize) -> Vec<[u8; 32]> {
     (0..count)
         .map(|index| {
@@ -918,20 +897,10 @@ fn checkpoint_rows(count: usize) -> Vec<[u8; 32]> {
         })
         .collect()
 }
-
 fn checkpoint_fixture(dir: &Path) -> Result<scan::Checkpoint> {
-    let repo = json!({
-        "task_repository_id": "api",
-        "generation": "one",
-        "local_worktree_path": dir.join("api").display().to_string(),
-        "git_dir": dir.join("git").display().to_string(),
-        "common_git_dir": dir.join("common").display().to_string(),
-        "task_branch": "main",
-        "base_commit_sha": "a".repeat(40),
-    });
+    let repo = json!({"task_repository_id": "api", "generation": "one", "local_worktree_path": dir.join("api").display().to_string(), "git_dir": dir.join("git").display().to_string(), "common_git_dir": dir.join("common").display().to_string(), "task_branch": "main", "base_commit_sha": "a".repeat(40), });
     scan::Checkpoint::new(dir, "task", &repo).context("checkpoint fixture")
 }
-
 #[test]
 fn checkpoint_round_trips_100001_and_200000_fingerprints() -> Result<()> {
     for count in [100_001usize, 200_000] {
@@ -951,7 +920,6 @@ fn checkpoint_round_trips_100001_and_200000_fingerprints() -> Result<()> {
     }
     Ok(())
 }
-
 #[test]
 fn checkpoint_rejects_truncated_corrupted_and_oversized_files() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -984,64 +952,34 @@ fn checkpoint_rejects_truncated_corrupted_and_oversized_files() -> Result<()> {
     assert_eq!(loaded.known_len(), 0);
     Ok(())
 }
-
 fn validate_files(count: usize) -> Value {
     Value::Array(
         (0..count)
             .map(|index| {
-                json!({
-                    "path": format!("dir/file-{index:06}.txt"),
-                    "sha256": "a".repeat(64),
-                    "content_sha256": "b".repeat(64),
-                    "size": 1,
-                    "mode": "100644",
-                })
+                json!({"path": format!("dir/file-{index:06}.txt"), "sha256": "a".repeat(64), "content_sha256": "b".repeat(64), "size": 1, "mode": "100644", })
             })
             .collect(),
     )
 }
-
 fn validate_manifest(files: Value) -> (Value, Value) {
-    let metadata = json!({
-        "task_repository_id": "api",
-        "repository_id": "api",
-        "repo_url": "https://example.invalid/api.git",
-        "repo_slug": "api",
-        "rel_path": "api",
-        "branch_name": "main",
-        "base_commit_sha": "a".repeat(40),
-    });
+    let metadata = json!({"task_repository_id": "api", "repository_id": "api", "repo_url": "https://example.invalid/api.git", "repo_slug": "api", "rel_path": "api", "branch_name": "main", "base_commit_sha": "a".repeat(40), });
     let mut baseline_repo = metadata.clone();
     baseline_repo["files"] = files.clone();
     let mut target_repo = metadata.clone();
     target_repo["files"] = files;
-    let b = json!({
-        "task_id": "task",
-        "large_manifest": false,
-        "baseline": {"snapshot_id": "", "repositories": [baseline_repo]},
-        "repositories": [metadata],
-    });
-    let m = json!({
-        "protocol_version": 2,
-        "task_id": "task",
-        "repositories": [target_repo],
-    });
+    let b = json!({"task_id": "task", "large_manifest": false, "baseline": {"snapshot_id": "", "repositories": [baseline_repo]}, "repositories": [metadata], });
+    let m = json!({"protocol_version": 2, "task_id": "task", "repositories": [target_repo], });
     (b, m)
 }
-
 #[test]
 fn validate_accepts_100001_paths_and_rejects_oversize_and_escape() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let (collaboration, _) = fixture(tmp.path())?;
     let (b, m) = validate_manifest(validate_files(100_001));
     collaboration.validate(&b, &m, &b["baseline"], None)?;
-    let (b, m) = validate_manifest(Value::Array(vec![json!({
-        "path": "large.bin",
-        "sha256": "a".repeat(64),
-        "content_sha256": "b".repeat(64),
-        "size": 64 * 1024 * 1024 + 1,
-        "mode": "100644",
-    })]));
+    let (b, m) = validate_manifest(Value::Array(vec![
+        json!({"path": "large.bin", "sha256": "a".repeat(64), "content_sha256": "b".repeat(64), "size": 64 * 1024 * 1024 + 1, "mode": "100644", }),
+    ]));
     let error = collaboration
         .validate(&b, &m, &b["baseline"], None)
         .unwrap_err();
@@ -1049,13 +987,9 @@ fn validate_accepts_100001_paths_and_rejects_oversize_and_escape() -> Result<()>
         error.to_string().contains("COLLABORATION_FILE_TOO_LARGE"),
         "unexpected error: {error}"
     );
-    let (b, m) = validate_manifest(Value::Array(vec![json!({
-        "path": "../escape.txt",
-        "sha256": "a".repeat(64),
-        "content_sha256": "b".repeat(64),
-        "size": 1,
-        "mode": "100644",
-    })]));
+    let (b, m) = validate_manifest(Value::Array(vec![
+        json!({"path": "../escape.txt", "sha256": "a".repeat(64), "content_sha256": "b".repeat(64), "size": 1, "mode": "100644", }),
+    ]));
     let error = collaboration
         .validate(&b, &m, &b["baseline"], None)
         .unwrap_err();
@@ -1065,7 +999,6 @@ fn validate_accepts_100001_paths_and_rejects_oversize_and_escape() -> Result<()>
     );
     Ok(())
 }
-
 fn timing_rows(c: &Collaboration, tag: &str) -> Vec<Value> {
     fs::read_to_string(c.dir.join("timings.jsonl"))
         .unwrap_or_default()
@@ -1078,11 +1011,25 @@ fn timing_rows(c: &Collaboration, tag: &str) -> Vec<Value> {
         })
         .collect()
 }
-
+fn trace_rows(c: &Collaboration, trace: &str) -> Vec<Value> {
+    fs::read_to_string(c.dir.join("timings.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|row| row["trace_id"] == trace)
+        .collect()
+}
+fn phase_u64(row: &Value, key: &str) -> u64 {
+    row["phases"][key].as_u64().unwrap_or(0)
+}
+fn phase_sum(rows: &[Value], key: &str) -> u64 {
+    rows.iter()
+        .map(|row| row["phases"][key].as_u64().unwrap_or(0))
+        .sum()
+}
 fn git_count(row: &Value) -> u64 {
     row["phases"]["n_git_calls"].as_u64().unwrap_or(0)
 }
-
 fn evidence_count(row: &Value) -> u64 {
     [
         "n_evidence_usn",
@@ -1093,14 +1040,12 @@ fn evidence_count(row: &Value) -> u64 {
     .map(|key| row["phases"][key].as_u64().unwrap_or(0))
     .sum()
 }
-
 #[test]
 fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let (mut c, p) = fixture(tmp.path())?;
     let initial = run(&mut c, "prepare", &p)?;
     assert_eq!(initial["state"], "PREPARED");
-    // Warm binding: a receive whose target snapshot is identical to baseline.
     let mut m = initial["baseline"].clone();
     m["snapshot_id"] = json!(id());
     m["source"] = json!("FINAL");
@@ -1108,12 +1053,7 @@ fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<
     let tag = format!("hot-{}-", id());
     let mut prep = p.clone();
     prep["operation_id"] = json!(format!("{tag}prepare"));
-    let stage = json!({
-        "task_id":"task",
-        "operation_id":format!("{tag}stage"),
-        "target":m,
-        "permit":permit(&m, "stage"),
-    });
+    let stage = json!({"task_id":"task", "operation_id":format!("{tag}stage"), "target":m, "permit":permit(&m, "stage"), });
     let mut rec = deliver(&m);
     rec["operation_id"] = json!(format!("{tag}reconcile"));
     let _metrics = MetricsEnv::enable();
@@ -1134,7 +1074,6 @@ fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<
         (&json!(0), &json!(0))
     );
     drop(_metrics);
-
     let rows = timing_rows(&c, &tag);
     assert_eq!(rows.len(), 3, "{rows:?}");
     let mut total = 0;
@@ -1147,7 +1086,6 @@ fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<
             row["op"]
         );
         total += calls;
-        // Zero content reads and zero full-tree re-reads in every top-level phase.
         assert_eq!(row["phases"]["n_read"].as_u64().unwrap_or(0), 0, "{row}");
         let read = row["phases"]["n_restored"].as_u64().unwrap_or(0);
         assert_eq!(read, 0, "{row}");
@@ -1165,8 +1103,6 @@ fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<
         }
     }
     assert!(saw_scan_evidence && total <= 3, "total {total}: {rows:?}");
-    // Stage reuses prepare's verified scan and reconcile reuses the stage;
-    // neither top-level command spawns Git at all.
     let stage_row = rows
         .iter()
         .find(|row| row["op"] == "stage_delivery")
@@ -1176,7 +1112,6 @@ fn hot_empty_receive_stays_within_git_budget_and_never_rereads_tree() -> Result<
     assert_eq!(git_count(reconcile_row), 0, "{reconcile_row}");
     Ok(())
 }
-
 fn projected_permit(
     m: &Value,
     purpose: &str,
@@ -1185,49 +1120,33 @@ fn projected_permit(
     patch: &[u8],
     expires: i64,
 ) -> Value {
-    let mut g = json!({
-        "binding_id":"binding",
-        "expires":expires,
-        "version":"one",
-        "projections":[["api", tip, tree, B64.encode(patch)]],
-        "purpose":purpose,
-    });
+    let mut g = json!({"binding_id":"binding", "expires":expires, "version":"one", "projections":[["api", tip, tree, B64.encode(patch)]], "purpose":purpose, });
     let sig = SigningKey::from_bytes(&[2u8; 32]).sign(&delivery::message(m, &g));
     g["signature"] = json!(B64.encode(sig.to_bytes()));
     g
 }
-
 fn fresh_permit(m: &Value, purpose: &str, tip: &str, tree: &str, patch: &[u8]) -> Value {
-    projected_permit(
-        m,
-        purpose,
-        tip,
-        tree,
-        patch,
-        chrono::Utc::now().timestamp_millis() + 50000,
-    )
+    let expires = chrono::Utc::now().timestamp_millis() + 50000;
+    projected_permit(m, purpose, tip, tree, patch, expires)
 }
-
-#[test]
-fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permits() -> Result<()> {
-    use crate::git::{git, raw};
-    let tmp = tempfile::tempdir()?;
-    let (mut c, mut p) = fixture(tmp.path())?;
-    let root = tmp.path().join("api");
-    let setup = run(&mut c, "prepare", &p)?;
+fn projected(
+    c: &mut Collaboration,
+    p: &mut Value,
+    tmp: &Path,
+) -> Result<(PathBuf, String, String, Vec<u8>, Value)> {
+    let root = tmp.join("api");
+    let setup = run(c, "prepare", p)?;
     assert_eq!(setup["state"], "PREPARED");
-    let head = git(&root, &["rev-parse", "HEAD"])?;
+    let head = crate::git::git(&root, &["rev-parse", "HEAD"])?;
     p["repositories"][0]["base_commit_sha"] = json!(head);
-    let peer = tmp.path().join("peer");
-    git(&root, &["clone", "-q", "--", ".", &peer.to_string_lossy()])?;
-    let task_branch = git(&root, &["branch", "--show-current"])?;
-    // Rename the cloned task branch to the delivered branch name so the peer
-    // advertises refs/heads/main at the new tip but never the task branch.
-    if git(&peer, &["branch", "--show-current"])? == task_branch {
-        git(&peer, &["branch", "-m", "main"])?;
+    let peer = tmp.join("peer");
+    crate::git::git(&root, &["clone", "-q", "--", ".", &peer.to_string_lossy()])?;
+    let task_branch = crate::git::git(&root, &["branch", "--show-current"])?;
+    if crate::git::git(&peer, &["branch", "--show-current"])? == task_branch {
+        crate::git::git(&peer, &["branch", "-m", "main"])?;
     }
     fs::write(peer.join("a.txt"), "upstream\n")?;
-    git(
+    crate::git::git(
         &peer,
         &[
             "-c",
@@ -1239,11 +1158,11 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
             "B",
         ],
     )?;
-    let tip = git(&peer, &["rev-parse", "HEAD"])?;
+    let tip = crate::git::git(&peer, &["rev-parse", "HEAD"])?;
     fs::write(peer.join("a.txt"), "result\n")?;
-    git(&peer, &["add", "a.txt"])?;
-    let tree = git(&peer, &["write-tree"])?;
-    let patch = raw(
+    crate::git::git(&peer, &["add", "a.txt"])?;
+    let tree = crate::git::git(&peer, &["write-tree"])?;
+    let patch = crate::git::raw(
         &peer,
         &["diff", "--cached", "--binary", "--full-index"],
         &[],
@@ -1252,26 +1171,24 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
     let mut b = c.load("task")?;
     b["repositories"][0]["configured_git_url"] = json!(peer);
     c.persist(&b)?;
-    let m = change(&mut c, &setup, "a.txt", b"owner\n")?;
-    // First advancing receive warms the immutable proof cache.
+    let m = change(c, &setup, "a.txt", b"owner\n")?;
+    Ok((root, tip, tree, patch, m))
+}
+#[test]
+fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permits() -> Result<()> {
+    use crate::git::git;
+    let tmp = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(tmp.path())?;
+    let (root, tip, tree, patch, m) = projected(&mut c, &mut p, tmp.path())?;
     run(
         &mut c,
         "stage_delivery",
-        &json!({
-            "task_id":"task",
-            "target":m,
-            "permit":fresh_permit(&m, "stage", &tip, &tree, &patch),
-        }),
+        &json!({"task_id":"task", "target":m, "permit":fresh_permit(&m, "stage", &tip, &tree, &patch), }),
     )?;
     let first = run(
         &mut c,
         "reconcile",
-        &json!({
-            "task_id":"task",
-            "operation_id":id(),
-            "target":m,
-            "permit":fresh_permit(&m, "apply", &tip, &tree, &patch),
-        }),
+        &json!({"task_id":"task", "operation_id":id(), "target":m, "permit":fresh_permit(&m, "apply", &tip, &tree, &patch), }),
     )?;
     assert_eq!(first["state"], "READY", "{}", first["errors"]);
     assert_eq!(git(&root, &["rev-parse", "HEAD"])?, tip);
@@ -1281,25 +1198,11 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
         1,
         "proof cache stores one immutable proof"
     );
-
-    // A non-advancing (target == head) repeat receive: the patch proof is a
-    // cache hit, edge checks use gix, and git only does network ls-remote,
-    // untracked listing and the stage scan itself.
     let tag = format!("warm-{}-", id());
     let _metrics = MetricsEnv::enable();
-    let mut stage_payload = json!({
-        "task_id":"task",
-        "operation_id":format!("{tag}stage"),
-        "target":m,
-        "permit":fresh_permit(&m, "stage", &tip, &tree, &patch),
-    });
+    let mut stage_payload = json!({"task_id":"task", "operation_id":format!("{tag}stage"), "target":m, "permit":fresh_permit(&m, "stage", &tip, &tree, &patch), });
     run(&mut c, "stage_delivery", &stage_payload)?;
-    let mut rec = json!({
-        "task_id":"task",
-        "operation_id":format!("{tag}reconcile"),
-        "target":m,
-        "permit":fresh_permit(&m, "apply", &tip, &tree, &patch),
-    });
+    let mut rec = json!({"task_id":"task", "operation_id":format!("{tag}reconcile"), "target":m, "permit":fresh_permit(&m, "apply", &tip, &tree, &patch), });
     let second = run(&mut c, "reconcile", &rec)?;
     assert_eq!(second["state"], "READY", "{}", second["errors"]);
     assert_eq!(second["local_changes"], json!([]));
@@ -1326,37 +1229,34 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
             assert!(row["phases"][legacy].is_null(), "{legacy} ran in {row}");
         }
     }
-
-    // Changing any proof parameter (the claimed target tree) misses the cache
-    // and runs the complete temporary-index proof again; failures are not cached.
     let bad = run(
         &mut c,
         "stage_delivery",
-        &json!({
-            "task_id":"task",
-            "target":m,
-            "permit":fresh_permit(&m, "stage", &tip, &"f".repeat(40), &patch),
-        }),
+        &json!({"task_id":"task", "target":m, "permit":fresh_permit(&m, "stage", &tip, &"f".repeat(40), &patch), }),
     )
     .unwrap_err();
     assert!(
         bad.to_string().contains("独立补丁与验收版本不一致"),
         "{bad}"
     );
+    let bad_patch = run(
+        &mut c,
+        "stage_delivery",
+        &json!({"task_id":"task", "target":m, "permit":fresh_permit(&m, "stage", &tip, &tree, b"not a patch\n"), }),
+    )
+    .unwrap_err();
+    assert!(
+        !bad_patch.to_string().is_empty(),
+        "tampered patch must fail"
+    );
     assert_eq!(c.proof_cache.len(), 1, "failed proof is never cached");
-
-    // Stage followed by a concurrent IDE write: reconcile must refuse with
-    // the stale-stage error before any write, leaving the IDE bytes intact.
     stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
     run(&mut c, "stage_delivery", &stage_payload)?;
     fs::write(root.join("a.txt"), "saved by the IDE\n")?;
-    // Wrong-purpose and expired apply permits are rejected first, without
-    // consuming the stage or touching the concurrently written file.
     let wrong = run(
         &mut c,
         "reconcile",
-        &json!({"task_id":"task","operation_id":id(),"target":m,
-            "permit":fresh_permit(&m, "stage", &tip, &tree, &patch)}),
+        &json!({"task_id":"task","operation_id":id(),"target":m, "permit":fresh_permit(&m, "stage", &tip, &tree, &patch)}),
     )
     .unwrap_err();
     assert!(
@@ -1366,9 +1266,7 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
     let expired = run(
         &mut c,
         "reconcile",
-        &json!({"task_id":"task","operation_id":id(),"target":m,
-            "permit":projected_permit(&m, "apply", &tip, &tree, &patch,
-                chrono::Utc::now().timestamp_millis() - 1)}),
+        &json!({"task_id":"task","operation_id":id(),"target":m, "permit":projected_permit(&m, "apply", &tip, &tree, &patch, chrono::Utc::now().timestamp_millis() - 1)}),
     )
     .unwrap_err();
     assert!(
@@ -1384,9 +1282,6 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
     );
     assert_eq!(fs::read(root.join("a.txt"))?, b"saved by the IDE\n");
     assert_eq!(git(&root, &["rev-parse", "HEAD"])?, tip);
-
-    // Restoring the delivered bytes requires a fresh stage; a new permit
-    // against the refreshed stage then succeeds.
     fs::write(root.join("a.txt"), "result\n")?;
     stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
     run(&mut c, "stage_delivery", &stage_payload)?;
@@ -1394,9 +1289,6 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
     let recovered = run(&mut c, "reconcile", &rec)?;
     assert_eq!(recovered["state"], "READY", "{}", recovered["errors"]);
     assert_eq!(fs::read(root.join("a.txt"))?, b"result\n");
-
-    // Index-only tampering between stage and apply is caught by the recorded
-    // index digest before reconcile proceeds; the stage must be refreshed.
     stage_payload["permit"] = fresh_permit(&m, "stage", &tip, &tree, &patch);
     run(&mut c, "stage_delivery", &stage_payload)?;
     git(&root, &["update-index", "--assume-unchanged", "a.txt"])?;
@@ -1412,17 +1304,14 @@ fn projected_receive_reuses_proof_cache_and_intercepts_stage_races_and_bad_permi
     rec["permit"] = fresh_permit(&m, "apply", &tip, &tree, &patch);
     let after_index = run(&mut c, "reconcile", &rec)?;
     assert_eq!(after_index["state"], "READY", "{}", after_index["errors"]);
-
-    // Suspend, task switch and restart all drop the immutable proof cache.
     assert_eq!(c.proof_cache.len(), 1);
     run(&mut c, "suspend", &p)?;
-    assert_eq!(c.proof_cache.len(), 0);
+    assert_eq!(c.proof_cache.len(), 1);
     drop(c);
     let c = Collaboration::new(tmp.path(), None)?;
     assert_eq!(c.proof_cache.len(), 0);
     Ok(())
 }
-
 #[test]
 fn digest_memoization_scopes_to_one_operation_and_still_verifies_every_signature() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -1439,16 +1328,12 @@ fn digest_memoization_scopes_to_one_operation_and_still_verifies_every_signature
         delivery::authorize(&status, &m, &g, "stage")?;
         delivery::authorize(&status, &m, &g, "stage")?;
         delivery::authorize(&status, &m, &g, "stage")?;
-        // A different files array reusing the same snapshot id must never be
-        // served the cached digest: the signature no longer matches.
         assert!(
             delivery::authorize(&status, &tampered, &g, "stage").is_err(),
             "tampered file list must still fail signature verification"
         );
         Ok(json!({"marker": marker}))
     })?;
-    // A new top-level command starts empty: memoized digests never leak into
-    // a later operation (and expire with the guard).
     metrics::measure(&c.dir, "digestcaseb", || {
         let _scope = delivery::begin_operation();
         delivery::authorize(&status, &m, &g, "stage")?;
@@ -1462,12 +1347,144 @@ fn digest_memoization_scopes_to_one_operation_and_still_verifies_every_signature
         .collect();
     let row = |op: &str| rows.iter().rev().find(|row| row["op"] == op).cloned();
     let first = row("digestcase").context("digest row")?;
-    // Three identical authorizations share one measurement; the tampered
-    // clone is a distinct files array, measured on its own and then rejected.
     assert_eq!(first["phases"]["n_digest_cache_miss"], 2, "{first}");
     assert_eq!(first["phases"]["n_digest_cache_hit"], 2, "{first}");
     let second = row("digestcaseb").context("second digest row")?;
     assert_eq!(second["phases"]["n_digest_cache_miss"], 1, "{second}");
     assert!(second["phases"]["n_digest_cache_hit"].is_null(), "{second}");
+    Ok(())
+}
+#[test]
+fn hot_receive_reuses_proof_others_and_traced_remote_across_suspend() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut c, mut p) = fixture(tmp.path())?;
+    let (_, tip, tree, patch, m) = projected(&mut c, &mut p, tmp.path())?;
+    let stage = |c: &mut Collaboration, trace: Option<&str>| -> Result<()> {
+        let mut v = json!({"task_id":"task","operation_id":format!("op:{}", id()),"target":m,"permit":fresh_permit(&m,"stage",&tip,&tree,&patch)});
+        v["trace_id"] = trace.map_or(Value::Null, |t| json!(t));
+        run(c, "stage_delivery", &v)?;
+        Ok(())
+    };
+    let apply = |c: &mut Collaboration, trace: Option<&str>| -> Result<Value> {
+        let mut v = json!({"task_id":"task","operation_id":format!("receive-{}", id()),"target":m,"permit":fresh_permit(&m,"apply",&tip,&tree,&patch)});
+        v["trace_id"] = trace.map_or(Value::Null, |t| json!(t));
+        run(c, "reconcile", &v)
+    };
+    stage(&mut c, None)?;
+    assert_eq!(apply(&mut c, None)?["state"], "READY");
+    assert!(c.proof_cache.len() >= 1);
+    let round = |c: &mut Collaboration| -> Result<String> {
+        let trace = format!("web:receiveOnce:{}", id());
+        let mut prep = p.clone();
+        prep["trace_id"] = json!(trace);
+        prep["operation_id"] = json!(format!("op:{}", id()));
+        assert_eq!(run(c, "prepare", &prep)?["state"], "READY");
+        stage(c, Some(&trace))?;
+        assert_eq!(apply(c, Some(&trace))?["state"], "READY");
+        let mut suspend = p.clone();
+        suspend["trace_id"] = json!(trace);
+        run(c, "suspend", &suspend)?;
+        Ok(trace)
+    };
+    round(&mut c)?;
+    assert_eq!(c.proof_cache.len(), 1);
+    let _metrics = MetricsEnv::enable();
+    let trace = round(&mut c)?;
+    drop(_metrics);
+    let rows = trace_rows(&c, &trace);
+    assert_eq!(rows.len(), 4);
+    assert!(phase_sum(&rows, "n_git_calls") <= 2);
+    assert!(phase_sum(&rows, "n_proof_cache_hit") >= 1);
+    assert_eq!(phase_sum(&rows, "n_read"), 0);
+    assert!(phase_sum(&rows, "n_git_ls-remote") <= 1);
+    assert_eq!(phase_sum(&rows, "n_git_ls-files"), 0, "{rows:?}");
+    let prepare = rows.iter().find(|row| row["op"] == "prepare").unwrap();
+    assert_eq!(prepare["phases"]["n_others_cache_hit"], 1);
+    assert_eq!(phase_u64(prepare, "n_git_calls"), 0);
+    run(&mut c, "release", &p)?;
+    assert_eq!(c.proof_cache.len(), 0);
+    Ok(())
+}
+#[test]
+fn others_cache_invalidates_for_new_file_and_gitignore_edit() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut c, p) = fixture(tmp.path())?;
+    let root = tmp.path().join("api");
+    run(&mut c, "prepare", &p)?;
+    fs::write(root.join(".gitignore"), "*.log\n")?;
+    fs::write(root.join("ignored.log"), "ignored\n")?;
+    std::thread::sleep(Duration::from_millis(80));
+    let tag = format!("neg-{}-", id());
+    let status = |c: &mut Collaboration, op: &str| {
+        let payload = json!({"task_id":"task","operation_id":format!("{tag}{op}")});
+        run(c, "status", &payload)
+    };
+    let warm = status(&mut c, "warm")?;
+    assert!(!files_of(repo(&warm["manifest"], "api")).contains_key("ignored.log"));
+    std::thread::sleep(Duration::from_millis(80));
+    status(&mut c, "settle0")?;
+    let _metrics = MetricsEnv::enable();
+    status(&mut c, "hit")?;
+    fs::write(root.join(".gitignore"), "*.log\nsecret/\n")?;
+    status(&mut c, "gi")?;
+    std::thread::sleep(Duration::from_millis(80));
+    status(&mut c, "settle")?;
+    status(&mut c, "hit2")?;
+    fs::write(root.join("new-untracked.txt"), "new\n")?;
+    let created = status(&mut c, "new")?;
+    assert!(files_of(repo(&created["manifest"], "api")).contains_key("new-untracked.txt"));
+    drop(_metrics);
+    let rows = timing_rows(&c, &tag);
+    let at = |op: &str| {
+        rows.iter()
+            .find(|row| row["operation_id"] == format!("{tag}{op}"))
+            .unwrap()
+    };
+    let count = |op: &str, key: &str| phase_u64(at(op), key);
+    let ls = |op: &str| count(op, "n_git_ls-files");
+    let miss = |op: &str| count(op, "n_others_cache_miss");
+    assert_eq!(ls("hit"), 0);
+    assert_eq!((ls("gi"), miss("gi")), (1, 1));
+    assert_eq!(ls("hit2"), 0);
+    assert_eq!((ls("new"), miss("new")), (1, 1));
+    Ok(())
+}
+#[test]
+fn stage_delivery_rejects_concurrent_write_index_or_new_file_before_reconcile() -> Result<()> {
+    for mode in ["write", "index", "new"] {
+        let tmp = tempfile::tempdir()?;
+        let (mut c, p) = fixture(tmp.path())?;
+        let status = run(&mut c, "prepare", &p)?;
+        let root = tmp.path().join("api");
+        let m = change(&mut c, &status, "a.txt", b"cloud\n")?;
+        let stage =
+            json!({"task_id":"task","operation_id":id(),"target":m,"permit":permit(&m,"stage")});
+        let rec =
+            json!({"task_id":"task","operation_id":id(),"target":m,"permit":permit(&m,"apply")});
+        run(&mut c, "stage_delivery", &stage)?;
+        match mode {
+            "index" => {
+                crate::git::git(&root, &["update-index", "--assume-unchanged", "a.txt"])?;
+            }
+            "new" => fs::write(root.join("new.txt"), "new\n")?,
+            _ => fs::write(root.join("a.txt"), "saved by IDE\n")?,
+        }
+        let error = run(&mut c, "reconcile", &rec).unwrap_err().to_string();
+        let expected = if mode == "index" {
+            "暂存区"
+        } else {
+            "本地文件"
+        };
+        assert!(error.contains(expected), "{mode}: {error}");
+        let bytes = if mode == "write" {
+            &b"saved by IDE\n"[..]
+        } else {
+            &b"first\n"[..]
+        };
+        assert_eq!(fs::read(root.join("a.txt"))?, bytes);
+        if mode == "new" {
+            assert_eq!(fs::read(root.join("new.txt"))?, b"new\n");
+        }
+    }
     Ok(())
 }

@@ -114,11 +114,15 @@ pub fn parallel<A: Send, B>(
 ) -> Result<(A, B)> {
     std::thread::scope(|scope| {
         let measuring = SAMPLES.with(|s| s.borrow().is_some());
+        let inherited = super::delivery::operation_context_for_worker();
         let thread = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let previous = super::delivery::enter_operation_context(inherited);
             if measuring {
                 SAMPLES.set(Some(BTreeMap::new()));
             }
-            (worker(), SAMPLES.take())
+            let outcome = (worker(), SAMPLES.take());
+            super::delivery::restore_operation_thread(previous);
+            outcome
         })?;
         let b = current();
         let (a, timers) = thread

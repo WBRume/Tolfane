@@ -150,7 +150,125 @@ pub fn head_info(root: &Path) -> Result<GixHead> {
     head_info_inner(&open(root)?)
 }
 
+fn is_hex_oid(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !link(&m))
+}
+
+fn loose_git_dir(root: &Path) -> Option<PathBuf> {
+    let dotgit = root.join(".git");
+    let meta = fs::symlink_metadata(&dotgit).ok()?;
+    if link(&meta) {
+        return None;
+    }
+    if meta.is_dir() {
+        return Some(dotgit);
+    }
+    if !meta.is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(&dotgit).ok()?;
+    let target = text.trim().strip_prefix("gitdir:")?.trim();
+    let target = Path::new(target);
+    let target = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        root.join(target)
+    };
+    dunce::canonicalize(target).ok()
+}
+
+fn read_ref_file(dir: &Path, reference: &str) -> Option<String> {
+    let mut path = dir.to_path_buf();
+    for part in reference.split('/') {
+        path.push(part);
+    }
+    if !regular_file(&path) {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    let oid = text.trim();
+    is_hex_oid(oid).then(|| oid.to_owned())
+}
+
+fn common_git_dir(git_dir: &Path) -> Option<PathBuf> {
+    let common = fs::read_to_string(git_dir.join("commondir"))
+        .ok()
+        .and_then(|value| {
+            let value = value.trim();
+            let path = Path::new(value);
+            let path = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                git_dir.join(path)
+            };
+            dunce::canonicalize(path).ok()
+        })
+        .or_else(|| dunce::canonicalize(git_dir).ok())?;
+    Some(common)
+}
+
+/// Cheap loose-ref identity resolution used by hot scan identity checks.
+/// Returns `None` for unusual layouts (reftable, malformed repositories) so
+/// callers fall back to gix.
+pub fn head_identity_loose(root: &Path) -> Option<(String, Option<String>, PathBuf, PathBuf)> {
+    let git_dir = loose_git_dir(root)?;
+    if git_dir.join("reftable").exists() {
+        return None;
+    }
+    let head_path = git_dir.join("HEAD");
+    if !regular_file(&head_path) {
+        return None;
+    }
+    let head = fs::read_to_string(&head_path).ok()?;
+    let head = head.trim();
+    let (oid, branch) = if let Some(reference) = head.strip_prefix("ref:") {
+        let reference = reference.trim();
+        validate_ref_name(reference).ok()?;
+        let common_raw = common_git_dir(&git_dir)?;
+        let oid = read_ref_file(&git_dir, reference)
+            .or_else(|| read_ref_file(&common_raw, reference))
+            .or_else(|| {
+                let packed = fs::read_to_string(common_raw.join("packed-refs")).ok()?;
+                for line in packed.lines() {
+                    if line.starts_with('#') || line.starts_with('^') {
+                        continue;
+                    }
+                    if let Some((oid, name)) = line.split_once(' ') {
+                        if name.trim() == reference && is_hex_oid(oid) {
+                            return Some(oid.to_owned());
+                        }
+                    }
+                }
+                None
+            })?;
+        let branch = reference.strip_prefix("refs/heads/").map(str::to_owned)?;
+        (oid, Some(branch))
+    } else {
+        if !is_hex_oid(head) {
+            return None;
+        }
+        (head.to_owned(), None)
+    };
+    let git_dir = dunce::canonicalize(git_dir).ok()?;
+    let common = common_git_dir(&git_dir)?;
+    Some((oid, branch, git_dir, common))
+}
+
+fn head_oid_fast(root: &Path) -> Option<String> {
+    head_identity_loose(root).map(|(oid, _, _, _)| oid)
+}
+
 pub fn head_oid(root: &Path) -> Result<String> {
+    if let Some(oid) = head_oid_fast(root) {
+        return Ok(oid);
+    }
     let repo = open(root)?;
     Ok(head_commit_id(&repo)?.to_string())
 }

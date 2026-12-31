@@ -354,7 +354,9 @@ impl Collaboration {
                     previous["delivery_key"] = p["delivery_key"].clone()
                 }
                 self.persist(&previous)?;
-                return self.status(&previous, Some(local), false);
+                let result = self.status(&previous, Some(local), false)?;
+                self.store_binding(t, previous);
+                return Ok(result);
             }
         }
         if mapped {
@@ -395,6 +397,7 @@ impl Collaboration {
             );
             b["baseline"] = b["metadata"].clone();
             b["baseline"]["repositories"] = cut["baseline"]["repositories"].clone();
+            storage::set_baseline_ref(&mut b)?;
             let mut target = p["initial_delivery"]["target"].clone();
             let mut changed = false;
             if !p["initial_delivery"].is_null() {
@@ -426,7 +429,8 @@ impl Collaboration {
                 if !changed {
                     delivery::authorize(&b, &target, &p["permit"], "apply")?;
                     b["metadata"] = transport::metadata(&target);
-                    b["baseline"] = target.clone()
+                    b["baseline"] = target.clone();
+                    storage::set_baseline_ref(&mut b)?;
                 }
             }
             if !previous.is_null() {
@@ -448,11 +452,12 @@ impl Collaboration {
                 request["operation_id"] = json!(format!("delivery-{}", s(&target["snapshot_id"])));
                 request["target"] = target;
                 let local = b["baseline"].clone();
-                self.reconcile(&mut b, &request, Some(local))?
+                self.reconcile(&mut b, &mut request, Some(local))?
             } else {
                 self.status(&b, Some(b["baseline"].clone()), false)?
             };
             result["initial_capture"] = metrics;
+            self.store_binding(t, b);
             return Ok(result);
         }
         for (i, r) in rows.iter().enumerate() {
@@ -505,15 +510,26 @@ impl Collaboration {
             item["common_git_dir"] = info["common_git_dir"].clone();
             item["task_branch"] = json!(format!("workspace/sync/{t}/{}", rid(r)));
             create(&item, &json!({"task_id":t,"state":self.dir}))?;
+            let worktree = Path::new(s(&item["local_worktree_path"]));
+            let identity = gix_ops::repo_identity(worktree)?;
+            ensure!(
+                identity.common_git_dir == Path::new(s(&item["common_git_dir"])),
+                "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
+            );
+            item["git_dir"] = json!(identity.git_dir);
+            item["git_index_path"] = json!(identity.git_dir.join("index"));
             b["repositories"].as_array_mut().unwrap().push(item);
             self.persist(&b)?
         }
         let local = self.scan(&b, false)?;
         if b["baseline"].is_null() {
             b["baseline"] = local.clone();
+            storage::set_baseline_ref(&mut b)?;
             self.persist(&b)?
         }
-        self.status(&b, Some(local), false)
+        let result = self.status(&b, Some(local), false)?;
+        self.store_binding(t, b);
+        Ok(result)
     }
     pub(super) fn initialize(&mut self, b: &mut Value, p: &Value) -> Result<Value> {
         let op = identifier(s(&p["operation_id"]))?;
@@ -626,6 +642,7 @@ impl Collaboration {
         b.as_object_mut().unwrap().remove("stagedDelivery");
         self.detach(s(&p["task_id"]), false);
         b["baseline"] = self.scan(b, false)?;
+        storage::set_baseline_ref(&mut *b)?;
         b["initialization"]["receipt"] = json!({"task_id":p["task_id"],"operation_id":op,"binding_id":p["binding_id"],"repositories":receipt});
         self.persist(b)?;
         Ok(b["initialization"]["receipt"].clone())

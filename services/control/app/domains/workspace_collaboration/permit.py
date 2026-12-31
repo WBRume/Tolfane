@@ -49,10 +49,10 @@ _proof_lock = Lock()
 
 
 def _verified_repositories(db, snapshot):
-    root = manifest_store.read_tree_root(db, snapshot) if db is not None else None
-    permit_timing.mark("inventory")
     key = (snapshot.task_id, snapshot.content_digest)
-    if root is not None and root.get("indexed"):
+    if db is not None:
+        root = manifest_store.read_tree_root(db, snapshot)
+        permit_timing.mark("inventory")
         rows = manifest_store.repository_proofs(root)
         permit_timing.mark("parse")
         with _proof_lock:
@@ -63,6 +63,7 @@ def _verified_repositories(db, snapshot):
                 _proofs.pop(next(iter(_proofs)))
             _proofs[key] = rows
         return rows
+    permit_timing.mark("inventory")
     raw = manifest_store.verified_inventory(db, snapshot)
     with _proof_lock:
         found = _proofs.get(key)
@@ -135,12 +136,40 @@ def _input_receipt(task, state, target, user_id, request, repositories):
     return _sign(target, request.binding_id, "input", "", [], repositories)
 
 
+_TRANSIENT_REVIEW = frozenset({"pending", "delivery_checking"})
+_REVIEW_WAIT_SECONDS = 2.0
+_REVIEW_POLL_SECONDS = 0.05
+
+
 def _current_review(db, task, state, handoff, prepared, accepted_review):
     # Only accept() supplies its just-completed locked assessment. Finalizing
     # an apply permit always fetches the current remote target again.
     if accepted_review is not None and prepared is None and not handoff:
         return accepted_review
     return joint.assessment(db, task, state, issue=not handoff)
+
+
+def _settle_review(db, task, state, handoff, prepared, accepted_review, review, snapshot_id):
+    """Wait briefly while the node is still computing proof or merge trials."""
+    from . import service
+
+    if (
+        handoff
+        or accepted_review is not None
+        or not review
+        or review["status"] not in _TRANSIENT_REVIEW
+        or review["snapshot_id"] != snapshot_id
+    ):
+        return review
+    deadline = time.monotonic() + _REVIEW_WAIT_SECONDS
+    while review and review["status"] in _TRANSIENT_REVIEW and time.monotonic() < deadline:
+        time.sleep(_REVIEW_POLL_SECONDS)
+        review = _current_review(db, task, state, handoff, prepared, accepted_review)
+    if not review:
+        service._fail("DELIVERY_HELD", "Delivery requires review")
+    if review["status"] in _TRANSIENT_REVIEW and review["snapshot_id"] == snapshot_id:
+        service._fail("TASK_BUSY", "Delivery verification is still running; retry shortly")
+    return review
 
 
 def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
@@ -174,7 +203,16 @@ def issue(db, task, user_id, request, *, prepared=None, accepted_review=None):
         handoff = request.snapshot_id == state.input_snapshot_id and target["source"] == "HUMAN_HANDOFF"
         if request.snapshot_id != latest and not handoff:
             service._fail("SNAPSHOT_CHANGED", "Snapshot changed")
-        review = _current_review(db, task, state, handoff, prepared, accepted_review)
+        review = _settle_review(
+            db,
+            task,
+            state,
+            handoff,
+            prepared,
+            accepted_review,
+            _current_review(db, task, state, handoff, prepared, accepted_review),
+            request.snapshot_id,
+        )
         if joint.context(task) and joint.context(task)["running"] and not review and not handoff:
             service._fail("DELIVERY_HELD", "Awaiting the first sealed revision")
         if review and not handoff:

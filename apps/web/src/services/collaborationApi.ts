@@ -49,7 +49,6 @@ export function traceHeaders(trace?: CollaborationTrace | null): Record<string, 
 }
 
 export type CollaborationSnapshotTree = {
-  protocol_version: number
   tree_root: string
   total_entries: number
   total_bytes: number

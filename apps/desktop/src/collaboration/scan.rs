@@ -2,6 +2,7 @@ mod checkout;
 #[cfg(test)]
 pub(super) use checkpoint::Checkpoint;
 mod checkpoint;
+mod guards;
 mod usn;
 use super::{
     gix_ops,
@@ -55,9 +56,30 @@ pub fn identity(r: &Value) -> Result<()> {
 pub fn verified_head(r: &Value) -> Result<String> {
     verified_tree(r).map(|(head, _)| head)
 }
+static HEAD_TREES: LazyLock<Mutex<HashMap<(PathBuf, String), String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 fn verified_tree(r: &Value) -> Result<(String, String)> {
     let root = path(r);
     absolute(root)?;
+    if let Some((head, branch, git_dir, common)) = gix_ops::head_identity_loose(root) {
+        let expected = projection::head(r);
+        if head == expected {
+            let branch = branch.as_deref().unwrap_or("HEAD");
+            ensure!(
+                branch == r["task_branch"]
+                    && common == Path::new(s(&r["common_git_dir"]))
+                    && (r["directory_mode"] != "MAPPED" || git_dir == Path::new(s(&r["git_dir"]))),
+                "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
+            );
+            if let Some(tree) = HEAD_TREES
+                .lock()
+                .get(&(git_dir.clone(), head.clone()))
+                .cloned()
+            {
+                return Ok((head, tree));
+            }
+        }
+    }
     // Read HEAD, its tree, the symbolic branch and both Git directories
     // in-process with gix: this runs on every scan and identity check.
     let info = gix_ops::head_info(root)?;
@@ -78,6 +100,16 @@ fn verified_tree(r: &Value) -> Result<(String, String)> {
                 || info.identity.git_dir == Path::new(s(&r["git_dir"]))),
         "COLLABORATION_REPOSITORY_IDENTITY_CHANGED"
     );
+    {
+        let mut cache = HEAD_TREES.lock();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(
+            (info.identity.git_dir.clone(), head.clone()),
+            info.head_tree.clone(),
+        );
+    }
     Ok((head.clone(), info.head_tree))
 }
 
@@ -101,7 +133,7 @@ pub fn tracked(root: &Path, clean: bool) -> Result<Modes> {
     Ok(list)
 }
 
-fn index_files(root: &Path, clean: bool, include_others: bool) -> Result<Modes> {
+fn tracked_index(root: &Path, clean: bool) -> Result<Modes> {
     // The index is read directly through gix (no `git ls-files --stage`).
     // Only untracked discovery still runs the native CLI because complete
     // `.gitignore`/exclude semantics are the single native Git boundary.
@@ -128,23 +160,68 @@ fn index_files(root: &Path, clean: bool, include_others: bool) -> Result<Modes> 
         );
         index.insert(safe(&name)?.into(), (mode, oid));
     }
+    Ok(index)
+}
+fn list_others(root: &Path) -> Result<Vec<String>> {
+    let data = raw(
+        root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        &[],
+        None,
+    )?;
+    let mut names = Vec::new();
+    for name in std::str::from_utf8(&data)?.split_terminator('\0') {
+        if name.is_empty() || name.split('/').any(private) || env(name) {
+            continue;
+        }
+        safe(name)?;
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+fn index_files(root: &Path, clean: bool, include_others: bool) -> Result<Modes> {
+    let mut index = tracked_index(root, clean)?;
     if include_others {
-        let data = raw(
-            root,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-            &[],
-            None,
-        )?;
-        for name in std::str::from_utf8(&data)?.split_terminator('\0') {
-            if name.is_empty() || name.split('/').any(private) || env(name) {
-                continue;
-            }
+        for name in list_others(root)? {
             index
-                .entry(safe(name)?.into())
+                .entry(name)
                 .or_insert(("100644".into(), String::new()));
         }
     }
     Ok(index)
+}
+fn verify_link_files(root: &Path, links: &BTreeSet<String>) -> Result<()> {
+    ensure!(
+        gix_ops::config_bool(root, "core.symlinks").ok().flatten() == Some(false),
+        "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+    );
+    for name in links {
+        let f = child(root, safe(name)?)?;
+        if f.exists() {
+            ensure!(f.is_file(), "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                ensure!(
+                    f.metadata()?.nlink() == 1,
+                    "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+                )
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::AsRawHandle;
+                use windows_sys::Win32::Storage::FileSystem::*;
+                let handle = fs::File::open(f)?;
+                let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                ensure!(
+                    unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } != 0
+                        && info.nNumberOfLinks == 1,
+                    "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
+                )
+            }
+        }
+    }
+    Ok(())
 }
 fn verify_links(root: &Path, index: &Modes, links: &BTreeSet<String>) -> Result<()> {
     if !links.is_empty() || index.values().any(|(m, _)| m == "120000") {
@@ -158,35 +235,18 @@ fn verify_links(root: &Path, index: &Modes, links: &BTreeSet<String>) -> Result<
                 "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
             )
         }
-        for name in links {
-            let f = child(root, safe(name)?)?;
-            if f.exists() {
-                ensure!(f.is_file(), "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED");
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    ensure!(
-                        f.metadata()?.nlink() == 1,
-                        "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
-                    )
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::io::AsRawHandle;
-                    use windows_sys::Win32::Storage::FileSystem::*;
-                    let handle = fs::File::open(f)?;
-                    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-                    ensure!(
-                        unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) }
-                            != 0
-                            && info.nNumberOfLinks == 1,
-                        "COLLABORATION_LINK_OR_SUBMODULE_UNSUPPORTED"
-                    )
-                }
-            }
-        }
+        verify_link_files(root, links)?;
     }
     Ok(())
+}
+pub(super) fn cache_links_ok(root: &Path, cache: &Cache) -> bool {
+    if !cache.links_safe {
+        return false;
+    }
+    if cache.links.is_empty() && !cache.has_link_mode {
+        return true;
+    }
+    verify_link_files(root, &cache.links).is_ok()
 }
 pub fn observe(root: &Path, name: &str, mode: &str, objects: &mut Objects) -> Result<Value> {
     let (v, data) = sample(root, name, mode)?;
@@ -267,24 +327,135 @@ fn sample_path(path: &Path, name: &str, mode: &str) -> Result<(Value, Vec<u8>)> 
     let v = file(name, mode, &data)?;
     Ok((v, data))
 }
+#[derive(Clone, PartialEq, Eq)]
+struct FileFingerprint {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    sha256: String,
+}
+/// Complete untracked-file snapshot captured from one successful
+/// `git ls-files --others --exclude-standard -z`, bracketed by watcher events
+/// and repository/index/ignore/directory metadata. Any mismatch forces the
+/// real Git enumeration again.
+struct OthersSnapshot {
+    head: String,
+    index_path: PathBuf,
+    index: FileFingerprint,
+    ignores: BTreeMap<PathBuf, Option<String>>,
+    watch_seq: u64,
+}
 #[derive(Default)]
 pub(super) struct Cache {
     stamps: BTreeMap<String, Stamp>,
     files: BTreeMap<String, Value>,
     ready: bool,
     sealed: bool,
+    links_safe: bool,
+    links: BTreeSet<String>,
+    has_link_mode: bool,
+    others: Option<Arc<OthersSnapshot>>,
 }
 #[derive(Default)]
 pub struct Index {
     cache: HashMap<String, Cache>,
     links: HashMap<String, (String, BTreeSet<String>)>,
     watch: HashMap<String, notify::RecommendedWatcher>,
+    watch_seq: HashMap<String, Arc<std::sync::atomic::AtomicU64>>,
+    probe: HashMap<String, Arc<std::sync::atomic::AtomicU64>>,
+    fingerprints: Mutex<HashMap<PathBuf, (metadata::Stamp, FileFingerprint)>>,
     dirty: Arc<Mutex<HashMap<String, BTreeSet<String>>>>,
     epochs: HashMap<String, u64>,
     epoch_seq: u64,
     usn: HashMap<String, usn::Tracker>,
     pub metrics: Vec<Value>,
     pub app: Option<tauri::AppHandle>,
+}
+fn stable_file_sha256(path: &Path) -> Option<String> {
+    let before = fs::metadata(path).ok()?;
+    if !before.is_file() {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let after = fs::metadata(path).ok()?;
+    if !after.is_file()
+        || after.len() != before.len()
+        || bytes.len() as u64 != before.len()
+        || after.modified().ok() != before.modified().ok()
+    {
+        return None;
+    }
+    Some(sha(&bytes))
+}
+fn file_fingerprint(path: &Path) -> Option<FileFingerprint> {
+    let before = fs::metadata(path).ok()?;
+    if !before.is_file() {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let after = fs::metadata(path).ok()?;
+    if !after.is_file()
+        || after.len() != before.len()
+        || bytes.len() as u64 != before.len()
+        || after.modified().ok() != before.modified().ok()
+    {
+        return None;
+    }
+    Some(FileFingerprint {
+        len: before.len(),
+        modified: before.modified().ok(),
+        sha256: sha(&bytes),
+    })
+}
+fn ignore_paths<'a>(
+    root: &Path,
+    git_dir: &Path,
+    names: impl Iterator<Item = &'a str>,
+) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    paths.insert(root.join(".gitignore"));
+    paths.insert(git_dir.join("info").join("exclude"));
+    for name in names {
+        if name == ".gitignore" || name.ends_with("/.gitignore") {
+            paths.insert(root.join(name));
+        }
+    }
+    paths
+}
+fn ignore_fingerprints(paths: impl Iterator<Item = PathBuf>) -> BTreeMap<PathBuf, Option<String>> {
+    paths
+        .map(|path| {
+            let value = stable_file_sha256(&path);
+            (path, value)
+        })
+        .collect()
+}
+pub(super) fn repository_paths(r: &Value, root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let stored_index = r["git_index_path"]
+        .as_str()
+        .filter(|value| !value.is_empty());
+    let stored_git_dir = r["git_dir"].as_str().filter(|value| !value.is_empty());
+    if let (Some(index), Some(git_dir)) = (stored_index, stored_git_dir) {
+        return Ok((PathBuf::from(index), PathBuf::from(git_dir)));
+    }
+    let identity = gix_ops::repo_identity(root)?;
+    let git_dir = stored_git_dir
+        .map(PathBuf::from)
+        .unwrap_or(identity.git_dir);
+    let index = stored_index
+        .map(PathBuf::from)
+        .unwrap_or_else(|| git_dir.join("index"));
+    Ok((index, git_dir))
+}
+struct OthersPre {
+    seq: u64,
+    head: Option<String>,
+    index: Option<FileFingerprint>,
+    ignores: BTreeMap<PathBuf, Option<String>>,
+}
+struct Collected {
+    list: Modes,
+    stamps: BTreeMap<String, Stamp>,
+    snapshot: Option<Arc<OthersSnapshot>>,
 }
 impl Index {
     #[cfg(test)]
@@ -297,12 +468,14 @@ impl Index {
     pub fn close(&mut self, t: &str, retain: bool) {
         let prefix = format!("{t}:");
         self.links.retain(|k, _| !k.starts_with(&prefix));
-        self.watch.retain(|k, _| !k.starts_with(&prefix));
-        self.dirty.lock().retain(|k, _| !k.starts_with(&prefix));
         self.epochs.retain(|k, _| !k.starts_with(&prefix));
-        self.usn.retain(|k, _| !k.starts_with(&prefix));
         if !retain {
-            self.cache.retain(|k, _| !k.starts_with(&prefix))
+            self.watch.retain(|k, _| !k.starts_with(&prefix));
+            self.watch_seq.retain(|k, _| !k.starts_with(&prefix));
+            self.probe.retain(|k, _| !k.starts_with(&prefix));
+            self.dirty.lock().retain(|k, _| !k.starts_with(&prefix));
+            self.usn.retain(|k, _| !k.starts_with(&prefix));
+            self.cache.retain(|k, _| !k.starts_with(&prefix));
         }
     }
 
@@ -314,10 +487,49 @@ impl Index {
     pub fn scan_cached(&self, key: &str) -> bool {
         self.cache.get(key).is_some_and(|c| c.ready)
     }
+    /// Cached content fingerprint validated by a reliable file metadata
+    /// stamp (size + NTFS write/change/created time + file id). Any external
+    /// write or replacement changes the stamp and forces a fresh hash.
+    fn cached_fingerprint(&self, path: &Path) -> Option<FileFingerprint> {
+        let stamp = metadata::file_stamp(path).filter(|s| s.reliable());
+        if let Some(stamp) = &stamp {
+            if let Some((prior, value)) = self.fingerprints.lock().get(path) {
+                if prior == stamp {
+                    return Some(value.clone());
+                }
+            }
+        }
+        let value = file_fingerprint(path)?;
+        if let Some(stamp) = stamp {
+            if metadata::file_stamp(path).as_ref() == Some(&stamp) {
+                let mut cache = self.fingerprints.lock();
+                if cache.len() >= 256 {
+                    cache.clear();
+                }
+                cache.insert(path.to_path_buf(), (stamp, value.clone()));
+            }
+        }
+        Some(value)
+    }
+    fn others_still_matches(
+        &self,
+        key: &str,
+        root: &Path,
+        cache: &Cache,
+        head: Option<&str>,
+    ) -> bool {
+        if !cache.links_safe || !cache_links_ok(root, cache) {
+            return false;
+        }
+        let Some(snapshot) = &cache.others else {
+            return false;
+        };
+        guards::snapshot_matches(self, key, root, snapshot, head)
+    }
 
     /// Verify that the cached scan still describes the live physical state
-    /// using only metadata: repository HEAD unchanged and every cached path
-    /// has an identical NTFS/stat stamp. Never re-reads file contents.
+    /// using the ordered watcher barrier, index content, ignore files and
+    /// link checks. The caller has just resolved HEAD and passes it in.
     pub fn scan_fresh(&self, key: &str, epoch: u64, head: &str, root: &Path) -> Result<bool> {
         if epoch == 0 || self.scan_epoch(key) != epoch {
             return Ok(false);
@@ -325,21 +537,18 @@ impl Index {
         let Some(cache) = self.cache.get(key).filter(|c| c.ready) else {
             return Ok(false);
         };
-        if gix_ops::head_oid(root)? != head {
-            return Ok(false);
-        }
-        Ok(inventory(root, cache.stamps.keys())? == cache.stamps)
+        Ok(self.others_still_matches(key, root, cache, Some(head)))
     }
 
-    /// Freshness of stage-time observations for reconcile: only the stamps
-    /// of paths captured by the scan are compared, so a changed, deleted or
-    /// replaced file is detected without re-reading any content. New untracked
-    /// files are left to the live write guards and the next scan.
-    pub fn cache_stamps_match(&self, key: &str, root: &Path) -> Result<bool> {
+    /// Freshness of stage-time observations for reconcile: cached snapshot
+    /// guards (ordered watcher barrier, index/HEAD/ignore stamps and link
+    /// checks) must still match the live state so a concurrent write, new
+    /// file or index/ignore change is rejected before any write.
+    pub fn cache_stamps_match(&self, key: &str, root: &Path, head: Option<&str>) -> Result<bool> {
         let Some(cache) = self.cache.get(key).filter(|c| c.ready) else {
             return Ok(false);
         };
-        Ok(inventory(root, cache.stamps.keys())? == cache.stamps)
+        Ok(self.others_still_matches(key, root, cache, head))
     }
     fn watch(&mut self, t: &str, key: &str, root: &Path) {
         if self.watch.contains_key(key) {
@@ -350,43 +559,78 @@ impl Index {
         let dirty = self.dirty.clone();
         let k = key.to_owned();
         let dir = root.to_owned();
+        let seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let callback_seq = seq.clone();
+        let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let callback_seen = seen.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let mut changes = dirty.lock();
             let rows = changes.entry(k.clone()).or_default();
             let mut hit = false;
+            let mut relevant = false;
             if let Ok(e) = event {
-                if e.need_rescan() {
-                    rows.insert("*".into());
-                    hit = true;
-                } else if e.kind.is_access() {
-                    return;
-                }
-                for path in e.paths {
+                let mut probe = 0u64;
+                for path in &e.paths {
                     let Ok(rel) = path.strip_prefix(&dir) else {
                         continue;
                     };
-                    let name = rel.to_string_lossy().replace('\\', "/");
-                    if name.split('/').any(private) {
-                        let control = name.to_ascii_lowercase();
-                        if !matches!(
-                            control.as_str(),
-                            ".git/index"
-                                | ".git/head"
-                                | ".git/config"
-                                | ".git/config.worktree"
-                                | ".git/info/attributes"
-                        ) {
-                            continue;
+                    let name = rel.to_string_lossy();
+                    if let Some(rest) = name.strip_prefix(guards::PROBE_PREFIX) {
+                        if !rest.contains('/') && !rest.contains('\\') {
+                            if let Ok(id) = rest.parse::<u64>() {
+                                probe = probe.max(id);
+                            }
                         }
-                        rows.insert(control);
-                    } else {
-                        rows.insert(name);
                     }
-                    hit = true
+                }
+                if probe != 0 {
+                    callback_seen.fetch_max(probe, Ordering::Release);
+                }
+                let ignored_access = e.kind.is_access() && !e.need_rescan();
+                if !ignored_access {
+                    if e.need_rescan() {
+                        rows.insert("*".into());
+                        hit = true;
+                        relevant = true;
+                    }
+                    for path in e.paths {
+                        let Ok(rel) = path.strip_prefix(&dir) else {
+                            continue;
+                        };
+                        let name = rel.to_string_lossy().replace('\\', "/");
+                        if let Some(rest) = name.strip_prefix(guards::PROBE_PREFIX) {
+                            if !rest.contains('/') {
+                                continue;
+                            }
+                        }
+                        if name.split('/').any(private) {
+                            let control = name.to_ascii_lowercase();
+                            if !matches!(
+                                control.as_str(),
+                                ".git/index"
+                                    | ".git/head"
+                                    | ".git/config"
+                                    | ".git/config.worktree"
+                                    | ".git/info/attributes"
+                                    | ".git/info/exclude"
+                            ) {
+                                continue;
+                            }
+                            rows.insert(control);
+                        } else {
+                            rows.insert(name);
+                        }
+                        hit = true;
+                        relevant = true;
+                    }
                 }
             } else {
                 rows.insert("*".into());
-                hit = true
+                hit = true;
+                relevant = true;
+            }
+            if relevant {
+                callback_seq.fetch_add(1, Ordering::Release);
             }
             drop(changes);
             if hit {
@@ -402,6 +646,8 @@ impl Index {
         if let Ok(mut w) = watcher {
             if w.watch(root, RecursiveMode::Recursive).is_ok() {
                 self.watch.insert(key.into(), w);
+                self.watch_seq.insert(key.into(), seq);
+                self.probe.insert(key.into(), seen);
             }
         }
     }
@@ -434,29 +680,13 @@ impl Index {
                 .usn
                 .remove(&key)
                 .unwrap_or_else(|| usn::Tracker::new(objects.directory(), t, r));
-            let index = self.cache.entry(key.clone()).or_default();
-            // A tree ID fixes all placeholder types. Only the paths are cached:
-            // HEAD, index, ignore rules, link count and NTFS stamps stay live.
-            let entry = self.links.entry(key.clone()).or_default();
-            let (_, (list, stamps)) = metrics::parallel(
-                || {
-                    let (_, tree) = verified_tree(r)?;
-                    if entry.0 != tree {
-                        let links = git_links(root, &tree)?;
-                        *entry = (tree, links);
-                    }
-                    Ok(())
-                },
-                || collect_paths(root, clean, index),
-            )?;
-            verify_links(root, &list, &entry.1)?;
-            metrics::count("n_files", list.len() as u64);
             // Evidence classification. USN only contributes extra dirty
             // hints (or forces a full content verification when incomplete);
             // every scan still enumerates paths and verifies stamps below.
             let evidence = if clean {
                 usn::Evidence::FullRescan("checkout".into())
             } else {
+                let _t = metrics::phase("usn_observe");
                 tracker.observe(root)
             };
             let evidence_label = match &evidence {
@@ -466,7 +696,7 @@ impl Index {
             };
             let mut full_hint = false;
             let mut dir_hints: Vec<String> = Vec::new();
-            match evidence {
+            match &evidence {
                 usn::Evidence::Usn(delta) => {
                     metrics::count("n_evidence_usn", 1);
                     metrics::count("n_usn_changed_paths", delta.changed_paths.len() as u64);
@@ -499,6 +729,119 @@ impl Index {
                     }
                 }
             }
+            let watch_active = self.watch.contains_key(&key);
+            let watch_counter = self.watch_seq.get(&key).cloned();
+            let probe_counter = self.probe.get(&key).cloned();
+            let watch_seq_now = watch_counter.as_ref().map(|c| c.load(Ordering::Acquire));
+            let dirty_empty = dirty.is_empty();
+            let evidence_safe = match &evidence {
+                usn::Evidence::Usn(delta) => delta.complete && delta.changed_paths.is_empty(),
+                usn::Evidence::Notify(_) => true,
+                usn::Evidence::FullRescan(_) => false,
+            };
+            if !clean
+                && !force
+                && evidence_safe
+                && watch_active
+                && dirty_empty
+                && watch_seq_now.is_some()
+                && self
+                    .cache
+                    .get(&key)
+                    .is_some_and(|c| c.ready && c.links_safe && c.others.is_some())
+            {
+                let (head, _) = verified_tree(r)?;
+                let snapshot_ok = self.cache.get(&key).is_some_and(|cache| {
+                    cache_links_ok(root, cache)
+                        && cache.others.as_ref().is_some_and(|snapshot| {
+                            snapshot.head == head
+                                && guards::snapshot_matches(self, &key, root, snapshot, Some(&head))
+                        })
+                });
+                if snapshot_ok {
+                    let cache = &self.cache[&key];
+                    let files = &cache.files;
+                    let mut bytes_total = 0u64;
+                    let mut rows = Vec::with_capacity(files.len());
+                    for value in files.values() {
+                        bytes_total += value["size"].as_u64().unwrap_or(0);
+                        rows.push(value.clone());
+                    }
+                    total += bytes_total;
+                    ensure!(
+                        b["large_manifest"] == true || total <= 512 * 1024 * 1024,
+                        "COLLABORATION_SNAPSHOT_LIMIT"
+                    );
+                    let mut snapshot = json!({});
+                    snapshot["files"] = Value::Array(rows);
+                    for field in REPO_FIELDS {
+                        snapshot[field] = r[field].clone();
+                    }
+                    repos.push(snapshot);
+                    metrics::count("n_scan_snapshot_reused", 1);
+                    metrics::count("n_others_cache_hit", 1);
+                    metrics::count("n_files", files.len() as u64);
+                    self.metrics.push(json!({"task_repository_id":rid(r),"kind":"cached","evidence":evidence_label,"full_inventory":false,"paths_checked":0,"restored":0,"files_read":0,"bytes_read":0,"new_blobs":0,"new_blob_bytes":0,"files_reused":files.len(),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":0}));
+                    tracker.persist();
+                    self.usn.insert(key.clone(), tracker);
+                    self.epoch_seq += 1;
+                    let epoch = self.epoch_seq;
+                    self.epochs.insert(key.clone(), epoch);
+                    continue;
+                }
+            }
+            let pre_barrier =
+                !watch_active || guards::probe_barrier(watch_active, probe_counter.as_ref(), root);
+            let index = self.cache.entry(key.clone()).or_default();
+            // A tree ID fixes all placeholder types. Only the paths are cached:
+            // HEAD, index, ignore rules, link count and NTFS stamps stay live.
+            let entry = self.links.entry(key.clone()).or_default();
+            let watch_arg = if watch_active {
+                watch_counter.clone()
+            } else {
+                None
+            };
+            let cache_ref: &Cache = &*index;
+            let collect_watch = watch_arg.clone();
+            let (_, mut collected) = metrics::parallel(
+                || {
+                    let _t = metrics::phase("verified_tree");
+                    let (_, tree) = verified_tree(r)?;
+                    if entry.0 != tree {
+                        let _s = metrics::phase("git_links");
+                        let links = git_links(root, &tree)?;
+                        *entry = (tree, links);
+                    }
+                    Ok(())
+                },
+                || {
+                    let _t = metrics::phase("collect_paths");
+                    collect_paths(root, r, clean, cache_ref, force, collect_watch.as_ref())
+                },
+            )?;
+            if collected.snapshot.is_some() {
+                let post_barrier = !watch_active
+                    || guards::probe_barrier(watch_active, probe_counter.as_ref(), root);
+                let seq_ok = collected.snapshot.as_ref().is_some_and(|snapshot| {
+                    self.watch_seq
+                        .get(&key)
+                        .is_some_and(|c| c.load(Ordering::Acquire) == snapshot.watch_seq)
+                        && self.dirty.lock().get(&key).is_none_or(BTreeSet::is_empty)
+                });
+                if !pre_barrier || !post_barrier || !seq_ok {
+                    collected.snapshot = None;
+                }
+            }
+            if !clean {
+                metrics::count("n_others_cache_miss", 1);
+            }
+            let list = collected.list;
+            let stamps = collected.stamps;
+            let others_snapshot = collected.snapshot;
+            verify_links(root, &list, &entry.1)?;
+            let has_link_mode = list.values().any(|(mode, _)| mode == "120000");
+            let links_snapshot = entry.1.clone();
+            metrics::count("n_files", list.len() as u64);
             let content_timer = metrics::phase("content");
             let mut files = BTreeMap::new();
             let mut new = 0;
@@ -632,30 +975,46 @@ impl Index {
             };
             self.metrics.push(json!({"task_repository_id":rid(r),"kind":kind,"evidence":evidence_label,"full_inventory":if clean{!hit}else{!index.ready||force||full_hint},"paths_checked":count,"restored":restored,"files_read":new,"bytes_read":bytes,"new_blobs":new,"new_blob_bytes":bytes,"files_reused":files.len().saturating_sub(new),"cas_bytes_read":0,"elapsed_ms":started.elapsed().as_millis(),"forced_content_checks":u8::from(force)}));
             let mut snapshot = json!({});
-            snapshot["files"] = Value::Array(files.values().cloned().collect());
-            for key in REPO_FIELDS {
-                snapshot[key] = r[key].clone()
+            {
+                let _t = metrics::phase("snapshot_build");
+                snapshot["files"] = Value::Array(files.values().cloned().collect());
+                for key in REPO_FIELDS {
+                    snapshot[key] = r[key].clone()
+                }
             }
             repos.push(snapshot);
-            *index = Cache {
-                files,
-                stamps,
-                ready: true,
-                sealed: clean,
-            };
+            {
+                let _t = metrics::phase("cache_replace");
+                *index = Cache {
+                    files,
+                    stamps,
+                    ready: true,
+                    sealed: clean,
+                    links_safe: true,
+                    links: links_snapshot,
+                    has_link_mode,
+                    others: if clean { None } else { others_snapshot },
+                };
+            }
             if !clean && (needs_save || count == list.len() && count > 0) {
                 if let Some(cp) = checkpoint {
                     let _span = metrics::phase("checkpoint");
                     cp.save(index)
                 }
             }
-            tracker.persist();
+            {
+                let _t = metrics::phase("tracker_persist");
+                tracker.persist();
+            }
             self.usn.insert(key.clone(), tracker);
             self.epoch_seq += 1;
             let epoch = self.epoch_seq;
             self.epochs.insert(key.clone(), epoch);
         }
-        objects.flush()?;
+        {
+            let _t = metrics::phase("objects_flush");
+            objects.flush()?;
+        }
         m["repositories"] = Value::Array(repos);
         m["source"] = json!(if clean { "INITIAL" } else { "HUMAN_HANDOFF" });
         Ok(m)
@@ -663,42 +1022,119 @@ impl Index {
 }
 type Modes = BTreeMap<String, (String, String)>;
 type Commit = (BTreeMap<String, Value>, usize, u64, bool);
+fn validate_case(list: &Modes) -> Result<()> {
+    let mut folded = BTreeSet::new();
+    for name in list.keys() {
+        ensure!(
+            folded.insert(name.to_lowercase()),
+            "COLLABORATION_CASE_COLLISION"
+        )
+    }
+    Ok(())
+}
+fn read_with_others(root: &Path) -> Result<(Modes, Vec<String>)> {
+    let mut list = tracked_index(root, false)?;
+    let names = list_others(root)?;
+    for name in &names {
+        list.entry(name.clone())
+            .or_insert(("100644".into(), String::new()));
+    }
+    Ok((list, names))
+}
 fn collect_paths(
     root: &Path,
+    r: &Value,
     clean: bool,
     cache: &Cache,
-) -> Result<(Modes, BTreeMap<String, Stamp>)> {
-    let names = || {
-        let _timer = metrics::phase("git_list");
-        let list = index_files(root, clean, !clean)?;
-        let mut folded = BTreeSet::new();
-        for name in list.keys() {
-            ensure!(
-                folded.insert(name.to_lowercase()),
-                "COLLABORATION_CASE_COLLISION"
-            )
-        }
-        Ok(list)
-    };
-    if clean || !cache.ready || cache.files.len() < 1024 {
-        let list = names()?;
+    _force: bool,
+    watch: Option<&Arc<std::sync::atomic::AtomicU64>>,
+) -> Result<Collected> {
+    if clean {
+        let list = index_files(root, true, false)?;
         let _timer = metrics::phase("inventory");
         let stamps = inventory(root, list.keys())?;
-        return Ok((list, stamps));
+        return Ok(Collected {
+            list,
+            stamps,
+            snapshot: None,
+        });
     }
-    // Previous keys only schedule directory reads. Git is still authoritative
-    // for deletions, new paths, ignore rules, modes and unmerged entries.
-    let (list, mut stamps) = metrics::parallel(names, || {
-        let _timer = metrics::phase("inventory");
-        inventory(root, cache.files.keys())
-    })?;
-    let _timer = metrics::phase("inventory");
-    stamps.retain(|k, _| list.contains_key(k));
-    stamps.extend(inventory(
-        root,
-        list.keys().filter(|k| !cache.files.contains_key(*k)),
-    )?);
-    Ok((list, stamps))
+    let (index_path, git_dir) = repository_paths(r, root)?;
+    let pre = watch.map(|handle| OthersPre {
+        seq: handle.load(Ordering::Acquire),
+        head: gix_ops::head_oid(root).ok(),
+        index: file_fingerprint(&index_path),
+        ignores: ignore_fingerprints(
+            ignore_paths(root, &git_dir, cache.files.keys().map(String::as_str)).into_iter(),
+        ),
+    });
+    let (list, _names, stamps) = if !cache.ready || cache.files.len() < 1024 {
+        let _git_list = metrics::phase("git_list");
+        let (list, names) = read_with_others(root)?;
+        validate_case(&list)?;
+        let _inventory = metrics::phase("inventory");
+        let stamps = inventory(root, list.keys())?;
+        (list, names, stamps)
+    } else {
+        // Previous keys only schedule directory reads. Git is still
+        // authoritative for deletions, new paths, ignore rules, modes and
+        // unmerged entries whenever the snapshot is not proven current.
+        let read = || {
+            let _git_list = metrics::phase("git_list");
+            let (list, names) = read_with_others(root)?;
+            validate_case(&list)?;
+            Ok((list, names))
+        };
+        let ((list, names), mut stamps) = metrics::parallel(read, || {
+            let _inventory = metrics::phase("inventory");
+            inventory(root, cache.files.keys())
+        })?;
+        let _inventory = metrics::phase("inventory");
+        stamps.retain(|k, _| list.contains_key(k));
+        stamps.extend(inventory(
+            root,
+            list.keys().filter(|k| !cache.files.contains_key(*k)),
+        )?);
+        (list, names, stamps)
+    };
+    let snapshot = match (watch, pre) {
+        (Some(handle), Some(pre)) => {
+            let seq = handle.load(Ordering::Acquire);
+            let head = gix_ops::head_oid(root).ok();
+            let index = file_fingerprint(&index_path);
+            let ignores = ignore_fingerprints(
+                ignore_paths(root, &git_dir, list.keys().map(String::as_str)).into_iter(),
+            );
+            let stable = seq == pre.seq
+                && head == pre.head
+                && index == pre.index
+                && pre
+                    .ignores
+                    .iter()
+                    .all(|(path, hash)| ignores.get(path) == Some(hash));
+            if stable {
+                if let (Some(head), Some(index)) = (head, index) {
+                    Some(Arc::new(OthersSnapshot {
+                        head,
+                        index_path: index_path.clone(),
+                        index,
+                        ignores,
+                        watch_seq: seq,
+                    }))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    Ok(Collected {
+        list,
+        stamps,
+        snapshot,
+    })
 }
 
 fn verify_clean(root: &Path, list: &Modes) -> Result<()> {

@@ -111,70 +111,90 @@ impl Collaboration {
         let mut ids = BTreeSet::new();
         let mut total = 0u64;
         let mut changed = vec![];
-        for r in arr(&m["repositories"]) {
-            let bound = repo(b, rid(r));
-            ensure!(
-                bound.is_object()
-                    && ids.insert(rid(r))
-                    && ["repository_id", "rel_path", "branch_name"]
-                        .iter()
-                        .all(|k| bound[k] == r[k])
-                    && (bound["base_commit_sha"] == r["base_commit_sha"]
-                        || grant.is_some_and(|g| {
-                            m["workspace_revision"].as_u64()
-                                > baseline["workspace_revision"].as_u64()
-                                && arr(&g["projections"])
-                                    .iter()
-                                    .any(|row| row[0] == rid(r) && row[1] == r["base_commit_sha"])
-                        })),
-                "COLLABORATION_REPOSITORY_SET_MISMATCH"
-            );
-            let mut names = BTreeSet::new();
-            let previous = files_of(repo(base, rid(r)));
-            let mut index = None;
-            ensure!(r["files"].is_array(), "COLLABORATION_SNAPSHOT_LIMIT");
-            for f in arr(&r["files"]) {
-                let name = scan::safe(s(&f["path"]))?;
+        {
+            let mut safe_paths = self.validated_paths.lock();
+            for r in arr(&m["repositories"]) {
+                let bound = repo(b, rid(r));
                 ensure!(
-                    names.insert(if cfg!(windows) {
-                        name.to_lowercase()
+                    bound.is_object()
+                        && ids.insert(rid(r))
+                        && ["repository_id", "rel_path", "branch_name"]
+                            .iter()
+                            .all(|k| bound[k] == r[k])
+                        && (bound["base_commit_sha"] == r["base_commit_sha"]
+                            || grant.is_some_and(|g| {
+                                m["workspace_revision"].as_u64()
+                                    > baseline["workspace_revision"].as_u64()
+                                    && arr(&g["projections"]).iter().any(|row| {
+                                        row[0] == rid(r) && row[1] == r["base_commit_sha"]
+                                    })
+                            })),
+                    "COLLABORATION_REPOSITORY_SET_MISMATCH"
+                );
+                let mut names: HashSet<std::borrow::Cow<'_, str>> = HashSet::new();
+                let previous_repo = repo(base, rid(r));
+                let unchanged = transport::files_eq(previous_repo, r);
+                let previous = if unchanged {
+                    BTreeMap::new()
+                } else {
+                    files_of(previous_repo)
+                };
+                let mut index = None;
+                ensure!(r["files"].is_array(), "COLLABORATION_SNAPSHOT_LIMIT");
+                for f in arr(&r["files"]) {
+                    let raw = s(&f["path"]);
+                    let name = if safe_paths.contains(raw) {
+                        raw
                     } else {
-                        name.into()
-                    }) && matches!(s(&f["mode"]), "100644" | "100755" | "120000"),
-                    "INVALID_COLLABORATION_FILE"
-                );
-                objects::digest(s(&f["sha256"]))?;
-                objects::digest(s(&f["content_sha256"]))?;
-                total += f["size"]
-                    .as_u64()
-                    .filter(|x| *x <= 67108864)
-                    .context("COLLABORATION_FILE_TOO_LARGE")?;
-                ensure!(
-                    b["large_manifest"] == true || total <= 512 * 1024 * 1024,
-                    "COLLABORATION_SNAPSHOT_LIMIT"
-                );
-                if !previous.get(name).is_some_and(|v| same(v, f)) {
-                    if index.is_none() {
-                        index = Some(scan::tracked(path(bound), false)?)
+                        let checked = scan::safe(raw)?;
+                        if safe_paths.len() < 200_000 {
+                            safe_paths.insert(checked.to_owned());
+                        }
+                        checked
+                    };
+                    let key = if cfg!(windows) && name.chars().any(char::is_uppercase) {
+                        std::borrow::Cow::Owned(name.to_lowercase())
+                    } else {
+                        std::borrow::Cow::Borrowed(name)
+                    };
+                    ensure!(
+                        names.insert(key)
+                            && matches!(s(&f["mode"]), "100644" | "100755" | "120000"),
+                        "INVALID_COLLABORATION_FILE"
+                    );
+                    objects::digest(s(&f["sha256"]))?;
+                    objects::digest(s(&f["content_sha256"]))?;
+                    total += f["size"]
+                        .as_u64()
+                        .filter(|x| *x <= 67108864)
+                        .context("COLLABORATION_FILE_TOO_LARGE")?;
+                    ensure!(
+                        b["large_manifest"] == true || total <= 512 * 1024 * 1024,
+                        "COLLABORATION_SNAPSHOT_LIMIT"
+                    );
+                    if !unchanged && !previous.get(name).is_some_and(|v| same(v, f)) {
+                        if index.is_none() {
+                            index = Some(scan::tracked(path(bound), false)?)
+                        }
+                        let entry = index.as_ref().unwrap().get(name);
+                        ensure!(
+                            !scan::env(name) || entry.is_some(),
+                            "COLLABORATION_PRIVATE_FILE"
+                        );
+                        ensure!(
+                            (f["mode"] == "120000") == entry.is_some_and(|x| x.0 == "120000"),
+                            "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
+                        );
+                        changed.push(f.clone());
                     }
-                    let entry = index.as_ref().unwrap().get(name);
-                    ensure!(
-                        !scan::env(name) || entry.is_some(),
-                        "COLLABORATION_PRIVATE_FILE"
-                    );
-                    ensure!(
-                        (f["mode"] == "120000") == entry.is_some_and(|x| x.0 == "120000"),
-                        "COLLABORATION_PLACEHOLDER_TYPE_CHANGED"
-                    );
-                    changed.push(f.clone());
                 }
-            }
-            for name in &names {
-                for (i, _) in name.match_indices('/') {
-                    ensure!(
-                        !names.contains(&name[..i]),
-                        "COLLABORATION_MANIFEST_PATH_COLLISION"
-                    )
+                for name in &names {
+                    for (i, _) in name.match_indices('/') {
+                        ensure!(
+                            !names.contains(&name[..i]),
+                            "COLLABORATION_MANIFEST_PATH_COLLISION"
+                        )
+                    }
                 }
             }
         }
@@ -201,10 +221,11 @@ impl Collaboration {
             // Identical physical inputs imply an empty transformation even
             // with drafts. A file/directory or case collision still needs the
             // ordinary planner. The owner read under the Git lock is separate.
+            let physical_repo = repo(physical, key);
             if b["applied"].as_object().is_none_or(|a| a.is_empty())
                 && b["resolutions"].is_null()
-                && repo(physical, key)["files"] == r["files"]
-                && paths(&files_of(repo(local, key)), &cloud).is_empty()
+                && transport::files_eq(physical_repo, r)
+                && transport::files_eq(repo(local, key), r)
             {
                 metrics::count("n_unchanged_repos", 1);
                 continue;
@@ -371,21 +392,32 @@ impl Collaboration {
     pub(super) fn reconcile(
         &mut self,
         b: &mut Value,
-        p: &Value,
+        p: &mut Value,
         initial: Option<Value>,
     ) -> Result<Value> {
-        let m = &p["target"];
+        let target = std::mem::replace(&mut p["target"], Value::Null);
+        let m = &target;
         let preview = p["preview"] == true;
         let writing = !preview || p["progressive"] == true;
         // Prepare read-only views while Git checks the live branch and
         // directory. Nothing is published unless both verifications succeed.
-        let baseline = || projection::materialize(&b["baseline"], &b["deliveries"]);
-        let (staged, physical) = if writing && b["stagedDelivery"].is_object() {
+        let has_delivery_files = b["deliveries"].as_object().is_some_and(|rows| {
+            rows.values().any(|entry| {
+                entry["files"]
+                    .as_object()
+                    .is_some_and(|files| !files.is_empty())
+            })
+        });
+        let materialize_baseline = || {
+            let _t = metrics::phase("reconcile_baseline");
+            has_delivery_files.then(|| projection::materialize(&b["baseline"], &b["deliveries"]))
+        };
+        let (staged, physical_owned) = if writing && b["stagedDelivery"].is_object() {
             metrics::parallel(
                 || delivery::verify(b, m, &p["permit"]),
                 || {
                     self.validate(b, m, &b["baseline"], writing.then_some(&p["permit"]))?;
-                    Ok(baseline())
+                    Ok(materialize_baseline())
                 },
             )?
         } else {
@@ -395,8 +427,20 @@ impl Collaboration {
                 None
             };
             self.validate(b, m, &b["baseline"], writing.then_some(&p["permit"]))?;
-            (stage, baseline())
+            (stage, materialize_baseline())
         };
+        // Resolve the local observation before publishing the pending target:
+        // the cached scan fingerprint still matches the pre-target binding.
+        let _t_local = metrics::phase("reconcile_local");
+        let mut local = match initial {
+            Some(x) => x,
+            None => match staged.as_ref().and_then(|v| v.get("local")).cloned() {
+                Some(x) => x,
+                None => self.take_scan(b)?,
+            },
+        };
+        drop(_t_local);
+        let _t_target = metrics::phase("reconcile_target");
         if !preview {
             identifier(s(&p["operation_id"]))?;
             if b["target"].is_object() && b["target"]["snapshot_id"] != m["snapshot_id"] {
@@ -406,14 +450,9 @@ impl Collaboration {
                 );
                 b["conflict_set_id"] = Value::Null
             }
-            b["target"] = m.clone();
             b["errors"] = json!([]);
-            self.persist(b)?
         }
-        let mut local = match initial.or_else(|| staged.as_ref().map(|v| v["local"].clone())) {
-            Some(x) => x,
-            None => self.scan(b, false)?,
-        };
+        drop(_t_target);
         let entries = staged
             .as_ref()
             .map(|v| &v["entries"])
@@ -424,28 +463,29 @@ impl Collaboration {
                 "当前任务已更新基线，正在等待新的独立交付版本"
             );
         }
-        let effective = projection::materialize(m, entries);
+        let entries_have_files = entries.as_object().is_some_and(|rows| {
+            rows.values().any(|entry| {
+                entry["files"]
+                    .as_object()
+                    .is_some_and(|files| !files.is_empty())
+            })
+        });
+        let effective_owned = entries_have_files.then(|| {
+            let _t = metrics::phase("reconcile_effective");
+            projection::materialize(m, entries)
+        });
+        let effective = effective_owned.as_ref().unwrap_or(m);
         let (issues, changes) = {
             let _span = metrics::phase("plan");
-            self.plan(b, &effective, &mut local, &physical)?
+            let physical = physical_owned.as_ref().unwrap_or(&b["baseline"]);
+            self.plan(b, effective, &mut local, physical)?
         };
         metrics::count("n_writes", changes.len() as u64);
         let install_timer = metrics::phase("install");
+        let entries_present = entries.as_object().is_some_and(|v| !v.is_empty());
         let mut locks = BTreeMap::new();
-        if issues.is_empty()
-            && writing
-            && !preview
-            && entries.as_object().is_some_and(|v| !v.is_empty())
-        {
+        if issues.is_empty() && writing && !preview && entries_present {
             delivery::authorize(b, m, &p["permit"], "apply")?;
-            for r in arr(&b["repositories"]) {
-                let plan = &entries[rid(r)]["plan"];
-                if plan.is_object() {
-                    locks.insert(rid(r).to_owned(), advance::lock(r, plan, &self.dir)?);
-                }
-            }
-            b["installing"] = entries.clone();
-            self.persist(b)?;
             let no_writes = changes.is_empty()
                 && arr(&b["repositories"]).iter().all(|r| {
                     let entry = &entries[rid(r)];
@@ -453,6 +493,26 @@ impl Collaboration {
                         && entry["tree"] == r["owner_tree"]
                         && b["deliveries"][rid(r)]["files"] == entry["files"]
                 });
+            let advances = arr(&b["repositories"]).iter().any(|r| {
+                let plan = &entries[rid(r)]["plan"];
+                plan.is_object() && plan["from"] != plan["target"]
+            });
+            // A zero-write delivery on the current head with no branch advance
+            // performs no index/ref mutation: the owner bytes are still read
+            // and verified below, so no index.lock journal is needed.
+            if !no_writes || advances {
+                if b["target"].is_null() {
+                    b["target"] = m.clone();
+                }
+                for r in arr(&b["repositories"]) {
+                    let plan = &entries[rid(r)]["plan"];
+                    if plan.is_object() {
+                        locks.insert(rid(r).to_owned(), advance::lock(r, plan, &self.dir)?);
+                    }
+                }
+                b["installing"] = entries.clone();
+                self.persist(b)?;
+            }
             if no_writes {
                 for r in arr(&b["repositories"]) {
                     let key = rid(r);
@@ -476,6 +536,9 @@ impl Collaboration {
             }
         }
         if issues.is_empty() && !changes.is_empty() && writing {
+            if !preview && b["target"].is_null() {
+                b["target"] = m.clone();
+            }
             self.apply(b, m, &mut local, p, &changes)?
         }
         if !locks.is_empty() {
@@ -503,6 +566,10 @@ impl Collaboration {
             status["preview_conflicts"] = json!(issues);
             return Ok(status);
         }
+        let _t_final = metrics::phase("reconcile_final");
+        if !issues.is_empty() && b["target"].is_null() {
+            b["target"] = m.clone();
+        }
         conflicts(b, issues);
         if arr(&b["conflicts"]).is_empty() && arr(&b["errors"]).is_empty() {
             if let Some(stage) = staged {
@@ -511,12 +578,20 @@ impl Collaboration {
                 b.as_object_mut().unwrap().remove("stagedDelivery");
             }
             b["resolutions"] = Value::Null;
-            b["baseline"] = m.clone();
+            b["metadata"] = metadata(m);
+            let reuse_ref = b[storage::REF_KEY]
+                .as_str()
+                .is_some_and(|value| !value.is_empty())
+                && storage::baseline_files_eq(&b["baseline"], &target);
+            b["baseline"] = target;
+            if !reuse_ref {
+                storage::set_baseline_ref(b)?;
+            }
             b["target"] = Value::Null;
             b["applied"] = json!({});
-            b["metadata"] = metadata(m);
         }
         self.persist(b)?;
+        drop(_t_final);
         if !locks.is_empty() && arr(&b["conflicts"]).is_empty() && arr(&b["errors"]).is_empty() {
             self.index.after_advance(&self.dir, b);
         }
@@ -594,6 +669,6 @@ impl Collaboration {
         b["resolutions"] = resolutions;
         let mut request = p.clone();
         request["target"] = target;
-        self.reconcile(b, &request, None)
+        self.reconcile(b, &mut request, None)
     }
 }

@@ -13,6 +13,98 @@ impl Stamp {
         self.file_id != 0 && self.change != 0 && self.write != 0
     }
 }
+
+/// Reliable identity stamp of one regular file. The binding cache uses this
+/// (path + NTFS change/write/created time + file id + size) to invalidate on
+/// any external write, replacement or metadata change without re-reading data.
+pub fn file_stamp(path: &Path) -> Option<Stamp> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::*;
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return None;
+        }
+        let mut basic = FILE_BASIC_INFO::default();
+        let mut standard = FILE_STANDARD_INFO::default();
+        let mut identity = FILE_ID_INFO::default();
+        let a = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                (&mut basic as *mut FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        let b = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileStandardInfo,
+                (&mut standard as *mut FILE_STANDARD_INFO).cast(),
+                std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        let c = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileIdInfo,
+                (&mut identity as *mut FILE_ID_INFO).cast(),
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+        unsafe { CloseHandle(handle) };
+        if a == 0 || b == 0 || c == 0 {
+            return None;
+        }
+        if basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || standard.Directory {
+            return None;
+        }
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(&identity.FileId.Identifier[..8]);
+        let file_id = u64::from_le_bytes(raw);
+        // Same 64-bit NTFS file reference exposed in FILE_ID_BOTH_DIR_INFO.
+        Some(Stamp {
+            size: standard.EndOfFile as u64,
+            write: basic.LastWriteTime as u64,
+            change: basic.ChangeTime as u64,
+            created: basic.CreationTime as u64,
+            file_id,
+        })
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::symlink_metadata(path).ok()?;
+        if link(&m) || !m.is_file() {
+            return None;
+        }
+        Some(Stamp {
+            size: m.len(),
+            write: (m.mtime() as u64)
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(m.mtime_nsec() as u64),
+            change: (m.ctime() as u64)
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(m.ctime_nsec() as u64),
+            created: m.dev(),
+            file_id: m.ino(),
+        })
+    }
+}
 // Hold the ancestor chain while descending. A directory handle without
 // SHARE_DELETE prevents an IDE rename from substituting another parent.
 // OPEN_REPARSE_POINT and the handle metadata check apply to every level.

@@ -1,4 +1,4 @@
-//! Protocol V3 unified version tree: canonical leaves, stable sharded pages,
+//! Unified version tree: canonical leaves, stable sharded pages,
 //! page-stream assembly and capability-bound pagination cursors.
 //!
 //! All hashes are SHA-256 over the exact byte layout documented on each
@@ -12,7 +12,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use subtle::ConstantTimeEq;
 
-pub const VERSION_TREE_PROTOCOL: u32 = 3;
 pub const MIN_PAGE_ENTRIES: usize = 256;
 pub const MAX_PAGE_ENTRIES: usize = 2048;
 pub const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -20,10 +19,10 @@ pub const MAX_LEAF_SIZE_BYTES: u64 = 64 * 1024 * 1024;
 /// Low 10 bits of the first two SHA-256 bytes select a stable page boundary.
 pub const PATH_ANCHOR_MASK: u16 = 0x03FF;
 
-const LEAF_HASH_DOMAIN: &[u8] = b"tolfane:leaf:v3\0";
-const PAGE_HASH_DOMAIN: &[u8] = b"tolfane:page:v3\0";
-const TREE_HASH_DOMAIN: &[u8] = b"tolfane:tree:v3\0";
-const CURSOR_HMAC_DOMAIN: &[u8] = b"tolfane:cursor:v3\0";
+const LEAF_HASH_DOMAIN: &[u8] = b"tolfane:leaf\0";
+const PAGE_HASH_DOMAIN: &[u8] = b"tolfane:page\0";
+const TREE_HASH_DOMAIN: &[u8] = b"tolfane:tree\0";
+const CURSOR_HMAC_DOMAIN: &[u8] = b"tolfane:cursor\0";
 
 #[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -194,14 +193,13 @@ pub struct TreePage {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct VersionTree {
-    pub protocol_version: u32,
     pub tree_root: String,
     pub total_entries: u64,
     pub total_bytes: u64,
     pub pages: Vec<TreePage>,
 }
 
-/// `SHA256("tolfane:page:v3\0" || u32be(count) || u64be(sum_size) || leaf_hash_0(64B) || ...)`.
+/// `SHA256("tolfane:page\0" || u32be(count) || u64be(sum_size) || leaf_hash_0(64B) || ...)`.
 pub fn compute_page_hash(entries: &[FileLeaf]) -> Result<String> {
     ensure!(!entries.is_empty(), "PAGE_EMPTY");
     let count = u32::try_from(entries.len()).context("PAGE_TOO_LARGE")?;
@@ -246,7 +244,7 @@ fn seal_page(entries: Vec<FileLeaf>) -> Result<TreePage> {
     Ok(TreePage { summary, entries })
 }
 
-/// `SHA256("tolfane:tree:v3\0" || u32be(pages.len()) || u64be(total_entries) ||
+/// `SHA256("tolfane:tree\0" || u32be(pages.len()) || u64be(total_entries) ||
 /// u64be(total_bytes) || per-page first/last/count/bytes/page_hash)`.
 pub fn compute_tree_root(pages: &[PageSummary]) -> String {
     let total_entries = pages.iter().fold(0u64, |total, page| {
@@ -270,7 +268,7 @@ pub fn compute_tree_root(pages: &[PageSummary]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Build a V3 version tree with content-defined, Prolly-style page boundaries.
+/// Build a version tree with content-defined, Prolly-style page boundaries.
 pub fn build_version_tree(mut leaves: Vec<FileLeaf>) -> Result<VersionTree> {
     for leaf in &leaves {
         leaf.validate()?;
@@ -320,7 +318,6 @@ pub fn build_version_tree(mut leaves: Vec<FileLeaf>) -> Result<VersionTree> {
         .fold(0u64, |total, page| total + page.total_bytes);
     let tree_root = compute_tree_root(&summaries);
     Ok(VersionTree {
-        protocol_version: VERSION_TREE_PROTOCOL,
         tree_root,
         total_entries,
         total_bytes,
@@ -329,10 +326,6 @@ pub fn build_version_tree(mut leaves: Vec<FileLeaf>) -> Result<VersionTree> {
 }
 
 fn validate_tree_summary(tree: &VersionTree) -> Result<()> {
-    ensure!(
-        tree.protocol_version == VERSION_TREE_PROTOCOL,
-        "UNSUPPORTED_PROTOCOL_VERSION"
-    );
     ensure!(is_lower_hex_len(&tree.tree_root, 64), "INVALID_TREE_ROOT");
 
     let mut total_entries = 0u64;
@@ -616,7 +609,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 }
 
 /// Canonical cursor MAC input:
-/// `"tolfane:cursor:v3\0" || u64be(len(scope_digest)) || scope_digest ||
+/// `"tolfane:cursor\0" || u64be(len(scope_digest)) || scope_digest ||
 /// u64be(len(repo_id)) || repo_id || u64be(len(tree_root)) || tree_root ||
 /// u32be(page_index) || u64be(len(range_start)) || range_start ||
 /// i64be(expires_at_ms)`.
@@ -750,7 +743,6 @@ impl PageStreamAssembler {
             let tree_root = compute_tree_root(&[]);
             ensure!(self.expected_tree_root == tree_root, "TREE_ROOT_MISMATCH");
             return Ok(VersionTree {
-                protocol_version: VERSION_TREE_PROTOCOL,
                 tree_root,
                 total_entries: 0,
                 total_bytes: 0,
@@ -777,7 +769,6 @@ impl PageStreamAssembler {
         let tree_root = compute_tree_root(&summaries);
         ensure!(tree_root == self.expected_tree_root, "TREE_ROOT_MISMATCH");
         Ok(VersionTree {
-            protocol_version: VERSION_TREE_PROTOCOL,
             tree_root,
             total_entries,
             total_bytes,
@@ -854,7 +845,7 @@ mod tests {
         "Leaf = domain || len32(path)||path || len32(mode)||mode || len32(blob_oid)||blob_oid || len32(oid_alg)||oid_alg || len32(raw_sha256)||raw_sha256 || len32(content_sha256)||content_sha256 || len32(visibility)||visibility || u64be(size); len32 is the UTF-8 byte length.",
         "Page = domain || u32be(count) || u64be(sum_size) || 64-byte lowercase hex leaf_hash values in order.",
         "Tree = domain || u32be(pages.len()) || u64be(total_entries) || u64be(total_bytes) || per page (len32(first_path)||first_path || len32(last_path)||last_path || u32be(count) || u64be(total_bytes) || 64-byte page_hash).",
-        "PageCursor MAC = HMAC-SHA256(key, 'tolfane:cursor:v3\\0' || len64(scope_digest)||scope_digest || len64(repo_id)||repo_id || len64(tree_root)||tree_root || u32be(page_index) || len64(range_start)||range_start || i64be(expires_at_ms)), lowercase hex; valid iff now_ms < expires_at_ms.",
+        "PageCursor MAC = HMAC-SHA256(key, 'tolfane:cursor\\0' || len64(scope_digest)||scope_digest || len64(repo_id)||repo_id || len64(tree_root)||tree_root || u32be(page_index) || len64(range_start)||range_start || i64be(expires_at_ms)), lowercase hex; valid iff now_ms < expires_at_ms.",
     ];
 
     fn h64(seed: &str) -> String { sha256_hex(seed.as_bytes()) }
@@ -880,7 +871,7 @@ mod tests {
         vec![
             plain("src/lib.rs", "b:lib", b""),
             leaf("docs/文档 说明.md", "100644", "sha256", "b:doc", "中文内容\r\n".as_bytes(), "中文内容\n".as_bytes(), "public"),
-            leaf("README.md", "100644", "sha1", "b:readme", b"# Tolfine\r\n\r\nv3\r\n", b"# Tolfine\n\nv3\n", "public"),
+            leaf("README.md", "100644", "sha1", "b:readme", b"# Tolfine\r\n\r\ntext\r\n", b"# Tolfine\n\ntext\n", "public"),
             leaf("private/secret.key", "100755", "sha1", "b:key", b"secret\n", b"secret\n", "private"),
             leaf("docs/with space.txt", "100644", "sha256", "b:space", b"space\n", b"space\n", "public"),
             leaf("docs/latest", "120000", "sha1", "b:link", b"../README.md", b"../README.md", "public"),
@@ -903,7 +894,7 @@ mod tests {
 
     fn tree_record(leaves: &[FileLeaf]) -> Result<(VersionTree, Value)> {
         let tree = build_version_tree(leaves.to_vec())?;
-        let record = json!({"protocol_version": tree.protocol_version, "tree_root": tree.tree_root, "total_entries": tree.total_entries, "total_bytes": tree.total_bytes, "page_summaries": tree.pages.iter().map(|p| p.summary.clone()).collect::<Vec<_>>()});
+        let record = json!({"tree_root": tree.tree_root, "total_entries": tree.total_entries, "total_bytes": tree.total_bytes, "page_summaries": tree.pages.iter().map(|p| p.summary.clone()).collect::<Vec<_>>()});
         Ok((tree, record))
     }
     fn invalid_cases_golden() -> Value {
@@ -923,9 +914,9 @@ mod tests {
         cursor
     }
     fn cursor_vectors_golden(basic_root: &str, large_root: &str) -> Value {
-        let first_key = "tolfine-version-tree-v3-golden-key";
+        let first_key = "tolfine-version-tree-golden-key";
         let first = signed_cursor("scope:task-1:generation:7", "repo-a", basic_root, 0, "README.md", 1_800_000_000_000, first_key);
-        let second_key = "tolfine-version-tree-v3-golden-key-that-is-longer-than-the-64-byte-hmac-block"; assert!(second_key.len() > 64);
+        let second_key = "tolfine-version-tree-golden-key-that-is-longer-than-the-64-byte-hmac-block"; assert!(second_key.len() > 64);
         let second = signed_cursor("scope:task-2:generation:99", "仓库/二", large_root, 5, "large/file-0123.dat", 1_900_000_000_000, second_key);
         json!([
             {"key_utf8": first_key, "cursor": first, "now_ms_valid": 1_700_000_000_000i64, "now_ms_expired": 1_800_000_000_000i64},
@@ -943,9 +934,8 @@ mod tests {
         let mut large_after = large.clone(); apply_modifications(&mut large_after, &modifications);
         let (large_new, large_new_json) = tree_record(&large_after)?; let large_diff = diff_trees(&large_old, &large_new)?;
         Ok(json!({
-            "protocol_version": VERSION_TREE_PROTOCOL,
-            "constants": {"version_tree_protocol": VERSION_TREE_PROTOCOL, "min_page_entries": MIN_PAGE_ENTRIES, "max_page_entries": MAX_PAGE_ENTRIES, "max_page_bytes": MAX_PAGE_BYTES, "max_leaf_size_bytes": MAX_LEAF_SIZE_BYTES, "path_anchor_mask": PATH_ANCHOR_MASK},
-            "hash_domains": {"leaf": "tolfane:leaf:v3\0", "page": "tolfane:page:v3\0", "tree": "tolfane:tree:v3\0", "cursor_hmac": "tolfane:cursor:v3\0"},
+            "constants": {"min_page_entries": MIN_PAGE_ENTRIES, "max_page_entries": MAX_PAGE_ENTRIES, "max_page_bytes": MAX_PAGE_BYTES, "max_leaf_size_bytes": MAX_LEAF_SIZE_BYTES, "path_anchor_mask": PATH_ANCHOR_MASK},
+            "hash_domains": {"leaf": "tolfane:leaf\0", "page": "tolfane:page\0", "tree": "tolfane:tree\0", "cursor_hmac": "tolfane:cursor\0"},
             "notes": GOLDEN_NOTES,
             "cases": {
                 "empty_tree": {"leaves": empty_leaves, "tree": empty_json},
@@ -970,13 +960,12 @@ mod tests {
     }
 
     #[test]
-    fn golden_version_tree_v3_file_matches_implementation() -> Result<()> {
+    fn golden_version_tree_file_matches_implementation() -> Result<()> {
         let expected = canonical_golden_bytes(&build_golden()?)?;
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/golden/version-tree-v3.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/golden/version-tree.json");
         let disk = fs::read(&path).with_context(|| format!("missing {}", path.display()))?;
         assert_eq!(disk, expected, "{} is out of sync", path.display());
         let g: Value = serde_json::from_slice(&disk)?; let c = &g["cases"];
-        assert_eq!(g["protocol_version"], json!(VERSION_TREE_PROTOCOL));
         assert_eq!(g["constants"]["path_anchor_mask"], json!(PATH_ANCHOR_MASK));
         assert_eq!(c["empty_tree"]["tree"]["tree_root"], json!(compute_tree_root(&[])));
         let basic: Vec<FileLeaf> = from_value(&c["basic_and_crlf"]["leaves"])?;
@@ -1045,7 +1034,7 @@ mod tests {
     fn leaf_validation_covers_fields_and_hash_is_stable() {
         let base = leaf("docs/file.txt", "100644", "sha1", "b:leaf", b"hello\r\n", b"hello\n", "public");
         let hash = base.leaf_hash().expect("leaf hash");
-        let mut hasher = Sha256::new(); hasher.update(b"tolfane:leaf:v3\0");
+        let mut hasher = Sha256::new(); hasher.update(b"tolfane:leaf\0");
         for field in [&base.path, &base.mode, &base.blob_oid, &base.oid_alg, &base.raw_sha256, &base.content_sha256, &base.visibility] {
             hasher.update((field.len() as u32).to_be_bytes()); hasher.update(field.as_bytes());
         }
@@ -1090,7 +1079,7 @@ mod tests {
         for count in [99_999usize, 100_000, 100_001, 200_000] {
             let leaves: Vec<FileLeaf> = (0..count).map(bulk_leaf).collect(); let expected_bytes: u64 = leaves.iter().map(|leaf| leaf.size).sum();
             let tree = build_version_tree(leaves)?;
-            assert_eq!((tree.protocol_version, tree.total_entries, tree.total_bytes), (VERSION_TREE_PROTOCOL, count as u64, expected_bytes));
+            assert_eq!((tree.total_entries, tree.total_bytes), (count as u64, expected_bytes));
             assert!(is_lower_hex_len(&tree.tree_root, 64) && tree.pages.len() > 1);
             assert!(tree.pages.iter().all(|page| !page.entries.is_empty() && page.entries.len() <= MAX_PAGE_ENTRIES));
             assert_eq!(tree.pages.iter().map(|page| page.entries.len()).sum::<usize>(), count);
@@ -1126,7 +1115,7 @@ mod tests {
     fn page_hash_encoding_matches_spec_and_rejects_empty_or_invalid_input() -> Result<()> {
         let mut second = bulk_leaf(1); second.size = 77; let entries = vec![bulk_leaf(0), second];
         let total_bytes: u64 = entries.iter().map(|leaf| leaf.size).sum();
-        let mut hasher = Sha256::new(); hasher.update(b"tolfane:page:v3\0"); hasher.update((entries.len() as u32).to_be_bytes()); hasher.update(total_bytes.to_be_bytes());
+        let mut hasher = Sha256::new(); hasher.update(b"tolfane:page\0"); hasher.update((entries.len() as u32).to_be_bytes()); hasher.update(total_bytes.to_be_bytes());
         for leaf in &entries { hasher.update(leaf.leaf_hash()?.as_bytes()); }
         assert_eq!(compute_page_hash(&entries)?, hex::encode(hasher.finalize()));
         assert!(compute_page_hash(&[]).unwrap_err().to_string().starts_with("PAGE_EMPTY"));

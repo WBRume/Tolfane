@@ -1,11 +1,10 @@
-// Protocol V3 unified version tree: canonical leaves, stable sharded pages,
+// Unified version tree: canonical leaves, stable sharded pages,
 // page-stream assembly and capability-bound pagination cursors.
 //
 // Pure TypeScript implementation (no Node or DOM-specific crypto APIs) so the
 // same byte-exact hashing works in Node/Vitest and the browser WebView2.
 // All hashes are SHA-256 over the exact byte layout documented per function.
 
-export const VERSION_TREE_PROTOCOL = 3
 export const MIN_PAGE_ENTRIES = 256
 export const MAX_PAGE_ENTRIES = 2048
 export const MAX_PAGE_BYTES = 2 * 1024 * 1024
@@ -43,7 +42,6 @@ export type TreePage = {
 }
 
 export type VersionTree = {
-  protocol_version: number
   tree_root: string
   total_entries: number
   total_bytes: number
@@ -122,10 +120,10 @@ export type Proof = {
 }
 
 const encoder = new TextEncoder()
-const LEAF_HASH_DOMAIN = encoder.encode('tolfane:leaf:v3\0')
-const PAGE_HASH_DOMAIN = encoder.encode('tolfane:page:v3\0')
-const TREE_HASH_DOMAIN = encoder.encode('tolfane:tree:v3\0')
-const CURSOR_HMAC_DOMAIN = encoder.encode('tolfane:cursor:v3\0')
+const LEAF_HASH_DOMAIN = encoder.encode('tolfane:leaf\0')
+const PAGE_HASH_DOMAIN = encoder.encode('tolfane:page\0')
+const TREE_HASH_DOMAIN = encoder.encode('tolfane:tree\0')
+const CURSOR_HMAC_DOMAIN = encoder.encode('tolfane:cursor\0')
 const U64_MASK = 0xffffffffffffffffn
 
 function utf8(value: string): Uint8Array {
@@ -422,7 +420,7 @@ export function isPathAnchor(path: string): boolean {
   return (((digest[0] << 8) | digest[1]) & PATH_ANCHOR_MASK) === 0
 }
 
-/** `SHA256("tolfane:page:v3\0" || u32be(count) || u64be(sum_size) || leaf_hash_0(64B) || ...)`. */
+/** `SHA256("tolfane:page\0" || u32be(count) || u64be(sum_size) || leaf_hash_0(64B) || ...)`. */
 export function computePageHash(entries: FileLeaf[]): string {
   if (!Array.isArray(entries) || entries.length === 0) throw new Error('PAGE_EMPTY')
   if (entries.length > 0xffffffff) throw new Error('PAGE_TOO_LARGE')
@@ -462,7 +460,7 @@ function sealPage(entries: FileLeaf[]): TreePage {
 }
 
 /**
- * `SHA256("tolfane:tree:v3\0" || u32be(pages.len()) || u64be(total_entries) ||
+ * `SHA256("tolfane:tree\0" || u32be(pages.len()) || u64be(total_entries) ||
  * u64be(total_bytes) || per-page first/last/count/bytes/page_hash)`.
  */
 export function computeTreeRoot(pages: PageSummary[]): string {
@@ -481,7 +479,7 @@ export function computeTreeRoot(pages: PageSummary[]): string {
   return toHex(sha256(chunks))
 }
 
-/** Build a V3 version tree with content-defined, Prolly-style page boundaries. */
+/** Build a version tree with content-defined, Prolly-style page boundaries. */
 export function buildVersionTree(leaves: FileLeaf[]): VersionTree {
   for (const leaf of leaves) validateFileLeaf(leaf)
   const keyed = leaves.map(leaf => ({ leaf, key: utf8(leaf.path) }))
@@ -525,7 +523,6 @@ export function buildVersionTree(leaves: FileLeaf[]): VersionTree {
     if (!Number.isSafeInteger(totalEntries) || !Number.isSafeInteger(totalBytes)) throw new Error('TREE_SIZE_OVERFLOW')
   }
   return {
-    protocol_version: VERSION_TREE_PROTOCOL,
     tree_root: computeTreeRoot(summaries),
     total_entries: totalEntries,
     total_bytes: totalBytes,
@@ -542,7 +539,6 @@ function sameSummary(left: PageSummary, right: PageSummary): boolean {
 }
 
 function validateTreeSummary(tree: VersionTree): void {
-  if (tree.protocol_version !== VERSION_TREE_PROTOCOL) throw new Error('UNSUPPORTED_PROTOCOL_VERSION')
   if (!isLowerHexLen(tree.tree_root, 64)) throw new Error('INVALID_TREE_ROOT')
   let totalEntries = 0
   let totalBytes = 0
@@ -719,7 +715,7 @@ type CursorPayload = Pick<PageCursor, 'scope_digest' | 'repo_id' | 'tree_root' |
 
 /**
  * Canonical cursor MAC input:
- * `"tolfane:cursor:v3\0" || u64be(len(scope_digest)) || scope_digest ||
+ * `"tolfane:cursor\0" || u64be(len(scope_digest)) || scope_digest ||
  * u64be(len(repo_id)) || repo_id || u64be(len(tree_root)) || tree_root ||
  * u32be(page_index) || u64be(len(range_start)) || range_start ||
  * i64be(expires_at_ms)`.
@@ -830,7 +826,6 @@ export class PageStreamAssembler {
       const treeRoot = computeTreeRoot([])
       if (this.expectedTreeRoot !== treeRoot) throw new Error('TREE_ROOT_MISMATCH')
       return {
-        protocol_version: VERSION_TREE_PROTOCOL,
         tree_root: treeRoot,
         total_entries: 0,
         total_bytes: 0,
@@ -851,7 +846,6 @@ export class PageStreamAssembler {
     const treeRoot = computeTreeRoot(summaries)
     if (treeRoot !== this.expectedTreeRoot) throw new Error('TREE_ROOT_MISMATCH')
     return {
-      protocol_version: VERSION_TREE_PROTOCOL,
       tree_root: treeRoot,
       total_entries: totalEntries,
       total_bytes: totalBytes,

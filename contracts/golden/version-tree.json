@@ -24,12 +24,12 @@
         },
         {
           "blob_oid": "f6c20befe29348423720a26027b3ff6fe64438c6",
-          "content_sha256": "a0b8a5692ad0c99208629c5143f5691392cfb79e9e097ec516955b836fee1d6c",
+          "content_sha256": "edf3b185a68f19709e596757ce18d91cb9705c552f0727ecc950602952f43213",
           "mode": "100644",
           "oid_alg": "sha1",
           "path": "README.md",
-          "raw_sha256": "61beba89edcb8a04e3b5896f13b863979456354f99600197acda3f7ed64fc1d1",
-          "size": 17,
+          "raw_sha256": "728948e02ac3347d05832c3addef3910b7fb3f126e8e26d0b2c2cb28ad94f6b4",
+          "size": 19,
           "visibility": "public"
         },
         {
@@ -69,14 +69,13 @@
             "count": 6,
             "first_path": "README.md",
             "last_path": "src/lib.rs",
-            "page_hash": "af49823188d89ca495b1f0d92a9726e756b5287e9d4a3525c2c1c2a82bb1f17d",
-            "total_bytes": 56
+            "page_hash": "a1a8ff1338cdd6759ff4c52474c85c76e6f661b3316fafba016ab07a8cc520a0",
+            "total_bytes": 58
           }
         ],
-        "protocol_version": 3,
-        "total_bytes": 56,
+        "total_bytes": 58,
         "total_entries": 6,
-        "tree_root": "0f05fde228b05b1390a8c23c56ec336b318ef58d668f651bd9f1a9210e2d6d4c"
+        "tree_root": "fcdb46ef2828d31030290a8f77df71641c374742a5f2300623e8a4f91983c3a3"
       }
     },
     "delete_and_recreate": {
@@ -129,14 +128,13 @@
               "count": 4,
               "first_path": "docs/guide.md",
               "last_path": "src/rebuild.rs",
-              "page_hash": "280c8261c4ca22966b177b15b7e860a4e863397e99b0d1fd4be47517810146d4",
+              "page_hash": "3dc351dc75033ef3a9c00b45de30a15b9d598fff0c190980b95ed030cf89a9a0",
               "total_bytes": 36
             }
           ],
-          "protocol_version": 3,
           "total_bytes": 36,
           "total_entries": 4,
-          "tree_root": "ad852047687f610a7678493cd09a02e336cce8f0163ddae02831a37efd143dac"
+          "tree_root": "569df6196c7c5ffb73e6ab7c7722bdeb6983f013a0251d345f4da7f481ef3fef"
         }
       },
       "before": {
@@ -188,14 +186,13 @@
               "count": 4,
               "first_path": "docs/guide.md",
               "last_path": "src/rebuild.rs",
-              "page_hash": "3e7a5c0aef12ea1148a03b33badc59ef9910667ebf99887e54e0c977e0c92b0c",
+              "page_hash": "daf292e6a6ba9aa5954e9749522aad4d7bcdd9d298409f7fbf3884c6f6d8e059",
               "total_bytes": 19
             }
           ],
-          "protocol_version": 3,
           "total_bytes": 19,
           "total_entries": 4,
-          "tree_root": "bf76c9f11ae42677b81f0fa86fde7967c04a530a39094ae2b650e306545e45bb"
+          "tree_root": "b4aa50a68ce0602948a7f830a2243e479638e5937ecc6cebce5688bd437e1be3"
         }
       },
       "diff": {
@@ -212,7 +209,7 @@
           }
         ],
         "affected_pages": 1,
-        "from_root": "bf76c9f11ae42677b81f0fa86fde7967c04a530a39094ae2b650e306545e45bb",
+        "from_root": "b4aa50a68ce0602948a7f830a2243e479638e5937ecc6cebce5688bd437e1be3",
         "replacements": [
           {
             "new": {
@@ -239,10 +236,10 @@
           }
         ],
         "skipped_pages": 0,
-        "to_root": "ad852047687f610a7678493cd09a02e336cce8f0163ddae02831a37efd143dac",
+        "to_root": "569df6196c7c5ffb73e6ab7c7722bdeb6983f013a0251d345f4da7f481ef3fef",
         "tombstones": [
           {
-            "leaf_hash": "430ab9b98d3de527c287e12bd522f53e6bed4eb4ef25ca874edcb320cc5e6199",
+            "leaf_hash": "f28c73809edaf2ed5634541b2bf987b8c3edcdfa3f3ba8ff08c414e8284e4d2c",
             "old": {
               "blob_oid": "618000fca06a1fa0a64052b7e5a2191eaa87fa2a",
               "content_sha256": "4b9f2c32577beb1ebc8ab2a1e226faaa9176a81cd4eedbaa22f8a0db919972b5",
@@ -262,10 +259,9 @@
       "leaves": [],
       "tree": {
         "page_summaries": [],
-        "protocol_version": 3,
         "total_bytes": 0,
         "total_entries": 0,
-        "tree_root": "643c7842b3d80ad0705e760289d2dcd4b623a9878b43910a6d3942c824b2760b"
+        "tree_root": "71fea531bf404712a2257c6b239010f48245bb77fb4232374fc2f5d755c9a13c"
       }
     },
     "invalid_cases": [
@@ -338,49 +334,48 @@
               "count": 386,
               "first_path": "large/file-0000.dat",
               "last_path": "large/file-0385.dat",
-              "page_hash": "80b5dc7cf8248255ede433a456c06faaca3da7fd08a5e9f3e924caac19ca78db",
+              "page_hash": "2f1f79545dd295b244a7a8a4cf99a873aab87b16a3a3aac9d7e6ab55d077a3be",
               "total_bytes": 478785
             },
             {
               "count": 493,
               "first_path": "large/file-0386.dat",
               "last_path": "large/file-0878.dat",
-              "page_hash": "4e7139689756743d87012eb28defe9d2c508e63cc0c232da3e5d3a9a89ad9222",
+              "page_hash": "b874ea962e268af54385ec3b36892542f32677c0a251fa54b854c5cc2dc9fd54",
               "total_bytes": 816408
             },
             {
               "count": 328,
               "first_path": "large/file-0879.dat",
               "last_path": "large/file-1206.dat",
-              "page_hash": "fcedd698fd694bd24121357b331a012b49a3ef824b7b7c57f3722efbcc4b60a7",
+              "page_hash": "387f522a27682202ff50af78ea7f1dd62f0f4464ad6be0c456b5b6e5a6a7532a",
               "total_bytes": 677812
             },
             {
               "count": 621,
               "first_path": "large/file-1207.dat",
               "last_path": "large/file-1827.dat",
-              "page_hash": "42a41e02eb7b437e05759c591db906ba68d560fa6f2c469372afb6185c76f060",
+              "page_hash": "02c0e1c9f7da11e252080e97cd7364914831e2961cea6e25046a00042f376468",
               "total_bytes": 1577961
             },
             {
               "count": 317,
               "first_path": "large/file-1828.dat",
               "last_path": "large/file-2144.dat",
-              "page_hash": "786858c696f3c360c3ca8f51b725408e5ee048e930d94fc5fd8cbcd85accc796",
+              "page_hash": "34f56dfb9ed51d7ed799722641de0d0ac4c8276b28668240b93e0a46dabd7323",
               "total_bytes": 954170
             },
             {
               "count": 455,
               "first_path": "large/file-2145.dat",
               "last_path": "large/file-2599.dat",
-              "page_hash": "c650385cab518c4f13de651f7c5320c83e75618673bb48c1b627f4b731404ea3",
+              "page_hash": "39315f54cbc05c3b041cc6cb9a6c1cda5b8d303dc8c91cf2751bd5136d126086",
               "total_bytes": 1545180
             }
           ],
-          "protocol_version": 3,
           "total_bytes": 6050316,
           "total_entries": 2600,
-          "tree_root": "d395f74dc30d0c3631fd42219c364476977d215bf199eccb337aa0e4a7436ff4"
+          "tree_root": "7a421b35212ffd7b36d52c3d50b104451622ef14096409d46b0df6a5ca3f3c22"
         }
       },
       "before": {
@@ -26392,55 +26387,54 @@
               "count": 386,
               "first_path": "large/file-0000.dat",
               "last_path": "large/file-0385.dat",
-              "page_hash": "04c9559e92a44828444871de8a0129acb97a2d5f9c564f98742d3795916aca7f",
+              "page_hash": "406ec5845c989cdadee31dac07e7e3d641bdad395a9389554402bb46a365a52b",
               "total_bytes": 469569
             },
             {
               "count": 493,
               "first_path": "large/file-0386.dat",
               "last_path": "large/file-0878.dat",
-              "page_hash": "4e7139689756743d87012eb28defe9d2c508e63cc0c232da3e5d3a9a89ad9222",
+              "page_hash": "b874ea962e268af54385ec3b36892542f32677c0a251fa54b854c5cc2dc9fd54",
               "total_bytes": 816408
             },
             {
               "count": 328,
               "first_path": "large/file-0879.dat",
               "last_path": "large/file-1206.dat",
-              "page_hash": "fcedd698fd694bd24121357b331a012b49a3ef824b7b7c57f3722efbcc4b60a7",
+              "page_hash": "387f522a27682202ff50af78ea7f1dd62f0f4464ad6be0c456b5b6e5a6a7532a",
               "total_bytes": 677812
             },
             {
               "count": 621,
               "first_path": "large/file-1207.dat",
               "last_path": "large/file-1827.dat",
-              "page_hash": "42a41e02eb7b437e05759c591db906ba68d560fa6f2c469372afb6185c76f060",
+              "page_hash": "02c0e1c9f7da11e252080e97cd7364914831e2961cea6e25046a00042f376468",
               "total_bytes": 1577961
             },
             {
               "count": 317,
               "first_path": "large/file-1828.dat",
               "last_path": "large/file-2144.dat",
-              "page_hash": "786858c696f3c360c3ca8f51b725408e5ee048e930d94fc5fd8cbcd85accc796",
+              "page_hash": "34f56dfb9ed51d7ed799722641de0d0ac4c8276b28668240b93e0a46dabd7323",
               "total_bytes": 954170
             },
             {
               "count": 455,
               "first_path": "large/file-2145.dat",
               "last_path": "large/file-2599.dat",
-              "page_hash": "c650385cab518c4f13de651f7c5320c83e75618673bb48c1b627f4b731404ea3",
+              "page_hash": "39315f54cbc05c3b041cc6cb9a6c1cda5b8d303dc8c91cf2751bd5136d126086",
               "total_bytes": 1545180
             }
           ],
-          "protocol_version": 3,
           "total_bytes": 6041100,
           "total_entries": 2600,
-          "tree_root": "034d541b9295b6a86a01ce59649411317bd0bb43b6d1c6ec34d052e6c32383b6"
+          "tree_root": "4bfe40c797c6e9bac0877dca76e8dc61b85843006fa58d84d78a2cb686bba4de"
         }
       },
       "diff": {
         "additions": [],
         "affected_pages": 1,
-        "from_root": "034d541b9295b6a86a01ce59649411317bd0bb43b6d1c6ec34d052e6c32383b6",
+        "from_root": "4bfe40c797c6e9bac0877dca76e8dc61b85843006fa58d84d78a2cb686bba4de",
         "replacements": [
           {
             "new": {
@@ -26513,7 +26507,7 @@
           }
         ],
         "skipped_pages": 5,
-        "to_root": "d395f74dc30d0c3631fd42219c364476977d215bf199eccb337aa0e4a7436ff4",
+        "to_root": "7a421b35212ffd7b36d52c3d50b104451622ef14096409d46b0df6a5ca3f3c22",
         "tombstones": []
       },
       "modifications": [
@@ -26555,44 +26549,43 @@
     "max_page_bytes": 2097152,
     "max_page_entries": 2048,
     "min_page_entries": 256,
-    "path_anchor_mask": 1023,
-    "version_tree_protocol": 3
+    "path_anchor_mask": 1023
   },
   "cursor_vectors": [
     {
       "cursor": {
         "expires_at_ms": 1800000000000,
-        "mac": "9e386897c277c6df5496d26e617c7b67b26aebb893cdb38fed489d91c98ca494",
+        "mac": "38752242499b84c86d4550a114007fb50d58b7b8d1a8615f70692b89afd4b28e",
         "page_index": 0,
         "range_start": "README.md",
         "repo_id": "repo-a",
         "scope_digest": "5b1b2da9248922d7a32bc1e2028367ec81e8c4867202e2a1c584eb88db9862d5",
-        "tree_root": "0f05fde228b05b1390a8c23c56ec336b318ef58d668f651bd9f1a9210e2d6d4c"
+        "tree_root": "fcdb46ef2828d31030290a8f77df71641c374742a5f2300623e8a4f91983c3a3"
       },
-      "key_utf8": "tolfine-version-tree-v3-golden-key",
+      "key_utf8": "tolfine-version-tree-golden-key",
       "now_ms_expired": 1800000000000,
       "now_ms_valid": 1700000000000
     },
     {
       "cursor": {
         "expires_at_ms": 1900000000000,
-        "mac": "17061efb4c4058c4a8767809e417925e4b2c72ef62effb5fef163d28a1fd0c98",
+        "mac": "bd7dfb60160d656b3dc3b92ed9817f545973d984840912dc6cb34e454d92c87a",
         "page_index": 5,
         "range_start": "large/file-0123.dat",
         "repo_id": "仓库/二",
         "scope_digest": "c3df0199ed89ea79543803ced1f60f5eafe8333c7047a3384dcfbc64b68bb325",
-        "tree_root": "d395f74dc30d0c3631fd42219c364476977d215bf199eccb337aa0e4a7436ff4"
+        "tree_root": "7a421b35212ffd7b36d52c3d50b104451622ef14096409d46b0df6a5ca3f3c22"
       },
-      "key_utf8": "tolfine-version-tree-v3-golden-key-that-is-longer-than-the-64-byte-hmac-block",
+      "key_utf8": "tolfine-version-tree-golden-key-that-is-longer-than-the-64-byte-hmac-block",
       "now_ms_expired": 1900000000000,
       "now_ms_valid": 1899999999999
     }
   ],
   "hash_domains": {
-    "cursor_hmac": "tolfane:cursor:v3\u0000",
-    "leaf": "tolfane:leaf:v3\u0000",
-    "page": "tolfane:page:v3\u0000",
-    "tree": "tolfane:tree:v3\u0000"
+    "cursor_hmac": "tolfane:cursor\u0000",
+    "leaf": "tolfane:leaf\u0000",
+    "page": "tolfane:page\u0000",
+    "tree": "tolfane:tree\u0000"
   },
   "notes": [
     "Each leaves array is input order; build_version_tree sorts by UTF-8 path bytes.",
@@ -26602,7 +26595,6 @@
     "Leaf = domain || len32(path)||path || len32(mode)||mode || len32(blob_oid)||blob_oid || len32(oid_alg)||oid_alg || len32(raw_sha256)||raw_sha256 || len32(content_sha256)||content_sha256 || len32(visibility)||visibility || u64be(size); len32 is the UTF-8 byte length.",
     "Page = domain || u32be(count) || u64be(sum_size) || 64-byte lowercase hex leaf_hash values in order.",
     "Tree = domain || u32be(pages.len()) || u64be(total_entries) || u64be(total_bytes) || per page (len32(first_path)||first_path || len32(last_path)||last_path || u32be(count) || u64be(total_bytes) || 64-byte page_hash).",
-    "PageCursor MAC = HMAC-SHA256(key, 'tolfane:cursor:v3\\0' || len64(scope_digest)||scope_digest || len64(repo_id)||repo_id || len64(tree_root)||tree_root || u32be(page_index) || len64(range_start)||range_start || i64be(expires_at_ms)), lowercase hex; valid iff now_ms < expires_at_ms."
-  ],
-  "protocol_version": 3
+    "PageCursor MAC = HMAC-SHA256(key, 'tolfane:cursor\\0' || len64(scope_digest)||scope_digest || len64(repo_id)||repo_id || len64(tree_root)||tree_root || u32be(page_index) || len64(range_start)||range_start || i64be(expires_at_ms)), lowercase hex; valid iff now_ms < expires_at_ms."
+  ]
 }

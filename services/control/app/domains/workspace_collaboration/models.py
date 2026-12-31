@@ -91,7 +91,7 @@ class CollaborationManifest(Base):
 
 
 class CollaborationTreePage(Base):
-    """One compressed V3 version-tree page, content-addressed by page hash."""
+    """One compressed version-tree page, content-addressed by page hash."""
 
     __tablename__ = "task_collaboration_tree_pages"
     __table_args__ = (Index("ix_collaboration_tree_page_hash", "task_id", "tree_root", "page_hash"),)
@@ -115,7 +115,6 @@ class CollaborationTreeRoot(Base):
 
     task_id = Column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     content_digest = Column(String(64), primary_key=True)
-    protocol_version = Column(Integer, nullable=False, default=3)
     repositories_meta_json = Column(JSON, nullable=False)
 
 

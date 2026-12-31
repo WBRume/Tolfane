@@ -6,7 +6,51 @@ pub fn same(a: &Value, b: &Value) -> bool {
         a["content_sha256"] == b["content_sha256"] && a["mode"] == b["mode"]
     }
 }
-fn without(v: &Value, keys: &[&str]) -> Value {
+/// Exact ordered equivalence of two manifest file arrays, walked in sorted
+/// field order without repeated map lookups on every object.
+pub(super) fn files_eq(a: &Value, b: &Value) -> bool {
+    fn scalar_eq(x: &Value, y: &Value) -> bool {
+        match (x, y) {
+            (Value::String(left), Value::String(right)) => left == right,
+            (Value::Number(left), Value::Number(right)) => {
+                if let (Some(l), Some(r)) = (left.as_u64(), right.as_u64()) {
+                    l == r
+                } else {
+                    left == right
+                }
+            }
+            (Value::Bool(left), Value::Bool(right)) => left == right,
+            (Value::Null, Value::Null) => true,
+            _ => x == y,
+        }
+    }
+    fn object_eq(x: &Value, y: &Value) -> bool {
+        match (x.as_object(), y.as_object()) {
+            (Some(left), Some(right)) => {
+                if left.len() != right.len() {
+                    return false;
+                }
+                let mut li = left.iter();
+                let mut ri = right.iter();
+                loop {
+                    match (li.next(), ri.next()) {
+                        (None, None) => return true,
+                        (Some((lk, lv)), Some((rk, rv))) => {
+                            if lk.as_str() != rk.as_str() || !scalar_eq(lv, rv) {
+                                return false;
+                            }
+                        }
+                        _ => return false,
+                    }
+                }
+            }
+            _ => x == y,
+        }
+    }
+    let (left, right) = (arr(&a["files"]), arr(&b["files"]));
+    left.len() == right.len() && left.iter().zip(right).all(|(x, y)| object_eq(x, y))
+}
+pub(super) fn without(v: &Value, keys: &[&str]) -> Value {
     let Some(fields) = v.as_object() else {
         return v.clone();
     };
@@ -115,7 +159,7 @@ pub fn delta(base: &Value, v: &Value) -> Value {
     for r in arr(&v["repositories"]) {
         let prior = repo(base, rid(r));
         let mut item = without(r, &["files"]);
-        if prior["files"] == r["files"] {
+        if files_eq(prior, r) {
             item["files"] = json!([]);
             item["deleted"] = json!([]);
             repos.push(item);
@@ -150,26 +194,77 @@ pub fn status(cache: &mut HashMap<String, Value>, p: &Value, status: &mut Value)
     let mut current = vec![];
     let keys = ["baseline", "manifest", "target", "received", "preview"];
     let mut out = without(status, &keys);
-    for k in keys {
-        if status[k].is_null() {
-            if status.get(k).is_some() {
+    {
+        let _t = metrics::phase("transport_delta_loop");
+        let active: Vec<&'static str> = keys
+            .iter()
+            .copied()
+            .filter(|k| !status[*k].is_null())
+            .collect();
+        let computed: Vec<(&'static str, Value, Option<&'static str>, bool)> = if active.len() > 1 {
+            let status_ref: &Value = status;
+            let previous_ref = previous;
+            std::thread::scope(|scope| {
+                let jobs: Vec<_> = active
+                    .iter()
+                    .map(|&k| {
+                        scope.spawn(move || {
+                            if let Some(prev) = previous_ref {
+                                let key = if prev[k].is_object() { k } else { "baseline" };
+                                if prev[key].is_object() {
+                                    (k, delta(&prev[key], &status_ref[k]), Some(key), false)
+                                } else {
+                                    (k, status_ref[k].clone(), None, false)
+                                }
+                            } else if k != "baseline" && status_ref["baseline"].is_object() {
+                                (
+                                    k,
+                                    delta(&status_ref["baseline"], &status_ref[k]),
+                                    None,
+                                    true,
+                                )
+                            } else {
+                                (k, status_ref[k].clone(), None, false)
+                            }
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .map(|job| job.join().expect("delta comparison worker"))
+                    .collect()
+            })
+        } else {
+            active
+                .iter()
+                .map(|&k| {
+                    if let Some(prev) = previous {
+                        let key = if prev[k].is_object() { k } else { "baseline" };
+                        if prev[key].is_object() {
+                            (k, delta(&prev[key], &status[k]), Some(key), false)
+                        } else {
+                            (k, status[k].clone(), None, false)
+                        }
+                    } else if k != "baseline" && status["baseline"].is_object() {
+                        (k, delta(&status["baseline"], &status[k]), None, true)
+                    } else {
+                        (k, status[k].clone(), None, false)
+                    }
+                })
+                .collect()
+        };
+        for (k, value, base, is_current) in computed {
+            out[k] = value;
+            if let Some(base) = base {
+                wire["bases"][k] = json!(base);
+            }
+            if is_current {
+                current.push(k);
+            }
+        }
+        for k in keys {
+            if status[k].is_null() && status.get(k).is_some() {
                 out[k] = Value::Null;
             }
-            continue;
-        }
-        if let Some(prev) = previous {
-            let key = if prev[k].is_object() { k } else { "baseline" };
-            if prev[key].is_object() {
-                out[k] = delta(&prev[key], &status[k]);
-                wire["bases"][k] = json!(key)
-            } else {
-                out[k] = status[k].clone()
-            }
-        } else if k != "baseline" && status["baseline"].is_object() {
-            out[k] = delta(&status["baseline"], &status[k]);
-            current.push(k)
-        } else {
-            out[k] = status[k].clone()
         }
     }
     if previous.is_some() {
@@ -179,12 +274,18 @@ pub fn status(cache: &mut HashMap<String, Value>, p: &Value, status: &mut Value)
     }
     out["transport"] = wire;
     status["transport"] = json!({"token":token});
-    cache.insert(task, std::mem::replace(status, out));
+    let _t = metrics::phase("transport_cache");
+    let previous = cache.insert(task, std::mem::replace(status, out));
+    drop(previous);
 }
 pub fn changes(base: &Value, local: &Value) -> Vec<Value> {
     let mut out = vec![];
     for r in arr(&local["repositories"]) {
-        let a = files_of(repo(base, rid(r)));
+        let base_repo = repo(base, rid(r));
+        if files_eq(base_repo, r) {
+            continue;
+        }
+        let a = files_of(base_repo);
         let b = files_of(r);
         for name in a.keys().chain(b.keys()).copied().collect::<BTreeSet<_>>() {
             let left = a.get(name).copied().unwrap_or(&Value::Null);
