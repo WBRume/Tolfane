@@ -319,8 +319,8 @@ def move_repository_to_group(
     return repository
 
 
-def validate_repository_access(db: Session, git_url: str) -> dict[str, object]:
-    payload = git_ref_service.list_refs_for_picker(git_url)
+def validate_repository_access(db: Session, git_url: str, *, node_id: str | None = None) -> dict[str, object]:
+    payload = git_ref_service.list_refs_for_picker(git_url, node_id=node_id)
     payload["branch_count"] = len(payload["branches"])
     payload["tag_count"] = len(payload["tags"])
     return payload
@@ -331,8 +331,10 @@ def validate_repository_ref(
     repository: ManagementRepository,
     ref_type: str,
     ref_name: str,
+    *,
+    node_id: str | None = None,
 ) -> dict[str, object]:
-    git_ref_service.validate_ref_exists(repository.git_url, ref_type, ref_name)
+    git_ref_service.validate_ref_exists(repository.git_url, ref_type, ref_name, node_id=node_id)
     return {"repository_id": repository.id, "ref_type": str(ref_type).upper(), "ref_name": ref_name, "exists": True}
 
 

@@ -319,6 +319,7 @@ class WorkspaceCreate(BaseModel):
     # 独立模式（未关联管理项目）下手动填写的项目/产品名称，不与项目管理/产品管理数据绑定
     project_name: str | None = Field(default=None, min_length=1, max_length=200)
     product_name: str | None = Field(default=None, min_length=1, max_length=200)
+    target_node_id: str | None = Field(default=None, max_length=160)
 
     @model_validator(mode="after")
     def _validate_single_product_selection(self):
@@ -332,6 +333,7 @@ class WorkspacePreflight(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=200)
     project_path: str | None = None
+    target_node_id: str | None = Field(default=None, max_length=160)
 
 
 class WorkspaceRepositoryResponse(BaseModel):
@@ -391,6 +393,8 @@ class WorkspaceResponse(WorkspaceAvatarResponse):
     agent_backend: str | None = None
     custom_project_name: str | None = None
     custom_product_name: str | None = None
+    execution_node_id: str | None = None
+    execution_node_name: str | None = None
     created_at: datetime
     my_role: str | None = None
     my_is_expert: bool | None = None

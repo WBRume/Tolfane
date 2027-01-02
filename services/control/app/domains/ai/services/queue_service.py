@@ -607,14 +607,17 @@ def get_workspace_output(db: Session, *, source: str, job_id: str, user_id: str,
         and job.workspace_id
         and (not snapshot or job.status in {AiJobStatus.PENDING, AiJobStatus.RUNNING, AiJobStatus.TERMINATING})
     ):
+        from app.workspace_node.registry import registry as execution_node_registry
+
         profile = db.query(Workspace.workspace_host).filter_by(id=job.workspace_id).scalar()
-        if profile and profile["node_id"] == settings.WORKSPACE_NODE_ID:
+        node_id = profile.get("node_id") if isinstance(profile, dict) else None
+        if node_id and execution_node_registry.get(node_id) is not None:
             row = db.get(ProvisionJob, job_id)
             context = row.context_json or {} if row else {}
             identifier = workspace_host.operation_identifier(
                 provision_job_service.workspace_operation(context), context.get("workspace_operation_key") or job.id
             )
-            snapshot = workspace_host.preparation_output(identifier) or snapshot
+            snapshot = workspace_host.preparation_output(identifier, profile=profile) or snapshot
     if not snapshot:
         return WorkspaceJobOutput()
     revision = snapshot["revision"]

@@ -891,7 +891,7 @@ class PersistedSessionStopContractTest(unittest.IsolatedAsyncioTestCase):
         backend = _CloseTrackingBackend(acknowledged=True)
         with patch(
             "app.agents.selection.create_agent_backend_by_name",
-            lambda name, *, task_id=None: backend,
+            lambda name, *, task_id=None, workspace_id=None: backend,
         ):
             ack = await ai_reaper.stop_remote_session(dict(row))
             self.assertTrue(ack.stop_acknowledged)

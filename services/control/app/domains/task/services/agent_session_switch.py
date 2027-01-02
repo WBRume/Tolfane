@@ -4,7 +4,13 @@ import asyncio
 
 from app.agents.errors import AgentError
 from app.agents.selection import default_backend_name, normalize_backend_name, resolve_workspace_backend
-from app.agents.service_binding import SERVER_AGENTS, agent_address_generation, configured_service, same_directory
+from app.agents.service_binding import (
+    SERVER_AGENTS,
+    agent_address_generation,
+    configured_service,
+    resolve_execution_node_id,
+    same_directory,
+)
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
@@ -23,8 +29,8 @@ CONTINUABLE_STATUSES = (
 )
 SESSION_CHECK_CONCURRENCY = 4
 logger = get_logger(__name__, category="task_execution")
-_primed_versions: dict[str, int] = {}
-_priming_versions: set[tuple[str, int]] = set()
+_primed_versions: dict[tuple[str, str | None], int] = {}
+_priming_versions: set[tuple[str, str | None, int]] = set()
 
 
 class SessionSwitchError(ValueError):
@@ -34,8 +40,17 @@ class SessionSwitchError(ValueError):
         self.key = key
 
 
-def session_key(backend, generation, session_id, directory):
-    return {"backend": backend, "generation": generation, "session_id": session_id, "directory": directory}
+def session_key(backend, generation, session_id, directory, node_id=None):
+    key = {"backend": backend, "generation": generation, "session_id": session_id, "directory": directory}
+    if backend == "opencode" and node_id:
+        key["node_id"] = node_id
+    return key
+
+
+def _task_node_id(db, task, backend):
+    if backend != "opencode":
+        return None
+    return resolve_execution_node_id(db, task_id=task.id, workspace_id=task.workspace_id)
 
 
 def _target(db, task_id, *, preview=False):
@@ -47,14 +62,15 @@ def _target(db, task_id, *, preview=False):
     backend = task.agent_backend or resolve_workspace_backend(db, task.workspace_id)
     if backend not in SERVER_AGENTS:
         return None
-    generation = agent_address_generation(db, backend)
+    node_id = _task_node_id(db, task, backend)
+    generation = agent_address_generation(db, backend, node_id=node_id)
     if not generation:
         return None
-    return _verification_target(db, task, backend, generation)
+    return _verification_target(db, task, backend, generation, node_id)
 
 
-def _verification_target(db, task, backend, generation):
-    key = session_key(backend, generation, task.session_id, resolve_task_cli_dir(db, task))
+def _verification_target(db, task, backend, generation, node_id=None):
+    key = session_key(backend, generation, task.session_id, resolve_task_cli_dir(db, task), node_id=node_id)
     previous = task.agent_session_verification or {}
     return key, previous.get("key") == key and previous.get("status") == "verified"
 
@@ -80,6 +96,13 @@ def _record_verified(db, task_id, key):
         return False
     db.get(Task, task_id).agent_session_verification = {"key": key, "status": "verified"}
     return True
+
+
+def _version_matches(key, expected_version) -> bool:
+    expected = tuple(expected_version)
+    if len(expected) == 2:
+        return (key["backend"], key["generation"]) == expected and key.get("node_id") is None
+    return (key["backend"], key.get("node_id"), key["generation"]) == expected
 
 
 async def inspect_native_session(service, key):
@@ -117,12 +140,15 @@ async def check_task_session(task_id, *, new_session=False, run_txn=run_db_txn, 
             raise SessionSwitchError(changed=True)
         return None, None
     key, verified = target
-    if expected_version is not None and (key["backend"], key["generation"]) != expected_version:
+    if expected_version is not None and not _version_matches(key, expected_version):
         return None, None
     status = "verified" if verified else None
     if not verified:
         service, owned = await run_txn(
-            lambda db: (configured_service(db, key["backend"]), _owned_by_task(db, task_id, key))
+            lambda db: (
+                configured_service(db, key["backend"], task_id=task_id, node_id=key.get("node_id")),
+                _owned_by_task(db, task_id, key),
+            )
         )
         if service.generation == key["generation"]:
             try:
@@ -152,10 +178,10 @@ async def preview_task_session(task_id, run_txn, *, expected_version=None):
     return None, None
 
 
-def _pending_sessions(db, backend, generation, excluded_task_id, after):
-    if agent_address_generation(db, backend) != generation:
+def _pending_sessions(db, backend, generation, excluded_task_id, after, node_id=None):
+    if agent_address_generation(db, backend, node_id=node_id) != generation:
         return [], None
-    tasks = (
+    query = (
         db.query(Task, Workspace.agent_backend)
         .join(Workspace, Workspace.id == Task.workspace_id)
         .filter(
@@ -167,15 +193,16 @@ def _pending_sessions(db, backend, generation, excluded_task_id, after):
             Task.baselined_at.is_(None),
             Task.status.in_(CONTINUABLE_STATUSES),
         )
-        .order_by(Task.id)
-        .limit(100)
-        .all()
     )
+    if backend == "opencode" and node_id:
+        query = query.filter(Workspace.workspace_host["node_id"].as_string() == node_id)
+    tasks = query.order_by(Task.id).limit(100).all()
     pending = [
         task.id
         for task, workspace_backend in tasks
         if (task.agent_backend or normalize_backend_name(workspace_backend) or default_backend_name()) == backend
-        and not _verification_target(db, task, backend, generation)[1]
+        and _task_node_id(db, task, backend) == node_id
+        and not _verification_target(db, task, backend, generation, node_id)[1]
     ]
     return pending, tasks[-1][0].id if len(tasks) == 100 else None
 
@@ -183,15 +210,17 @@ def _pending_sessions(db, backend, generation, excluded_task_id, after):
 async def prime_session_version(key, task_id, run_txn):
     """Share positive checks for existing sessions under the same service version."""
     backend, generation = key["backend"], key["generation"]
-    identity = (backend, generation)
-    if _primed_versions.get(backend, 0) >= generation or identity in _priming_versions:
+    node_id = key.get("node_id") if backend == "opencode" else None
+    identity = (backend, node_id, generation)
+    version_key = (backend, node_id)
+    if _primed_versions.get(version_key, 0) >= generation or identity in _priming_versions:
         return
     _priming_versions.add(identity)
     try:
         cursor = ""
         while cursor is not None:
             pending, cursor = await run_txn(
-                lambda db, after=cursor: _pending_sessions(db, backend, generation, task_id, after)
+                lambda db, after=cursor: _pending_sessions(db, backend, generation, task_id, after, node_id=node_id)
             )
             for start in range(0, len(pending), SESSION_CHECK_CONCURRENCY):
                 await asyncio.gather(
@@ -200,9 +229,14 @@ async def prime_session_version(key, task_id, run_txn):
                         for candidate in pending[start : start + SESSION_CHECK_CONCURRENCY]
                     )
                 )
-        _primed_versions[backend] = max(generation, _primed_versions.get(backend, 0))
+        _primed_versions[version_key] = max(generation, _primed_versions.get(version_key, 0))
     except Exception:
-        logger.exception("Agent session verification batch failed: backend={}, generation={}", backend, generation)
+        logger.exception(
+            "Agent session verification batch failed: backend={}, node_id={}, generation={}",
+            backend,
+            node_id,
+            generation,
+        )
     finally:
         _priming_versions.discard(identity)
 
@@ -226,7 +260,8 @@ def verified_for_dispatch(task, service, session_id):
     verification = task.agent_session_verification or {}
     from app.domains.workspace_collaboration import joint
 
-    key = session_key(service.name, service.generation, session_id, joint.directory(task))
+    node_id = getattr(service, "node_id", None) if service.name == "opencode" else None
+    key = session_key(service.name, service.generation, session_id, joint.directory(task), node_id=node_id)
     return verification.get("key") == key and verification.get("status") == "verified"
 
 

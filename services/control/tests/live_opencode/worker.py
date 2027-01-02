@@ -17,7 +17,6 @@ from tests.live_opencode.transport import LiveTransport, record
 
 def configure(root: Path):
     # Credentials still come from services/control/.env; infrastructure and data are isolated.
-    os.environ["DISTRIBUTED_LOCK_BACKEND"] = "local"
     os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"
     os.environ["LOG_DIR"] = str(root / "logs")
     os.environ["AI_SESSION_LOG_DIR"] = str(root / "ai-logs")
@@ -26,6 +25,12 @@ def configure(root: Path):
     logger.remove()
     logger.add(sys.stderr, level="INFO", backtrace=False, diagnose=False)
     from app.config import settings
+    from app.core import distributed_lock
+    from tests.lock_fakes import TestLockProvider
+
+    # Production locks require Redis; this isolated worker has no Redis, so inject
+    # the test-only in-process provider while keeping the rest of the app unchanged.
+    distributed_lock._PROVIDER = TestLockProvider()
 
     config = json.loads((root / "config.json").read_text(encoding="utf-8"))
     settings.AGENT_MAX_RUNTIME_HOURS = config["hard_seconds"] / 3600

@@ -2468,8 +2468,10 @@
     "preview_no_body_needed": "Request Body (not needed for this method)",
     "preview_no_body_hint": "This endpoint method does not use request body; preview will ignore Body automatically.",
     "copy_restc": "Copy restc",
+    "copy_restc_old": "Copy restc (legacy)",
     "entity_title": "Entities",
     "no_entity": "No entity definitions.",
+    "no_entity_data": "No entity definitions.",
     "collab_connected": "Collaboration connected",
     "collab_disconnected": "Collaboration disconnected",
     "online_users": "Online users {count}",
@@ -4115,7 +4117,10 @@
           "select_hint": "Select a diff region to view details",
           "decisions": "Decisions",
           "add_decision": "Add Decision",
-          "promote": "Promote as Knowledge"
+          "promote": "Promote as Knowledge",
+          "evidence_source": "Evidence source",
+          "no_evidence": "No linked evidence",
+          "promote_active": "Marked as candidate"
         },
         "diff_filter": {
           "all": "All",
@@ -4805,7 +4810,60 @@
     "back": "Back",
     "next": "Next",
     "create": "Create Workspace",
-    "creating": "Submitting..."
+    "creating": "Submitting...",
+    "node_selector": {
+      "label": "Execution node",
+      "auto": "Auto assign (recommended)",
+      "auto_hint": "Picks the node with the most remaining quota and lowest current load",
+      "auto_resolved": "Will be placed on: {node}",
+      "manual_selected": "Manual node",
+      "single_summary": "Target node: {name}",
+      "single_toggle": "Show node details",
+      "collapse": "Hide node details",
+      "refresh": "Refresh nodes",
+      "unavailable_title": "No execution node is available",
+      "unavailable_hint": "All registered execution nodes are unavailable. Refresh the node list or contact an administrator before creating a workspace.",
+      "disabled_option": "Unavailable",
+      "options_title": "Candidate execution nodes",
+      "quota": "Workspace quota",
+      "quota_value": "{used} / {max}",
+      "sessions": "Active sessions",
+      "sessions_value": "{active} / {max}",
+      "disk": "Disk usage",
+      "disk_unknown": "Unknown",
+      "heat": "Heat",
+      "health": {
+        "healthy": "Healthy",
+        "degraded": "Degraded",
+        "unhealthy": "Offline",
+        "unknown": "Unknown"
+      },
+      "status": {
+        "enabled": "Enabled",
+        "draining": "Draining",
+        "disabled": "Disabled"
+      },
+      "heat_levels": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "critical": "Overloaded"
+      },
+      "reasons": {
+        "NODE_UNAVAILABLE": "The execution node is currently unavailable",
+        "NODE_DRAINING": "The execution node is draining and does not accept new workspaces",
+        "NODE_DISABLED": "The execution node is disabled and cannot host new workspaces",
+        "NODE_UNHEALTHY": "The execution node is unhealthy or offline",
+        "NODE_WORKSPACE_QUOTA_EXCEEDED": "The execution node workspace quota is full",
+        "NO_EXECUTION_NODES": "No execution nodes are registered",
+        "NO_ENABLED_EXECUTION_NODES": "No execution nodes are enabled",
+        "NO_HEALTHY_EXECUTION_NODES": "No healthy execution nodes are available",
+        "ALL_NODES_WORKSPACE_QUOTA_EXCEEDED": "All available execution nodes have reached their workspace quota",
+        "EXECUTION_NODE_NOT_FOUND": "The execution node does not exist or was removed",
+        "EXECUTION_NODE_UNAVAILABLE": "The execution node is currently unavailable",
+        "WORKSPACE_NODE_NOT_FOUND": "The execution node that owns this workspace is not registered or was removed"
+      }
+    }
   },
   "ops_storage": {
     "title": "Storage monitoring",
@@ -4818,6 +4876,29 @@
     "last_scan": "Last size scan {time}",
     "load_failed": "Could not load storage monitoring. Refresh to try again.",
     "action_failed": "The maintenance action could not be confirmed. Refresh before retrying.",
+    "node_switcher": {
+      "title": "Execution node switcher",
+      "hint": "Choose which execution node to inspect and run maintenance actions on",
+      "single_label": "Current execution node",
+      "current": "Currently selected node",
+      "select_node": "Switch to node {name}",
+      "online": "Online",
+      "offline": "Offline",
+      "offline_title": "{name} is offline",
+      "offline_hint": "This node is offline, so capacity and online maintenance actions are paused. Switch to another healthy node.",
+      "offline_error": "Error code: {code}",
+      "unknown": "Unknown",
+      "strategy": { "worktree": "worktree", "xfs_reflink": "xfs_reflink" },
+      "metrics": {
+        "workspaces": "Workspace quota",
+        "sessions": "Active sessions",
+        "disk": "Disk usage",
+        "hot_tasks": "Hot tasks"
+      }
+    },
+    "status": { "enabled": "Enabled", "draining": "Draining", "disabled": "Disabled" },
+    "health": { "healthy": "Healthy", "degraded": "Degraded", "unhealthy": "Unhealthy", "unknown": "Unknown" },
+    "heat": { "low": "Low", "medium": "Medium", "high": "High", "critical": "Critical" },
     "node_status": { "online": "Node online", "disabled": "Managed storage off", "unreachable": "Node unreachable" },
     "node_detail": {
       "disabled": "This deployment uses unmanaged workspaces. API storage and database task counts are available.",
@@ -4882,17 +4963,21 @@
       "node_busy": "Repository maintenance is waiting for lower node load", "waiting_references": "Waiting for fresh workspace references"
     },
     "confirm": {
+      "target_node": "Target node",
       "collect": { "title": "Sync references and collect", "message": "Sync workspace, asset and commit references and request a cleanup pass under the node maintenance rules." },
       "purge": { "title": "Purge expired items", "message": "Remove trash older than its retention period and expired previews eligible for release. Previews in use remain protected." },
       "hibernate": { "title": "Hibernate task now", "message": "Save the task worktree state and release its checkout. Active operations block hibernation." }
     },
     "result": {
-      "collect_scheduled": "References synchronized. Cleanup will run on the node schedule.",
-      "collect_completed": "Reference sync and cleanup completed.",
-      "purge": "Removed {trash} trash directories and {previews} previews. Retained {retained} items for review.",
+      "collect_scheduled": "Node {node}: references synchronized. Cleanup will run on the node schedule.",
+      "collect_completed": "Node {node}: reference sync and cleanup completed.",
+      "purge": "Node {node}: removed {trash} trash directories and {previews} previews. Retained {retained} items for review.",
       "hibernate": "Task hibernated."
     },
     "errors": {
+      "STORAGE_NODE_REQUIRED": "Select an execution node before running this action.",
+      "EXECUTION_NODE_NOT_FOUND": "The execution node does not exist or was removed.",
+      "EXECUTION_NODE_DISABLED": "The execution node is disabled and cannot run this action.",
       "STORAGE_NODE_DISABLED": "Managed workspace storage is off for this deployment.",
       "STORAGE_NODE_BUSY": "Node maintenance is already running. Try again shortly.",
       "STORAGE_ACTION_COOLDOWN": "Maintenance was triggered recently. Try again in 60 seconds.",
@@ -4947,6 +5032,253 @@
       "admin": "Administrators",
       "workspace_creator": "Authorized creators",
       "member": "Members"
+    }
+  },
+  "ops_nodes": {
+    "title": "Execution Nodes",
+    "subtitle": "Register and schedule execution nodes for managed workspaces, with live connectivity probes, quota usage and composite heat.",
+    "refresh": "Refresh status",
+    "refreshing": "Probing...",
+    "refresh_hint": "Probe every execution node immediately and refresh the list",
+    "create": "Add execution node",
+    "retry": "Retry",
+    "loading": "Loading execution nodes...",
+    "load_failed": "Could not load execution nodes. Refresh to try again.",
+    "empty": "No execution nodes registered yet. Click \"Add execution node\" to get started.",
+    "kpi": {
+      "total": "Total nodes",
+      "total_hint": "Enabled {enabled} · Draining {draining} · Disabled {disabled}",
+      "healthy": "Online & healthy",
+      "healthy_hint": "Degraded {degraded} · Unhealthy {unhealthy} · Unknown {unknown}",
+      "workspaces": "Workspace quota usage",
+      "workspaces_hint": "Used + pending / total limit · {percent}%",
+      "sessions": "Active session usage",
+      "sessions_hint": "Active sessions / total concurrency limit · {percent}%"
+    },
+    "status": {
+      "enabled": "Enabled",
+      "draining": "Draining",
+      "disabled": "Disabled"
+    },
+    "status_switch": {
+      "group": "Runtime status switch for {name}",
+      "enabled_hint": "Switch to enabled: resume accepting new workspaces and sessions",
+      "draining_hint": "Switch to draining: stop accepting new workspaces without interrupting existing ones",
+      "disabled_hint": "Switch to disabled: block new work while keeping read-only access, operations and reconciliation of running sessions"
+    },
+    "status_confirm": {
+      "enabled": {
+        "title": "Enable execution node",
+        "message": "Enable {name}? The node will resume receiving new workspaces and new OpenCode sessions.",
+        "confirm": "Enable node"
+      },
+      "draining": {
+        "title": "Switch to draining",
+        "message": "Switch {name} to draining? Only new workspace placement stops; existing workspaces and running sessions are not interrupted.",
+        "confirm": "Drain node"
+      },
+      "disabled": {
+        "title": "Disable execution node",
+        "message": "Disable {name}? New workspaces and new OpenCode sessions are blocked, while read-only access, operations and reconciliation of running sessions are preserved.",
+        "confirm": "Disable node"
+      }
+    },
+    "health": {
+      "healthy": "Healthy",
+      "degraded": "Degraded",
+      "unhealthy": "Unhealthy",
+      "unknown": "Unknown",
+      "agent": "Agent",
+      "opencode": "OpenCode",
+      "ok": "OK",
+      "fail": "Failed"
+    },
+    "heat": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "critical": "Critical"
+    },
+    "strategy": {
+      "worktree": "worktree · isolated checkout",
+      "xfs_reflink": "xfs_reflink · shared blocks"
+    },
+    "strategy_hint": {
+      "worktree": "Each workspace gets its own Git worktree checkout.",
+      "xfs_reflink": "Worktrees and templates share data blocks through XFS Reflink."
+    },
+    "table": {
+      "title": "Execution node list",
+      "subtitle": "{total} execution nodes",
+      "node": "Node",
+      "runtime_status": "Runtime status",
+      "health": "Health",
+      "address": "Endpoints & storage",
+      "quota": "Workspace quota",
+      "load": "Sessions & heat",
+      "actions": "Actions",
+      "data_root": "Data root",
+      "latency": "Latency {ms} ms",
+      "latency_unknown": "Latency —",
+      "timeout": "Agent timeout {seconds}s",
+      "workspace_usage": "Workspace quota usage",
+      "workspace_detail": "In use {used} · Pending {pending}",
+      "active_sessions": "Active sessions",
+      "active_jobs": "Active jobs {jobs}",
+      "disk_ratio": "Disk {percent}%",
+      "last_checked": "Last probe {time}"
+    },
+    "actions": {
+      "test": "Test connection",
+      "testing": "Testing...",
+      "edit": "Edit",
+      "delete": "Delete",
+      "close_notice": "Dismiss notice"
+    },
+    "delete": {
+      "title": "Delete execution node",
+      "message": "Delete execution node {name} ({nodeId})? It will stop receiving workspaces and cannot be restored.",
+      "confirm": "Delete node",
+      "blocked_generic": "This execution node still has workspaces, provisioning jobs or active jobs and cannot be deleted."
+    },
+    "confirm": {
+      "node_label": "Target node"
+    },
+    "messages": {
+      "status_updated": "Switched {name} to \"{status}\"",
+      "deleted": "Deleted execution node {name}",
+      "created": "Created execution node {name}",
+      "updated": "Saved execution node {name}",
+      "test_ok": "Connectivity test passed for {name}",
+      "test_failed": "Connectivity test failed for {name}; review the diagnostics"
+    },
+    "diagnostics": {
+      "close": "Close diagnostics",
+      "workspace_agent": "Workspace Agent",
+      "opencode": "OpenCode",
+      "ok": "Connected",
+      "failed": "Failed",
+      "node_id": "Node ID",
+      "strategy": "Storage strategy",
+      "data_root": "Data root",
+      "path_style": "Path style",
+      "capacity": "Disk capacity",
+      "capacity_text": "{used} used / {total} total ({free} free)",
+      "opencode_ok": "Authenticated · username {username}",
+      "version": "Version {version}",
+      "latency": "Probe latency {ms} ms",
+      "last_checked": "Last probe {time}",
+      "never_checked": "Not probed yet"
+    },
+    "form": {
+      "create_title": "Add execution node",
+      "edit_title": "Edit execution node",
+      "create_subtitle": "Register a new execution node and configure scheduling quotas and access credentials.",
+      "edit_subtitle": "Update node settings. Leave credentials blank to keep the stored ciphertext unchanged.",
+      "sections": {
+        "basic": "Basic information",
+        "quota": "Scheduling quotas",
+        "agent": "Workspace Agent",
+        "opencode": "OpenCode service",
+        "diagnostics": "Connectivity test"
+      },
+      "node_id": "Node ID",
+      "node_id_placeholder": "e.g. shanghai-01",
+      "node_id_hint": "Letters, digits, underscores, dots and hyphens only, starting with a letter or digit. Cannot be changed after creation.",
+      "node_id_locked": "Node ID cannot be changed after creation.",
+      "display_name": "Display name",
+      "display_name_placeholder": "e.g. Shanghai build node 01",
+      "description": "Notes",
+      "description_placeholder": "Optional notes about the node's purpose or region",
+      "storage_strategy": "Storage strategy",
+      "storage_strategy_locked": "This node already has workspaces or pending workspaces, so its storage strategy cannot be changed.",
+      "initial_status": "Initial status",
+      "workspace_agent_url": "Workspace Agent URL",
+      "workspace_agent_url_placeholder": "https://agent.example.com",
+      "workspace_agent_token": "Workspace Agent Token",
+      "token_placeholder": "Enter the execution node agent token (required)",
+      "token_keep_placeholder": "{masked} (configured; leave blank to keep current credential)",
+      "token_keep_hint": "A credential is configured. Leave blank to keep it, or enter a new token to replace it.",
+      "token_create_hint": "Required. The credential is stored encrypted and never displayed again.",
+      "workspace_agent_timeout_seconds": "Agent request timeout (seconds)",
+      "opencode_url": "OpenCode service URL",
+      "opencode_url_placeholder": "https://opencode.example.com",
+      "opencode_username": "OpenCode username",
+      "opencode_username_placeholder": "opencode",
+      "opencode_password": "OpenCode password",
+      "password_placeholder": "Optional (leave blank for no-password mode)",
+      "password_keep_placeholder": "{masked} (configured; leave blank to keep current credential)",
+      "password_not_configured_placeholder": "No password stored (enter to set one)",
+      "password_cleared_placeholder": "Will be cleared; saved node uses no-password mode",
+      "password_keep_hint": "A password is configured. Leave blank to keep it, or enter a new password to replace it.",
+      "password_create_hint": "Leave blank for no-password mode, or enter a password for basic auth against OpenCode.",
+      "clear_opencode_password": "Clear OpenCode password (no-password mode)",
+      "clear_opencode_hint": "Saving clears the stored password; the node will access OpenCode without a password.",
+      "clear_opencode_aria_hint": "When on, saving clears the stored password and disables the password input.",
+      "max_workspaces": "Workspace quota limit",
+      "max_workspaces_hint": "Maximum workspaces assigned to this node (including provisioning reservations).",
+      "max_concurrent_sessions": "Concurrent session quota limit",
+      "max_concurrent_sessions_hint": "Maximum number of sessions running simultaneously on this node.",
+      "test_connection": "Test connectivity",
+      "testing": "Testing connectivity...",
+      "test_hint": "Probe workspace-agent and OpenCode live. Unchanged credentials reuse the stored ciphertext when editing.",
+      "test_stale": "Configuration changed; test connectivity again",
+      "save": "Save",
+      "saving": "Saving...",
+      "saving_secret_note": "Plaintext credentials in the form are cleared immediately after a successful save.",
+      "cancel": "Cancel",
+      "close": "Close dialog",
+      "invalid_node_id": "Invalid node ID: use letters, digits, underscores, dots and hyphens only; the reserved value \"auto\" is not allowed.",
+      "display_name_required": "Enter a display name (up to 120 characters).",
+      "description_too_long": "Notes cannot exceed 500 characters.",
+      "invalid_agent_url": "Enter a valid Workspace Agent HTTP(S) URL without username, password, query or fragment.",
+      "invalid_opencode_url": "Enter a valid OpenCode HTTP(S) URL without username, password, query or fragment.",
+      "invalid_timeout": "Agent request timeout must be greater than 0.",
+      "opencode_username_required": "Enter the OpenCode username.",
+      "invalid_positive_int": "Quota limits must be integers greater than or equal to 1.",
+      "secret_whitespace": "Credentials cannot contain only whitespace.",
+      "secret_mask_forbidden": "The masked placeholder ******** cannot be used as a credential; enter the full credential.",
+      "token_required": "Workspace Agent Token is required when creating a node."
+    },
+    "errors": {
+      "generic": "Operation failed. Try again later.",
+      "load_failed": "Could not load execution nodes. Refresh to try again.",
+      "create_failed": "Failed to create execution node.",
+      "update_failed": "Failed to save execution node.",
+      "delete_failed": "Failed to delete execution node.",
+      "status_failed": "Failed to switch node status.",
+      "test_failed": "Connectivity test request failed.",
+      "EXECUTION_NODE_INVALID": "Invalid execution node configuration. Check the form fields and try again.",
+      "EXECUTION_NODE_NOT_FOUND": "Execution node not found. It may have been deleted by another administrator.",
+      "EXECUTION_NODE_CONFLICT": "Execution node configuration was changed by another administrator. Refresh and try again.",
+      "EXECUTION_NODE_EXISTS": "Execution node ID already exists. Choose another node_id.",
+      "EXECUTION_NODE_IN_USE": "Execution node is still in use: {workspaces} workspaces, {pending} pending workspaces, {jobs} active jobs, {deletions} pending deletions.",
+      "EXECUTION_NODE_IN_USE_UNKNOWN": "Execution node is still in use and cannot be deleted.",
+      "EXECUTION_NODE_ERROR": "Execution node operation failed.",
+      "EXECUTION_NODE_UNAVAILABLE": "Execution node is currently unavailable.",
+      "NODE_DISABLED": "The execution node is disabled and cannot accept new workspaces.",
+      "NODE_DRAINING": "The execution node is draining and not accepting new workspaces.",
+      "NODE_UNHEALTHY": "The execution node is unhealthy and temporarily unavailable.",
+      "NODE_WORKSPACE_QUOTA_EXCEEDED": "The execution node workspace quota is full.",
+      "WORKSPACE_AGENT_TIMEOUT": "Workspace Agent probe timed out.",
+      "WORKSPACE_AGENT_UNREACHABLE": "Could not reach Workspace Agent.",
+      "WORKSPACE_AGENT_AUTH_FAILED": "Workspace Agent authentication failed. Check the token.",
+      "WORKSPACE_AGENT_HTTP_ERROR": "Workspace Agent returned an unexpected status code.",
+      "WORKSPACE_AGENT_INVALID_RESPONSE": "Workspace Agent returned an invalid response.",
+      "WORKSPACE_AGENT_MISMATCH": "Workspace Agent identity or storage strategy does not match the configuration.",
+      "WORKSPACE_AGENT_PROBE_FAILED": "Workspace Agent probe failed unexpectedly.",
+      "OPENCODE_TIMEOUT": "OpenCode service probe timed out.",
+      "OPENCODE_UNREACHABLE": "Could not reach the OpenCode service.",
+      "OPENCODE_AUTH_FAILED": "OpenCode authentication failed. Check the username and password.",
+      "OPENCODE_HTTP_ERROR": "OpenCode service returned an unexpected status code.",
+      "OPENCODE_INVALID_RESPONSE": "OpenCode service returned an invalid response.",
+      "OPENCODE_VERSION_UNSUPPORTED": "Unsupported OpenCode version; 2.x is required.",
+      "OPENCODE_PROBE_FAILED": "OpenCode service probe failed unexpectedly.",
+      "PROBE_FAILED": "Execution node endpoint probe failed unexpectedly.",
+      "NO_EXECUTION_NODES": "No execution nodes are registered.",
+      "NO_ENABLED_EXECUTION_NODES": "No execution node is enabled.",
+      "NO_HEALTHY_EXECUTION_NODES": "No healthy execution node is available.",
+      "ALL_NODES_WORKSPACE_QUOTA_EXCEEDED": "Workspace quota is full on every execution node."
     }
   },
   "system_config": {

@@ -1,9 +1,9 @@
-"""进程内注册表/锁表回收：
+"""进程内注册表/测试锁替身回收：
 
 - TaskAgentEngine 注册表：正常收口后立即摘除；可恢复态保留并按 TTL 收割；
 - AI 队列：runner 结束后回收 _QUEUE_RUNNERS/_QUEUE_LOCKS 条目；
-- LocalLockProvider：锁条目按引用计数回收；
-- 本地队列信号量表 _LOCAL_QUEUE_SLOTS 按引用计数回收。
+- TestLockProvider（仅测试替身）：锁条目按引用计数回收；
+- 测试替身队列信号量表 _queue_slots 按引用计数回收。
 """
 
 import asyncio
@@ -22,6 +22,7 @@ from app.engine.session import engine as session_engine
 from app.engine.session import persistence as session_persistence
 from app.engine.session import registry as engine_registry
 from app.engine.session.engine import TaskAgentEngine
+from tests.lock_fakes import TestLockProvider
 
 
 def _make_engine(task_id: str = "task-reclaim-1") -> TaskAgentEngine:
@@ -221,16 +222,16 @@ class QueueRunnerReclaimTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("TESTQ:task-race", ai_runtime.queue_locks)
 
 
-class LocalLockProviderReclaimTest(unittest.IsolatedAsyncioTestCase):
+class TestLockProviderReclaimTest(unittest.IsolatedAsyncioTestCase):
     async def test_lock_entry_removed_after_release(self):
-        provider = dl.LocalLockProvider()
+        provider = TestLockProvider()
         async with provider.lock(resource_type="task", resource_id="r-reclaim-1"):
             self.assertEqual(len(provider._locks), 1)
         self.assertEqual(provider._locks, {})
         self.assertEqual(provider._lock_refs, {})
 
     async def test_entry_kept_while_waiter_pending(self):
-        provider = dl.LocalLockProvider()
+        provider = TestLockProvider()
         holder_entered = asyncio.Event()
 
         async def holder():
@@ -254,7 +255,7 @@ class LocalLockProviderReclaimTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider._lock_refs, {})
 
     async def test_timeout_keeps_entry_until_holder_exits(self):
-        provider = dl.LocalLockProvider()
+        provider = TestLockProvider()
         async with provider.lock(resource_type="task", resource_id="r-reclaim-3", blocking_timeout=0.5):
             with self.assertRaises(dl.LockAcquireTimeout):
                 async with provider.lock(resource_type="task", resource_id="r-reclaim-3", blocking_timeout=0.05):
@@ -265,23 +266,20 @@ class LocalLockProviderReclaimTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider._lock_refs, {})
 
 
-class LocalQueueSlotReclaimTest(unittest.IsolatedAsyncioTestCase):
+class TestProviderQueueSlotReclaimTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._orig_provider = dl._PROVIDER
-        dl._PROVIDER = dl.LocalLockProvider()
-        dl._LOCAL_QUEUE_SLOTS.clear()
-        dl._LOCAL_QUEUE_SLOT_REFS.clear()
+        self.provider = TestLockProvider()
+        dl._PROVIDER = self.provider
 
     def tearDown(self) -> None:
         dl._PROVIDER = self._orig_provider
-        dl._LOCAL_QUEUE_SLOTS.clear()
-        dl._LOCAL_QUEUE_SLOT_REFS.clear()
 
     async def test_slot_removed_after_job_finishes(self):
         async with dl.queue_background_job(queue_name="unit:slot-1", max_concurrent=1, wait_timeout=0.5):
-            self.assertEqual(len(dl._LOCAL_QUEUE_SLOTS), 1)
-        self.assertEqual(dl._LOCAL_QUEUE_SLOTS, {})
-        self.assertEqual(dl._LOCAL_QUEUE_SLOT_REFS, {})
+            self.assertEqual(len(self.provider._queue_slots), 1)
+        self.assertEqual(self.provider._queue_slots, {})
+        self.assertEqual(self.provider._queue_slot_refs, {})
 
     async def test_slot_kept_while_second_job_waits(self):
         release = asyncio.Event()
@@ -299,12 +297,12 @@ class LocalQueueSlotReclaimTest(unittest.IsolatedAsyncioTestCase):
         second_task = asyncio.create_task(second())
         await asyncio.sleep(0.05)
         # 后继 job 仍在等待：信号量条目必须保留
-        self.assertEqual(len(dl._LOCAL_QUEUE_SLOTS), 1)
+        self.assertEqual(len(self.provider._queue_slots), 1)
         release.set()
         await asyncio.gather(first_task, second_task)
 
-        self.assertEqual(dl._LOCAL_QUEUE_SLOTS, {})
-        self.assertEqual(dl._LOCAL_QUEUE_SLOT_REFS, {})
+        self.assertEqual(self.provider._queue_slots, {})
+        self.assertEqual(self.provider._queue_slot_refs, {})
 
     async def test_timeout_job_still_releases_slot(self):
         hold = asyncio.Event()
@@ -319,11 +317,11 @@ class LocalQueueSlotReclaimTest(unittest.IsolatedAsyncioTestCase):
             async with dl.queue_background_job(queue_name="unit:slot-3", max_concurrent=1, wait_timeout=0.05):
                 self.fail("queued job should timeout")
         # 超时者已离开但持有者仍在：条目保留
-        self.assertEqual(len(dl._LOCAL_QUEUE_SLOTS), 1)
+        self.assertEqual(len(self.provider._queue_slots), 1)
         hold.set()
         await holder_task
-        self.assertEqual(dl._LOCAL_QUEUE_SLOTS, {})
-        self.assertEqual(dl._LOCAL_QUEUE_SLOT_REFS, {})
+        self.assertEqual(self.provider._queue_slots, {})
+        self.assertEqual(self.provider._queue_slot_refs, {})
 
 
 class _FakeRedisClient:
@@ -493,14 +491,14 @@ class RedisQueueTokenReclaimTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.client.lists.get(queue_key), [holder])
 
-    async def test_local_queue_wait_is_cancellable(self):
-        dl._PROVIDER = dl.LocalLockProvider()
+    async def test_test_provider_queue_wait_is_cancellable(self):
+        dl._PROVIDER = TestLockProvider()
         hold = asyncio.Event()
         holder_entered = asyncio.Event()
 
         async def _holder() -> None:
             async with dl.queue_background_job(
-                queue_name="unit:local-cancel",
+                queue_name="unit:test-provider-cancel",
                 max_concurrent=1,
                 wait_timeout=2.0,
                 poll_interval=0.01,
@@ -513,7 +511,7 @@ class RedisQueueTokenReclaimTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(holder_entered.wait(), timeout=1.0)
             with self.assertRaises(dl.QueueWaitCancelled):
                 async with dl.queue_background_job(
-                    queue_name="unit:local-cancel",
+                    queue_name="unit:test-provider-cancel",
                     max_concurrent=1,
                     wait_timeout=2.0,
                     poll_interval=0.01,

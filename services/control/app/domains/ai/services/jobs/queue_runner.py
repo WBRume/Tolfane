@@ -13,6 +13,7 @@ from typing import Any
 
 from app.agents import (
     EXECUTION_KIND_LOCAL_PROCESS,
+    EXECUTION_KIND_REMOTE_SESSION,
     AgentAttemptContext,
     AgentAttemptRuntimeState,
     AgentStopResult,
@@ -232,6 +233,48 @@ async def _converge_runner_exit(
 
 # ────────────────────────── 队列主循环 ──────────────────────────
 
+_RELEASED_REMOTE_STATUSES = frozenset(
+    {
+        AiJobStatus.SUCCESS,
+        AiJobStatus.FAILED,
+        AiJobStatus.CANCELLED,
+        AiJobStatus.INTERRUPTED,
+        AiJobStatus.REVERTED,
+        AiJobStatus.WAITING_HITL,
+        AiJobStatus.ORPHANED,
+    }
+)
+
+
+def _attempt_node_id_sync(job_id: str, binding: dict | None) -> str | None:
+    if isinstance(binding, dict) and isinstance(binding.get("node_id"), str) and binding["node_id"].strip():
+        return binding["node_id"].strip()
+    from app.agents.service_binding import resolve_execution_node_id
+    from app.database import SessionLocal
+    from app.domains.ai.models.ai_job import AiJob
+
+    with SessionLocal() as db:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return None
+        return resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
+
+
+async def _wake_waiting_node_queues(attempt: AgentAttemptContext, status: AiJobStatus | None) -> None:
+    if attempt.execution_kind != EXECUTION_KIND_REMOTE_SESSION or status not in _RELEASED_REMOTE_STATUSES:
+        return
+    try:
+        node_id = await run_db(_attempt_node_id_sync, attempt.job_id, attempt.agent_service_binding)
+        if not node_id:
+            return
+        queue_keys = await run_db(store.list_pending_queue_keys_sync, node_id=node_id)
+        for key in queue_keys:
+            runtime.schedule_queue(key)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Failed to wake pending queues after remote session release: job_id={}", attempt.job_id)
+
 
 async def run_queue(queue_key: str, *, recovered_job_id: str | None = None) -> None:
     lock = runtime.queue_lock(queue_key)
@@ -299,5 +342,6 @@ async def run_queue(queue_key: str, *, recovered_job_id: str | None = None) -> N
             if detached:
                 return
             status = await store.get_job_status(job_id)
+            await _wake_waiting_node_queues(attempt, status)
             if status in {AiJobStatus.WAITING_HITL, AiJobStatus.INTERRUPTED}:
                 return

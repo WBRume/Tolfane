@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
@@ -29,23 +30,35 @@ from app.domains.workspace_collaboration.models import CollaborationState
 from app.domains.workspace_collaboration.session import driver_connected
 
 from . import client
+from .registry import registry
 
 logger = get_logger(__name__, category="task_execution")
 _FINISHED = {TaskStatus.COMPLETED, TaskStatus.FAILED}
+MAX_NODE_BACKOFF_SECONDS = 600.0
+NODE_ROUND_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass
+class _NodeMaintenanceState:
+    cursor: str = ""
+    next_references: datetime = field(default_factory=lambda: datetime.min)
+    failures: int = 0
+    backoff_until: datetime = field(default_factory=lambda: datetime.min)
 
 
 def _cutoff():
     return datetime.utcnow() - timedelta(hours=settings.WORKSPACE_HIBERNATE_IDLE_HOURS)
 
 
-def _batch(db, cursor: str) -> list[str]:
+def _batch(db, cursor: str, node_id: str, strategy: str) -> list[str]:
     return [
         row[0]
         for row in db.query(Task.id)
         .join(Workspace, Workspace.id == Task.workspace_id)
         .filter(
-            Workspace.workspace_host["node_id"].as_string() == settings.WORKSPACE_NODE_ID,
-            Workspace.workspace_host["strategy"].as_string() == settings.WORKSPACE_STORAGE_STRATEGY,
+            Workspace.workspace_host.isnot(None),
+            Workspace.workspace_host["node_id"].as_string() == node_id,
+            Workspace.workspace_host["strategy"].as_string() == strategy,
             Task.id > cursor,
             Task.execution_location == "SERVER",
             Task.status.notin_([TaskStatus.RUNNING, TaskStatus.PROVISIONING]),
@@ -61,17 +74,18 @@ class HibernateBlocked(GitWorktreeError):
         super().__init__(detail, status_code=status_code, code=code)
 
 
-def hibernation_candidate(db, task_id: str, *, manual: bool = False):
+def hibernation_candidate(db, task_id: str, *, manual: bool = False, expected_node_id: str | None = None):
     task = db.get(Task, task_id)
     if not task:
         raise HibernateBlocked("任务不存在。", "STORAGE_TASK_NOT_FOUND", 404)
     profile = client.task_profile(task)
-    if not profile or (
-        manual
-        and (
-            profile.get("node_id") != settings.WORKSPACE_NODE_ID
-            or profile.get("strategy") != settings.WORKSPACE_STORAGE_STRATEGY
-        )
+    node_id = str((profile or {}).get("node_id") or "")
+    config = registry.get(node_id) if node_id else None
+    if (
+        not profile
+        or config is None
+        or profile.get("strategy") != config.storage_strategy
+        or (expected_node_id is not None and node_id != expected_node_id)
     ):
         raise HibernateBlocked("任务不由当前工作区节点托管。", "STORAGE_TASK_NOT_MANAGED")
     if task.status in {TaskStatus.RUNNING, TaskStatus.PROVISIONING}:
@@ -169,12 +183,14 @@ async def prune_task(task_id: str, profile: dict, workspace_id: str, keep: list[
     )
 
 
-async def collect_node_references() -> None:
+async def collect_node_references(node_id: str) -> None:
+    config = registry.require(node_id)
     references_at = time.time_ns()
-    urls, assets, pins = await run_db_txn(_node_references)
+    urls, assets, pins = await run_db_txn(lambda db: _node_references(db, config.node_id, config.storage_strategy))
     await run_file_job(
         client.call,
         "node.collect",
+        node_id=config.node_id,
         bound_urls=urls,
         asset_refs=assets,
         repo_pins=pins,
@@ -182,34 +198,90 @@ async def collect_node_references() -> None:
     )
 
 
+def _node_round_timeout(config) -> float:
+    configured = float(getattr(config, "workspace_agent_timeout_seconds", 0) or 0)
+    if configured <= 0:
+        return NODE_ROUND_TIMEOUT_SECONDS
+    return max(0.05, min(NODE_ROUND_TIMEOUT_SECONDS, configured))
+
+
+def _record_node_failure(config, state: _NodeMaintenanceState, error: BaseException | None = None) -> float:
+    state.failures += 1
+    base_interval = max(0.05, float(settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS or 60))
+    exponent = min(max(state.failures - 1, 0), 10)
+    delay = min(MAX_NODE_BACKOFF_SECONDS, base_interval * (2**exponent))
+    state.backoff_until = datetime.utcnow() + timedelta(seconds=delay)
+    logger.warning(
+        "Workspace maintenance deferred for node {} (failure {}): retry_in={}s error={}",
+        config.node_id,
+        state.failures,
+        delay,
+        type(error).__name__ if error is not None else "unknown",
+    )
+    return delay
+
+
+async def _maintain_node_once(config, state: _NodeMaintenanceState) -> None:
+    task_ids = await run_db_txn(lambda db: _batch(db, state.cursor, config.node_id, config.storage_strategy))
+    for task_id in task_ids:
+        await _maintain(task_id)
+    state.cursor = task_ids[-1] if len(task_ids) == 20 else ""
+    if state.next_references <= datetime.utcnow():
+        await collect_node_references(config.node_id)
+        state.next_references = datetime.utcnow() + timedelta(hours=1)
+    else:
+        await run_file_job(client.call, "node.collect", node_id=config.node_id)
+
+
+async def _run_node_guarded(config, state: _NodeMaintenanceState) -> bool:
+    if state.backoff_until > datetime.utcnow():
+        return False
+    try:
+        await asyncio.wait_for(_maintain_node_once(config, state), timeout=_node_round_timeout(config))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _record_node_failure(config, state, exc)
+        return False
+    state.failures = 0
+    state.backoff_until = datetime.min
+    return True
+
+
 async def run_worker() -> None:
-    cursor = ""
-    next_references = datetime.min
+    states: dict[str, _NodeMaintenanceState] = {}
     while True:
         try:
-            task_ids = await run_db_txn(lambda db, after=cursor: _batch(db, after))
-            for task_id in task_ids:
-                await _maintain(task_id)
-            cursor = task_ids[-1] if len(task_ids) == 20 else ""
-            if next_references <= datetime.utcnow():
-                await collect_node_references()
-                next_references = datetime.utcnow() + timedelta(hours=1)
-            else:
-                await run_file_job(client.call, "node.collect")
+            nodes = registry.list_all()
+            active_ids = {config.node_id for config in nodes}
+            for node_id in list(states):
+                if node_id not in active_ids:
+                    states.pop(node_id, None)
+            for config in nodes:
+                states.setdefault(config.node_id, _NodeMaintenanceState())
+            results = await asyncio.gather(
+                *(_run_node_guarded(config, states[config.node_id]) for config in nodes),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, asyncio.CancelledError):
+                    raise result
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.exception("Workspace maintenance scan failed")
         await asyncio.sleep(settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS)
 
 
-def _node_references(db) -> tuple[list[str], list[str], dict[str, list[str]]]:
+def _node_references(db, node_id: str, strategy: str) -> tuple[list[str], list[str], dict[str, list[str]]]:
     from app.core.source_validation import repo_key
 
     workspaces = (
         db.query(Workspace)
         .options(selectinload(Workspace.repositories))
         .filter(
-            Workspace.workspace_host["node_id"].as_string() == settings.WORKSPACE_NODE_ID,
-            Workspace.workspace_host["strategy"].as_string() == settings.WORKSPACE_STORAGE_STRATEGY,
+            Workspace.workspace_host["node_id"].as_string() == node_id,
+            Workspace.workspace_host["strategy"].as_string() == strategy,
         )
     )
     urls = {
@@ -218,7 +290,7 @@ def _node_references(db) -> tuple[list[str], list[str], dict[str, list[str]]]:
         for url in [workspace.git_repo_url, *(row.repo_url for row in workspace.repositories)]
         if url
     }
-    prefix = f"workspace-asset://{settings.WORKSPACE_NODE_ID}/"
+    prefix = f"workspace-asset://{node_id}/"
     assets = db.query(AssetVersion.original_path).filter(AssetVersion.original_path.startswith(prefix))
     pins: dict[str, set[str]] = {}
     for workspace in workspaces:

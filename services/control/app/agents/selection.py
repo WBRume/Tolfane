@@ -109,8 +109,58 @@ def opencode_server_kwargs() -> dict[str, str]:
     return backend_config_kwargs("opencode")
 
 
-def create_agent_backend_by_name(backend_name: str | None = None, *, task_id: str | None = None):
-    """Construct the registered runtime, preserving task-local routing."""
+def _opencode_node_adapter(*, task_id=None, workspace_id=None, node_id=None):
+    from app.agents.adapters.opencode.opencode_adapter import OpenCodeAdapter
+    from app.agents.errors import AgentConfigurationError
+    from app.agents.service_binding import managed_target_without_node, resolve_execution_node_id
+    from app.workspace_node.registry import decrypt_secret
+    from app.workspace_node.registry import registry as node_registry
+
+    resolved = node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
+    if not resolved and (task_id or workspace_id):
+        from app.database import SessionLocal
+
+        with SessionLocal() as db:
+            resolved = resolve_execution_node_id(db, task_id=task_id, workspace_id=workspace_id)
+            if not resolved:
+                if node_registry.has_nodes() and managed_target_without_node(
+                    db, task_id=task_id, workspace_id=workspace_id
+                ):
+                    raise AgentConfigurationError("工作区缺少执行节点归属信息，无法路由 OpenCode 会话。")
+                return None
+    if not resolved:
+        return None
+    config = node_registry.get(resolved)
+    if config is not None:
+        return OpenCodeAdapter(
+            server_url=config.opencode_url,
+            username=config.opencode_username,
+            password=config.opencode_password,
+            runtime_credentials=False,
+        )
+    from app.database import SessionLocal
+    from app.domains.system_config.models.execution_node import ExecutionNode
+
+    with SessionLocal() as db:
+        row = db.query(ExecutionNode).filter_by(node_id=resolved).first()
+        if row is None:
+            raise AgentConfigurationError(f"执行节点 {resolved} 不存在或已移除。")
+        return OpenCodeAdapter(
+            server_url=row.opencode_url,
+            username=row.opencode_username or "opencode",
+            password=decrypt_secret(row.opencode_password_encrypted or ""),
+            runtime_credentials=False,
+        )
+
+
+def create_agent_backend_by_name(
+    backend_name: str | None = None,
+    *,
+    task_id: str | None = None,
+    workspace_id: str | None = None,
+    node_id: str | None = None,
+):
+    """Construct the registered runtime, preserving task-local and per-node routing."""
     from app.agents.registry import create_runtime_backend
 
     if task_id:
@@ -128,6 +178,10 @@ def create_agent_backend_by_name(backend_name: str | None = None, *, task_id: st
         from app.agents.service_binding import AgentService
 
         return AgentService.restore(binding).adapter()
+    if name == "opencode" and (node_id or task_id or workspace_id):
+        backend = _opencode_node_adapter(task_id=task_id, workspace_id=workspace_id, node_id=node_id)
+        if backend is not None:
+            return backend
     return create_runtime_backend(name)
 
 

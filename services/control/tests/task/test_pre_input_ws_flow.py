@@ -120,6 +120,9 @@ def ws_env(monkeypatch, tmp_path):
     # These room tests use in-memory task fixtures, with no external services.
     monkeypatch.setattr("app.workspace_node.client.verify_startup", lambda: None)
     monkeypatch.setattr("app.workspace_node.maintenance.run_worker", asyncio.Event().wait)
+    from app.domains.system_config.services import execution_node_service
+
+    monkeypatch.setattr(execution_node_service, "initialize_startup_nodes", lambda: None)
     monkeypatch.setattr(settings, "SEARCH_WORKERS_ENABLED", False)
     engine = create_engine(f"sqlite:///{tmp_path / 'pre_input.db'}")
     Base.metadata.create_all(engine)

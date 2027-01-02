@@ -275,7 +275,7 @@ class TaskWebSocketHandler:
                 )
                 self._send_to_self({"type": "chat_submission_update", "payload": receipt})
             except chat_submission_service.SubmissionError as exc:
-                await self._send_chat_ack(request, status="failed", message=str(exc))
+                await self._send_chat_ack(request, status="failed", message=str(exc), code=exc.code)
             return
 
         if reference is not None:
@@ -296,7 +296,7 @@ class TaskWebSocketHandler:
             LockAcquireTimeout,
         ) as exc:
             await self._mark_chat_claim_failed(claim)
-            await self._send_chat_ack(request, status="failed", message=str(exc))
+            await self._send_chat_ack(request, status="failed", message=str(exc), code=getattr(exc, "code", None))
 
     async def _handle_confirmation(self, request: _ChatMessageRequest, reference: tuple[str, str]) -> None:
         interaction_id, message_id = reference
@@ -456,6 +456,7 @@ class TaskWebSocketHandler:
                 request,
                 status="failed",
                 message=("Task is busy; please retry." if isinstance(exc, LockAcquireTimeout) else str(exc)),
+                code=getattr(exc, "code", None),
             )
             return None
         except Exception:
@@ -569,6 +570,7 @@ class TaskWebSocketHandler:
         session_generation: int | None = None,
         can_undo: bool | None = None,
         message: str | None = None,
+        code: str | None = None,
     ) -> None:
         payload = {
             "task_id": self._task_id,
@@ -590,6 +592,8 @@ class TaskWebSocketHandler:
             "can_undo": can_undo,
             "message": message,
         }
+        if code:
+            payload["code"] = code
         self._send_to_self({"type": "chat_message_ack", "payload": payload})
 
     async def _handle_pre_input(

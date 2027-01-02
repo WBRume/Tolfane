@@ -54,7 +54,7 @@ async def test_validation_and_pinned_workspace_in_every_deployment(storage_root)
     run = DomainToolRun(DomainTool("submit_diagnosis", "Submit", DiagnosisSubmission, validate))
     run.project_path = str(storage_root / "workspaces" / "review")
     run.repository_view = {
-        "profile": workspace_host.current_profile(),
+        "profile": workspace_host.node_profile("test-node"),
         "workspace_path": run.project_path,
         "repositories": [{"relative": "repo", "url": str(repo), "ref": "main"}],
         "pins": {"repo": revision(repo, "HEAD")},

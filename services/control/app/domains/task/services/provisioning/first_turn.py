@@ -27,6 +27,7 @@ def accept(db, *, workspace, task_id, actor, command, prompt, auto):
     if actor != task.creator_id or task.baselined_at or task.spec_doc_path:
         raise control.TaskSessionControlError("Task cannot start during setup", status_code=409)
     control._assert_no_preparing_submission(db, task_id)
+    control._require_new_session_allowed(db, task)
     if supports_inference(db, task):
         # No Git I/O or workspace lock in the confirmation transaction.
         # Registration and the first chat job have independent owners.

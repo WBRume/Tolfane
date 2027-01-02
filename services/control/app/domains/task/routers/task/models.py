@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.agents.errors import AgentError
 from app.agents.model_selection import model_option, task_selection
 from app.agents.selection import create_agent_backend_by_name, normalize_backend_name, resolve_workspace_backend
+from app.agents.service_binding import resolve_execution_node_id
 from app.core.offload import run_file_job
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, Workspace
@@ -44,6 +45,10 @@ def catalogue_context(db, ws_id, user_id, task_id=None, resource_id=None):
             raise HTTPException(409, "本地服务与工作区引擎不匹配")
         path = config["workspace_root"]
     selected = task_selection(task) if task else None
+    local_task = bool(task and resources.is_local(task))
+    node_id = (
+        None if local_task else resolve_execution_node_id(db, task_id=task.id if task else None, workspace_id=ws_id)
+    )
     observed = None
     if task and task.session_id:
         snapshot = (
@@ -65,6 +70,7 @@ def catalogue_context(db, ws_id, user_id, task_id=None, resource_id=None):
         "observed": observed,
         "session_id": task.session_id if task else None,
         "workspace_host": workspace_host.task_profile(task) if task else None,
+        "node_id": node_id,
         "task_id": task.id if task else None,
     }
 
@@ -86,12 +92,6 @@ async def get_agent_models(
         db.close()
         use_node_catalog = context["workspace_host"] and context["backend"] == "claude-code"
         backend = None
-        if not use_node_catalog:
-            backend = (
-                await asyncio.to_thread(resources.build_provider, context["config"])
-                if context["config"]
-                else create_agent_backend_by_name(context["backend"])
-            )
         error = None
         try:
             if use_node_catalog:
@@ -102,6 +102,16 @@ async def get_agent_models(
                     task_id=context["task_id"],
                 )
             else:
+                backend = (
+                    await asyncio.to_thread(resources.build_provider, context["config"])
+                    if context["config"]
+                    else create_agent_backend_by_name(
+                        context["backend"],
+                        task_id=context["task_id"],
+                        workspace_id=ws_id,
+                        node_id=context.get("node_id") if context["backend"] == "opencode" else None,
+                    )
+                )
                 catalog = await asyncio.wait_for(
                     backend.model_catalog(project_path=context["path"], session_id=context["session_id"]), timeout=12
                 )

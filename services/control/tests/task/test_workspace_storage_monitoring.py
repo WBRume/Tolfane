@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.config import settings
 from app.core.storage_stats import UsageCache
 from app.dependencies import get_current_user
 from app.domains.system_config.routers import admin_storage
@@ -44,19 +43,44 @@ def test_usage_cache_returns_without_waiting_and_reuses_single_scan():
 
 
 def test_remote_stats_skips_identity_probe_and_overview_degrades(monkeypatch):
-    monkeypatch.setattr(settings, "WORKSPACE_AGENT_URL", "http://node.test")
+    from app.workspace_node.registry import ExecutionNodeConfig, registry
+
+    registry.register(
+        ExecutionNodeConfig(
+            id="id-node",
+            node_id="node",
+            display_name="Node",
+            description="",
+            storage_strategy="worktree",
+            status="enabled",
+            workspace_agent_url="http://node.test:7000",
+            workspace_agent_token="token",
+            workspace_agent_timeout_seconds=30.0,
+            opencode_url="http://node.test:4097",
+            opencode_username="opencode",
+            opencode_password="",
+            max_workspaces=10,
+            max_concurrent_sessions=4,
+            data_root="/srv/node",
+            path_style="posix",
+            address_generation=1,
+            revision=1,
+        )
+    )
 
     def unexpected(_profile):
         raise AssertionError("the short stats route must not probe health separately")
 
-    def unavailable(_method, _path, payload, *, timeout, recover_result):
+    def unavailable(_method, _path, payload, *, timeout, recover_result, **kwargs):
         assert payload["command"]["op"] == "node.stats"
         assert timeout <= 5 and recover_result is False
+        assert kwargs["config"].node_id == "node"
         raise GitWorktreeError("offline", status_code=503, code="WORKSPACE_AGENT_UNREACHABLE")
 
     monkeypatch.setattr(client, "require_profile", unexpected)
     monkeypatch.setattr(client, "_request", unavailable)
-    assert admin_storage_service._node_stats(False)["status"] == "unreachable"
+    result = admin_storage_service._node_stats(False)
+    assert result["status"] == "unreachable" and result["node_id"] == "node"
 
 
 def test_storage_routes_require_platform_admin_and_audit_mutations(monkeypatch):
@@ -66,8 +90,8 @@ def test_storage_routes_require_platform_admin_and_audit_mutations(monkeypatch):
     app.dependency_overrides[get_current_user] = lambda: user
     events = []
 
-    async def collect():
-        return {"status": "scheduled"}
+    async def collect(node_id=None):
+        return {"status": "scheduled", **({"node_id": node_id} if node_id else {})}
 
     monkeypatch.setattr(admin_storage.storage, "collect", collect)
     monkeypatch.setattr(admin_storage, "audit_log", lambda *args, **kw: events.append((args, kw)))

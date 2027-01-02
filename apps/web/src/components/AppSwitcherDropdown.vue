@@ -178,6 +178,9 @@ onUnmounted(() => {
               <button v-if="isAdmin" type="button" class="sub-tag-btn" @click="navigateTo('/ops/storage')">
                 {{ t('ops_storage.title') || '存储监控' }}
               </button>
+              <button v-if="isAdmin" type="button" class="sub-tag-btn" @click="navigateTo('/ops/nodes')">
+                {{ t('ops_nodes.title') }}
+              </button>
             </div>
           </div>
 

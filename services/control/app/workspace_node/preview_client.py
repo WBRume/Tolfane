@@ -14,24 +14,26 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def checkout(source: dict, preview_id: str):
+    details = {key: value for key, value in source.items() if key != "profile"}
     preparation = asyncio.create_task(
         run_git_job(
             workspace_host.call,
             "workspace.preview_prepare",
+            profile=source.get("profile"),
             operation_key=preview_id,
             preview_id=preview_id,
-            **source,
+            **details,
         )
     )
     try:
         result = await asyncio.shield(preparation)
         yield result["path"]
     finally:
-        cleanup = retain_background_task(asyncio.create_task(_release(preparation, preview_id, source["profile"])))
+        cleanup = retain_background_task(asyncio.create_task(_release(preparation, preview_id, source.get("profile"))))
         await asyncio.shield(cleanup)
 
 
-async def _release(preparation: asyncio.Task, preview_id: str, profile: dict) -> None:
+async def _release(preparation: asyncio.Task, preview_id: str, profile: dict | None) -> None:
     try:
         await preparation
     except Exception:

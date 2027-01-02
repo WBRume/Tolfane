@@ -409,7 +409,7 @@ def test_remote_reaper_uses_persisted_backend_and_session_id(monkeypatch, locato
     fake_backend = _FakeRemoteBackend(acknowledged=True)
     monkeypatch.setattr(
         "app.agents.selection.create_agent_backend_by_name",
-        lambda name, *, task_id=None: fake_backend,
+        lambda name, *, task_id=None, workspace_id=None: fake_backend,
     )
     monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _no_broadcast)
     if locator_commits_after_scan:
@@ -447,7 +447,7 @@ def test_remote_reaper_nack_remains_orphaned(monkeypatch):
     fake_backend = _FakeRemoteBackend(acknowledged=False, failure_code=REMOTE_STOP_UNCONFIRMED)
     monkeypatch.setattr(
         "app.agents.selection.create_agent_backend_by_name",
-        lambda name, *, task_id=None: fake_backend,
+        lambda name, *, task_id=None, workspace_id=None: fake_backend,
     )
     monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _no_broadcast)
 

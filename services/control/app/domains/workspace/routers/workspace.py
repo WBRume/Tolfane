@@ -5,7 +5,7 @@ Workspace API routes.
 import asyncio
 import time
 from contextlib import AsyncExitStack
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -50,6 +50,7 @@ from app.domains.auth.models.user import User
 from app.domains.auth.routers.avatar_http import AvatarExtension, avatar_image_response, read_avatar_upload
 from app.domains.auth.services.avatar_image import AvatarImageTooLargeError
 from app.domains.auth.services.avatar_media import encode_avatar_upload
+from app.domains.system_config.models.execution_node import ExecutionNode
 from app.domains.task.routers.task.deps import raise_task_lock_conflict
 from app.domains.task.services.avatar_service import sanitize_avatar_svg
 from app.domains.task.services.git_worktree_service import GitWorktreeError
@@ -57,6 +58,9 @@ from app.domains.task.services.task_records import deletion as task_deletion
 from app.domains.workflow.schemas.provision import ProvisionJobAcceptedResponse
 from app.domains.workflow.services import provision_job_service
 from app.domains.workspace.services import workspace_creation, workspace_service
+from app.workspace_node import health as node_health
+from app.workspace_node import scheduler as node_scheduler
+from app.workspace_node.registry import registry as execution_node_registry
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 logger = get_logger(__name__)
@@ -91,9 +95,19 @@ async def create_workspace(
     from app.domains.system_config.services import system_config_service
 
     user_id = current_user.id
+    await node_health.health_monitor.ensure_checked(execution_node_registry.list_all(), timeout=2.5)
 
     def accept(session: Session):
         lock_write_transaction(session, workspace_creation.CREATION_LOCK)
+        candidate_ids = [config.node_id for config in execution_node_registry.list_all()]
+        if candidate_ids:
+            (
+                session.query(ExecutionNode)
+                .filter(ExecutionNode.node_id.in_(candidate_ids))
+                .order_by(ExecutionNode.node_id.asc())
+                .with_for_update()
+                .all()
+            )
         actor = session.get(User, user_id)
         if actor is None:
             raise HTTPException(403, "当前账号未获工作区创建权限")
@@ -115,7 +129,8 @@ async def create_workspace(
             if missing_branch:
                 raise ValueError("branch_name is required for every selected repository")
 
-        plan = workspace_creation.plan_workspace_creation(session, actor, data.name)
+        plan = workspace_creation.plan_workspace_creation(session, actor, data.name, target_node_id=data.target_node_id)
+        operation_key = str(uuid4())
         job = provision_job_service.create_job(
             session,
             job_type=provision_job_service.ProvisionJobType.CREATE_WORKSPACE,
@@ -131,6 +146,10 @@ async def create_workspace(
                 "project_name": data.project_name,
                 "product_name": data.product_name,
                 "repositories": [item.model_dump() for item in (data.repositories or [])],
+                "target_node_id": plan.get("target_node_id"),
+                "workspace_host": plan.get("resolved_workspace_host"),
+                "workspace_operation_key": operation_key,
+                "allocation_mode": plan.get("allocation_mode"),
             },
             stage="QUEUED",
             message="Workspace provisioning queued",
@@ -197,16 +216,85 @@ def _workspace_message(message: str, user: User) -> str:
     return message if user.is_admin else redact_server_text(message)
 
 
+def _redact_preflight_result(result: dict) -> dict:
+    sanitized = dict(result)
+    sanitized["resolved_project_path"] = None
+    host = sanitized.get("resolved_workspace_host")
+    if isinstance(host, dict):
+        sanitized["resolved_workspace_host"] = {key: value for key, value in host.items() if key != "data_root"}
+    return sanitized
+
+
 @router.post("/preflight")
-def preflight_workspace(
+async def preflight_workspace(
     data: WorkspacePreflight,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    await node_health.health_monitor.ensure_checked(execution_node_registry.list_all(), timeout=2.5)
     try:
-        return workspace_creation.plan_workspace_creation(db, current_user, data.name, preflight=True)
+        result = workspace_creation.plan_workspace_creation(
+            db, current_user, data.name, target_node_id=data.target_node_id, preflight=True
+        )
+        if db.dirty or db.new:
+            db.commit()
     except GitWorktreeError as exc:
+        db.rollback()
         return _workspace_create_error(exc, current_user)
+    if not current_user.is_admin:
+        return _redact_preflight_result(result)
+    return result
+
+
+@router.get("/execution-nodes")
+async def list_workspace_execution_nodes(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    nodes = execution_node_registry.list_all()
+    await node_health.health_monitor.ensure_checked(nodes, timeout=2.5)
+    usage_map = node_scheduler.node_usage_counts(db, [node.node_id for node in nodes]) if nodes else {}
+    items = []
+    for node in nodes:
+        usage = usage_map.get(node.node_id) or dict.fromkeys(node_scheduler.USAGE_KEYS, 0)
+        snapshot = node_health.health_monitor.get(node.node_id)
+        heat = node_health.compute_node_heat(
+            workspace_count=int(usage.get("workspace_count", 0)),
+            pending_workspace_count=int(usage.get("pending_workspace_count", 0)),
+            max_workspaces=node.max_workspaces,
+            active_sessions=int(usage.get("active_sessions", 0)),
+            max_concurrent_sessions=node.max_concurrent_sessions,
+            disk_used_ratio=node_health.capacity_disk_used_ratio(snapshot.capacity),
+            hot_task_count=int(usage.get("active_sessions", 0)),
+        )
+        selectable, reason = node_scheduler.evaluate_node_selectability(node, usage, snapshot)
+        items.append(
+            {
+                "node_id": node.node_id,
+                "display_name": node.display_name,
+                "description": node.description,
+                "storage_strategy": node.storage_strategy,
+                "status": node.status,
+                "health_status": snapshot.health_status,
+                "workspace_agent_ok": bool(snapshot.workspace_agent_ok),
+                "opencode_ok": bool(snapshot.opencode_ok),
+                "workspace_count": int(usage.get("workspace_count", 0)),
+                "pending_workspace_count": int(usage.get("pending_workspace_count", 0)),
+                "max_workspaces": int(node.max_workspaces),
+                "active_sessions": int(usage.get("active_sessions", 0)),
+                "max_concurrent_sessions": int(node.max_concurrent_sessions),
+                "heat_score": heat["heat_score"],
+                "heat_level": heat["heat_level"],
+                "disk_used_ratio": heat["disk_used_ratio"],
+                "selectable": bool(selectable),
+                "disabled_reason_code": reason,
+            }
+        )
+    return {
+        "items": items,
+        "total": len(items),
+        "selectable_count": sum(1 for item in items if item["selectable"]),
+    }
 
 
 @router.get("", response_model=list[WorkspaceResponse])
@@ -396,7 +484,7 @@ async def test_workspace_agent_backend(
     backend = None
     started = time.monotonic()
     try:
-        backend = create_agent_backend_by_name(backend_name)
+        backend = create_agent_backend_by_name(backend_name, workspace_id=ws_id)
         probe = getattr(backend, "probe", None)
         if probe is None:
             message = f"{backend_name} backend created successfully"

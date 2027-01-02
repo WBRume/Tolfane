@@ -16,7 +16,7 @@ from app.core import redis_client as redis_client_module  # noqa: E402
 
 # 直连真实 Redis 的并发/压力检查（live 集成检查，默认随 pytest.ini 的 addopts 排除）。
 # 运行方式（显式指定要访问的 Redis，避免无意触及任何环境）：
-#   DISTRIBUTED_LOCK_BACKEND=redis DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK=false \n#   REDIS_URL=redis://<host>:6379/0 pytest -m live_revert
+#   REDIS_URL=redis://<host>:6379/0 pytest -m live_revert
 
 pytestmark = pytest.mark.live_revert
 
@@ -24,8 +24,6 @@ pytestmark = pytest.mark.live_revert
 def _skip_unless_redis_lock_mode() -> None:
     if str(settings.DISTRIBUTED_LOCK_BACKEND or "").strip().lower() != "redis":
         pytest.skip("DISTRIBUTED_LOCK_BACKEND is not redis; skip redis lock stress tests")
-    if bool(settings.DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK):
-        pytest.skip("DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK is true; skip strict redis lock stress tests")
 
 
 async def _ensure_redis_provider() -> None:

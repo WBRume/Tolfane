@@ -67,7 +67,6 @@ def scenario(provision_engine, tmp_path, monkeypatch):
         for key in ("REDIS_URL", "REDIS_PASSWORD"):
             monkeypatch.setattr(settings, key, config.get(key, getattr(settings, key)))
         monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_BACKEND", "redis")
-        monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK", False)
         monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_KEY_PREFIX", "workspace-provision-test-" + uuid4().hex)
         monkeypatch.setattr(locks, "_PROVIDER", None)
         # Each test owns an asyncio.run loop; reset the provider bootstrap lock
@@ -148,12 +147,39 @@ def scenario(provision_engine, tmp_path, monkeypatch):
 def test_node_provision_redelivery_retries_failed_stage_without_repinning(scenario, monkeypatch):
     from app.domains.task.services.provisioning import worktrees
     from app.workspace_node import client
+    from app.workspace_node.registry import ExecutionNodeConfig, registry
 
     factory, workspace, _, _, create, _ = scenario
     task, _ = create()
-    profile = {"node_id": "fixture"}
+    profile = {
+        "node_id": "fixture",
+        "strategy": "worktree",
+        "data_root": "/data",
+        "path_style": "posix",
+    }
+    registry.register(
+        ExecutionNodeConfig(
+            id="id-fixture",
+            node_id="fixture",
+            display_name="Fixture",
+            description="",
+            storage_strategy="worktree",
+            status="enabled",
+            workspace_agent_url="http://node.invalid",
+            workspace_agent_token="token",
+            workspace_agent_timeout_seconds=30.0,
+            opencode_url="http://node.invalid:4097",
+            opencode_username="opencode",
+            opencode_password="",
+            max_workspaces=10,
+            max_concurrent_sessions=4,
+            data_root="/data",
+            path_style="posix",
+            address_generation=1,
+            revision=1,
+        )
+    )
     monkeypatch.setattr(client, "task_profile", lambda _: profile)
-    monkeypatch.setattr(client, "require_profile", lambda _: profile)
     attempts = {"task.register": [], "task.materialize": []}
     receipts = {}
 
@@ -170,7 +196,7 @@ def test_node_provision_redelivery_retries_failed_stage_without_repinning(scenar
         return httpx.Response(200, json=receipts.setdefault(payload["id"], reply))
 
     with httpx.Client(base_url="http://node.invalid", transport=httpx.MockTransport(respond)) as http:
-        monkeypatch.setattr(client, "_configured_http", lambda: http)
+        monkeypatch.setattr(registry, "http_client", lambda node_id: http)
         for _ in range(2):
             with factory() as db, pytest.raises(git.GitWorktreeError, match="temporary error"):
                 resources._prepare_server_workspace(db, workspace, db.get(Task, task.id), lambda: None)

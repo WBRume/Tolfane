@@ -74,8 +74,10 @@ class ParseRemoteRefsTest(unittest.TestCase):
 
     def test_remote_workspace_host_uses_the_same_hint(self):
         error = GitWorktreeError("Git operation failed", code="GIT_SSH_HOST_KEY_CHANGED")
+        node = mock.Mock(node_id="node-a")
         with (
             mock.patch("app.workspace_node.client.enabled", return_value=True),
+            mock.patch("app.domains.management.services.git_ref_service._ordered_ref_nodes", return_value=[node]),
             mock.patch("app.workspace_node.client.call", side_effect=error),
             self.assertRaises(GitRefAccessError) as ctx,
         ):

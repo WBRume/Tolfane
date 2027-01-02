@@ -81,6 +81,30 @@ def test_finished_task_with_active_asset_thread_cannot_hibernate(undo_db, kind):
     task.task_meta_json = {
         "workspace_host": {"path_style": "posix", "node_id": "node", "data_root": "/data", "strategy": "worktree"}
     }
+    from app.workspace_node.registry import ExecutionNodeConfig, registry
+
+    registry.register(
+        ExecutionNodeConfig(
+            id="id-node",
+            node_id="node",
+            display_name="Node",
+            description="",
+            storage_strategy="worktree",
+            status="enabled",
+            workspace_agent_url="http://node.test:7000",
+            workspace_agent_token="token",
+            workspace_agent_timeout_seconds=30.0,
+            opencode_url="http://node.test:4097",
+            opencode_username="opencode",
+            opencode_password="",
+            max_workspaces=10,
+            max_concurrent_sessions=4,
+            data_root="/data",
+            path_style="posix",
+            address_generation=1,
+            revision=1,
+        )
+    )
     old_job.status = AiJobStatus.SUCCESS
     db.flush()
     assert maintenance._eligible(db, task.id)[2] is True
@@ -191,7 +215,7 @@ async def test_recovery_reverts_exact_input_or_verifies_already_removed(monkeypa
         provider_message_ids_json={"provider_user_message_id": "msg-owned", "provider_message_ids": ["msg-owned"]},
     )
     await service._restore_provider_for_suffix(
-        SimpleNamespace(id="task", session_id="session"), turn, [turn], recovering=True
+        SimpleNamespace(id="task", session_id="session", execution_location="LOCAL"), turn, [turn], recovering=True
     )
     if already_reverted:
         adapter.revert_message.assert_not_awaited()
@@ -217,7 +241,9 @@ async def test_opencode_undo_verifies_top_level_message_ids_after_revert(monkeyp
         provider_message_ids_json={"provider_user_message_id": "msg-owned"},
     )
     with pytest.raises(service.TaskSessionUndoError) as error:
-        await service._restore_provider_for_suffix(SimpleNamespace(id="task", session_id="session"), turn, [turn])
+        await service._restore_provider_for_suffix(
+            SimpleNamespace(id="task", session_id="session", execution_location="LOCAL"), turn, [turn]
+        )
     assert error.value.code == "UNDO_PROVIDER_VERIFY_FAILED"
     adapter.list_messages.assert_awaited_once_with("session")
     adapter.close.assert_awaited_once()

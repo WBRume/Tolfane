@@ -41,10 +41,11 @@ from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 
 
 @pytest.fixture(autouse=True)
-def local_submission_locks(monkeypatch):
+def submission_lock_test_provider(monkeypatch):
     from app.core import distributed_lock
+    from tests.lock_fakes import TestLockProvider
 
-    monkeypatch.setattr(distributed_lock, "_PROVIDER", distributed_lock.LocalLockProvider())
+    monkeypatch.setattr(distributed_lock, "_PROVIDER", TestLockProvider())
 
 
 @pytest.fixture
@@ -90,8 +91,10 @@ async def test_missing_agent_session_can_be_restored_at_the_same_address(task_db
     key = agent_session_switch.session_key("opencode", 3, task.session_id, task.project_path)
     task.agent_session_verification = {"key": key, "status": "unavailable"}
     task_db.commit()
-    monkeypatch.setattr(agent_session_switch, "agent_address_generation", lambda *_: 3)
-    monkeypatch.setattr(agent_session_switch, "configured_service", lambda *_: AgentService("opencode", 3, {}))
+    monkeypatch.setattr(agent_session_switch, "agent_address_generation", lambda *args, **kwargs: 3)
+    monkeypatch.setattr(
+        agent_session_switch, "configured_service", lambda *args, **kwargs: AgentService("opencode", 3, {})
+    )
     probe = AsyncMock(side_effect=["unavailable", "verified"])
     monkeypatch.setattr(agent_session_switch, "inspect_native_session", probe)
 
@@ -138,8 +141,8 @@ async def test_address_version_reuses_each_session_result_without_reusing_other_
             }
         task_db.add(task)
     task_db.commit()
-    monkeypatch.setattr(switch, "agent_address_generation", lambda *_: 5)
-    monkeypatch.setattr(switch, "configured_service", lambda *_: AgentService("opencode", 5, {}))
+    monkeypatch.setattr(switch, "agent_address_generation", lambda *args, **kwargs: 5)
+    monkeypatch.setattr(switch, "configured_service", lambda *args, **kwargs: AgentService("opencode", 5, {}))
     monkeypatch.setattr(switch, "_primed_versions", {})
     checked = []
 
@@ -474,7 +477,7 @@ async def test_model_catalogue_failure_keeps_persisted_model(task_db, monkeypatc
     monkeypatch.setattr(
         models,
         "create_agent_backend_by_name",
-        lambda _: SimpleNamespace(model_catalog=AsyncMock(side_effect=AgentError("offline"))),
+        lambda *args, **kwargs: SimpleNamespace(model_catalog=AsyncMock(side_effect=AgentError("offline"))),
     )
     result = await models.get_agent_models("w", task_id="t", current_user=SimpleNamespace(id="u"), db=task_db)
     assert result["current_model"] == "private/current"
@@ -511,7 +514,9 @@ async def test_opencode_creation_and_chat_share_catalogue_but_keep_session_model
         }
     )
     monkeypatch.setattr(models, "run_route_db_txn", txn)
-    monkeypatch.setattr(models, "create_agent_backend_by_name", lambda _: SimpleNamespace(model_catalog=catalogue))
+    monkeypatch.setattr(
+        models, "create_agent_backend_by_name", lambda *args, **kwargs: SimpleNamespace(model_catalog=catalogue)
+    )
     created = await models.get_agent_models("w", current_user=SimpleNamespace(id="u"), db=task_db)
     chat = await models.get_agent_models("w", task_id="t", current_user=SimpleNamespace(id="u"), db=task_db)
     assert created["options"] == chat["options"]
@@ -1240,7 +1245,7 @@ async def test_cancelled_snapshot_drains_worker_and_cleans_unpublished_checkpoin
 
     started, finish = asyncio.Event(), asyncio.Event()
 
-    async def worker(*args):
+    async def worker(*args, **kwargs):
         started.set()
         await finish.wait()
         return {"root": "/fake/unpublished"}

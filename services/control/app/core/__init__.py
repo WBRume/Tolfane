@@ -3,6 +3,7 @@
 from .distributed_lock import (  # noqa: F401
     LockAcquireTimeout,
     QueueWaitCancelled,
+    RedisLockUnavailableError,
     ResourceBusyError,
     get_lock_provider,
     lock_ai_queue,

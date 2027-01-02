@@ -24,7 +24,14 @@ from app.agents import (
     EXECUTION_KIND_LOCAL_PROCESS,
     EXECUTION_KIND_REMOTE_SESSION,
 )
-from app.agents.service_binding import OLD_SERVICE_UNKNOWN, SERVER_AGENTS, configured_service
+from app.agents.service_binding import (
+    EXECUTION_NODE_DISABLED,
+    EXECUTION_NODE_DISABLED_MESSAGE,
+    OLD_SERVICE_UNKNOWN,
+    SERVER_AGENTS,
+    configured_service,
+    resolve_execution_node_id,
+)
 from app.config import settings
 from app.core.logging import get_logger
 from app.core.offload import run_db
@@ -203,6 +210,20 @@ def _job_agent_for_claim(db, job):
     return job.agent_backend or resolve_agent_for_claim(db, task_id=job.task_id, workspace_id=job.workspace_id)
 
 
+def _binding_scope_node_id(binding) -> str | None:
+    value = (binding or {}).get("node_id")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _binding_scope_matches(name: str, binding: dict | None, node_id: str | None) -> bool:
+    if name != "opencode":
+        return True
+    expected = node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
+    if binding is None:
+        return expected is None
+    return _binding_scope_node_id(binding) == expected
+
+
 def dispatch_service(db, job, backend_name):
     from app.domains.auth.models.user import Workspace
     from app.domains.local_resource.service import is_local
@@ -212,7 +233,19 @@ def dispatch_service(db, job, backend_name):
         backend_name = None
     if job.workspace_id:
         db.query(Workspace.id).filter(Workspace.id == job.workspace_id).with_for_update().first()
-    service = configured_service(db, backend_name, lock=True) if backend_name in SERVER_AGENTS else None
+    node_id = resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
+    service = (
+        configured_service(
+            db,
+            backend_name,
+            workspace_id=job.workspace_id,
+            task_id=job.task_id,
+            node_id=node_id,
+            lock=True,
+        )
+        if backend_name in SERVER_AGENTS
+        else None
+    )
     if not job.workspace_id:
         return (service.persist() if service else None), False
     active = (
@@ -236,8 +269,19 @@ def dispatch_service(db, job, backend_name):
             return None, True
         if binding:
             name = binding["backend"]
-        if name in SERVER_AGENTS:
-            current = service if service and name == backend_name else configured_service(db, name, lock=True)
+        if name in SERVER_AGENTS and _binding_scope_matches(name, binding, node_id):
+            current = (
+                service
+                if service and name == backend_name
+                else configured_service(
+                    db,
+                    name,
+                    workspace_id=job.workspace_id,
+                    task_id=job.task_id,
+                    node_id=node_id,
+                    lock=True,
+                )
+            )
             if (binding or {}).get("generation", 0) != current.generation:
                 return None, True
     if not service:
@@ -785,6 +829,117 @@ def _worker_can_run_task():
     return ~exists().where(Task.id == AiJob.task_id, Task.execution_location == "LOCAL")
 
 
+def _converge_failed_submissions(db, job_id: str, error_message: str, now: datetime) -> None:
+    from app.domains.task.models.chat_submission import TaskChatSubmission
+    from app.domains.task.services.chat_submission_service import _queue_receipt_event
+
+    rows = (
+        db.query(TaskChatSubmission)
+        .filter(
+            TaskChatSubmission.ai_job_id == job_id,
+            TaskChatSubmission.status.in_(["EXECUTING", "PREPARING"]),
+        )
+        .with_for_update()
+        .all()
+    )
+    for row in rows:
+        row.status = "FAILED"
+        row.active_task_id = None
+        row.error_message = error_message
+        row.version = int(row.version or 1) + 1
+        row.updated_at = now
+        _queue_receipt_event(db, row)
+
+
+def _fail_pending_job(db, job_id: str, failure_code: str, error_message: str) -> bool:
+    now = datetime.utcnow()
+    affected = (
+        db.query(AiJob)
+        .filter(AiJob.id == job_id, AiJob.status == AiJobStatus.PENDING)
+        .update(
+            {
+                AiJob.status: AiJobStatus.FAILED,
+                AiJob.version: AiJob.version + 1,
+                AiJob.state_changed_at: func.now(),
+                AiJob.finished_at: now,
+                AiJob.progress: 100,
+                AiJob.message: error_message,
+                AiJob.error_message: error_message,
+                AiJob.failure_code: failure_code,
+                AiJob.terminal_reason: failure_code,
+            },
+            synchronize_session=False,
+        )
+    )
+    if int(affected or 0) != 1:
+        db.rollback()
+        return False
+    db.expire_all()
+    from app.domains.ai.models.job_history import record_event
+
+    record_event(db, db.get(AiJob, job_id))
+    _converge_failed_submissions(db, job_id, error_message, now)
+    db.commit()
+    runtime.clear_cancel(job_id)
+    return True
+
+
+def _lock_claim_node(db, node_id: str):
+    from app.domains.system_config.models.execution_node import ExecutionNode
+
+    return (
+        db.query(ExecutionNode)
+        .filter(ExecutionNode.node_id == node_id)
+        .populate_existing()
+        .order_by(ExecutionNode.node_id.asc())
+        .with_for_update()
+        .first()
+    )
+
+
+def _active_node_session_count(db, node_id: str) -> int:
+    from app.domains.auth.models.user import Workspace
+
+    return int(
+        db.query(func.count(AiJob.id))
+        .join(Workspace, Workspace.id == AiJob.workspace_id)
+        .outerjoin(Task, Task.id == AiJob.task_id)
+        .filter(
+            AiJob.process_execution_kind == EXECUTION_KIND_REMOTE_SESSION,
+            AiJob.status.in_([AiJobStatus.RUNNING, AiJobStatus.TERMINATING]),
+            Workspace.workspace_host["node_id"].as_string() == node_id,
+            or_(AiJob.task_id.is_(None), Task.execution_location != "LOCAL"),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _node_claim_blocked(db, claim_target, job_id: str, execution_kind: str, backend_name) -> bool:
+    if execution_kind != EXECUTION_KIND_REMOTE_SESSION:
+        return False
+    node_id = resolve_execution_node_id(db, task_id=claim_target.task_id, workspace_id=claim_target.workspace_id)
+    if not node_id:
+        return False
+    node_row = _lock_claim_node(db, node_id)
+    if backend_name == "opencode":
+        disabled = node_row is not None and node_row.status == "disabled"
+        if node_row is None:
+            from app.workspace_node.registry import registry as node_registry
+
+            config = node_registry.get(node_id)
+            disabled = config is not None and config.status == "disabled"
+        if disabled:
+            _fail_pending_job(db, job_id, EXECUTION_NODE_DISABLED, EXECUTION_NODE_DISABLED_MESSAGE)
+            return True
+    if node_row is not None:
+        capacity = max(0, int(node_row.max_concurrent_sessions or 0))
+        if capacity and _active_node_session_count(db, node_id) >= capacity:
+            db.rollback()
+            return True
+    return False
+
+
 def take_next_pending_job_id_sync(queue_key: str) -> str | None:
     is_domain_queue = queue_key.startswith("DOMAIN_JOB:")
     if is_domain_queue and not queue_key.startswith(_DOMAIN_JOB_QUEUE_PREFIXES):
@@ -847,6 +1002,8 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
             execution_kind = resolve_execution_kind_for_backend(backend_name)
         if execution_kind != EXECUTION_KIND_REMOTE_SESSION:
             backend_name = None
+        if _node_claim_blocked(db, claim_target, job_id, execution_kind, backend_name):
+            return None
         service_binding, blocked = dispatch_service(db, claim_target, backend_name)
         if blocked:
             return None
@@ -918,16 +1075,22 @@ def _containment_id_for_run_token(run_token: str) -> str:
 # ────────────────────────── 恢复扫描支持 ──────────────────────────
 
 
-def list_pending_queue_keys_sync() -> list[str]:
+def list_pending_queue_keys_sync(node_id: str | None = None) -> list[str]:
     """List queue keys in a worker thread; never open ORM sessions on-loop."""
     db = SessionLocal()
     try:
-        rows = (
-            db.query(AiJob.queue_key)
-            .filter(AiJob.status == AiJobStatus.PENDING, AiJob.execution_backend == "durable", _worker_can_run_task())
-            .distinct()
-            .all()
+        query = db.query(AiJob.queue_key).filter(
+            AiJob.status == AiJobStatus.PENDING,
+            AiJob.execution_backend == "durable",
+            _worker_can_run_task(),
         )
+        if node_id:
+            from app.domains.auth.models.user import Workspace
+
+            query = query.join(Workspace, Workspace.id == AiJob.workspace_id).filter(
+                Workspace.workspace_host["node_id"].as_string() == node_id
+            )
+        rows = query.distinct().all()
         managed_prefixes = (
             f"{AiJobChannel.TASK_CHAT.value}:",
             f"{AiJobChannel.ASSET_THREAD.value}:",

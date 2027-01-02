@@ -489,16 +489,19 @@ def _create_checkpoint_sync(
     root_override: str | None = None,
     seed_initial: bool = False,
     seed_worktree=None,
+    profile: dict | None = None,
 ) -> dict[str, Any]:
     if root_override is None:
         from app.workspace_node import client as workspace_host
 
-        owner = workspace_host.owner_for_path(task_root, "tasks")
-        if owner:
+        resolved = workspace_host.resolve_profile_for_path(task_root, "tasks", profile=profile)
+        if resolved:
+            owner_profile, owner = resolved
             if owner != task_id:
                 raise TaskSessionSnapshotError("Snapshot owner differs from task", code="SNAPSHOT_OWNER_INVALID")
             return workspace_host.call(
                 "task.snapshot_create",
+                profile=owner_profile,
                 task_id=task_id,
                 workspace_id=workspace_id,
                 workspace_name=workspace_name,
@@ -559,6 +562,7 @@ async def create_checkpoint(
     task_name: str,
     initial_checkpoint: str | None = None,
     pinned_worktree: dict | None = None,
+    profile: dict | None = None,
 ) -> dict[str, Any]:
     from app.core.offload import run_db
     from app.domains.local_resource import snapshots as remote
@@ -583,6 +587,7 @@ async def create_checkpoint(
             task_name,
             initial_checkpoint,
             pinned_worktree,
+            profile=profile,
         )
     )
     try:
@@ -596,16 +601,22 @@ async def create_checkpoint(
         raise
 
 
-def hosted_snapshot(checkpoint: str, action: str, **kwargs):
+def hosted_snapshot(checkpoint: str, action: str, *, profile: dict | None = None, **kwargs):
     from app.workspace_node import client as workspace_host
 
-    owner = workspace_host.owner_for_path(checkpoint, "snapshots")
-    if not owner:
+    resolved = workspace_host.resolve_profile_for_path(checkpoint, "snapshots", profile=profile)
+    if not resolved:
         return False, None
+    owner_profile, owner = resolved
     if kwargs.get("backup"):
         kwargs["backup"] = kwargs["backup"].replace("\\", "/")
     return True, workspace_host.call(
-        "task.snapshot", task_id=owner, action=action, checkpoint=checkpoint.replace("\\", "/"), **kwargs
+        "task.snapshot",
+        profile=owner_profile,
+        task_id=owner,
+        action=action,
+        checkpoint=checkpoint.replace("\\", "/"),
+        **kwargs,
     )
 
 

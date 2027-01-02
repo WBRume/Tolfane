@@ -160,7 +160,7 @@ def test_permit_timing_logs_trace_context(monkeypatch):
     assert "private contents" not in json.dumps(captured)
 
 
-def test_workspace_node_client_propagates_trace_headers(monkeypatch):
+def test_workspace_node_client_propagates_trace_headers():
     captured = []
 
     def respond(request):
@@ -173,12 +173,13 @@ def test_workspace_node_client_propagates_trace_headers(monkeypatch):
         transport=httpx.MockTransport(respond),
     )
     try:
-        monkeypatch.setattr(client, "_configured_http", lambda: http)
         with metrics.bind_trace("trace-node", "op-node", "parent-node"):
-            assert client._request("POST", "operations", {"id": "op-1"})["result"] == {"ok": True}
-            assert client._stream({"id": "op-2"})["result"] == {"ok": True}
-            assert client._stream({"id": "op-3"}, stop=True)["result"] == {"ok": True}
-        assert client._request("POST", "operations", {"id": "op-4"})["result"] == {"ok": True}
+            assert client._request("POST", "operations", {"id": "op-1"}, http=http, timeout=30)["result"] == {
+                "ok": True
+            }
+            assert client._stream({"id": "op-2"}, http=http, timeout=30)["result"] == {"ok": True}
+            assert client._stream({"id": "op-3"}, stop=True, http=http, timeout=30)["result"] == {"ok": True}
+        assert client._request("POST", "operations", {"id": "op-4"}, http=http, timeout=30)["result"] == {"ok": True}
     finally:
         http.close()
 

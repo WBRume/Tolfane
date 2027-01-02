@@ -173,15 +173,14 @@ def list_public_configs(db: Session, *, include_server_paths: bool = False) -> d
         raw = get_config_value(db, key)
         result[key] = spec["parser"](raw)
     from app.workspace_node import client as workspace_host
+    from app.workspace_node.registry import registry as execution_node_registry
 
+    nodes = execution_node_registry.list_all()
     result["workspace_root_configured"] = bool(result[CONFIG_WORKSPACE_ROOT_DIR] or workspace_host.enabled())
+    result["execution_node_count"] = len(nodes)
     if include_server_paths:
-        try:
-            if profile := workspace_host.current_profile():
-                result["managed_workspace_base"] = workspace_host.new_path(profile, "workspaces")
-        except (ValueError, OSError):
-            # Administrators can still change configuration while the node is unavailable.
-            pass
+        if len(nodes) == 1 and (profile := nodes[0].profile()) is not None:
+            result["managed_workspace_base"] = workspace_host.new_path(profile, "workspaces")
     else:
         result.pop(CONFIG_WORKSPACE_ROOT_DIR)
     return result

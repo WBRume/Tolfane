@@ -35,7 +35,7 @@ if TESTS_ROOT not in sys.path:
 # ── 测试环境隔离（必须在任何 app.* 导入之前执行）─────────────────────────
 # app/config.py 硬编码读取 services/control/.env（生产/开发共用配置）。把 tests/.env.test
 # 以 override=False 注入 os.environ：pydantic-settings 中真实环境变量优先于
-# .env 文件，因此测试进程的基础设施地址被替换为 hermetic 默认值（本地锁、
+# .env 文件，因此测试进程的基础设施地址被替换为 hermetic 默认值（测试锁替身、
 # 本地空端口 Redis），默认套件绝不触及生产 .env 中的远程服务。
 # 显式 export 的变量仍可覆盖本文件（如 DISTRIBUTED_LOCK_BACKEND=redis pytest -m live_revert
 # 按需运行真实 Redis 集成检查）。
@@ -58,20 +58,22 @@ from app import domains as _domains  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _hermetic_lock_provider(monkeypatch):
-    """默认为所有测试注入进程内锁提供者（hermetic）。
+    """默认为所有测试注入仅供测试使用的进程内锁替身（hermetic）。
 
-    分布式锁默认后端是远程 Redis：业务测试并不验证 Redis 本身，却会因
-    远端延迟抖动 / 前置压力测试污染连接池而间歇性超时失败（409）。
-    这里统一替换为 LocalLockProvider（语义一致：acquire-timeout/互斥/释放），
-    让默认测试套件完全离线可复现。
+    生产/开发代码强制使用 Redis 分布式锁且没有本地降级；业务测试并不验证
+    Redis 本身，却会因远端延迟抖动 / 前置压力测试污染连接池而间歇性超时失败。
+    这里统一替换为 ``tests.lock_fakes.TestLockProvider``（语义一致：
+    acquire-timeout/互斥/释放/排队），让默认测试套件完全离线可复现。
 
     直连真实 Redis 的集成检查已打 ``live_revert`` 标记并在测试内自行重置
     provider（``dl._PROVIDER = None``），不受本 fixture 影响；按需运行：
-    ``pytest -m live_revert``。
+    ``pytest -m live_revert``。验证 Redis 不可用显式失败的专项测试同样会
+    重置 provider 并屏蔽 ping。
     """
     from app.core import distributed_lock as dl
+    from tests.lock_fakes import TestLockProvider
 
-    monkeypatch.setattr(dl, "_PROVIDER", dl.LocalLockProvider())
+    monkeypatch.setattr(dl, "_PROVIDER", TestLockProvider())
 
 
 for _name in [n for _, n, _ in pkgutil.iter_modules(_domains.__path__)]:
@@ -101,6 +103,18 @@ def _isolated_snapshot_roots(monkeypatch, tmp_path):
     """Keep fixed fixture task IDs independent across tests and worker processes."""
     monkeypatch.setattr(settings, "TASK_SESSION_SNAPSHOT_ROOT", str(tmp_path / "session-snapshots"))
     monkeypatch.setattr(settings, "COLLABORATION_SNAPSHOT_ROOT", str(tmp_path / "collaboration-snapshots"))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_execution_node_state():
+    from app.workspace_node.health import health_monitor
+    from app.workspace_node.registry import registry
+
+    registry.clear()
+    health_monitor.clear()
+    yield
+    registry.clear()
+    health_monitor.clear()
 
 
 # ══════════════════ 数据库 fixtures ══════════════════

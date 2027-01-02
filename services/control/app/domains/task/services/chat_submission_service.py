@@ -20,6 +20,11 @@ from uuid import uuid4
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 
+from app.agents.service_binding import (
+    EXECUTION_NODE_DISABLED,
+    EXECUTION_NODE_DISABLED_MESSAGE,
+    opencode_node_disabled,
+)
 from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
@@ -181,6 +186,14 @@ def _existing_submission_sync(db, task_id, actor_id, client_id, content, metadat
     return None
 
 
+def _require_new_session_allowed_sync(db, task_id):
+    task = db.get(Task, task_id)
+    if task is None:
+        raise SubmissionError("Task not found", "TASK_NOT_FOUND", 404)
+    if opencode_node_disabled(db, task=task):
+        raise SubmissionError(EXECUTION_NODE_DISABLED_MESSAGE, EXECUTION_NODE_DISABLED, 409)
+
+
 def _accept_sync(
     db,
     task_id,
@@ -200,6 +213,8 @@ def _accept_sync(
     if previous is not None:
         return previous
     task = db.get(Task, task_id)
+    if opencode_node_disabled(db, task=task):
+        raise SubmissionError(EXECUTION_NODE_DISABLED_MESSAGE, EXECUTION_NODE_DISABLED, 409)
     from app.domains.task.services.repository_updates.storage import require_available
 
     try:
@@ -334,6 +349,7 @@ async def accept(
                     lambda db: _existing_submission_sync(db, task_id, actor_id, client_id, text, clean)
                 )
                 if receipt is None:
+                    await run_db_txn(lambda db: _require_new_session_allowed_sync(db, task_id))
                     await recover_task_attempts(task_id, run_txn=run_db_txn)
                     # Commit receipt cleanup even if a separate blocker still
                     # prevents accepting this message in the next transaction.

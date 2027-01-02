@@ -27,8 +27,14 @@ from app.domains.task.models.deletion import TaskDeletionCleanup
 from app.domains.task.models.task import Task
 from app.domains.task.services.task_cli_paths import _safe_rmtree, _task_state_root
 from app.workspace_node import client as workspace_host
+from app.workspace_node.registry import registry as node_registry
 
 logger = get_logger(__name__, category="task_execution")
+NODE_CLEANUP_BACKOFF_BASE_SECONDS = 10.0
+NODE_CLEANUP_BACKOFF_MAX_SECONDS = 300.0
+RELEASE_HOST_TIMEOUT_SECONDS = 30.0
+_PENDING_BATCH_SIZE = 20
+_node_cleanup_state: dict[str, dict[str, float | int]] = {}
 
 
 def enqueue(db: Session, task: Task) -> None:
@@ -159,15 +165,69 @@ def _cleanup_files(workspace_id: str, task_id: str) -> None:
         _rmdir_if_empty(workspace_dir)
 
 
+def cleanup_node_key(profile: dict | None) -> str:
+    if isinstance(profile, dict):
+        host = profile.get("workspace_host")
+        if isinstance(host, dict):
+            node_id = host.get("node_id")
+            if isinstance(node_id, str) and node_id.strip():
+                return f"node:{node_id.strip()}"
+        host_id = profile.get("host_id")
+        if isinstance(host_id, str) and host_id.strip():
+            return f"desktop:{host_id.strip()}"
+    return "local"
+
+
+def _node_in_backoff(node_key: str) -> bool:
+    state = _node_cleanup_state.get(node_key)
+    return bool(state and float(state.get("backoff_until") or 0) > time.monotonic())
+
+
+def _blocked_node_keys() -> set[str]:
+    return {key for key in _node_cleanup_state if _node_in_backoff(key)}
+
+
+def _record_node_failure(node_key: str) -> float:
+    state = _node_cleanup_state.setdefault(node_key, {"failures": 0, "backoff_until": 0.0})
+    state["failures"] = int(state.get("failures") or 0) + 1
+    failures = int(state["failures"])
+    delay = min(NODE_CLEANUP_BACKOFF_MAX_SECONDS, NODE_CLEANUP_BACKOFF_BASE_SECONDS * (2 ** min(failures - 1, 10)))
+    state["backoff_until"] = time.monotonic() + delay
+    return delay
+
+
+def _clear_node_failure(node_key: str) -> None:
+    _node_cleanup_state.pop(node_key, None)
+
+
+def _pending_entries(db: Session) -> list[tuple[str, str]]:
+    rows = db.execute(
+        select(TaskDeletionCleanup.task_id, TaskDeletionCleanup.resource_profile)
+        .where(TaskDeletionCleanup.retry_at <= datetime.utcnow())
+        .order_by(TaskDeletionCleanup.retry_at, TaskDeletionCleanup.task_id)
+    ).all()
+    blocked = _blocked_node_keys()
+    buckets: dict[str, list[str]] = {}
+    for task_id, profile in rows:
+        node_key = cleanup_node_key(profile)
+        if node_key in blocked:
+            continue
+        buckets.setdefault(node_key, []).append(task_id)
+    selected: list[tuple[str, str]] = []
+    while len(selected) < _PENDING_BATCH_SIZE and buckets:
+        for node_key in list(buckets):
+            task_ids = buckets[node_key]
+            if task_ids:
+                selected.append((task_ids.pop(0), node_key))
+                if len(selected) >= _PENDING_BATCH_SIZE:
+                    break
+            if not task_ids:
+                buckets.pop(node_key, None)
+    return selected
+
+
 def _pending(db: Session) -> list[str]:
-    return list(
-        db.scalars(
-            select(TaskDeletionCleanup.task_id)
-            .where(TaskDeletionCleanup.retry_at <= datetime.utcnow())
-            .order_by(TaskDeletionCleanup.retry_at, TaskDeletionCleanup.task_id)
-            .limit(20)
-        )
-    )
+    return [task_id for task_id, _node_key in _pending_entries(db)]
 
 
 def _load(db: Session, task_id: str) -> tuple[str, dict | None] | None:
@@ -185,11 +245,11 @@ def _load(db: Session, task_id: str) -> tuple[str, dict | None] | None:
     return (row.workspace_id, profile) if row and row.retry_at <= datetime.utcnow() else None
 
 
-def _finish(db: Session, task_id: str, *, retry: bool) -> None:
+def _finish(db: Session, task_id: str, *, retry: bool, retry_after: float = 10.0) -> None:
     row = db.get(TaskDeletionCleanup, task_id)
     if row:
         if retry:
-            row.retry_at = datetime.utcnow() + timedelta(seconds=10)
+            row.retry_at = datetime.utcnow() + timedelta(seconds=retry_after)
         else:
             db.delete(row)
 
@@ -212,6 +272,16 @@ def _release_host(task_id: str, workspace_id: str, profile: dict) -> None:
     workspace_host.call("task.archive_snapshots", profile=host, task_id=task_id, workspace_id=workspace_id)
 
 
+def _release_host_timeout(profile: dict) -> float:
+    host = profile.get("workspace_host") if isinstance(profile, dict) else None
+    node_id = host.get("node_id") if isinstance(host, dict) else None
+    config = node_registry.get(node_id) if isinstance(node_id, str) and node_id else None
+    configured = float(getattr(config, "workspace_agent_timeout_seconds", 0) or 0) if config is not None else 0
+    if configured > 0:
+        return max(0.05, min(RELEASE_HOST_TIMEOUT_SECONDS, configured))
+    return RELEASE_HOST_TIMEOUT_SECONDS
+
+
 async def _finalize(task_id: str) -> None:
     try:
         async with lock_task(task_id, blocking_timeout=0.5):
@@ -219,20 +289,40 @@ async def _finalize(task_id: str) -> None:
             if intent is None:
                 return
             workspace_id, profile = intent
+            node_key = cleanup_node_key(profile)
+            if _node_in_backoff(node_key):
+                return
             try:
                 if profile and profile.get("workspace_host"):
-                    await run_file_job(_release_host, task_id, workspace_id, profile)
+                    await asyncio.wait_for(
+                        run_file_job(_release_host, task_id, workspace_id, profile),
+                        timeout=_release_host_timeout(profile),
+                    )
                 if not profile or not profile.get("workspace_path"):
                     await run_file_job(_cleanup_files, workspace_id, task_id)
                 if profile and "host_id" in profile:
                     await run_file_job(_release_desktop, task_id, profile)
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
-                logger.warning("Task deletion cleanup deferred: task={}, error={}", task_id, str(exc))
-                await run_db_txn(lambda db: _finish(db, task_id, retry=True))
+                delay = _record_node_failure(node_key)
+                logger.warning(
+                    "Task deletion cleanup deferred: task={}, node={}, error={}",
+                    task_id,
+                    node_key,
+                    str(exc),
+                )
+                await run_db_txn(lambda db: _finish(db, task_id, retry=True, retry_after=delay))
             else:
+                _clear_node_failure(node_key)
                 await run_db_txn(lambda db: _finish(db, task_id, retry=False))
     except LockAcquireTimeout:
         return
+
+
+async def _finalize_node_group(task_ids: list[str]) -> None:
+    for task_id in task_ids:
+        await _finalize(task_id)
 
 
 async def run_worker() -> None:
@@ -240,14 +330,23 @@ async def run_worker() -> None:
     next_expiry = loop.time() + settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS
     while True:
         try:
-            task_ids = await run_db_txn(_pending)
-            # Bound concurrency so unreachable desktop hosts do not delay local cleanup.
-            for offset in range(0, len(task_ids), 4):
-                await asyncio.gather(*(_finalize(task_id) for task_id in task_ids[offset : offset + 4]))
+            entries = await run_db_txn(_pending_entries)
+            groups: dict[str, list[str]] = {}
+            for task_id, node_key in entries:
+                groups.setdefault(node_key, []).append(task_id)
+            results = await asyncio.gather(
+                *(_finalize_node_group(task_ids) for task_ids in groups.values()),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, asyncio.CancelledError):
+                    raise result
             if loop.time() >= next_expiry:
                 next_expiry = loop.time() + settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS
                 roots = await run_db_txn(_legacy_workspace_roots)
                 await run_file_job(_expire_trash, roots)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.exception("Task deletion cleanup scan failed")
         await asyncio.sleep(2)

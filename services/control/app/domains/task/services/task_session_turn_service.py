@@ -163,6 +163,14 @@ def _prepare_chat_turn_sync(
     task_confirmation_service.validate_turn_reply(db, task_id, context_json)
     if is_terminal(task.status):
         raise TaskSessionUndoError("Terminal tasks cannot accept messages", code="TASK_TERMINAL")
+    from app.agents.service_binding import (
+        EXECUTION_NODE_DISABLED,
+        EXECUTION_NODE_DISABLED_MESSAGE,
+        opencode_node_disabled,
+    )
+
+    if opencode_node_disabled(db, task=task):
+        raise TaskSessionUndoError(EXECUTION_NODE_DISABLED_MESSAGE, code=EXECUTION_NODE_DISABLED)
     active_job = (
         db.query(AiJob)
         .filter(

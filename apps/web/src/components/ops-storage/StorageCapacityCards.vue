@@ -2,10 +2,30 @@
 import { computed } from 'vue'
 import { Database, ServerCog } from '@/components/icons'
 import { bytes } from './storageFormat'
-import type { StorageOverview } from './storageTypes'
+import type { StorageNodeSummary, StorageOverview } from './storageTypes'
 
-const props = defineProps<{ overview: StorageOverview }>()
+const props = withDefaults(defineProps<{
+  overview: StorageOverview
+  selectedNode?: StorageNodeSummary | null
+}>(), {
+  selectedNode: null,
+})
 const node = computed(() => props.overview.node.status === 'online' ? props.overview.node : null)
+const nodeIdentity = computed(() => {
+  if (props.selectedNode) {
+    return { name: props.selectedNode.display_name, id: props.selectedNode.node_id }
+  }
+  const currentNode = props.overview.node
+  if (currentNode.status === 'online') {
+    return { name: currentNode.node_id, id: currentNode.node_id }
+  }
+  const fallbackId = 'node_id' in currentNode ? currentNode.node_id : undefined
+  return fallbackId ? { name: fallbackId, id: fallbackId } : null
+})
+const selectedHealthKey = computed(() => {
+  if (!props.selectedNode) return null
+  return props.selectedNode.online ? props.selectedNode.health_status : 'offline'
+})
 const panels = computed(() => [
   {
     key: 'node', icon: ServerCog,
@@ -31,6 +51,10 @@ const nodeMetrics = computed(() => {
           <component :is="panel.icon" class="w-4 h-4" />
         </span>
         <h3 class="card-title">{{ $t(`ops_storage.capacity.${panel.key}`) }}</h3>
+        <div v-if="panel.key === 'node' && nodeIdentity" class="card-node-identity" data-card-node>
+          <strong class="card-node-name">{{ nodeIdentity.name }}</strong>
+          <code class="card-node-id">{{ nodeIdentity.id }}</code>
+        </div>
       </div>
 
       <article v-for="volume in panel.volumes" :key="volume.id" class="volume" :data-level="volume.capacity.status">
@@ -91,9 +115,22 @@ const nodeMetrics = computed(() => {
             {{ $t('ops_storage.reflink_note') }}
           </p>
         </template>
-        <div v-else class="node-unavailable" role="status">
+        <div v-else class="node-unavailable" role="status" data-node-unavailable>
+          <p v-if="selectedNode" class="unavailable-node">
+            <strong>{{ selectedNode.display_name }}</strong>
+            <code class="card-node-id">{{ selectedNode.node_id }}</code>
+            <span class="unavailable-health" :data-health="selectedHealthKey">
+              <span class="health-dot" aria-hidden="true" />
+              {{ selectedNode.online
+                ? $t(`ops_storage.health.${selectedNode.health_status}`)
+                : $t('ops_storage.node_switcher.offline') }}
+            </span>
+          </p>
           <p class="unavailable-title">{{ $t(`ops_storage.node_detail.${overview.node.status}`) }}</p>
           <code v-if="overview.node.status === 'unreachable'" class="unavailable-code">{{ overview.node.error_code }}</code>
+          <p v-if="selectedNode && !selectedNode.online" class="unavailable-hint">
+            {{ $t('ops_storage.node_switcher.offline_hint') }}
+          </p>
           <p class="unavailable-meta">{{ $t('ops_storage.metrics.database', overview.database) }}</p>
         </div>
       </template>
@@ -168,6 +205,31 @@ const nodeMetrics = computed(() => {
   font-weight: 700;
   color: var(--color-primary-900, #0c4a6e);
   letter-spacing: -0.01em;
+}
+
+.card-node-identity {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: auto;
+  min-width: 0;
+  font-size: 0.76rem;
+}
+
+.card-node-name {
+  font-weight: 700;
+  color: var(--color-text-title, #0f172a);
+}
+
+.card-node-id {
+  padding: 0.04rem 0.38rem;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #475569;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.68rem;
 }
 
 .volume {
@@ -396,6 +458,43 @@ const nodeMetrics = computed(() => {
   border-radius: var(--radius-lg, 12px);
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
+}
+
+.unavailable-node {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-text-title, #0f172a);
+}
+
+.unavailable-health {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.08rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.unavailable-health .health-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.unavailable-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #b45309;
 }
 
 .unavailable-title,

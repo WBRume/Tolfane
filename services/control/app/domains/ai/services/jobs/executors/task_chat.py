@@ -77,7 +77,13 @@ def _sync_engine_session_sync(
 
             binding = job.agent_service_binding
             task.agent_session_verification = {
-                "key": session_key(binding["backend"], binding["generation"], session_id, joint.directory(task)),
+                "key": session_key(
+                    binding["backend"],
+                    binding["generation"],
+                    session_id,
+                    joint.directory(task),
+                    node_id=binding.get("node_id"),
+                ),
                 "status": "verified",
             }
         return True
@@ -387,7 +393,13 @@ async def _run_task_chat_turn(job_id: str, prompt: str, *, collaboration: bool =
 
         service = AgentService.restore(binding)
         directory = str(state_row["project_path"] or "").strip() or "."
-        key = session_key(service.name, service.generation, state_row["job_session_id"], directory)
+        key = session_key(
+            service.name,
+            service.generation,
+            state_row["job_session_id"],
+            directory,
+            node_id=service.node_id,
+        )
         await verify_pending_dispatch(
             service, state_row["task_id"], key, failed_check=state_row["failed_session_check"]
         )

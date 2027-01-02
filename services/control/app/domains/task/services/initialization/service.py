@@ -53,6 +53,7 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
 
     task = db.query(Task).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one()
     control._ensure_task_not_baselined(task)
+    control._require_new_session_allowed(db, task)
     if has_blocking_chat_job(db, task_id):
         raise state.InitializationError("旧任务执行尚未清理完成，请稍后重试初始化。")
     if (

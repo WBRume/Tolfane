@@ -110,7 +110,8 @@ async def initialize_task(
                 local_reset_receipt=body.local_reset_receipt,
             )
     except task_session_service.TaskSessionUndoError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        detail = {"code": exc.code, "message": str(exc)} if exc.code else str(exc)
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     except task_session_control_service.TaskSessionControlError as exc:
         raise_session_control_error(exc)
     except LockAcquireTimeout as exc:

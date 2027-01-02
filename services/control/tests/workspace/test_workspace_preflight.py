@@ -1,7 +1,7 @@
 """Workspace creation policy through HTTP and during provisioning."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
@@ -23,6 +23,51 @@ from app.domains.workflow.services.workspace_files import WorkspaceFiles
 from app.domains.workspace.routers import workspace
 from app.domains.workspace.services import workspace_creation as creation
 from app.workspace_node import client as workspace_host
+from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.registry import ExecutionNodeConfig, registry
+
+
+def register_hosted_node(node_id, profile):
+    config = ExecutionNodeConfig(
+        id=f"id-{node_id}",
+        node_id=node_id,
+        display_name=f"Node {node_id}",
+        description="",
+        storage_strategy=profile["strategy"],
+        status="enabled",
+        workspace_agent_url="http://node.test:7000",
+        workspace_agent_token="token",
+        workspace_agent_timeout_seconds=30.0,
+        opencode_url="http://node.test:4097",
+        opencode_username="opencode",
+        opencode_password="",
+        max_workspaces=10,
+        max_concurrent_sessions=4,
+        data_root=profile["data_root"],
+        path_style=profile["path_style"],
+        address_generation=1,
+        revision=1,
+    )
+    registry.register(config)
+    now = datetime.now(timezone.utc).isoformat()
+    health_monitor.record_snapshot(
+        NodeHealthSnapshot(
+            node_id=node_id,
+            health_status="healthy",
+            workspace_agent_ok=True,
+            opencode_ok=True,
+            latency_ms=1,
+            identity={
+                "node_id": node_id,
+                "strategy": profile["strategy"],
+                "data_root": profile["data_root"],
+                "path_style": profile["path_style"],
+            },
+            last_checked_at=now,
+            last_healthy_at=now,
+        )
+    )
+    return config
 
 
 @pytest.fixture(autouse=True)
@@ -169,7 +214,7 @@ def test_managed_path_name_fits_remaining_path_budget(db, monkeypatch):
     actor = seed_user(db, is_admin=True)
     base = "/" + "/".join(["data" * 30] * 3) + "/" + "sub" * 35
     profile = {"node_id": "node", "strategy": "worktree", "path_style": "posix", "data_root": base}
-    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+    register_hosted_node("node", profile)
     monkeypatch.setattr(workspace_host, "call", lambda _action, **args: args["names"][:1])
     result = creation.plan_workspace_creation(db, actor, "workspace" * 20, preflight=True)
     path = PurePosixPath(result["resolved_project_path"])
@@ -188,7 +233,7 @@ def test_managed_path_name_fits_remaining_path_budget(db, monkeypatch):
 def test_hosted_path_allocation_batches_candidate_names(db, monkeypatch, strategy, path_style, base):
     actor = seed_user(db, is_admin=True)
     profile = {"node_id": "node", "strategy": strategy, "path_style": path_style, "data_root": base}
-    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+    register_hosted_node("node", profile)
     observations = []
 
     def existing_dirs(action, **args):

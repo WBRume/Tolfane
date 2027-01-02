@@ -502,7 +502,15 @@ def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, A
         if workspace is None:
             name = str(context.get("name") or "").strip()
             plan = workspace_creation.plan_workspace_creation(db, user, name, job=job)
-            context = {**context, "project_path": plan["resolved_project_path"], "auto_project_path": True}
+            host_profile = plan.get("resolved_workspace_host")
+            context = {
+                **context,
+                "project_path": plan["resolved_project_path"],
+                "auto_project_path": True,
+                "target_node_id": plan.get("target_node_id") or context.get("target_node_id"),
+                "workspace_host": host_profile,
+                "allocation_mode": plan.get("allocation_mode") or context.get("allocation_mode"),
+            }
             job.context_json = context
             workspace = workspace_service.create_workspace(
                 db,
@@ -518,6 +526,7 @@ def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, A
                 product_name=context.get("product_name"),
                 provision_job_id=job_id,
                 workspace_creation_key=context.get("workspace_creation_key"),
+                workspace_host=host_profile,
             )
         return _workspace_job_result(workspace)
     finally:

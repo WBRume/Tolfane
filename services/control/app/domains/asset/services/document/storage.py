@@ -158,10 +158,11 @@ def _managed_filename(file_name: str) -> str:
 
 
 def _managed_reference(path: str) -> tuple[dict, tuple[str, str, str, str]]:
-    node, task_id, asset_id, version_id, name = (segment(part) for part in path.removeprefix(MANAGED_PREFIX).split("/"))
-    profile = workspace_host.require_profile(None)
-    if profile["node_id"] != node:
-        raise ValueError("资产版本属于其他工作区节点。")
+    parts = [segment(part) for part in path.removeprefix(MANAGED_PREFIX).split("/")]
+    if len(parts) != 5:
+        raise ValueError("托管资产路径格式无效。")
+    node, task_id, asset_id, version_id, name = parts
+    profile = workspace_host.node_profile(node)
     return profile, (task_id, asset_id, version_id, name)
 
 

@@ -1,21 +1,20 @@
-"""Route workspace operations to the configured node without local path I/O."""
+"""Route workspace operations to registered execution nodes without local path I/O."""
 
 import json
 import re
 import time
-from functools import lru_cache
 from os.path import join
 from pathlib import PurePosixPath, PureWindowsPath
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 
-from app.config import settings
 from app.core import git_progress, workspace_output
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration import metrics
 
 from .contract import Operation
+from .registry import ExecutionNodeConfig, registry
 
 PREPARATIONS = frozenset(
     {
@@ -28,28 +27,51 @@ PREPARATIONS = frozenset(
     }
 )
 READ_ONLY = frozenset({"workspace.existing_dirs", "workspace.baselines", "node.stats"})
+NODE_OPERATIONS = frozenset({"node.stats", "node.collect", "node.purge_expired"})
 
 
 def enabled() -> bool:
-    return bool(settings.WORKSPACE_AGENT_URL)
+    return registry.has_nodes()
 
 
-@lru_cache(maxsize=4)
-def _http(url: str, token: str, timeout: float) -> httpx.Client:
-    address = httpx.URL(url)
-    if address.scheme not in {"http", "https"} or not address.host or address.username or address.password or not token:
-        raise ValueError("WORKSPACE_AGENT_URL and WORKSPACE_AGENT_TOKEN are required in remote mode")
-    return httpx.Client(
-        base_url=url.rstrip("/") + "/",
-        headers={"Authorization": "Bearer " + token},
-        timeout=httpx.Timeout(timeout, connect=min(timeout, 5)),
-        trust_env=False,
+def _required_node_error() -> GitWorktreeError:
+    return GitWorktreeError("缺少工作区执行节点归属信息。", status_code=503, code="WORKSPACE_NODE_REQUIRED")
+
+
+def _missing_node_error() -> GitWorktreeError:
+    return GitWorktreeError("工作区归属的执行节点未注册或已移除。", status_code=503, code="WORKSPACE_NODE_NOT_FOUND")
+
+
+def _mismatch_error() -> GitWorktreeError:
+    return GitWorktreeError(
+        "工作区所在执行节点或存储策略与当前配置不匹配。",
+        status_code=503,
+        code="WORKSPACE_AGENT_MISMATCH",
     )
 
 
-def _request(method, path, payload=None, *, timeout=None, recover_result=True):
-    http = _configured_http()
-    timeout = timeout or settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+def _resolve_transport(http, timeout, config, profile, node_id):
+    if config is None and http is None:
+        resolved = require_profile(profile, node_id=node_id)
+        config = registry.require(resolved["node_id"])
+    if http is None:
+        http = registry.http_client(config.node_id)
+    return http, timeout or config.workspace_agent_timeout_seconds
+
+
+def _request(
+    method,
+    path,
+    payload=None,
+    *,
+    timeout=None,
+    recover_result=True,
+    http=None,
+    config: ExecutionNodeConfig | None = None,
+    profile: dict | None = None,
+    node_id: str | None = None,
+):
+    http, timeout = _resolve_transport(http, timeout, config, profile, node_id)
     deadline = time.monotonic() + timeout
     operation_id = payload.get("id") if recover_result and payload is not None else None
     headers = metrics.trace_headers()
@@ -152,41 +174,45 @@ def _operation_status(http, operation_id, remaining):
     return None
 
 
-def _configured_http() -> httpx.Client:
-    return _http(
-        settings.WORKSPACE_AGENT_URL,
-        settings.WORKSPACE_AGENT_TOKEN.get_secret_value(),
-        settings.WORKSPACE_AGENT_TIMEOUT_SECONDS,
-    )
-
-
-@lru_cache(maxsize=4)
-def _remote_identity(url: str, node_id: str, strategy: str) -> dict:
-    remote = _request("GET", "health", timeout=min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS))
-    if (remote["node_id"], remote["strategy"]) != (node_id, strategy):
+def node_identity(node_id: str, *, timeout: float | None = None) -> dict:
+    config = registry.require(node_id)
+    request_timeout = min(5.0, config.workspace_agent_timeout_seconds) if timeout is None else timeout
+    remote = _request("GET", "health", config=config, timeout=request_timeout, recover_result=False)
+    if (remote.get("node_id"), remote.get("strategy")) != (config.node_id, config.storage_strategy):
         raise GitWorktreeError(
             "工作区节点或存储策略与 API 配置不匹配。", status_code=503, code="WORKSPACE_AGENT_MISMATCH"
         )
+    data_root = remote.get("data_root")
+    path_style = remote.get("path_style")
+    if not isinstance(data_root, str) or not data_root or not isinstance(path_style, str) or not path_style:
+        raise GitWorktreeError(
+            "工作区执行节点未返回有效身份信息。", status_code=503, code="WORKSPACE_AGENT_INVALID_RESPONSE"
+        )
+    registry.update_identity_cache(config.node_id, data_root, path_style)
     return remote
-
-
-def identity() -> dict | None:
-    if not enabled():
-        return None
-    return _remote_identity(
-        settings.WORKSPACE_AGENT_URL, settings.WORKSPACE_NODE_ID, settings.WORKSPACE_STORAGE_STRATEGY
-    )
 
 
 def verify_startup() -> None:
     if not enabled():
-        raise RuntimeError("托管工作区需要 Rust 执行节点，请配置 WORKSPACE_AGENT_URL 和 WORKSPACE_AGENT_TOKEN。")
-    identity()
+        raise RuntimeError(
+            "托管工作区需要 Rust 执行节点，请配置 WORKSPACE_AGENT_URL 和 WORKSPACE_AGENT_TOKEN，或在管理后台注册执行节点。"
+        )
+    for config in registry.list_all():
+        if config.status == "enabled":
+            node_identity(config.node_id)
 
 
-def current_profile() -> dict | None:
-    info = identity()
-    return {key: info[key] for key in ("node_id", "strategy", "data_root", "path_style")} if info else None
+def node_profile(node_id: str, *, refresh: bool = False) -> dict:
+    config = registry.require(node_id)
+    if not refresh and config.data_root and config.path_style:
+        return config.profile()
+    remote = node_identity(config.node_id)
+    return {
+        "node_id": config.node_id,
+        "strategy": config.storage_strategy,
+        "data_root": remote["data_root"],
+        "path_style": remote["path_style"],
+    }
 
 
 def task_profile(task) -> dict | None:
@@ -219,16 +245,23 @@ def workspace_path(info: dict, value: str | None, slug: str) -> str:
     return path.as_posix()
 
 
-def owner_for_path(path: str | None, namespace: str) -> str | None:
-    if not path or not enabled():
+def _owner_for_profile(profile: dict | None, path: str | None, namespace: str) -> str | None:
+    if not path or not isinstance(profile, dict):
         return None
-    info = identity()
-    pure = path_type(info)
-    path = pure(path.replace("\\", "/") if namespace == "snapshots" else path)
-    root = pure(info["data_root"], namespace)
-    if ".." in path.parts or not path.is_relative_to(root):
+    data_root = profile.get("data_root")
+    path_style = profile.get("path_style")
+    if not isinstance(data_root, str) or not data_root or path_style not in {"posix", "windows"}:
         return None
-    parts = path.relative_to(root).parts
+    pure = path_type(profile)
+    raw = path.replace("\\", "/") if namespace == "snapshots" else path
+    try:
+        pure_path = pure(raw)
+        root = pure(data_root, namespace)
+    except (TypeError, ValueError):
+        return None
+    if ".." in pure_path.parts or not pure_path.is_relative_to(root):
+        return None
+    parts = pure_path.relative_to(root).parts
     if namespace == "tasks" and len(parts) == 1:
         return parts[0]
     if (
@@ -243,35 +276,89 @@ def owner_for_path(path: str | None, namespace: str) -> str | None:
     return None
 
 
+def _specificity(profile: dict) -> tuple[int, int]:
+    pure = path_type(profile)(profile["data_root"])
+    return len(pure.parts), len(str(profile["data_root"]))
+
+
+def resolve_profile_for_path(
+    path: str | None, namespace: str, *, profile: dict | None = None
+) -> tuple[dict, str] | None:
+    if profile is not None:
+        owner = _owner_for_profile(profile, path, namespace)
+        return (profile, owner) if owner is not None else None
+    matched: list[tuple[tuple[int, int], dict, str]] = []
+    for config in registry.list_all():
+        candidate = config.profile()
+        if candidate is None:
+            continue
+        owner = _owner_for_profile(candidate, path, namespace)
+        if owner is not None:
+            matched.append((_specificity(candidate), candidate, owner))
+    if not matched:
+        return None
+    _, selected_profile, owner = max(matched, key=lambda item: item[0])
+    return selected_profile, owner
+
+
+def owner_for_path(path: str | None, namespace: str, *, profile: dict | None = None) -> str | None:
+    resolved = resolve_profile_for_path(path, namespace, profile=profile)
+    return resolved[1] if resolved else None
+
+
 def compensation_name(value: str) -> bool:
     return value in {"current-worktree", "current-recovery-worktree"} or bool(
         re.fullmatch(r"recovery-worktree-[0-9a-f]{32}", value)
     )
 
 
-def require_profile(profile: dict | None) -> dict:
-    current = current_profile()
-    if current is None or (profile is not None and profile != current):
-        raise GitWorktreeError(
-            "工作区位于其他执行节点，请连接该工作区的节点后重试。",
-            status_code=503,
-            code="WORKSPACE_AGENT_MISMATCH",
-        )
-    return current
+def require_profile(profile: dict | None, *, node_id: str | None = None) -> dict:
+    target_node_id = (profile.get("node_id") if isinstance(profile, dict) else None) or node_id
+    if not isinstance(target_node_id, str) or not target_node_id.strip():
+        raise _required_node_error()
+    target_node_id = target_node_id.strip()
+    config = registry.get(target_node_id)
+    if config is None:
+        raise _missing_node_error()
+    if profile is not None:
+        if not isinstance(profile, dict):
+            raise _mismatch_error()
+        if profile.get("strategy") != config.storage_strategy:
+            raise _mismatch_error()
+        cached = config.profile()
+        if cached is not None:
+            if profile.get("data_root") != cached["data_root"] or profile.get("path_style") != cached["path_style"]:
+                raise _mismatch_error()
+            return cached
+        data_root, path_style = profile.get("data_root"), profile.get("path_style")
+        if isinstance(data_root, str) and data_root and path_style in {"posix", "windows"}:
+            return {
+                "node_id": config.node_id,
+                "strategy": config.storage_strategy,
+                "data_root": data_root,
+                "path_style": path_style,
+            }
+    return node_profile(target_node_id)
 
 
-def agent_http(profile: dict) -> httpx.Client:
-    require_profile(profile)
-    return _configured_http()
+def agent_http(profile: dict | None = None, *, node_id: str | None = None) -> httpx.Client:
+    resolved = require_profile(profile, node_id=node_id)
+    return registry.http_client(resolved["node_id"])
 
 
 def operation_identifier(name: str, operation_key: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"workspace:{name}:{operation_key}"))
 
 
-def preparation_output(operation_id: str) -> dict | None:
+def preparation_output(operation_id: str, *, profile: dict | None = None, node_id: str | None = None) -> dict | None:
+    resolved = require_profile(profile, node_id=node_id)
+    config = registry.require(resolved["node_id"])
     try:
-        response = _configured_http().get(f"operations/{operation_id}", headers=metrics.trace_headers(), timeout=5)
+        response = registry.http_client(config.node_id).get(
+            f"operations/{operation_id}",
+            headers=metrics.trace_headers(),
+            timeout=config.workspace_agent_timeout_seconds,
+        )
         if response.is_error:
             return None
         return _progress(response.json())
@@ -302,9 +389,18 @@ def _result(reply, operation_id):
     return reply["result"]
 
 
-def _stream(payload, *, activity=None, stop=False):
-    http = _configured_http()
-    timeout = settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+def _stream(
+    payload,
+    *,
+    activity=None,
+    stop=False,
+    http=None,
+    timeout=None,
+    config: ExecutionNodeConfig | None = None,
+    profile: dict | None = None,
+    node_id: str | None = None,
+):
+    http, timeout = _resolve_transport(http, timeout, config, profile, node_id)
     deadline = time.monotonic() + (min(15, timeout) if stop else timeout)
     identifier = payload["id"]
     path = f"operations/{identifier}"
@@ -357,33 +453,60 @@ def _stream(payload, *, activity=None, stop=False):
 
 
 def stop_preparation(*, profile: dict, operation: str, operation_key: str, output_key: str) -> None:
-    require_profile(profile)
-    reply = _stream({"id": operation_identifier(operation, operation_key)}, stop=True)
+    resolved = require_profile(profile)
+    config = registry.require(resolved["node_id"])
+    reply = _stream(
+        {"id": operation_identifier(operation, operation_key)},
+        stop=True,
+        config=config,
+    )
     if output := _progress(reply):
         workspace_output.store(output_key, output)
 
 
-def call(name: Operation, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
-    identity = (
-        settings.WORKSPACE_NODE_ID if name == "node.stats" and profile is None else require_profile(profile)["node_id"]
-    )
+def _node_operation_target(profile: dict | None, node_id: str | None) -> ExecutionNodeConfig:
+    if profile is not None:
+        resolved = require_profile(profile, node_id=node_id)
+        return registry.require(resolved["node_id"])
+    target = node_id.strip() if isinstance(node_id, str) else ""
+    if not target:
+        raise _required_node_error()
+    return registry.require(target)
+
+
+def call(
+    name: Operation,
+    /,
+    *,
+    profile: dict | None = None,
+    node_id: str | None = None,
+    operation_key: str | None = None,
+    **payload,
+):
+    if name in NODE_OPERATIONS:
+        config = _node_operation_target(profile, node_id)
+    else:
+        resolved = require_profile(profile, node_id=node_id)
+        config = registry.require(resolved["node_id"])
+    identity = config.node_id
     identifier = operation_identifier(name, operation_key) if operation_key else str(uuid4())
     request = {"id": identifier, "node": identity, "command": {"op": name, "params": payload}}
     if name in PREPARATIONS:
-        reply = _stream(request, activity=git_progress.current())
+        reply = _stream(request, activity=git_progress.current(), config=config)
     else:
         reply = _request(
             "POST",
             "operations",
             request,
-            timeout=min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS) if name in READ_ONLY else None,
+            config=config,
+            timeout=min(5, config.workspace_agent_timeout_seconds) if name in READ_ONLY else None,
             recover_result=name not in READ_ONLY,
         )
     result = _result(reply, identifier)
     if name == "node.stats" and (
         not isinstance(result, dict)
         or result.get("node_id") != identity
-        or result.get("strategy") != settings.WORKSPACE_STORAGE_STRATEGY
+        or result.get("strategy") != config.storage_strategy
     ):
         raise GitWorktreeError(
             "执行节点身份或存储策略与 API 配置不符。", status_code=503, code="WORKSPACE_AGENT_MISMATCH"

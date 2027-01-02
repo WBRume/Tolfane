@@ -15,8 +15,7 @@ from app.workspace_node import client
 from tests.native_agent import commit, repository, spec, task
 
 
-def test_startup_requires_node_endpoint(monkeypatch):
-    monkeypatch.setattr(client.settings, "WORKSPACE_AGENT_URL", "")
+def test_startup_requires_node_endpoint():
     with pytest.raises(RuntimeError, match="WORKSPACE_AGENT_URL"):
         client.verify_startup()
 
@@ -28,6 +27,7 @@ def test_validates_real_node_identity_on_startup(storage_root):
 def test_refresh_task_skills_preserves_runtime_copy_and_lists_manifest(storage_root):
     from app.domains.skill.services.runtime.materialization import TASK_SKILLS_MANIFEST
 
+    profile = client.node_profile("test-node")
     task(storage_root, repository(storage_root), "example")
     request = {"task_id": "example", "root": ".agents/skills"}
     item = {"skill_id": "one", "materialized_dir": "demo", "name": "Demo"}
@@ -43,17 +43,18 @@ def test_refresh_task_skills_preserves_runtime_copy_and_lists_manifest(storage_r
         return entry(TASK_SKILLS_MANIFEST, json.dumps({"version": 1, "items": items}).encode())
 
     files = [manifest([item]), entry("demo/SKILL.md", b"local knowledge")]
-    client.call("task.skills", **{**request, "files": files, "preserve": True})
+    client.call("task.skills", profile=profile, **{**request, "files": files, "preserve": True})
     query = {**request, "action": "manifest"}
-    assert client.call("task.skill_file", **query) == {"items": [item], "folders": ["demo"]}
-    client.call("task.skills", **{**request, "files": [manifest([])], "preserve": True})
-    listing = client.call("task.skill_file", **query)
+    assert client.call("task.skill_file", profile=profile, **query) == {"items": [item], "folders": ["demo"]}
+    client.call("task.skills", profile=profile, **{**request, "files": [manifest([])], "preserve": True})
+    listing = client.call("task.skill_file", profile=profile, **query)
     assert listing["folders"] == ["demo"]
     assert listing["items"][0]["skill_id"] == "one"
     assert (storage_root / "tasks" / "example" / request["root"] / "demo/SKILL.md").read_bytes() == b"local knowledge"
 
 
 def test_dashboard_scan_confirms_known_tip_and_reads_an_advanced_ref(storage_root):
+    profile = client.node_profile("test-node")
     source = repository(storage_root)
     (source / "code.py").write_text("value = 1\n", encoding="utf-8")
     first = commit(source, "code")
@@ -61,11 +62,18 @@ def test_dashboard_scan_confirms_known_tip_and_reads_an_advanced_ref(storage_roo
     repository_spec = info["repositories"][0]
     address = info["workspace_path"]
 
-    initial = client.call("workspace.scan_repository", workspace_path=address, repository=repository_spec, since=0)
+    initial = client.call(
+        "workspace.scan_repository", profile=profile, workspace_path=address, repository=repository_spec, since=0
+    )
     assert initial["commit"] == first
     assert [item["path"] for item in initial["files"]] == ["code.py"]
     assert client.call(
-        "workspace.scan_repository", workspace_path=address, repository=repository_spec, since=0, known_commit=first
+        "workspace.scan_repository",
+        profile=profile,
+        workspace_path=address,
+        repository=repository_spec,
+        since=0,
+        known_commit=first,
     ) == {
         "commit": first,
         "shallow": "",
@@ -75,14 +83,19 @@ def test_dashboard_scan_confirms_known_tip_and_reads_an_advanced_ref(storage_roo
     (source / "code.py").write_text("value = 1\nsecond = 2\n", encoding="utf-8")
     second = commit(source, "advance")
     latest = client.call(
-        "workspace.scan_repository", workspace_path=address, repository=repository_spec, since=0, known_commit=first
+        "workspace.scan_repository",
+        profile=profile,
+        workspace_path=address,
+        repository=repository_spec,
+        since=0,
+        known_commit=first,
     )
     assert latest["commit"] == second
     assert latest["files"][0]["loc"] == 2
 
 
 def test_concurrent_replay_disconnect_cancellation_and_credential_scope(storage_root):
-    http = client.agent_http(client.current_profile())
+    http = client.agent_http(client.node_profile("test-node"))
     with httpx.Client(base_url=http.base_url, trust_env=False) as untrusted:
         assert untrusted.get("health").status_code == 401
     assert http.post("joint/begin", json={}).status_code == 401
@@ -116,9 +129,10 @@ def test_concurrent_replay_disconnect_cancellation_and_credential_scope(storage_
 
 
 def test_cold_binary_transfers_and_journal(storage_root):
+    profile = client.node_profile("test-node")
     tree = task(storage_root, repository(storage_root), "cold")
-    assert client.call("task.hibernate", task_id="cold")
-    http = client.agent_http(client.current_profile())
+    assert client.call("task.hibernate", profile=profile, task_id="cold")
+    http = client.agent_http(profile)
     raw = (b"a" * 7999 + b"\r\n") * 340
     digest = hashlib.sha256(raw).hexdigest()
     url = f"files/cold/objects/{digest}"
@@ -136,9 +150,13 @@ def test_cold_binary_transfers_and_journal(storage_root):
     assert http.put("files/cold/assets/example/v1/a%2fb", content=b"bad").is_error
     payload = {"operation_id": "handoff-1"}
     client.call(
-        "task.collaboration", task_id="cold", action="write_journal", data={**payload, "value": {"status": "applying"}}
+        "task.collaboration",
+        profile=profile,
+        task_id="cold",
+        action="write_journal",
+        data={**payload, "value": {"status": "applying"}},
     )
-    assert client.call("task.collaboration", task_id="cold", action="read_journal", data=payload) == {
+    assert client.call("task.collaboration", profile=profile, task_id="cold", action="read_journal", data=payload) == {
         "status": "applying"
     }
     assert not tree.exists()
@@ -150,7 +168,7 @@ def _task_profile(storage_root, name):
         workspace_id="workspace",
         project_path=str(storage_root / "tasks" / name),
         workspace=SimpleNamespace(plan_doc_roots=["docs", "docs/specs"]),
-        task_meta_json={"workspace_host": client.current_profile()},
+        task_meta_json={"workspace_host": client.node_profile("test-node")},
     )
 
 
@@ -171,6 +189,7 @@ def test_disk_document_assets_and_compensating_undo(storage_root):
     owner = _task_profile(storage_root, "writing_team")
     client.call(
         "task.register",
+        profile=client.task_profile(owner),
         task_id=owner.id,
         workspace_path=(storage_root / "workspaces" / "test").as_posix(),
         repositories=[],

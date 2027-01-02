@@ -34,6 +34,7 @@ for model_module in (
     "app.models.asset",
     "app.models.chat",
     "app.models.context_token",
+    "app.models.execution_node",
     "app.models.log",
     "app.models.management",
     "app.models.metric",

@@ -32,11 +32,12 @@ from tests.workspace_asset.test_workspace_asset_boundary import _build_db, _seed
 
 
 @pytest.fixture(autouse=True)
-def local_task_locks(monkeypatch, tmp_path):
+def task_lock_test_provider(monkeypatch, tmp_path):
     # These route tests use SQLite and a single event loop, not live Redis.
     from app.core import distributed_lock
+    from tests.lock_fakes import TestLockProvider
 
-    monkeypatch.setattr(distributed_lock, "_PROVIDER", distributed_lock.LocalLockProvider())
+    monkeypatch.setattr(distributed_lock, "_PROVIDER", TestLockProvider())
     monkeypatch.setattr(settings, "TASK_SESSION_SNAPSHOT_ROOT", str(tmp_path.with_name(tmp_path.name + "-snapshots")))
 
 

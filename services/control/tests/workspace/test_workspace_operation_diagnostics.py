@@ -3,7 +3,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.config import settings
 from app.core.git_failures import failure_code, redact
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workflow.services import workspace_failure
@@ -42,17 +41,15 @@ def test_read_timeout_checks_same_receipt_and_preserves_confirmed_git_failure(mo
         )
 
     with httpx.Client(base_url="http://node.test", transport=httpx.MockTransport(respond)) as http:
-        monkeypatch.setattr(client, "_configured_http", lambda: http)
-        monkeypatch.setattr(settings, "WORKSPACE_AGENT_TIMEOUT_SECONDS", 300)
         payload = {"id": operation}
         if code:
             with pytest.raises(GitWorktreeError) as failure:
-                client._request("POST", "operations", payload)
+                client._request("POST", "operations", payload, http=http, timeout=300)
             assert failure.value.code == code
             assert failure.value.operation_id == operation
             assert failure.value.timeout_seconds == pytest.approx(seconds, abs=0.2)
         else:
-            assert client._request("POST", "operations", payload)["result"] == ["ready"]
+            assert client._request("POST", "operations", payload, http=http, timeout=300)["result"] == ["ready"]
     assert calls == [("POST", "/operations"), ("GET", f"/operations/{operation}")]
 
 
@@ -68,9 +65,8 @@ def test_connect_failure_does_not_produce_pending_receipt(monkeypatch, error_typ
         raise error_type("could not connect", request=request)
 
     with httpx.Client(base_url="http://node.test", transport=httpx.MockTransport(respond)) as http:
-        monkeypatch.setattr(client, "_configured_http", lambda: http)
         with pytest.raises(GitWorktreeError) as failure:
-            client._request("POST", "operations", {"id": str(uuid4())})
+            client._request("POST", "operations", {"id": str(uuid4())}, http=http, timeout=300)
     assert failure.value.code == code
     assert failure.value.operation_id is None
     assert calls == ["POST", "POST"]

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.distributed_lock import get_lock_provider, lock_task
 from app.core.feature_settings import feature_settings as settings
 from app.core.logging import get_logger
-from app.core.offload import run_db, run_db_txn_with_bind, run_git_job
+from app.core.offload import run_db, run_db_txn, run_db_txn_with_bind, run_git_job
 from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.jobs import registry as ai_job_registry
@@ -208,8 +208,6 @@ async def _restore_provider_for_suffix(
     provider = str(target.provider or "").strip().lower()
     current_session_id = str(task.session_id or target.provider_session_id or "").strip() or None
     if provider == "opencode":
-        from app.agents.adapters.opencode.opencode_adapter import OpenCodeAdapter
-
         session_id = current_session_id
         provider_ids: set[str] = set()
         target_user_id = None
@@ -225,10 +223,20 @@ async def _restore_provider_for_suffix(
             raise TaskSessionUndoError(
                 "OpenCode message boundary is unavailable", code="UNDO_PROVIDER_BOUNDARY_MISSING"
             )
-        from app.agents.selection import opencode_server_kwargs
-        from app.domains.local_resource.service import provider_for_task
+        from app.domains.local_resource.service import is_local, provider_for_task
 
-        adapter = await run_db(provider_for_task, task.id) or OpenCodeAdapter(**opencode_server_kwargs())
+        if is_local(task):
+            adapter = await run_db(provider_for_task, task.id)
+        else:
+
+            def _build_opencode_adapter(db):
+                from app.agents.service_binding import configured_service
+
+                return configured_service(db, "opencode", task_id=task.id).adapter()
+
+            adapter = await run_db_txn(_build_opencode_adapter)
+        if adapter is None:
+            raise TaskSessionUndoError("OpenCode provider is unavailable", code="UNDO_PROVIDER_UNAVAILABLE")
         try:
             await adapter.wait_until_idle(
                 session_id,

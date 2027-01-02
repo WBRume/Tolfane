@@ -8,11 +8,14 @@ import { Briefcase, Check, FolderGit2 } from '@/components/icons'
 import api from '@/utils/api'
 import { formatApiError } from '@/utils/error'
 import { getProject, getProjectRepoSet, getRepoGroupTree, listProjects, listRepositories } from '@/services/managementApi'
+import { getWorkspaceExecutionNodes } from '@/services/executionNodeApi'
+import type { WorkspaceExecutionNodeItem } from '@/types/executionNode'
 import type { Project, ProjectProduct, ProjectRepoSetItem, RepoGroupTreeNode, Repository } from '@/types/management'
 import { useSystemConfigStore } from '@/stores/systemConfig'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspacePreflight } from './useWorkspacePreflight'
 import BasicInfoStep, { type WorkspaceBasicInfo } from './BasicInfoStep.vue'
+import ExecutionNodeSelector from './ExecutionNodeSelector.vue'
 import ProjectSelectStep from './ProjectSelectStep.vue'
 import ProductSelectStep from './ProductSelectStep.vue'
 import ReposConfirmStep from './ReposConfirmStep.vue'
@@ -27,7 +30,7 @@ const emit = defineEmits<{
   (e: 'created', jobId: string): void
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const systemConfigStore = useSystemConfigStore()
 const auth = useAuthStore()
 const isAdmin = computed(() => Boolean(auth.user?.is_admin))
@@ -74,18 +77,117 @@ const basicInfo = ref<WorkspaceBasicInfo>({
 const selectedProjectId = ref<string | null>(null)
 const selectedProductId = ref<string | null>(null)
 
+// Execution node selection (`''` = automatic placement, otherwise a concrete node_id).
+const executionNodes = ref<WorkspaceExecutionNodeItem[]>([])
+const executionNodeTotal = ref(0)
+const selectableNodeCount = ref(0)
+const nodesLoaded = ref(false)
+const nodesLoading = ref(false)
+const selectedTargetNodeId = ref('')
+const nodeActionNotice = ref('')
+let nodesRequestSeq = 0
+
+const NODE_ERROR_CODES = new Set([
+  'NODE_DRAINING',
+  'NODE_DISABLED',
+  'NODE_UNHEALTHY',
+  'NODE_WORKSPACE_QUOTA_EXCEEDED',
+  'NO_EXECUTION_NODES',
+  'NO_ENABLED_EXECUTION_NODES',
+  'NO_HEALTHY_EXECUTION_NODES',
+  'ALL_NODES_WORKSPACE_QUOTA_EXCEEDED',
+  'EXECUTION_NODE_NOT_FOUND',
+  'EXECUTION_NODE_UNAVAILABLE',
+  'WORKSPACE_NODE_NOT_FOUND',
+])
+
+const showNodeSelector = computed(() => nodesLoaded.value && executionNodeTotal.value > 0)
+const nodeSelectionBlocked = computed(() => (
+  nodesLoaded.value && executionNodeTotal.value > 0 && selectableNodeCount.value === 0
+))
+
+const loadExecutionNodes = async () => {
+  const seq = ++nodesRequestSeq
+  nodesLoading.value = true
+  try {
+    const data = await getWorkspaceExecutionNodes()
+    if (seq !== nodesRequestSeq) return
+    const items = Array.isArray(data?.items) ? data.items : []
+    executionNodes.value = items
+    executionNodeTotal.value = Number(data?.total ?? items.length)
+    selectableNodeCount.value = Number(
+      data?.selectable_count ?? items.filter((item) => item.selectable).length,
+    )
+    nodesLoaded.value = true
+    if (selectedTargetNodeId.value) {
+      const selected = items.find((item) => item.node_id === selectedTargetNodeId.value)
+      if (!selected || !selected.selectable) selectedTargetNodeId.value = ''
+    }
+  } catch {
+    if (seq !== nodesRequestSeq) return
+    executionNodes.value = []
+    executionNodeTotal.value = 0
+    selectableNodeCount.value = 0
+    nodesLoaded.value = false
+  } finally {
+    if (seq === nodesRequestSeq) nodesLoading.value = false
+  }
+}
+
 const rootConfigured = computed(() => systemConfigStore.workspaceRootConfigured)
 const { result: preflight, failure: preflightFailure, pending: preflighting, check: checkName, reset: resetPreflight } = useWorkspacePreflight(
   () => basicInfo.value.name.trim(),
   () => props.show && rootConfigured.value && currentKey.value === 'basic',
+  () => selectedTargetNodeId.value || undefined,
 )
+
+const extractApiErrorCode = (error: unknown): string | null => {
+  const data = (error as { response?: { data?: { code?: unknown; detail?: unknown } } } | null)?.response?.data
+  if (!data) return null
+  if (typeof data.code === 'string' && data.code) return data.code
+  const detail = data.detail
+  if (detail && typeof detail === 'object') {
+    const code = (detail as { code?: unknown }).code
+    if (typeof code === 'string' && code) return code
+  }
+  return null
+}
+
+const isNodeErrorCode = (code: string | null | undefined): code is string => (
+  Boolean(code && NODE_ERROR_CODES.has(code))
+)
+
+const nodeErrorMessage = (code: string, error?: unknown): string => {
+  const key = `workspace_create.node_selector.reasons.${code}`
+  if (typeof te === 'function' && !te(key)) {
+    return formatApiError(error, t('workspaces.errors.create_failed'), t)
+  }
+  return t(key)
+}
+
+const preflightErrorCode = computed(() => extractApiErrorCode(preflightFailure.value))
 const createError = ref('')
 const nameError = computed(() => {
   if (createError.value) return createError.value
   if (preflight.value?.name_blocked) return t('workspace_create.name_blocked')
-  return preflightFailure.value ? formatApiError(preflightFailure.value, t('workspaces.errors.create_failed'), t) : ''
+  if (!preflightFailure.value) return ''
+  if (isNodeErrorCode(preflightErrorCode.value)) return ''
+  return formatApiError(preflightFailure.value, t('workspaces.errors.create_failed'), t)
+})
+const nodeNoticeText = computed(() => {
+  if (nodeActionNotice.value) return nodeActionNotice.value
+  if (preflightFailure.value && isNodeErrorCode(preflightErrorCode.value)) {
+    return nodeErrorMessage(preflightErrorCode.value, preflightFailure.value)
+  }
+  return ''
 })
 watch(() => basicInfo.value.name, () => { createError.value = '' })
+watch(selectedTargetNodeId, () => { nodeActionNotice.value = '' })
+watch(preflightErrorCode, (code) => {
+  if (!isNodeErrorCode(code)) return
+  nodeActionNotice.value = ''
+  void loadExecutionNodes()
+})
 
 const basicValid = computed(() => {
   if (!basicInfo.value.name.trim() || preflight.value?.name_blocked) return false
@@ -106,7 +208,7 @@ const reposValid = computed(() => {
 
 const canNext = computed(() => {
   if (!rootConfigured.value) return false
-  if (currentKey.value === 'basic') return basicValid.value
+  if (currentKey.value === 'basic') return basicValid.value && !nodeSelectionBlocked.value
   if (currentKey.value === 'products') return productsValid.value
   if (currentKey.value === 'repos') return reposValid.value
   return true
@@ -206,7 +308,14 @@ const goNext = async () => {
   if (!canNext.value || preflighting.value) return
   if (currentKey.value === 'basic') {
     const checked = await checkName()
-    if (checked && !checked.name_blocked) await enterStepAfterBasic()
+    if (checked && !checked.name_blocked) {
+      nodeActionNotice.value = ''
+      await enterStepAfterBasic()
+    } else if (!checked && isNodeErrorCode(preflightErrorCode.value)) {
+      const notice = nodeErrorMessage(preflightErrorCode.value, preflightFailure.value)
+      await loadExecutionNodes()
+      nodeActionNotice.value = notice
+    }
     return
   }
   if (currentKey.value === 'project') {
@@ -241,6 +350,14 @@ const resetState = () => {
   basicInfo.value = { name: '', description: '' }
   selectedProjectId.value = null
   createError.value = ''
+  selectedTargetNodeId.value = ''
+  nodeActionNotice.value = ''
+  executionNodes.value = []
+  executionNodeTotal.value = 0
+  selectableNodeCount.value = 0
+  nodesLoaded.value = false
+  nodesLoading.value = false
+  nodesRequestSeq += 1
   resetPreflight()
 }
 
@@ -257,6 +374,8 @@ const buildCreatePayload = (): Record<string, unknown> => {
     name: basicInfo.value.name.trim(),
     description: basicInfo.value.description.trim() || undefined,
   }
+  const targetNodeId = selectedTargetNodeId.value.trim()
+  if (targetNodeId) payload.target_node_id = targetNodeId
   if (standalone.value) {
     // 独立模式：手动填写项目/产品名称（不与项目管理/产品管理数据绑定），逐仓指定分支
     payload.project_name = (basicInfo.value.project_name || '').trim()
@@ -292,10 +411,14 @@ const submit = async () => {
   try {
     await doCreate(buildCreatePayload())
   } catch (error: unknown) {
-    const response = (error as { response?: { data?: { code?: string } } }).response
-    const code = response?.data?.code
+    const code = extractApiErrorCode(error)
     const message = formatApiError(error, t('workspaces.errors.create_failed'), t)
-    if (code === 'WORKSPACE_NAME_DUPLICATE') {
+    if (isNodeErrorCode(code)) {
+      currentStep.value = 0
+      createError.value = ''
+      await loadExecutionNodes()
+      nodeActionNotice.value = nodeErrorMessage(code, error)
+    } else if (code === 'WORKSPACE_NAME_DUPLICATE') {
       currentStep.value = 0
       createError.value = message
     } else if (code === 'WORKSPACE_ROOT_DIR_NOT_CONFIGURED') {
@@ -314,6 +437,7 @@ watch(
   async (visible) => {
     if (visible) {
       resetState()
+      void loadExecutionNodes()
       await systemConfigStore.load(true)
     }
   },
@@ -359,14 +483,28 @@ watch(
             {{ $t('workspace_create.configure_root') }} →
           </RouterLink>
         </div>
-        <BasicInfoStep
-          v-if="currentKey === 'basic'"
-          v-model="basicInfo"
-          :standalone="standalone"
-          :preview-path="isAdmin ? preflight?.resolved_project_path : null"
-          :path-suffixed="isAdmin && preflight?.path_auto_suffixed"
-          :name-error="nameError"
-        />
+        <template v-if="currentKey === 'basic'">
+          <BasicInfoStep
+            v-model="basicInfo"
+            :standalone="standalone"
+            :preview-path="isAdmin ? preflight?.resolved_project_path : null"
+            :path-suffixed="isAdmin && preflight?.path_auto_suffixed"
+            :name-error="nameError"
+          />
+          <div v-if="showNodeSelector" class="wf-node-section">
+            <ExecutionNodeSelector
+              v-model="selectedTargetNodeId"
+              :nodes="executionNodes"
+              :total="executionNodeTotal"
+              :selectable-count="selectableNodeCount"
+              :loading="nodesLoading"
+              :resolved-node-name="preflight?.resolved_node_name ?? null"
+              :resolved-node-id="preflight?.resolved_node_id ?? null"
+              @refresh="loadExecutionNodes"
+            />
+          </div>
+          <p v-if="nodeNoticeText" class="wf-node-notice" role="alert">{{ nodeNoticeText }}</p>
+        </template>
         <ProjectSelectStep
           v-else-if="currentKey === 'project'"
           v-model="selectedProjectId"
@@ -524,6 +662,21 @@ watch(
 
 .wf-body {
   min-height: 220px;
+}
+
+.wf-node-section {
+  margin-top: 1rem;
+}
+
+.wf-node-notice {
+  margin: 0.7rem 0 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.8rem;
+  line-height: 1.5;
 }
 
 .wf-conflict-list {

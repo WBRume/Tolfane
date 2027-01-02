@@ -95,10 +95,39 @@ export interface LocalStorageMetrics {
   usage: UsageStatus
 }
 
+export type StorageNodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+export type StorageNodeHeatLevel = 'low' | 'medium' | 'high' | 'critical'
+export type StorageNodeStatus = 'enabled' | 'draining' | 'disabled'
+
+/** Per-node load / heat summary returned in `GET /admin/storage/overview` (`nodes`). */
+export interface StorageNodeSummary {
+  node_id: string
+  display_name: string
+  storage_strategy: 'worktree' | 'xfs_reflink'
+  status: StorageNodeStatus
+  health_status: StorageNodeHealthStatus
+  online: boolean
+  workspace_count: number
+  pending_workspace_count: number
+  max_workspaces: number
+  active_sessions: number
+  max_concurrent_sessions: number
+  hot_task_count: number
+  disk_used_ratio: number | null
+  disk_total_bytes: number | null
+  disk_used_bytes: number | null
+  disk_free_bytes: number | null
+  heat_score: number
+  heat_level: StorageNodeHeatLevel
+  error_code?: string | null
+}
+
 export interface StorageOverview {
   host_mode: 'agent'
   storage_strategy: 'worktree' | 'xfs_reflink'
   automatic_hibernation: boolean
+  selected_node_id?: string | null
+  nodes?: StorageNodeSummary[]
   local: LocalStorageMetrics
   node: ExecutionStorage | { status: 'disabled' | 'unreachable'; error_code?: string; node_id?: string }
   database: { total: number; server: number; local: number; running: number }

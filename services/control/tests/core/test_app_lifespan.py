@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.domains.notification.services import task_awareness_worker, task_list_listener
-from app.domains.system_config.services import feature_runtime
+from app.domains.system_config.services import execution_node_service, feature_runtime
 from app.domains.task.services.task_records import deletion as task_deletion
 from app.engine.session.turn_setup import build_env_overrides
-from app.workspace_node import client as node_client
+from app.workspace_node import health as node_health
 from app.workspace_node import maintenance
 
 
@@ -56,7 +56,9 @@ def services(monkeypatch):
     monkeypatch.setattr(task_awareness_worker, "run_worker", idle)
     monkeypatch.setattr(task_list_listener, "run_listener", idle)
     monkeypatch.setattr(task_deletion, "run_worker", idle)
-    monkeypatch.setattr(node_client, "verify_startup", Mock())
+    monkeypatch.setattr(execution_node_service, "initialize_startup_nodes", Mock())
+    monkeypatch.setattr(node_health.health_monitor, "probe_all_nodes", AsyncMock(return_value={}))
+    monkeypatch.setattr(node_health.health_monitor, "run_worker", idle)
     monkeypatch.setattr(maintenance, "run_worker", idle)
     monkeypatch.setattr(main.ai_job_workers, "runtime_worker_health", lambda: {"healthy": True})
     monkeypatch.setattr(main.ai_job_workers, "process_containment_readiness", lambda: {"ok": True})
@@ -65,7 +67,7 @@ def services(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_unavailable_node_prevents_worker_start(services):
-    node_client.verify_startup.side_effect = RuntimeError("unavailable node")
+    execution_node_service.initialize_startup_nodes.side_effect = RuntimeError("unavailable node")
     with pytest.raises(RuntimeError, match="unavailable node"):
         async with main.app.router.lifespan_context(main.app):
             pytest.fail("Lifespan yielded without a reachable node")
@@ -125,6 +127,7 @@ async def test_ai_startup_failure_drains_started_services(monkeypatch, services)
         ("task_list_listener", task_list_listener, "run_listener"),
         ("task_deletion", task_deletion, "run_worker"),
         ("workspace_storage", maintenance, "run_worker"),
+        ("node_health", node_health.health_monitor, "run_worker"),
     ],
 )
 async def test_readiness_tracks_worker_exit(monkeypatch, services, worker_name, module, entrypoint):

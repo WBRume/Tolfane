@@ -59,9 +59,25 @@ TASK_PROVISIONING_MSG = "Task is still being provisioned. Please wait until the 
 
 
 class TaskSessionControlError(Exception):
-    def __init__(self, message: str, *, status_code: int = 400):
+    def __init__(self, message: str, *, status_code: int = 400, code: str | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
+
+
+def _require_new_session_allowed(db: Session, task: Task, *, backend: str | None = None) -> None:
+    from app.agents.service_binding import (
+        EXECUTION_NODE_DISABLED,
+        EXECUTION_NODE_DISABLED_MESSAGE,
+        opencode_node_disabled,
+    )
+
+    if opencode_node_disabled(db, task=task, backend=backend):
+        raise TaskSessionControlError(
+            EXECUTION_NODE_DISABLED_MESSAGE,
+            status_code=409,
+            code=EXECUTION_NODE_DISABLED,
+        )
 
 
 def _as_text(value: Any) -> str:
@@ -399,6 +415,7 @@ def _prepare_interrupted_resume(
         raise TaskSessionControlError("Task not found", status_code=404)
     if task.status != TaskStatus.INTERRUPTED:
         raise TaskSessionControlError("Only interrupted tasks can be resumed", status_code=409)
+    _require_new_session_allowed(db, task)
     from .provisioning.first_turn import input_pending
 
     if input_pending(task):
@@ -578,6 +595,7 @@ def load_start_task_context_sync(
         raise TaskSessionControlError(TASK_INTERRUPTED_MSG, status_code=409)
     if task.status != TaskStatus.INITIALIZED:
         raise TaskSessionControlError("Only initialized tasks can be started.", status_code=409)
+    _require_new_session_allowed(db, task)
     if find_active_summary_job(db, task.id) is not None:
         raise TaskSessionControlError("一键总结问题案例进行中，请等待完成或停止后再启动会话", status_code=409)
     prompts = build_session_prompt(task, requested_prompt)
@@ -612,6 +630,7 @@ def start_task_session_sync(
     expected = TaskStatus.PROVISIONING if parallel else TaskStatus.INITIALIZED
     if task.status != expected:
         raise TaskSessionControlError("Task launch state changed.", status_code=409)
+    _require_new_session_allowed(db, task)
     event_key = f"start:{command_id}"
     trigger = sm.Trigger.START_EARLY if parallel else sm.Trigger.START
     sm.dispatch(db, task, trigger, event_key=event_key, actor_id=creator_id, reason=command_reason)

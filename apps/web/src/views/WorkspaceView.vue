@@ -269,7 +269,7 @@ const confirmDeleteWorkspace = async () => {
           </div>
 
           <div class="ws-card-footer">
-            <span class="text-xs text-muted">{{ $t('workspaces.created_at', { date: new Date(ws.created_at).toLocaleDateString(locale) }) }}</span>
+            <span class="text-xs text-muted">{{ $t('workspaces.created_at', { date: new Date(ws.created_at || '').toLocaleDateString(locale) }) }}</span>
           </div>
         </div>
       </div>

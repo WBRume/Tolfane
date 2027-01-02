@@ -119,8 +119,10 @@ def raise_change_proposal_queue_conflict(exc: LockAcquireTimeout) -> None:
 
 
 def raise_session_control_error(exc) -> None:
-    """TaskSessionControlError → HTTPException（detail 为纯文本）。"""
-    raise HTTPException(status_code=int(exc.status_code), detail=str(exc))
+    """TaskSessionControlError → HTTPException（有错误码时输出结构化 detail）。"""
+    code = getattr(exc, "code", None)
+    detail = {"code": code, "message": str(exc)} if code else str(exc)
+    raise HTTPException(status_code=int(exc.status_code), detail=detail)
 
 
 # ── 依赖 Session → bind 桥接 ──

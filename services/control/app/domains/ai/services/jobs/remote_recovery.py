@@ -11,7 +11,13 @@ import uuid
 from datetime import datetime, timedelta
 
 from app.agents.errors import AgentExecutionDetached
-from app.agents.service_binding import OLD_SERVICE_MESSAGE, OLD_SERVICE_UNKNOWN, SERVER_AGENTS, agent_address_generation
+from app.agents.service_binding import (
+    OLD_SERVICE_MESSAGE,
+    OLD_SERVICE_UNKNOWN,
+    SERVER_AGENTS,
+    agent_address_generation,
+    resolve_execution_node_id,
+)
 from app.core.offload import run_db
 from app.database import SessionLocal
 from app.domains.ai.models.ai_job import AiJob, AiJobChannel, AiJobStatus
@@ -60,11 +66,16 @@ def current_task(db, job) -> bool:
 def legacy_binding_unknown(db, job) -> bool:
     from app.domains.local_resource.service import is_local
 
+    node_id = (
+        resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
+        if job.agent_backend == "opencode"
+        else None
+    )
     return bool(
         not job.agent_service_binding
         and not is_local(db.get(Task, job.task_id) if job.task_id else None)
         and job.agent_backend in SERVER_AGENTS
-        and agent_address_generation(db, job.agent_backend)
+        and agent_address_generation(db, job.agent_backend, node_id=node_id)
     )
 
 

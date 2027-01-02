@@ -34,7 +34,8 @@ from app.domains.workspace.services.workspace_creation import (
 from app.domains.workspace.services.workspace_creation import (
     slugify_workspace_dir_name,
 )
-from app.workspace_node import client as workspace_host
+from app.workspace_node import client as workspace_node_client
+from app.workspace_node.registry import registry as execution_node_registry
 
 PERMISSION_FIELD_MAP: dict[WorkspacePermission, str] = {
     WorkspacePermission.CREATE_TASK: "create_task",
@@ -285,6 +286,15 @@ def serialize_workspace_products(project) -> list[dict[str, object]]:
     return products
 
 
+def _execution_node_fields(workspace: Workspace) -> tuple[str | None, str | None]:
+    host = workspace.workspace_host if isinstance(workspace.workspace_host, dict) else None
+    node_id = host.get("node_id") if host else None
+    if not isinstance(node_id, str) or not node_id:
+        return None, None
+    config = execution_node_registry.get(node_id)
+    return node_id, config.display_name if config is not None else None
+
+
 def serialize_workspace(
     workspace: Workspace, member: WorkspaceMember, *, include_server_paths: bool
 ) -> dict[str, object]:
@@ -293,6 +303,7 @@ def serialize_workspace(
     ]
     project = workspace.project
     permissions = _permission_set_from_json(member.permissions_json, member.role)
+    execution_node_id, execution_node_name = _execution_node_fields(workspace)
     return {
         "id": workspace.id,
         "name": workspace.name,
@@ -309,6 +320,8 @@ def serialize_workspace(
         "agent_backend": workspace.agent_backend,
         "custom_project_name": workspace.custom_project_name,
         "custom_product_name": workspace.custom_product_name,
+        "execution_node_id": execution_node_id,
+        "execution_node_name": execution_node_name,
         "created_at": workspace.created_at,
         "my_role": member.role.value if hasattr(member.role, "value") else str(member.role),
         "my_is_expert": bool(member.is_expert),
@@ -379,6 +392,8 @@ def apply_workspace_root_dir_policy(
     db: Session,
     name: str,
     project_path: str | None,
+    *,
+    profile: dict | None = None,
 ) -> str | None:
     """应用“工作区根目录”系统配置项。
 
@@ -386,8 +401,8 @@ def apply_workspace_root_dir_policy(
     - 配置非空：路径默认回退为 根目录/workspace/工作区名称，
       且传入路径仅允许位于 根目录/workspace 之内。
     """
-    if profile := workspace_host.current_profile():
-        return workspace_host.workspace_path(profile, project_path, slugify_workspace_dir_name(name))
+    if profile:
+        return workspace_node_client.workspace_path(profile, project_path, slugify_workspace_dir_name(name))
 
     from app.domains.system_config.services import system_config_service
 
@@ -545,7 +560,7 @@ def _create_project_workspace(
 
 def _prepare_unbound_workspace(profile, directory, url, job_id, workspace_id=None):
     if profile:
-        workspace_host.call(
+        workspace_node_client.call(
             "workspace.create",
             profile=profile,
             operation_key=job_id or workspace_id,
@@ -569,11 +584,23 @@ def _prepare_unbound_workspace(profile, directory, url, job_id, workspace_id=Non
 def _record_workspace_storage(workspace, profile):
     if profile:
         workspace.workspace_host = profile
-        path = workspace_host.path_type(profile)(workspace.project_path)
+        path = workspace_node_client.path_type(profile)(workspace.project_path)
         for repository in workspace.repositories:
             repository.base_dir = (
                 (path / repository.repo_slug).as_posix() if profile["strategy"] == "worktree" else None
             )
+
+
+def _workspace_path_bound(db: Session, project_path: str | None, profile: dict | None) -> bool:
+    if not project_path:
+        return False
+    node_id = profile.get("node_id") if isinstance(profile, dict) else None
+    rows = db.query(Workspace.workspace_host).filter(Workspace.project_path == project_path).all()
+    for (host,) in rows:
+        host_node = host.get("node_id") if isinstance(host, dict) else None
+        if host_node == node_id:
+            return True
+    return False
 
 
 def create_workspace(
@@ -590,6 +617,7 @@ def create_workspace(
     product_name: str | None = None,
     provision_job_id: str | None = None,
     workspace_creation_key: str | None = None,
+    workspace_host: dict | None = None,
 ) -> Workspace:
     if product_ids and len(product_ids) > 1:
         raise ValueError("workspace can only select one product")
@@ -598,11 +626,11 @@ def create_workspace(
     normalized_git_repo_url = _normalize_optional(git_repo_url)
     normalized_project_name = _normalize_optional(project_name)
     normalized_product_name = _normalize_optional(product_name)
-    host_profile = workspace_host.current_profile()
+    host_profile = workspace_host
 
     # 工作区根目录配置项：为空保持原有逻辑；非空时填充默认路径并限制在 根目录/workspace 之内
-    normalized_project_path = apply_workspace_root_dir_policy(db, name, normalized_project_path)
-    if host_profile and db.query(Workspace.id).filter_by(project_path=normalized_project_path).first():
+    normalized_project_path = apply_workspace_root_dir_policy(db, name, normalized_project_path, profile=host_profile)
+    if host_profile and _workspace_path_bound(db, normalized_project_path, host_profile):
         raise git_worktree_service.GitWorktreeError("工作区已绑定该目录。", code="WORKSPACE_PATH_CONFLICT")
 
     def _slugify_unique(slug: str, seen: set) -> str:

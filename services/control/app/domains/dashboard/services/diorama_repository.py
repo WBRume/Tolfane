@@ -353,9 +353,14 @@ def read_hosted_repository(
     refresh: bool,
 ) -> RepositorySnapshot:
     from app.workspace_node import client
+    from app.workspace_node.registry import registry as execution_node_registry
 
-    node = settings.WORKSPACE_AGENT_URL
-    deployment = (settings.WORKSPACE_NODE_ID, settings.WORKSPACE_STORAGE_STRATEGY, node)
+    node_config = execution_node_registry.get(profile.get("node_id"))
+    deployment = (
+        profile.get("node_id"),
+        profile.get("strategy"),
+        node_config.workspace_agent_url if node_config is not None else None,
+    )
     scope = json.dumps((deployment, profile, workspace_path, repository), sort_keys=True, separators=(",", ":"))
     key = f"{_redis_prefix()}:hosted:{workspace_id}:{sha256(scope.encode()).hexdigest()}"
     read_key = f"{key}:{pinned or 'tracking'}"

@@ -382,12 +382,12 @@ class Settings(BaseSettings):
     REDIS_SOCKET_TIMEOUT_SECONDS: float = 3.0
     REDIS_CONNECT_TIMEOUT_SECONDS: float = 3.0
 
-    DISTRIBUTED_LOCK_BACKEND: str = "local"  # local | redis
+    # 分布式锁/队列强制使用 Redis；不可用时显式失败，不存在进程内降级。
+    DISTRIBUTED_LOCK_BACKEND: Literal["redis"] = "redis"
     DISTRIBUTED_LOCK_KEY_PREFIX: str = "workspace"
     DISTRIBUTED_LOCK_DEFAULT_TTL_SECONDS: int = 60
     DISTRIBUTED_LOCK_BLOCKING_TIMEOUT_SECONDS: float = 5.0
     DISTRIBUTED_LOCK_SLEEP_SECONDS: float = 0.1
-    DISTRIBUTED_LOCK_ALLOW_LOCAL_FALLBACK: bool = False
 
     TASK_LOCK_TTL_SECONDS: int = 120
     TASK_INTERRUPT_LOCK_TTL_SECONDS: int = 12

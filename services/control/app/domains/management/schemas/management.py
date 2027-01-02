@@ -219,11 +219,13 @@ class RepositoryUpdate(BaseModel):
 
 class ValidateAccessRequest(BaseModel):
     git_url: str = Field(..., min_length=1, max_length=500)
+    node_id: str | None = Field(default=None, max_length=160)
 
 
 class ValidateRefRequest(BaseModel):
     ref_type: str = Field(..., pattern="^(BRANCH|TAG)$")
     ref_name: str = Field(..., min_length=1, max_length=255)
+    node_id: str | None = Field(default=None, max_length=160)
 
 
 class RepoGroupCreate(BaseModel):

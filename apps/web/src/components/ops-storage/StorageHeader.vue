@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RefreshCw, ServerCog } from '@/components/icons'
-import type { StorageOverview } from './storageTypes'
+import type { StorageNodeSummary, StorageOverview } from './storageTypes'
 import { dateTime } from './storageFormat'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   overview: StorageOverview | null
+  selectedNode?: StorageNodeSummary | null
   loading: boolean
   submitting: boolean
   scanning: boolean
   retryIn: number
-}>()
+}>(), {
+  selectedNode: null,
+})
 
 defineEmits<{ refresh: []; scan: []; collect: [] }>()
 
@@ -18,6 +21,31 @@ const lastScan = computed(() => {
   const node = props.overview?.node
   return node?.status === 'online' ? node.usage.scanned_at : props.overview?.local.usage.scanned_at
 })
+
+const selectedOffline = computed(() => {
+  if (!props.overview) return false
+  if (props.selectedNode) return !props.selectedNode.online
+  return props.overview.node.status === 'unreachable'
+})
+
+const selectedOnline = computed(() => {
+  if (!props.overview || props.overview.node.status !== 'online') return false
+  return props.selectedNode ? props.selectedNode.online : true
+})
+
+const nodeState = computed(() => {
+  if (!props.overview) return 'disabled'
+  if (props.selectedNode && !props.selectedNode.online) return 'unreachable'
+  return props.overview.node.status
+})
+
+const scanDisabled = computed(() => (
+  props.loading || props.scanning || props.retryIn > 0 || selectedOffline.value
+))
+
+const showCollect = computed(() => (
+  Boolean(props.overview) && (props.overview?.node.status === 'online' || selectedOffline.value)
+))
 </script>
 
 <template>
@@ -25,12 +53,17 @@ const lastScan = computed(() => {
     <div class="heading-copy">
       <div class="heading-title">
         <h2>{{ $t('ops_storage.title') }}</h2>
+        <span v-if="selectedNode" class="selected-node" data-selected-node>
+          <ServerCog class="w-4 h-4" aria-hidden="true" />
+          <strong>{{ selectedNode.display_name }}</strong>
+          <code>{{ selectedNode.node_id }}</code>
+        </span>
         <span v-if="overview" class="storage-mode">
           {{ overview.host_mode }} · {{ overview.storage_strategy }}
         </span>
-        <span v-if="overview" class="node-state" :data-status="overview.node.status">
+        <span v-if="overview" class="node-state" :data-status="nodeState">
           <span class="node-state-dot" aria-hidden="true" />
-          {{ $t(`ops_storage.node_status.${overview.node.status}`) }}
+          {{ $t(`ops_storage.node_status.${nodeState}`) }}
         </span>
       </div>
       <p v-if="scanning" class="mgmt-subtitle scan-status" role="status">
@@ -49,16 +82,20 @@ const lastScan = computed(() => {
       <button
         type="button"
         class="storage-action-btn"
-        :disabled="loading || scanning || retryIn > 0"
+        data-action="scan"
+        :disabled="scanDisabled"
+        :title="selectedOffline ? $t('ops_storage.node_switcher.offline_hint') : undefined"
         @click="$emit('scan')"
       >
         <span>{{ retryIn > 0 ? $t('ops_storage.scan_in', { seconds: retryIn }) : $t('ops_storage.scan') }}</span>
       </button>
       <button
-        v-if="overview?.node.status === 'online'"
+        v-if="showCollect"
         type="button"
         class="btn-primary storage-primary-btn"
-        :disabled="submitting"
+        data-action="collect"
+        :disabled="submitting || !selectedOnline"
+        :title="!selectedOnline ? $t('ops_storage.node_switcher.offline_hint') : undefined"
         @click="$emit('collect')"
       >
         <ServerCog class="w-4 h-4" />
@@ -115,6 +152,28 @@ const lastScan = computed(() => {
   background: var(--color-primary-500, #0ea5e9);
   box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.2);
   animation: storage-pulse 1.4s ease-in-out infinite;
+}
+
+.selected-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-full, 9999px);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: var(--color-text-title, #0f172a);
+  font-size: 0.76rem;
+}
+
+.selected-node strong {
+  font-weight: 700;
+}
+
+.selected-node code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.68rem;
+  color: var(--color-text-muted, #64748b);
 }
 
 .storage-mode {

@@ -29,6 +29,7 @@ from app.agents.service_binding import (
     AgentService,
     agent_address_generation,
     matches_native_session,
+    resolve_execution_node_id,
 )
 from app.agents.supervision import process_supervisor
 from app.core.logging import get_logger
@@ -48,12 +49,24 @@ from app.domains.ai.services.jobs.registry import WORKER_BOOT_ID, WORKER_ID
 from app.domains.ai.services.jobs.store import attempt_ownership_predicate
 
 logger = get_logger(__name__, category="ai_session")
+REAP_JOB_TIMEOUT_SECONDS = 45.0
+_REAP_NODE_CONCURRENCY = 4
+
+
+def _locator_node_id(db, job, binding) -> str | None:
+    value = (binding or {}).get("node_id")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if binding:
+        return None
+    return resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
 
 
 def remote_locator(db, job):
     binding = job.agent_service_binding
     backend = (binding or {}).get("backend") or job.agent_backend
-    generation = agent_address_generation(db, backend) if backend in SERVER_AGENTS else 0
+    node_id = _locator_node_id(db, job, binding)
+    generation = agent_address_generation(db, backend, node_id=node_id) if backend in SERVER_AGENTS else 0
     return {
         "execution_kind": job.process_execution_kind,
         "agent_backend": backend,
@@ -76,6 +89,7 @@ class ReapCandidate:
     reason: str
     recovery_queue_key: str | None = None
     legacy_binding_unknown: bool = False
+    node_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +102,7 @@ def _stop_locator(db, job: AiJob, reason: str) -> dict[str, Any]:
     return {
         "job_id": str(job.id),
         "task_id": str(job.task_id or "") or None,
+        "workspace_id": str(job.workspace_id or "") or None,
         "run_token": str(job.run_token or ""),
         "process_pid": job.process_pid,
         "process_started_at": job.process_started_at,
@@ -138,6 +153,7 @@ def list_reclaimable_jobs_sync(task_id: str | None = None) -> list[ReapCandidate
                     reason=reason,
                     recovery_queue_key=str(job.queue_key or "") if recoverable else None,
                     legacy_binding_unknown=recoverable and remote_recovery.legacy_binding_unknown(db, job),
+                    node_id=_locator_node_id(db, job, job.agent_service_binding),
                 )
             )
         return candidates
@@ -264,7 +280,11 @@ async def stop_remote_session(row: dict[str, Any]) -> AgentStopResult:
         backend = (
             AgentService.restore(binding).adapter()
             if binding
-            else create_agent_backend_by_name(backend_name, task_id=row.get("task_id"))
+            else create_agent_backend_by_name(
+                backend_name,
+                task_id=row.get("task_id"),
+                workspace_id=row.get("workspace_id"),
+            )
         )
     except Exception as exc:
         return AgentStopResult(
@@ -470,65 +490,108 @@ async def stop_attempt_processes(row: dict[str, Any], token: str) -> Any:
 # ────────────────────────── 回收主流程 ──────────────────────────
 
 
+async def _reap_candidate(candidate: ReapCandidate) -> int:
+    if candidate.recovery_queue_key is not None and await remote_recovery.attach_reclaimable(
+        candidate.job_id,
+        candidate.run_token,
+        candidate.recovery_queue_key,
+        legacy_binding_unknown=candidate.legacy_binding_unknown,
+    ):
+        return 0
+    token = candidate.run_token or str(uuid.uuid4())
+    reservation = await run_db(
+        adopt_reclaimable_job_sync,
+        candidate.job_id,
+        candidate.run_token,
+        token,
+        candidate.reason,
+    )
+    if reservation is None:
+        return 0
+    row = reservation.locator
+    result = await stop_attempt_processes(row, token)
+    if isinstance(result, AgentStopResult):
+        # 远程 reaper：ACK 才允许业务终态并清 ownership；NACK/UNKNOWN
+        # 落 ORPHANED 并更新 backoff。
+        payload = await run_db(
+            attempt_ops.finish_termination_sync,
+            row["job_id"],
+            token,
+            confirmed_dead=bool(result.stop_acknowledged),
+            reason=_reap_stop_reason(row, result),
+            failure_code=_reap_failure_code(row, result),
+            recovered_result=result.recovered_result,
+            expected_termination_attempt=reservation.termination_attempt,
+            evidence=evidence_from_stop_result(
+                result,
+                remote_session_started=True,
+                execution_kind=EXECUTION_KIND_REMOTE_SESSION,
+            ),
+        )
+    else:
+        # Only a verified-empty tree/containment may clear ownership; an
+        # unproven attempt keeps ORPHANED with backoff and a structured
+        # failure reason (doc 8.7/8.8).
+        confirmed_dead = bool(result is not None and result.confirmed_dead)
+        payload = await run_db(
+            attempt_ops.finish_termination_sync,
+            row["job_id"],
+            token,
+            confirmed_dead=confirmed_dead,
+            reason=_reap_stop_reason(row, result),
+            failure_code=_reap_failure_code(row, result),
+            expected_termination_attempt=reservation.termination_attempt,
+        )
+    if not payload:
+        return 0
+    await publishing.publish_converged_job(payload)
+    return 1
+
+
+async def _reap_candidate_isolated(candidate: ReapCandidate) -> int:
+    try:
+        return await asyncio.wait_for(_reap_candidate(candidate), timeout=REAP_JOB_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Reaper job timed out: job_id={}, node_id={}, timeout={}s",
+            candidate.job_id,
+            candidate.node_id,
+            REAP_JOB_TIMEOUT_SECONDS,
+        )
+        return 0
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Reaper job failed: job_id={}, node_id={}", candidate.job_id, candidate.node_id)
+        return 0
+
+
+async def _reap_node_group(candidates: list[ReapCandidate]) -> int:
+    reclaimed = 0
+    for start in range(0, len(candidates), _REAP_NODE_CONCURRENCY):
+        batch = candidates[start : start + _REAP_NODE_CONCURRENCY]
+        results = await asyncio.gather(*(_reap_candidate_isolated(item) for item in batch))
+        reclaimed += sum(results)
+    return reclaimed
+
+
 async def reap_stale_jobs(*, task_id: str | None = None) -> int:
     """Reclaim attempts whose owner disappeared or whose lease expired."""
     candidates = await run_db(list_reclaimable_jobs_sync, task_id)
-    reclaimed = 0
+    groups: dict[str, list[ReapCandidate]] = {}
     for candidate in candidates:
-        if candidate.recovery_queue_key is not None and await remote_recovery.attach_reclaimable(
-            candidate.job_id,
-            candidate.run_token,
-            candidate.recovery_queue_key,
-            legacy_binding_unknown=candidate.legacy_binding_unknown,
-        ):
+        groups.setdefault(candidate.node_id or "", []).append(candidate)
+    if not groups:
+        return 0
+    results = await asyncio.gather(*(_reap_node_group(group) for group in groups.values()), return_exceptions=True)
+    reclaimed = 0
+    for result in results:
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, BaseException):
+            logger.warning("Reaper node group failed: error={}", type(result).__name__)
             continue
-        token = candidate.run_token or str(uuid.uuid4())
-        reservation = await run_db(
-            adopt_reclaimable_job_sync,
-            candidate.job_id,
-            candidate.run_token,
-            token,
-            candidate.reason,
-        )
-        if reservation is None:
-            continue
-        row = reservation.locator
-        result = await stop_attempt_processes(row, token)
-        if isinstance(result, AgentStopResult):
-            # 远程 reaper：ACK 才允许业务终态并清 ownership；NACK/UNKNOWN
-            # 落 ORPHANED 并更新 backoff。
-            payload = await run_db(
-                attempt_ops.finish_termination_sync,
-                row["job_id"],
-                token,
-                confirmed_dead=bool(result.stop_acknowledged),
-                reason=_reap_stop_reason(row, result),
-                failure_code=_reap_failure_code(row, result),
-                recovered_result=result.recovered_result,
-                expected_termination_attempt=reservation.termination_attempt,
-                evidence=evidence_from_stop_result(
-                    result,
-                    remote_session_started=True,
-                    execution_kind=EXECUTION_KIND_REMOTE_SESSION,
-                ),
-            )
-        else:
-            # Only a verified-empty tree/containment may clear ownership; an
-            # unproven attempt keeps ORPHANED with backoff and a structured
-            # failure reason (doc 8.7/8.8).
-            confirmed_dead = bool(result is not None and result.confirmed_dead)
-            payload = await run_db(
-                attempt_ops.finish_termination_sync,
-                row["job_id"],
-                token,
-                confirmed_dead=confirmed_dead,
-                reason=_reap_stop_reason(row, result),
-                failure_code=_reap_failure_code(row, result),
-                expected_termination_attempt=reservation.termination_attempt,
-            )
-        if payload:
-            reclaimed += 1
-            await publishing.publish_converged_job(payload)
+        reclaimed += int(result or 0)
     return reclaimed
 
 
@@ -585,6 +648,7 @@ def mark_worker_jobs_terminating_sync(reason: str) -> list[dict[str, Any]]:
                 {
                     "job_id": str(job.id),
                     "task_id": str(job.task_id or "") or None,
+                    "workspace_id": str(job.workspace_id or "") or None,
                     "run_token": str(job.run_token or ""),
                     "process_pid": job.process_pid,
                     "process_started_at": job.process_started_at,

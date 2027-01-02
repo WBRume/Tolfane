@@ -79,7 +79,7 @@ def validate_repository_access(
     db: Session = Depends(get_db),
 ):
     try:
-        return repository_service.validate_repository_access(db, data.git_url)
+        return repository_service.validate_repository_access(db, data.git_url, node_id=data.node_id)
     except GitRefAccessError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -99,6 +99,7 @@ def get_repository(
 @router.get("/{repository_id}/refs")
 def list_repository_refs(
     repository_id: str,
+    node_id: str | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -107,7 +108,7 @@ def list_repository_refs(
     if not repository:
         raise HTTPException(status_code=404, detail="Repository not found")
     try:
-        return git_ref_service.list_refs_for_picker(repository.git_url)
+        return git_ref_service.list_refs_for_picker(repository.git_url, node_id=node_id)
     except GitRefAccessError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -172,6 +173,8 @@ def validate_repository_ref(
     if not repository:
         raise HTTPException(status_code=404, detail="Repository not found")
     try:
-        return repository_service.validate_repository_ref(db, repository, data.ref_type, data.ref_name)
+        return repository_service.validate_repository_ref(
+            db, repository, data.ref_type, data.ref_name, node_id=data.node_id
+        )
     except GitRefAccessError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

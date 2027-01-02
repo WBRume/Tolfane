@@ -56,7 +56,7 @@ from app.domains.notification.ws.notification_manager import notification_ws_man
 from app.domains.rag.routers import outbox as rag_outbox_router
 from app.domains.search import router as search_router
 from app.domains.skill.routers import skill
-from app.domains.system_config.routers import admin_storage, system_config
+from app.domains.system_config.routers import admin_execution_nodes, admin_storage, system_config
 from app.domains.system_config.routers import features as feature_configs
 from app.domains.task.models.task import Task
 from app.domains.task.routers import public_session_shares, task, task_closeout
@@ -122,12 +122,17 @@ def _log_worker_exit(task: asyncio.Task[None]) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.domains.notification.services import task_awareness_worker, task_list_listener
+    from app.domains.system_config.services import execution_node_service
     from app.domains.system_config.services.feature_runtime import FeatureRuntime
     from app.domains.task.services.task_records import deletion as task_deletion
-    from app.workspace_node import client as workspace_node
+    from app.workspace_node import health as node_health
     from app.workspace_node import maintenance
 
-    await asyncio.to_thread(workspace_node.verify_startup)
+    await asyncio.to_thread(execution_node_service.initialize_startup_nodes)
+    try:
+        await node_health.health_monitor.probe_all_nodes(timeout=4.0)
+    except Exception as exc:
+        logger.warning("Execution node startup health probe failed: {}", type(exc).__name__)
 
     app.state.runtime_started = False
     workers: dict[str, asyncio.Task[None]] = {}
@@ -174,6 +179,7 @@ async def lifespan(app: FastAPI):
         start_worker("task_list_listener", task_list_listener.run_listener)
         start_worker("task_deletion", task_deletion.run_worker)
         start_worker("workspace_storage", maintenance.run_worker)
+        start_worker("node_health", node_health.health_monitor.run_worker)
 
         producers.callback(setattr, app.state, "runtime_started", False)
         app.state.runtime_started = True
@@ -213,6 +219,7 @@ app.include_router(search_router.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(admin_users.router, prefix="/api")
 app.include_router(admin_storage.router, prefix="/api")
+app.include_router(admin_execution_nodes.router, prefix="/api")
 app.include_router(oauth.router, prefix="/api")
 app.include_router(workspace.router, prefix="/api")
 app.include_router(invite_join.router, prefix="/api")
