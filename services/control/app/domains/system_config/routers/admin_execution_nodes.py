@@ -110,6 +110,7 @@ async def test_execution_node_connection(
     except (ExecutionNodeError, ExecutionNodeConfigError) as exc:
         _audit_rejected(action, current_user, _safe_resource_id(payload), exc)
         raise _http_exception(exc) from None
+    agents = result.get("agents") if isinstance(result.get("agents"), dict) else {}
     audit_log(
         action,
         "success" if result["ok"] else "failed",
@@ -118,9 +119,10 @@ async def test_execution_node_connection(
         user_id=current_user.id,
         health_status=result["health_status"],
         workspace_agent_ok=result["workspace_agent"]["ok"],
-        opencode_ok=result["opencode"]["ok"],
         workspace_agent_error_code=result["workspace_agent"]["error_code"],
-        opencode_error_code=result["opencode"]["error_code"],
+        agent_results={
+            name: {"ok": item.get("ok"), "error_code": item.get("error_code")} for name, item in agents.items()
+        },
     )
     return result
 
@@ -196,7 +198,9 @@ async def update_execution_node(
         user_id=current_user.id,
         changed_fields=_changed_field_names(payload),
         revision=detail["revision"],
-        address_generation=detail["address_generation"],
+        agent_endpoints={
+            name: item.get("address_generation") for name, item in (detail.get("agent_endpoints") or {}).items()
+        },
     )
     return detail
 

@@ -2,20 +2,36 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@/components/icons'
-import type { ExecutionNodeConnectionTestResult } from '@/types/executionNode'
+import type {
+  ExecutionNodeAgentEndpoints,
+  ExecutionNodeAgentHealth,
+  ExecutionNodeConnectionTestResult,
+} from '@/types/executionNode'
 import {
   endpointErrorText,
   formatBytes,
   formatDateTime,
   healthTone,
+  nodeAgentLabel,
 } from './executionNodeFormat'
+
+interface AgentDiagnosticCard {
+  name: string
+  label: string
+  ok: boolean
+  errorCode: string | null
+  errorText: string
+  rawError: string | null
+  okText: string
+  version: string | null
+}
 
 const props = withDefaults(defineProps<{
   result: ExecutionNodeConnectionTestResult
-  username?: string
+  endpoints?: ExecutionNodeAgentEndpoints | null
   closable?: boolean
 }>(), {
-  username: '',
+  endpoints: null,
   closable: true,
 })
 
@@ -52,16 +68,31 @@ const agentErrorText = computed(() => endpointErrorText(
   te,
 ))
 
-const opencodeErrorText = computed(() => endpointErrorText(
-  props.result.opencode.error_code,
-  props.result.opencode.error,
-  t,
-  te,
-))
+function agentOkText(name: string, health: ExecutionNodeAgentHealth): string {
+  if (name === 'opencode') {
+    const username = props.endpoints?.opencode?.username || '—'
+    return t('ops_nodes.diagnostics.opencode_ok', { username })
+  }
+  if (name === 'dsh') return t('ops_nodes.diagnostics.dsh_ok')
+  if (health.ok) return t('ops_nodes.diagnostics.agent_ok')
+  return t('ops_nodes.diagnostics.failed')
+}
 
-const opencodeOkText = computed(() => t('ops_nodes.diagnostics.opencode_ok', {
-  username: props.username || '—',
-}))
+const agentCards = computed<AgentDiagnosticCard[]>(() => (
+  Object.entries(props.result.agents ?? {}).map(([name, health]) => {
+    const errorText = endpointErrorText(health.error_code, health.error, t, te)
+    return {
+      name,
+      label: nodeAgentLabel(name, t, te),
+      ok: Boolean(health.ok),
+      errorCode: health.error_code ?? null,
+      errorText,
+      rawError: health.error && health.error !== errorText ? health.error : null,
+      okText: agentOkText(name, health),
+      version: health.version ?? null,
+    }
+  })
+))
 </script>
 
 <template>
@@ -139,34 +170,31 @@ const opencodeOkText = computed(() => t('ops_nodes.diagnostics.opencode_ok', {
       </article>
 
       <article
+        v-for="agent in agentCards"
+        :key="agent.name"
         class="diag-card"
-        :class="result.opencode.ok ? 'is-ok' : 'is-fail'"
-        data-diagnostic="opencode"
+        :class="agent.ok ? 'is-ok' : 'is-fail'"
+        :data-diagnostic="agent.name"
       >
         <header class="diag-card-head">
           <span class="diag-dot" aria-hidden="true" />
-          <strong>{{ $t('ops_nodes.diagnostics.opencode') }}</strong>
+          <strong>{{ agent.label }}</strong>
           <span class="diag-state">
-            {{ $t(result.opencode.ok ? 'ops_nodes.diagnostics.ok' : 'ops_nodes.diagnostics.failed') }}
+            {{ $t(agent.ok ? 'ops_nodes.diagnostics.ok' : 'ops_nodes.diagnostics.failed') }}
           </span>
         </header>
-        <template v-if="result.opencode.ok">
-          <p class="diag-line">{{ opencodeOkText }}</p>
-          <p v-if="result.opencode.version" class="diag-line">
-            {{ $t('ops_nodes.diagnostics.version', { version: result.opencode.version }) }}
+        <template v-if="agent.ok">
+          <p class="diag-line">{{ agent.okText }}</p>
+          <p v-if="agent.version" class="diag-line">
+            {{ $t('ops_nodes.diagnostics.version', { version: agent.version }) }}
           </p>
         </template>
         <template v-else>
           <p class="diag-error-code">
-            <code v-if="result.opencode.error_code">{{ result.opencode.error_code }}</code>
-            <span>{{ opencodeErrorText }}</span>
+            <code v-if="agent.errorCode">{{ agent.errorCode }}</code>
+            <span>{{ agent.errorText }}</span>
           </p>
-          <p
-            v-if="result.opencode.error && result.opencode.error !== opencodeErrorText"
-            class="diag-raw"
-          >
-            {{ result.opencode.error }}
-          </p>
+          <p v-if="agent.rawError" class="diag-raw">{{ agent.rawError }}</p>
         </template>
       </article>
     </div>
@@ -300,7 +328,7 @@ const opencodeOkText = computed(() => t('ops_nodes.diagnostics.opencode_ok', {
 
 .diag-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 0.75rem;
 }
 

@@ -289,7 +289,7 @@ class DshServerAdapter(AgentBackend):
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(30.0, read=None),
                 headers=headers,
-                follow_redirects=self._browser_token is None,
+                follow_redirects=not bool(self._browser_token),
                 trust_env=False,
                 verify=agent_ssl_context(),
             )

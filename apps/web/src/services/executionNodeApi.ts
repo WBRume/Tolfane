@@ -59,11 +59,11 @@ export const testExecutionNodeConnection = async (
 
 /** Execution nodes selectable by ordinary users when creating a workspace (reused by workspace wizard). */
 export const getWorkspaceExecutionNodes = async (
+  backend?: string,
   signal?: AbortSignal,
 ): Promise<WorkspaceExecutionNodeListResponse> => {
-  const res = await api.get<WorkspaceExecutionNodeListResponse>(
-    '/workspaces/execution-nodes',
-    signal ? { signal } : undefined,
-  )
+  const params = backend && backend.trim() ? { backend: backend.trim() } : undefined
+  const config = params || signal ? { ...(params ? { params } : {}), ...(signal ? { signal } : {}) } : undefined
+  const res = await api.get<WorkspaceExecutionNodeListResponse>('/workspaces/execution-nodes', config)
   return res.data
 }

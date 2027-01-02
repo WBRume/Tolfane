@@ -50,6 +50,7 @@ from app.domains.task.services import (
     task_session_turn_service,
 )
 from app.workspace_node import scheduler
+from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
 from app.workspace_node.registry import (
     ExecutionNodeConfig,
     decrypt_secret,
@@ -80,6 +81,10 @@ def add_node(
     opencode_url=None,
     username="opencode",
     password=None,
+    dsh_url=None,
+    dsh_token=None,
+    dsh_cookie=None,
+    dsh_generation=1,
     agent_url=None,
     token=None,
     timeout=30.0,
@@ -89,6 +94,21 @@ def add_node(
     agent_url = agent_url or f"http://{node_id}.test:7000"
     token = token or f"agent-token-{node_id}"
     password = password if password is not None else f"password-{node_id}"
+    endpoints = {
+        "opencode": {
+            "url": opencode_url,
+            "username": username,
+            "password": password,
+        }
+    }
+    generations = {"opencode": address_generation}
+    if dsh_url is not None:
+        endpoints["dsh"] = {
+            "url": dsh_url,
+            "browser_token": dsh_token or "",
+            "browser_cookie": dsh_cookie or "",
+        }
+        generations["dsh"] = dsh_generation
     row = db.query(ExecutionNode).filter_by(node_id=node_id).first()
     if row is None:
         row = ExecutionNode(
@@ -101,14 +121,12 @@ def add_node(
             workspace_agent_url=agent_url,
             workspace_agent_token_encrypted=encrypt_secret(token),
             workspace_agent_timeout_seconds=timeout,
-            opencode_url=opencode_url,
-            opencode_username=username,
-            opencode_password_encrypted=encrypt_secret(password),
+            agent_endpoints_encrypted=encrypt_agent_endpoints(endpoints),
+            agent_address_generations=generations,
             max_workspaces=10,
             max_concurrent_sessions=max_sessions,
             data_root=data_root,
             path_style="posix",
-            address_generation=address_generation,
             revision=1,
         )
         db.add(row)
@@ -123,15 +141,13 @@ def add_node(
         workspace_agent_url=row.workspace_agent_url,
         workspace_agent_token=decrypt_secret(row.workspace_agent_token_encrypted),
         workspace_agent_timeout_seconds=row.workspace_agent_timeout_seconds,
-        opencode_url=row.opencode_url,
-        opencode_username=row.opencode_username,
-        opencode_password=decrypt_secret(row.opencode_password_encrypted),
         max_workspaces=row.max_workspaces,
         max_concurrent_sessions=row.max_concurrent_sessions,
         data_root=row.data_root,
         path_style=row.path_style,
-        address_generation=row.address_generation,
         revision=row.revision,
+        agent_endpoints=endpoints,
+        agent_address_generations=generations,
     )
     registry.register(config)
     return config, row
@@ -297,12 +313,30 @@ def test_configured_service_and_selection_route_each_node_and_preserve_local_and
 
     _, dsh_ws = add_user_workspace(db, "node-a", backend="dsh")
     dsh_task = add_task(db, user, dsh_ws, task_id="task-dsh", backend="dsh")
-    dsh_service = configured_service(db, "dsh", task_id=dsh_task.id, workspace_id=dsh_ws.id, node_id="node-a")
-    assert dsh_service.node_id is None
-    assert dsh_service.generation == 0
-    dsh_backend = create_backend("dsh", task_id=dsh_task.id)
+    with pytest.raises(AgentConfigurationError, match="dsh"):
+        configured_service(db, "dsh", task_id=dsh_task.id, workspace_id=dsh_ws.id, node_id="node-a")
+    add_node(
+        db,
+        "node-dsh",
+        dsh_url="http://node-dsh.test:3080",
+        dsh_token="node-dsh-token",
+        dsh_cookie="node-dsh-cookie",
+        dsh_generation=3,
+    )
+    _, dsh_ws2 = add_user_workspace(db, "node-dsh", backend="dsh")
+    dsh_task2 = add_task(db, user, dsh_ws2, task_id="task-dsh-2", backend="dsh")
+    dsh_service = configured_service(db, "dsh", task_id=dsh_task2.id, workspace_id=dsh_ws2.id, node_id="node-dsh")
+    assert dsh_service.node_id == "node-dsh"
+    assert dsh_service.generation == 3
+    assert dsh_service.kwargs == {
+        "server_url": "http://node-dsh.test:3080",
+        "browser_token": "node-dsh-token",
+        "browser_cookie": "node-dsh-cookie",
+    }
+    dsh_backend = create_backend("dsh", task_id=dsh_task2.id)
     assert not isinstance(dsh_backend, OpenCodeAdapter)
-    assert dsh_backend.server_url == dsh_service.kwargs["server_url"]
+    assert dsh_backend.server_url == "http://node-dsh.test:3080"
+    assert agent_address_generation(db, "dsh", node_id="node-dsh") == 3
 
     _, missing_ws = add_user_workspace(db, "node-missing", backend="opencode")
     with pytest.raises(AgentConfigurationError, match="node-missing"):
@@ -318,7 +352,8 @@ def test_configured_service_and_selection_route_each_node_and_preserve_local_and
     assert legacy.node_id is None and legacy.generation == 0
     assert isinstance(create_backend("opencode"), OpenCodeAdapter)
     assert row_a.node_id == "node-a" and row_b.node_id == "node-b"
-    assert config_a.opencode_url == "http://node-a.test:4101" and config_b.opencode_url == "http://node-b.test:4102"
+    assert config_a.agent_endpoint("opencode")["url"] == "http://node-a.test:4101"
+    assert config_b.agent_endpoint("opencode")["url"] == "http://node-b.test:4102"
 
 
 @pytest.mark.asyncio
@@ -350,7 +385,7 @@ async def test_session_switch_tracks_node_generation_independently(db, monkeypat
     assert seen == [("node-a", "node-a", "session-a"), ("node-b", "node-b", "session-b")]
 
     row_a = db.query(ExecutionNode).filter_by(node_id="node-a").one()
-    row_a.address_generation = 2
+    row_a.agent_address_generations = {"opencode": 2}
     db.commit()
     unavailable.add("session-a")
     seen.clear()

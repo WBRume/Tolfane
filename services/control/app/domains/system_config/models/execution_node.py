@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, CheckConstraint, Column, DateTime, Float, ForeignKey, Integer, String, Text, func
 
 from app.database import Base
 
@@ -34,14 +34,12 @@ class ExecutionNode(Base):
     workspace_agent_url = Column(String(500), nullable=False)
     workspace_agent_token_encrypted = Column(Text, nullable=False)
     workspace_agent_timeout_seconds = Column(Float, nullable=False, default=300.0)
-    opencode_url = Column(String(500), nullable=False)
-    opencode_username = Column(String(120), nullable=False, default="opencode")
-    opencode_password_encrypted = Column(Text, nullable=False, default="")
+    agent_endpoints_encrypted = Column(Text, nullable=False, default="", server_default="")
+    agent_address_generations = Column(JSON, nullable=False, default=dict)
     max_workspaces = Column(Integer, nullable=False, default=50)
     max_concurrent_sessions = Column(Integer, nullable=False, default=10)
     data_root = Column(String(500), nullable=True)
     path_style = Column(String(16), nullable=True)
-    address_generation = Column(Integer, nullable=False, default=1)
     revision = Column(Integer, nullable=False, default=1)
     updated_by = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, server_default=func.now())

@@ -36,7 +36,8 @@ from app.domains.task.services.task_records import deletion as task_deletion
 from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
 from app.workspace_node import health as node_health
 from app.workspace_node import maintenance, scheduler
-from app.workspace_node.health import NodeHealthSnapshot, compute_node_heat, health_monitor
+from app.workspace_node.agent_endpoints import decrypt_agent_endpoints, encrypt_agent_endpoints
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, compute_node_heat, health_monitor
 from app.workspace_node.registry import (
     ExecutionNodeConfig,
     ExecutionNodeConfigError,
@@ -66,6 +67,9 @@ def clean_execution_node_state(monkeypatch):
     monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://127.0.0.1:4097")
     monkeypatch.setattr(settings, "OPENCODE_SERVER_USERNAME", "opencode")
     monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "")
+    monkeypatch.setattr(settings, "DSH_SERVER_URL", "")
+    monkeypatch.setattr(settings, "DSH_BROWSER_TOKEN", "")
+    monkeypatch.setattr(settings, "DSH_BROWSER_COOKIE", "")
     monkeypatch.setattr(settings, "WORKSPACE_AGENT_TIMEOUT_SECONDS", 300.0)
     monkeypatch.setattr(settings, "FEATURE_CONFIG_MASTER_KEY", SecretStr(""))
     yield
@@ -90,7 +94,7 @@ def api(db, monkeypatch, admin):
             node_id=node.node_id,
             health_status="healthy",
             workspace_agent_ok=True,
-            opencode_ok=True,
+            agents={name: AgentHealthStatus(ok=True) for name in node.configured_backends()},
             latency_ms=3,
             last_checked_at=now,
             last_healthy_at=now,
@@ -110,9 +114,13 @@ def node_payload(node_id="node-a", **overrides):
         "workspace_agent_url": f"http://{node_id}.test:7000",
         "workspace_agent_token": "agent-token-secret-1234567890",
         "workspace_agent_timeout_seconds": 45.0,
-        "opencode_url": f"http://{node_id}.test:4097",
-        "opencode_username": "opencode",
-        "opencode_password": "opencode-password-secret-1234",
+        "agent_endpoints": {
+            "opencode": {
+                "url": f"http://{node_id}.test:4097",
+                "username": "opencode",
+                "password": "opencode-password-secret-1234",
+            }
+        },
         "max_workspaces": 10,
         "max_concurrent_sessions": 4,
     }
@@ -131,15 +139,19 @@ def make_config(node_id="node-a", **overrides):
         "workspace_agent_url": f"http://{node_id}.test:7000",
         "workspace_agent_token": "agent-token-secret-1234567890",
         "workspace_agent_timeout_seconds": 30.0,
-        "opencode_url": f"http://{node_id}.test:4097",
-        "opencode_username": "opencode",
-        "opencode_password": "opencode-password-secret-1234",
         "max_workspaces": 10,
         "max_concurrent_sessions": 4,
         "data_root": None,
         "path_style": None,
-        "address_generation": 1,
         "revision": 1,
+        "agent_endpoints": {
+            "opencode": {
+                "url": f"http://{node_id}.test:4097",
+                "username": "opencode",
+                "password": "opencode-password-secret-1234",
+            }
+        },
+        "agent_address_generations": {"opencode": 1},
     }
     values.update(overrides)
     return ExecutionNodeConfig(**values)
@@ -151,7 +163,7 @@ def healthy_snapshot(node_id, *, identity=None, capacity=None):
         node_id=node_id,
         health_status="healthy",
         workspace_agent_ok=True,
-        opencode_ok=True,
+        agents={"opencode": AgentHealthStatus(ok=True)},
         latency_ms=4,
         identity=identity,
         capacity=capacity,
@@ -161,21 +173,31 @@ def healthy_snapshot(node_id, *, identity=None, capacity=None):
     )
 
 
-def unhealthy_snapshot(node_id, *, agent_ok=False, opencode_ok=False):
+def unhealthy_snapshot(node_id, *, agent_ok=False, backend_ok=False, backend="opencode"):
     now = datetime.now(timezone.utc).isoformat()
     return NodeHealthSnapshot(
         node_id=node_id,
         health_status="unhealthy",
         workspace_agent_ok=agent_ok,
-        opencode_ok=opencode_ok,
         workspace_agent_error_code=None if agent_ok else "WORKSPACE_AGENT_UNREACHABLE",
         workspace_agent_error=None if agent_ok else "无法连接工作区执行节点。",
-        opencode_error_code=None if opencode_ok else "OPENCODE_UNREACHABLE",
-        opencode_error=None if opencode_ok else "无法连接 OpenCode 服务。",
+        agents={
+            backend: AgentHealthStatus(
+                ok=backend_ok,
+                error_code=None if backend_ok else "OPENCODE_UNREACHABLE",
+                error=None if backend_ok else "无法连接 OpenCode 服务。",
+            )
+        },
         latency_ms=1,
         last_checked_at=now,
         consecutive_failures=1,
     )
+
+
+def opencode_endpoint(url, *, password="opencode-password-secret-1234", username="opencode", **extra):
+    entry = {"url": url, "username": username, "password": password}
+    entry.update(extra)
+    return {"opencode": entry}
 
 
 def install_httpx_mock(monkeypatch, handler):
@@ -366,23 +388,34 @@ def test_node_crud_encrypts_masks_preserves_and_tracks_address_generation(api, d
     assert body["node_id"] == "node-a"
     assert body["workspace_agent_url"] == "http://node-a.test:7000"
     assert body["workspace_agent_token_masked"] == "********"
-    assert body["opencode_password_masked"] == "********"
+    opencode = body["agent_endpoints"]["opencode"]
+    assert opencode == {
+        "url": "http://node-a.test:4097",
+        "username": "opencode",
+        "has_password": True,
+        "password_masked": "********",
+        "address_generation": 1,
+    }
+    password_secret = payload["agent_endpoints"]["opencode"]["password"]
     assert payload["workspace_agent_token"] not in response.text
-    assert payload["opencode_password"] not in response.text
+    assert password_secret not in response.text
     assert body["health"]["health_status"] == "healthy"
-    assert body["revision"] == 1 and body["address_generation"] == 1
+    assert body["health"]["agents"]["opencode"]["ok"] is True
+    assert body["revision"] == 1
     assert body["usage"]["workspace_count"] == 0
     row = db.query(ExecutionNode).filter_by(node_id="node-a").one()
     assert row.workspace_agent_token_encrypted != payload["workspace_agent_token"]
     assert payload["workspace_agent_token"] not in row.workspace_agent_token_encrypted
     assert decrypt_secret(row.workspace_agent_token_encrypted) == payload["workspace_agent_token"]
-    assert row.opencode_password_encrypted != payload["opencode_password"]
-    assert decrypt_secret(row.opencode_password_encrypted) == payload["opencode_password"]
+    assert password_secret not in row.agent_endpoints_encrypted
+    stored = decrypt_agent_endpoints(row.agent_endpoints_encrypted)
+    assert stored["opencode"]["password"] == password_secret
+    assert row.agent_address_generations == {"opencode": 1}
 
     listed = client.get("/api/admin/execution-nodes", headers=headers)
     assert listed.status_code == 200
     assert payload["workspace_agent_token"] not in listed.text
-    assert payload["opencode_password"] not in listed.text
+    assert password_secret not in listed.text
     assert len(listed.json()["items"]) == 1
 
     updated = client.put(
@@ -393,61 +426,125 @@ def test_node_crud_encrypts_masks_preserves_and_tracks_address_generation(api, d
             "display_name": "Renamed",
             "description": "updated",
             "workspace_agent_token": "",
-            "opencode_password": "",
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4097",
+                    "username": "opencode",
+                    "password": "",
+                }
+            },
         },
     )
     assert updated.status_code == 200, updated.text
-    assert updated.json()["revision"] == 2 and updated.json()["address_generation"] == 1
+    assert updated.json()["revision"] == 2
+    assert updated.json()["agent_endpoints"]["opencode"]["address_generation"] == 1
     db.expire_all()
     row = db.query(ExecutionNode).filter_by(node_id="node-a").one()
     assert decrypt_secret(row.workspace_agent_token_encrypted) == payload["workspace_agent_token"]
-    assert decrypt_secret(row.opencode_password_encrypted) == payload["opencode_password"]
+    assert decrypt_agent_endpoints(row.agent_endpoints_encrypted)["opencode"]["password"] == password_secret
     assert row.display_name == "Renamed"
 
     changed_url = client.put(
         "/api/admin/execution-nodes/node-a",
         headers=headers,
-        json={"revision": 2, "opencode_url": "http://node-a.test:4098/"},
+        json={
+            "revision": 2,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098/",
+                    "username": "opencode",
+                    "password": "",
+                }
+            },
+        },
     )
     assert changed_url.status_code == 200
-    assert changed_url.json()["address_generation"] == 2
+    assert changed_url.json()["agent_endpoints"]["opencode"]["address_generation"] == 2
     assert changed_url.json()["revision"] == 3
-    assert changed_url.json()["opencode_url"] == "http://node-a.test:4098"
+    assert changed_url.json()["agent_endpoints"]["opencode"]["url"] == "http://node-a.test:4098"
     same_url = client.put(
         "/api/admin/execution-nodes/node-a",
         headers=headers,
-        json={"revision": 3, "opencode_url": "http://node-a.test:4098"},
+        json={
+            "revision": 3,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098",
+                    "username": "opencode",
+                }
+            },
+        },
     )
     assert same_url.status_code == 200
-    assert same_url.json()["address_generation"] == 2
+    assert same_url.json()["agent_endpoints"]["opencode"]["address_generation"] == 2
     assert same_url.json()["revision"] == 4
 
     new_password = client.put(
         "/api/admin/execution-nodes/node-a",
         headers=headers,
-        json={"revision": 4, "opencode_password": "replacement-password-xyz"},
+        json={
+            "revision": 4,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098",
+                    "username": "opencode",
+                    "password": "replacement-password-xyz",
+                }
+            },
+        },
     )
     assert new_password.status_code == 200 and new_password.json()["revision"] == 5
     assert "replacement-password-xyz" not in new_password.text
     db.expire_all()
     row = db.query(ExecutionNode).filter_by(node_id="node-a").one()
-    assert decrypt_secret(row.opencode_password_encrypted) == "replacement-password-xyz"
+    assert decrypt_agent_endpoints(row.agent_endpoints_encrypted)["opencode"]["password"] == "replacement-password-xyz"
 
     cleared = client.put(
         "/api/admin/execution-nodes/node-a",
         headers=headers,
-        json={"revision": 5, "clear_opencode_password": True},
+        json={
+            "revision": 5,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098",
+                    "username": "opencode",
+                    "clear_password": True,
+                }
+            },
+        },
     )
     assert cleared.status_code == 200 and cleared.json()["revision"] == 6
-    assert cleared.json()["opencode_password_masked"] == ""
+    assert cleared.json()["agent_endpoints"]["opencode"]["has_password"] is False
+    assert cleared.json()["agent_endpoints"]["opencode"]["password_masked"] == ""
     db.expire_all()
     row = db.query(ExecutionNode).filter_by(node_id="node-a").one()
-    assert row.opencode_password_encrypted == ""
+    assert decrypt_agent_endpoints(row.agent_endpoints_encrypted)["opencode"]["password"] == ""
 
     for bad in (
         {"revision": 6, "workspace_agent_token": "agent-********-mask"},
-        {"revision": 6, "opencode_password": "sk-0********abcd"},
+        {
+            "revision": 6,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098",
+                    "username": "opencode",
+                    "password": "sk-0********abcd",
+                }
+            },
+        },
+        {
+            "revision": 6,
+            "agent_endpoints": {
+                "opencode": {
+                    "url": "http://node-a.test:4098",
+                    "username": "opencode",
+                    "clear_password": True,
+                    "password": "conflicting",
+                }
+            },
+        },
         {"revision": 6, "workspace_agent_token": "   "},
+        {"revision": 6, "agent_endpoints": {}},
     ):
         rejected = client.put("/api/admin/execution-nodes/node-a", headers=headers, json=bad)
         assert rejected.status_code == 422
@@ -608,7 +705,8 @@ def test_probe_node_endpoints_aggregates_health_status_and_failures(monkeypatch)
     install_httpx_mock(monkeypatch, both_ok)
     healthy = asyncio.run(node_health.probe_node_endpoints(config))
     assert healthy.health_status == "healthy"
-    assert healthy.workspace_agent_ok and healthy.opencode_ok
+    assert healthy.workspace_agent_ok and healthy.agent_ok("opencode")
+    assert healthy.agents["opencode"].ok is True
     assert healthy.identity["data_root"] == "/srv/a"
     assert healthy.last_healthy_at == healthy.last_checked_at
     assert healthy.consecutive_failures == 0
@@ -621,7 +719,7 @@ def test_probe_node_endpoints_aggregates_health_status_and_failures(monkeypatch)
     install_httpx_mock(monkeypatch, agent_fail)
     degraded = asyncio.run(node_health.probe_node_endpoints(config, previous=healthy))
     assert degraded.health_status == "degraded"
-    assert degraded.workspace_agent_ok is False and degraded.opencode_ok is True
+    assert degraded.workspace_agent_ok is False and degraded.agent_ok("opencode") is True
     assert degraded.workspace_agent_error_code == "WORKSPACE_AGENT_AUTH_FAILED"
     assert degraded.identity is None and degraded.capacity is None
     assert degraded.last_healthy_at == healthy.last_healthy_at
@@ -633,9 +731,9 @@ def test_probe_node_endpoints_aggregates_health_status_and_failures(monkeypatch)
     install_httpx_mock(monkeypatch, both_fail)
     unhealthy = asyncio.run(node_health.probe_node_endpoints(config, previous=degraded))
     assert unhealthy.health_status == "unhealthy"
-    assert not unhealthy.workspace_agent_ok and not unhealthy.opencode_ok
+    assert not unhealthy.workspace_agent_ok and not unhealthy.agent_ok("opencode")
     assert unhealthy.workspace_agent_error_code == "WORKSPACE_AGENT_UNREACHABLE"
-    assert unhealthy.opencode_error_code == "OPENCODE_UNREACHABLE"
+    assert unhealthy.agents["opencode"].error_code == "OPENCODE_UNREACHABLE"
     assert unhealthy.consecutive_failures == 2
 
 
@@ -665,11 +763,12 @@ def test_test_connection_reuses_saved_credentials_and_refreshes_identity(db, adm
     result = asyncio.run(
         service.test_connection(
             db,
-            {"existing_node_id": "node-a", "workspace_agent_token": "", "opencode_password": ""},
+            {"existing_node_id": "node-a", "workspace_agent_token": ""},
         )
     )
     assert result["ok"] is True and result["health_status"] == "healthy"
     assert result["workspace_agent"]["identity"]["data_root"] == "/srv/nodes/a"
+    assert result["agents"]["opencode"]["ok"] is True
     assert seen["agent_auth"] == "Bearer agent-token-secret-1234567890"
     expected_basic = "Basic " + base64.b64encode(b"opencode:opencode-password-secret-1234").decode()
     assert seen["opencode_auth"] == expected_basic
@@ -717,8 +816,8 @@ def test_test_connection_new_node_plaintext_and_degraded_result(db, monkeypatch)
     install_httpx_mock(monkeypatch, degraded)
     result = asyncio.run(service.test_connection(db, payload))
     assert result["ok"] is False and result["health_status"] == "degraded"
-    assert result["workspace_agent"]["ok"] is True and result["opencode"]["ok"] is False
-    assert result["opencode"]["error_code"] == "OPENCODE_AUTH_FAILED"
+    assert result["workspace_agent"]["ok"] is True and result["agents"]["opencode"]["ok"] is False
+    assert result["agents"]["opencode"]["error_code"] == "OPENCODE_AUTH_FAILED"
 
 
 def test_test_connection_route_backfills_identity_without_echoing_secrets(api, db, admin, monkeypatch):
@@ -731,7 +830,7 @@ def test_test_connection_route_backfills_identity_without_echoing_secrets(api, d
             node_id=node.node_id,
             health_status="healthy",
             workspace_agent_ok=True,
-            opencode_ok=True,
+            agents={"opencode": AgentHealthStatus(ok=True)},
             latency_ms=2,
             identity={
                 "node_id": node.node_id,
@@ -748,10 +847,11 @@ def test_test_connection_route_backfills_identity_without_echoing_secrets(api, d
     response = client.post(
         "/api/admin/execution-nodes/test-connection",
         headers=auth_headers(admin),
-        json={"existing_node_id": "node-a", "workspace_agent_token": "", "opencode_password": ""},
+        json={"existing_node_id": "node-a", "workspace_agent_token": ""},
     )
     assert response.status_code == 200, response.text
     assert response.json()["ok"] is True
+    assert response.json()["agents"]["opencode"]["ok"] is True
     assert "agent-token-secret-1234567890" not in response.text
     assert "opencode-password-secret-1234" not in response.text
     db.expire_all()
@@ -935,16 +1035,23 @@ def test_startup_bootstraps_first_node_from_env_and_ignores_later_env(db, monkey
     assert row.storage_strategy == "xfs_reflink"
     assert row.status == "enabled"
     assert row.workspace_agent_url == "http://env-node.test:7000"
-    assert row.opencode_url == "http://env-node.test:4097"
-    assert row.opencode_username == "opencode-env"
+    endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted)
+    assert endpoints["opencode"] == {
+        "url": "http://env-node.test:4097",
+        "username": "opencode-env",
+        "password": "env-opencode-password",
+    }
+    assert "dsh" not in endpoints
+    assert row.agent_address_generations == {"opencode": 1}
     assert row.max_workspaces == 50 and row.max_concurrent_sessions == 10
-    assert row.revision == 1 and row.address_generation == 1 and row.updated_by is None
+    assert row.revision == 1 and row.updated_by is None
     assert row.workspace_agent_token_encrypted != "env-agent-token-123"
     assert decrypt_secret(row.workspace_agent_token_encrypted) == "env-agent-token-123"
-    assert decrypt_secret(row.opencode_password_encrypted) == "env-opencode-password"
     config = registry.require("env-node")
     assert config.workspace_agent_token == "env-agent-token-123"
     assert config.storage_strategy == "xfs_reflink"
+    assert config.agent_endpoint("opencode")["password"] == "env-opencode-password"
+    assert config.agent_generation("opencode") == 1
     configure_env(monkeypatch, WORKSPACE_AGENT_URL="http://other-node.test:7000")
     service.initialize_startup_nodes()
     assert db.query(ExecutionNode).count() == 1
@@ -1036,7 +1143,10 @@ def test_reload_is_atomic_when_persisted_row_is_invalid(db, admin):
         display_name="Bad",
         workspace_agent_url="ftp://bad.test",
         workspace_agent_token_encrypted=encrypt_secret("bad-token"),
-        opencode_url="http://bad.test:4097",
+        agent_endpoints_encrypted=encrypt_agent_endpoints(
+            {"opencode": {"url": "http://bad.test:4097", "username": "opencode", "password": ""}}
+        ),
+        agent_address_generations={"opencode": 1},
     )
     db.add(bad)
     db.flush()
@@ -1118,9 +1228,9 @@ def test_probe_all_nodes_isolates_offline_nodes_and_persists_healthy_identity(db
     assert snapshots["node-a"].health_status == "healthy"
     assert snapshots["node-b"].health_status == "unhealthy"
     assert snapshots["node-b"].workspace_agent_ok is False
-    assert snapshots["node-b"].opencode_ok is False
+    assert snapshots["node-b"].agent_ok("opencode") is False
     assert snapshots["node-b"].workspace_agent_error_code == "WORKSPACE_AGENT_UNREACHABLE"
-    assert snapshots["node-b"].opencode_error_code == "OPENCODE_UNREACHABLE"
+    assert snapshots["node-b"].agents["opencode"].error_code == "OPENCODE_UNREACHABLE"
     assert snapshots["node-b"].last_healthy_at is None
     db.expire_all()
     row = db.query(ExecutionNode).filter_by(node_id="node-a").one()
@@ -1140,7 +1250,7 @@ def test_probe_all_nodes_turns_probe_exceptions_into_unhealthy_snapshots(db, adm
     snapshot = snapshots["node-a"]
     assert snapshot.health_status == "unhealthy"
     assert snapshot.workspace_agent_error_code == "PROBE_FAILED"
-    assert snapshot.opencode_error_code == "PROBE_FAILED"
+    assert snapshot.agents["opencode"].error_code == "PROBE_FAILED"
     assert snapshot.consecutive_failures == 1
 
 
@@ -1341,31 +1451,6 @@ def test_compute_node_heat_levels_ratios_and_hot_tasks():
     ):
         assert 0 <= result["heat_score"] <= 100
         assert result["heat_level"] in {"low", "medium", "high", "critical"}
-
-
-def test_test_connection_clear_opencode_password_skips_saved_secret(db, admin, monkeypatch):
-    create_node(db, admin, "node-a")
-    seen = []
-
-    async def fake_probe(node, *, timeout=4.0, previous=None):
-        seen.append(node.opencode_password)
-        return healthy_snapshot(node.node_id)
-
-    monkeypatch.setattr(node_health, "probe_node_endpoints", fake_probe)
-    result = asyncio.run(service.test_connection(db, {"existing_node_id": "node-a", "clear_opencode_password": True}))
-    assert result["ok"] is True and seen == [""]
-    with pytest.raises(ExecutionNodeError) as exc:
-        asyncio.run(
-            service.test_connection(
-                db,
-                {
-                    "existing_node_id": "node-a",
-                    "clear_opencode_password": True,
-                    "opencode_password": "conflicting-password",
-                },
-            )
-        )
-    assert exc.value.status_code == 422 and exc.value.code == "EXECUTION_NODE_INVALID"
 
 
 def test_update_node_rejects_storage_strategy_change_when_in_use(db, admin):

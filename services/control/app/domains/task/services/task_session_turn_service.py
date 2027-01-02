@@ -166,10 +166,10 @@ def _prepare_chat_turn_sync(
     from app.agents.service_binding import (
         EXECUTION_NODE_DISABLED,
         EXECUTION_NODE_DISABLED_MESSAGE,
-        opencode_node_disabled,
+        agent_node_disabled,
     )
 
-    if opencode_node_disabled(db, task=task):
+    if agent_node_disabled(db, task=task):
         raise TaskSessionUndoError(EXECUTION_NODE_DISABLED_MESSAGE, code=EXECUTION_NODE_DISABLED)
     active_job = (
         db.query(AiJob)

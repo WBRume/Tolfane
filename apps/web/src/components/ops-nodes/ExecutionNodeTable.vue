@@ -12,10 +12,21 @@ import {
   STATUS_OPTIONS,
   formatDateTime,
   healthTone,
+  nodeAgentEndpointEntries,
+  nodeAgentLabel,
   percentOf,
   quotaLevel,
   statusTone,
 } from './executionNodeFormat'
+
+interface RowAgentEndpoint {
+  name: string
+  label: string
+  url: string
+  ok: boolean
+  errorCode: string | null
+  error: string | null
+}
 
 const props = defineProps<{
   nodes: ExecutionNodeItem[]
@@ -33,15 +44,28 @@ const emit = defineEmits<{
   dismissTest: [nodeId: string]
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const rows = computed(() => props.nodes.map(node => {
   const usedWorkspaces = node.usage.workspace_count + node.usage.pending_workspace_count
+  const agentEndpoints: RowAgentEndpoint[] = nodeAgentEndpointEntries(node.agent_endpoints).map(([name, endpoint]) => {
+    const url = typeof endpoint.url === 'string' ? endpoint.url : ''
+    const health = node.health.agents?.[name]
+    return {
+      name,
+      label: nodeAgentLabel(name, t, te),
+      url,
+      ok: Boolean(health?.ok),
+      errorCode: health?.error_code ?? null,
+      error: health?.error ?? null,
+    }
+  })
   return {
     node,
     testResult: props.rowTests[node.node_id] ?? null,
     usedWorkspaces,
     workspacePercent: percentOf(usedWorkspaces, node.max_workspaces),
+    agentEndpoints,
   }
 }))
 
@@ -125,18 +149,16 @@ function deleteBlockText(node: ExecutionNodeItem): string {
                   {{ $t(row.node.health.workspace_agent_ok ? 'ops_nodes.health.ok' : 'ops_nodes.health.fail') }}
                 </span>
                 <span
+                  v-for="endpoint in row.agentEndpoints"
+                  :key="endpoint.name"
                   class="endpoint"
-                  :class="{ 'is-ok': row.node.health.opencode_ok }"
-                  data-endpoint="opencode"
-                  :title="endpointTitle(
-                    row.node.health.opencode_ok,
-                    row.node.health.opencode_error_code,
-                    row.node.health.opencode_error,
-                  )"
+                  :class="{ 'is-ok': endpoint.ok }"
+                  :data-endpoint="endpoint.name"
+                  :title="endpointTitle(endpoint.ok, endpoint.errorCode, endpoint.error)"
                 >
                   <span class="endpoint-dot" aria-hidden="true" />
-                  {{ $t('ops_nodes.health.opencode') }}
-                  {{ $t(row.node.health.opencode_ok ? 'ops_nodes.health.ok' : 'ops_nodes.health.fail') }}
+                  {{ endpoint.label }}
+                  {{ $t(endpoint.ok ? 'ops_nodes.health.ok' : 'ops_nodes.health.fail') }}
                 </span>
               </div>
               <div class="health-meta">
@@ -161,8 +183,19 @@ function deleteBlockText(node: ExecutionNodeItem): string {
                 {{ $t('ops_nodes.strategy.' + row.node.storage_strategy) }}
               </span>
               <div class="node-urls">
-                <code class="node-url" :title="row.node.workspace_agent_url">{{ row.node.workspace_agent_url }}</code>
-                <code class="node-url" :title="row.node.opencode_url">{{ row.node.opencode_url }}</code>
+                <div class="node-url-line" data-url="agent">
+                  <span class="url-tag">{{ $t('ops_nodes.health.agent') }}</span>
+                  <code class="node-url" :title="row.node.workspace_agent_url">{{ row.node.workspace_agent_url }}</code>
+                </div>
+                <div
+                  v-for="endpoint in row.agentEndpoints"
+                  :key="endpoint.name"
+                  class="node-url-line"
+                  :data-url="endpoint.name"
+                >
+                  <span class="url-tag">{{ endpoint.label }}</span>
+                  <code class="node-url" :title="endpoint.url">{{ endpoint.url }}</code>
+                </div>
               </div>
               <span class="node-timeout">
                 {{ $t('ops_nodes.table.timeout', { seconds: row.node.workspace_agent_timeout_seconds }) }}
@@ -294,7 +327,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
             <td :colspan="7">
               <ExecutionNodeDiagnostics
                 :result="row.testResult"
-                :username="row.node.opencode_username"
+                :endpoints="row.node.agent_endpoints"
                 @close="emit('dismissTest', row.node.node_id)"
               />
             </td>
@@ -544,9 +577,28 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   gap: 0.22rem;
   margin-top: 0.4rem;
   max-width: 12.5rem;
+  min-width: 0;
+}
+
+.node-url-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.url-tag {
+  flex-shrink: 0;
+  color: #64748b;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
 }
 
 .node-url {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

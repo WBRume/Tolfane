@@ -5,7 +5,14 @@ import zh from '@/locales/zh.json'
 import BaseSelect from '@/components/BaseSelect.vue'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import ExecutionNodeFormModal from '@/components/ops-nodes/ExecutionNodeFormModal.vue'
-import { makeConnectionTestResult, makeExecutionNode } from '@/components/ops-nodes/__tests__/fixtures'
+import {
+  makeConnectionTestResult,
+  makeDshAgentHealth,
+  makeDshEndpoint,
+  makeDshNode,
+  makeDualAgentNode,
+  makeOpencodeNode,
+} from '@/components/ops-nodes/__tests__/fixtures'
 import AgentExecutionCenter from '../AgentExecutionCenter.vue'
 import { featureConfigApi } from '@/services/featureConfigApi'
 import type { Capability, FeatureConfig, FeatureField } from '@/services/featureConfigApi'
@@ -45,7 +52,7 @@ const field = (key: string, label: string, overrides: Partial<FeatureField> = {}
   ...overrides,
 })
 
-function agentConfig(engine: 'opencode' | 'dsh' = 'opencode', overrides: Partial<FeatureConfig> = {}): FeatureConfig {
+function agentConfig(engine: 'opencode' | 'dsh' | 'claude-code' = 'opencode', overrides: Partial<FeatureConfig> = {}): FeatureConfig {
   return {
     feature: 'agent',
     title: 'Agent 与执行节点',
@@ -111,8 +118,8 @@ function agentCapability(overrides: Partial<Capability> = {}): Capability {
 }
 
 function makeService(
-  engine: 'opencode' | 'dsh' = 'opencode',
-  capability = agentCapability(engine === 'dsh' ? { mode: 'dsh' } : {}),
+  engine: 'opencode' | 'dsh' | 'claude-code' = 'opencode',
+  capability = agentCapability(engine === 'dsh' ? { mode: 'dsh' } : engine === 'claude-code' ? { mode: 'claude-code' } : {}),
   configOverrides: Partial<FeatureConfig> = {},
 ) {
   return {
@@ -146,11 +153,11 @@ describe('AgentExecutionCenter', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.auth.user.is_admin = true
-    mocks.get.mockResolvedValue({ data: { items: [makeExecutionNode()], total: 1 } })
-    mocks.patch.mockResolvedValue({ data: makeExecutionNode({ status: 'draining', revision: 4 }) })
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode()], total: 1 } })
+    mocks.patch.mockResolvedValue({ data: makeOpencodeNode({ status: 'draining', revision: 4 }) })
     mocks.delete.mockResolvedValue({ data: { node_id: 'node-a', deleted: true } })
     mocks.post.mockResolvedValue({ data: makeConnectionTestResult() })
-    mocks.put.mockResolvedValue({ data: makeExecutionNode() })
+    mocks.put.mockResolvedValue({ data: makeOpencodeNode() })
   })
 
   it('blocks non-admin access and makes no execution node API requests', async () => {
@@ -165,82 +172,208 @@ describe('AgentExecutionCenter', () => {
     view.unmount()
   })
 
-  it('fuses all-healthy node pool data into the header status and subtitle', async () => {
-    const second = makeExecutionNode({
+  it('fuses all-healthy OpenCode node pool data into the header and engine policy strip', async () => {
+    const second = makeOpencodeNode({
       id: 'id-2',
       node_id: 'node-b',
       display_name: '北京节点',
-      health: { ...makeExecutionNode().health, node_id: 'node-b' },
     })
-    mocks.get.mockResolvedValue({ data: { items: [makeExecutionNode(), second], total: 2 } })
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode(), second], total: 2 } })
     const view = mountCenter()
     await flushPromises()
 
     expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
     expect(view.get('[data-testid="header-status"]').classes()).toContain('READY')
     expect(view.get('[data-testid="header-mode"]').text()).toBe('OpenCode v2 Server')
-    expect(view.get('[data-testid="header-subtitle"]').text()).toBe('2/2 个启用节点在线健康 · 共 2 个节点')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('OpenCode 执行节点集群在线健康 · 2/2 个启用节点健康')
     expect(view.get('[data-testid="engine-desc"]').text())
-      .toContain('托管工作区与会话按配额与健康态调度至下方执行节点池；单节点地址配置已由各执行节点独立承载')
+      .toContain('OpenCode 由下方执行节点池统一托管')
     expect(view.find('.reset-config').exists()).toBe(false)
     expect(view.text()).not.toContain('恢复环境配置')
+    expect(view.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(view.find('#feature-agent-opencode_username').exists()).toBe(false)
+    expect(view.find('#feature-agent-opencode_password').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
     expect(view.findAll('[data-action="refresh"]')).toHaveLength(1)
     expect(view.findAll('[data-action="create"]')).toHaveLength(1)
+    expect(view.find('[data-action="test-config"]').exists()).toBe(false)
+    expect(view.find('[data-action="save-config"]').exists()).toBe(false)
+    expect(view.find('[data-testid="legacy-notice"]').exists()).toBe(false)
+    expect(view.find('[data-section="dsh-fields"]').exists()).toBe(false)
+    view.unmount()
+  })
+
+  it('hosts DSH through the same node pool and computes DSH health from DSH-configured nodes only', async () => {
+    const dshA = makeDshNode({ node_id: 'node-dsh-a', display_name: 'DSH 节点 A' })
+    const dshB = makeDshNode({ node_id: 'node-dsh-b', display_name: 'DSH 节点 B' })
+    const opencodeOnly = makeOpencodeNode({ node_id: 'node-oc', display_name: 'OpenCode 节点' })
+    mocks.get.mockResolvedValue({ data: { items: [dshA, dshB, opencodeOnly], total: 3 } })
+    const view = mountCenter(makeService('dsh'))
+    await flushPromises()
+
+    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(view.get('[data-testid="header-status"]').classes()).toContain('READY')
+    expect(view.get('[data-testid="header-mode"]').text()).toBe('DSH')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('DSH 执行节点集群在线健康 · 2/2 个启用节点健康')
+    expect(view.get('[data-testid="engine-desc"]').text())
+      .toContain('DSH 由下方执行节点池统一托管')
+    expect(view.findAll('[data-action="refresh"]')).toHaveLength(1)
+    expect(view.findAll('[data-action="create"]')).toHaveLength(1)
+    expect(view.find('[data-action="test-config"]').exists()).toBe(false)
+    expect(view.find('[data-action="save-config"]').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_browser_token').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_browser_cookie').exists()).toBe(false)
+    expect(view.find('[data-section="dsh-fields"]').exists()).toBe(false)
     expect(view.find('[data-testid="legacy-notice"]').exists()).toBe(false)
     view.unmount()
   })
 
-  it('reports partially degraded clusters with live summary and alert guidance', async () => {
-    const degraded = makeExecutionNode({
+  it('shows NOT_CONFIGURED with friendly guidance when no node has the selected DSH engine', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode()], total: 1 } })
+    const view = mountCenter(makeService('dsh'))
+    await flushPromises()
+
+    const status = view.get('[data-testid="header-status"]')
+    expect(status.text()).toContain('未配置')
+    expect(status.classes()).toContain('NOT_CONFIGURED')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('尚未在执行节点中配置 DSH · 共 1 个节点')
+    const alert = view.get('[data-alert="cluster"]')
+    expect(alert.text()).toContain('请在下方编辑现有节点或新增节点，勾选启用 DSH 并填写服务地址与凭据')
+    expect(view.findAll('[data-action="refresh"]')).toHaveLength(1)
+    expect(view.findAll('[data-action="create"]')).toHaveLength(1)
+    expect(view.find('[data-action="test-config"]').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
+    view.unmount()
+  })
+
+  it('recomputes DSH status, NOT_CONFIGURED guidance and inline engine save/cancel live when switching engines', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode()], total: 1 } })
+    const view = mountCenter()
+    await flushPromises()
+    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('OpenCode 执行节点集群在线健康 · 1/1 个启用节点健康')
+
+    await selectEngine(view, 'dsh')
+    expect(view.get('[data-testid="header-mode"]').text()).toBe('DSH')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('未配置')
+    expect(view.get('[data-testid="header-status"]').classes()).toContain('NOT_CONFIGURED')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('尚未在执行节点中配置 DSH · 共 1 个节点')
+    expect(view.get('[data-alert="cluster"]').text()).toContain('勾选启用 DSH 并填写服务地址与凭据')
+    expect(view.get('[data-action="save-engine"]').text()).toBe('保存引擎切换')
+    expect(view.find('[data-action="cancel-engine"]').exists()).toBe(true)
+    expect(view.find('[data-action="test-config"]').exists()).toBe(false)
+    expect(view.find('[data-action="save-config"]').exists()).toBe(false)
+    expect(view.findAll('[data-action="refresh"]')).toHaveLength(1)
+    expect(view.findAll('[data-action="create"]')).toHaveLength(1)
+
+    await view.get('[data-action="cancel-engine"]').trigger('click')
+    expect(view.get('[data-testid="header-mode"]').text()).toBe('OpenCode v2 Server')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(view.find('[data-action="save-engine"]').exists()).toBe(false)
+
+    await selectEngine(view, 'dsh')
+    const updatedConfig = agentConfig('dsh')
+    const saveSpy = vi.spyOn(featureConfigApi, 'save').mockResolvedValue({
+      data: { config: updatedConfig, applied: true, message: '' },
+    } as Awaited<ReturnType<typeof featureConfigApi.save>>)
+    try {
+      await view.get('[data-action="save-engine"]').trigger('click')
+      await flushPromises()
+      expect(saveSpy).toHaveBeenCalledWith('agent', { revision: 2, values: { backend: 'dsh' } })
+      expect(activeConfirm(view)).toBeUndefined()
+      const savedEvents = view.emitted('saved')
+      expect(savedEvents).toHaveLength(1)
+      expect(savedEvents![0]![0]).toEqual(updatedConfig)
+      expect(savedEvents![0]![1]).toBe(true)
+    } finally {
+      saveSpy.mockRestore()
+    }
+    view.unmount()
+  })
+
+  it('switching engines recalculates live DSH health from DSH-configured nodes', async () => {
+    const dshDegraded = makeDshNode({
+      node_id: 'node-dsh',
+      display_name: 'DSH 节点',
+      health: {
+        ...makeDshNode().health,
+        health_status: 'degraded',
+        agents: {
+          dsh: makeDshAgentHealth({ ok: false, error_code: 'DSH_AUTH_FAILED', error: 'DSH 服务鉴权失败。' }),
+        },
+      },
+    })
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode(), dshDegraded], total: 2 } })
+    const view = mountCenter()
+    await flushPromises()
+    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('OpenCode 执行节点集群在线健康 · 1/1 个启用节点健康')
+
+    await selectEngine(view, 'dsh')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
+    expect(view.get('[data-testid="header-status"]').classes()).toContain('UNAVAILABLE')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('没有健康可用的 DSH 执行节点 · 启用 1 个 / 共 2 个节点')
+    expect(view.get('[data-alert="cluster"]').text()).toContain('有 1 个启用节点异常')
+    view.unmount()
+  })
+
+  it('reports partially degraded and unavailable OpenCode clusters with live summary and alert', async () => {
+    const degraded = makeOpencodeNode({
       id: 'id-2',
       node_id: 'node-b',
       display_name: '北京节点',
       health: {
-        ...makeExecutionNode().health,
-        node_id: 'node-b',
+        ...makeOpencodeNode().health,
         health_status: 'degraded',
         workspace_agent_ok: false,
         workspace_agent_error_code: 'WORKSPACE_AGENT_AUTH_FAILED',
         workspace_agent_error: '工作区执行节点鉴权失败。',
       },
     })
-    mocks.get.mockResolvedValue({ data: { items: [makeExecutionNode(), degraded], total: 2 } })
-    const view = mountCenter()
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode(), degraded], total: 2 } })
+    let view = mountCenter()
     await flushPromises()
 
     expect(view.get('[data-testid="header-status"]').text()).toContain('部分异常')
     expect(view.get('[data-testid="header-status"]').classes()).toContain('DEGRADED')
     expect(view.get('[data-testid="header-subtitle"]').text())
-      .toBe('1/2 个启用节点在线健康，部分启用节点降级或离线 · 共 2 个节点')
+      .toBe('OpenCode 执行节点集群部分异常 · 1/2 个启用节点健康 · 共 2 个节点')
     const alert = view.get('[data-alert="cluster"]')
     expect(alert.text()).toContain('有 1 个启用节点异常')
     expect(alert.text()).toContain('降级 1')
     expect(alert.text()).toContain('行内测试连接')
     view.unmount()
-  })
 
-  it('reports unavailable clusters when no healthy enabled node remains', async () => {
-    const unhealthy = makeExecutionNode({
+    const unhealthy = makeOpencodeNode({
       health: {
-        ...makeExecutionNode().health,
+        ...makeOpencodeNode().health,
         health_status: 'unhealthy',
         workspace_agent_ok: false,
-        opencode_ok: false,
+        agents: {
+          opencode: { ok: false, latency_ms: null, error_code: 'OPENCODE_UNREACHABLE', error: '无法连接 OpenCode 服务。', version: null },
+        },
       },
     })
     mocks.get.mockResolvedValue({ data: { items: [unhealthy], total: 1 } })
-    const view = mountCenter()
+    view = mountCenter()
     await flushPromises()
-
     expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
     expect(view.get('[data-testid="header-status"]').classes()).toContain('UNAVAILABLE')
     expect(view.get('[data-testid="header-subtitle"]').text())
-      .toBe('没有可用的健康启用节点 · 启用 1 个，共 1 个节点')
+      .toBe('没有健康可用的 OpenCode 执行节点 · 启用 1 个 / 共 1 个节点')
     expect(view.get('[data-alert="cluster"]').text()).toContain('离线 1')
     view.unmount()
   })
 
-  it('falls back to capability.status while nodes are loading, then switches to live cluster state', async () => {
+  it('falls back to capability.status while loading, then switches to live node state', async () => {
     let resolveList!: (value: unknown) => void
     mocks.get.mockReturnValueOnce(new Promise(resolve => { resolveList = resolve }))
     const view = mountCenter()
@@ -252,9 +385,11 @@ describe('AgentExecutionCenter', () => {
     resolveList({ data: { items: [], total: 0 } })
     await flushPromises()
 
-    expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('未配置')
     expect(view.get('[data-testid="header-subtitle"]').text())
-      .toContain('暂未注册执行节点 · 新增执行节点后即可调度托管工作区')
+      .toBe('尚未在执行节点中配置 OpenCode · 共 0 个节点')
+    expect(view.get('[data-alert="cluster"]').text())
+      .toContain('请在下方编辑现有节点或新增节点，勾选启用 OpenCode 并填写服务地址与凭据')
     view.unmount()
   })
 
@@ -279,141 +414,21 @@ describe('AgentExecutionCenter', () => {
     view.unmount()
   })
 
-  it('shows inline save and cancel when switching a saved DSH engine back to OpenCode', async () => {
-    const view = mountCenter(makeService('dsh'))
-    await flushPromises()
-
-    expect(view.get('[data-testid="header-mode"]').text()).toBe('DSH')
-    expect(view.find('[data-action="test-config"]').exists()).toBe(true)
-    expect(view.find('[data-action="save-config"]').exists()).toBe(true)
-    expect(view.find('[data-action="save-engine"]').exists()).toBe(false)
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(true)
-
-    await selectEngine(view, 'opencode')
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
-    expect(view.find('[data-action="refresh"]').exists()).toBe(true)
-    expect(view.get('[data-action="save-engine"]').text()).toBe('保存引擎切换')
-    expect(view.find('[data-action="cancel-engine"]').exists()).toBe(true)
-
-    await view.get('[data-action="cancel-engine"]').trigger('click')
-    expect(view.find('[data-action="save-engine"]').exists()).toBe(false)
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(true)
-
-    await selectEngine(view, 'opencode')
-    const updatedConfig = agentConfig('opencode')
-    const saveSpy = vi.spyOn(featureConfigApi, 'save').mockResolvedValue({
-      data: { config: updatedConfig, applied: true, message: '' },
-    } as Awaited<ReturnType<typeof featureConfigApi.save>>)
-    try {
-      await view.get('[data-action="save-engine"]').trigger('click')
-      await flushPromises()
-      expect(saveSpy).toHaveBeenCalledWith('agent', { revision: 2, values: { backend: 'opencode' } })
-      const savedEvents = view.emitted('saved')
-      expect(savedEvents).toHaveLength(1)
-      expect(savedEvents![0]![0]).toEqual(updatedConfig)
-      expect(savedEvents![0]![1]).toBe(true)
-    } finally {
-      saveSpy.mockRestore()
-    }
-    view.unmount()
-  })
-
-  it('never renders restore-environment settings or deprecated single-node OpenCode fields', async () => {
-    const view = mountCenter()
-    await flushPromises()
-
-    expect(view.find('.reset-config').exists()).toBe(false)
-    expect(view.text()).not.toContain('恢复环境配置')
-    expect(view.find('#feature-agent-opencode_url').exists()).toBe(false)
-    expect(view.find('#feature-agent-opencode_username').exists()).toBe(false)
-    expect(view.find('#feature-agent-opencode_password').exists()).toBe(false)
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
-    expect(view.find('#feature-agent-dsh_browser_token').exists()).toBe(false)
-    expect(view.find('[data-section="agent-engine"]').exists()).toBe(true)
-    expect(view.find('#feature-agent-backend').exists()).toBe(true)
-
-    await selectEngine(view, 'dsh')
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(true)
-    expect(view.find('#feature-agent-dsh_browser_token').exists()).toBe(true)
-    expect(view.find('#feature-agent-dsh_browser_cookie').exists()).toBe(true)
-    expect(view.find('#feature-agent-opencode_url').exists()).toBe(false)
-    expect(view.get('[data-testid="engine-desc"]').text()).toContain('DSH Web Host 引擎通过下方地址与凭据直连')
-
-    await selectEngine(view, 'opencode')
-    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
-    expect(view.find('#feature-agent-opencode_url').exists()).toBe(false)
-    expect(view.find('[data-action="refresh"]').exists()).toBe(true)
-    expect(view.find('[data-action="save-config"]').exists()).toBe(false)
-    view.unmount()
-  })
-
-  it('tests draft DSH settings, supports secret clear and confirms address changes before saving', async () => {
-    const view = mountCenter()
-    await flushPromises()
-    await selectEngine(view, 'dsh')
-
-    await view.get('#feature-agent-dsh_url').setValue('http://dsh-new:3080')
-    await view.get('#feature-agent-dsh_browser_token').setValue('new-token')
-    expect(view.get('[data-field="dsh_browser_token"]').text()).toContain('保存后使用新凭据。')
-
-    await view.get('#feature-agent-dsh_browser_cookie').setValue('temp-cookie')
-    const cookieField = view.get('[data-field="dsh_browser_cookie"]')
-    await cookieField.get('[data-action="clear-secret"]').trigger('click')
-    expect(cookieField.text()).toContain('保存后清除凭据，环境值也将被覆盖。')
-
-    const expectedPatch = {
-      revision: 2,
-      values: {
-        backend: 'dsh',
-        dsh_url: 'http://dsh-new:3080',
-        dsh_browser_token: 'new-token',
-        dsh_browser_cookie: '',
-      },
-    }
-    const testSpy = vi.spyOn(featureConfigApi, 'test').mockResolvedValue({
-      data: agentCapability({ status: 'READY', mode: 'dsh', explanation: 'DSH Web Host 连接成功', guidance: '' }),
-    } as Awaited<ReturnType<typeof featureConfigApi.test>>)
-    const saveSpy = vi.spyOn(featureConfigApi, 'save').mockResolvedValue({
-      data: { config: agentConfig('dsh'), applied: true, message: '' },
-    } as Awaited<ReturnType<typeof featureConfigApi.save>>)
-    try {
-      await view.get('[data-action="test-config"]').trigger('click')
-      await flushPromises()
-      expect(testSpy).toHaveBeenCalledWith('agent', expectedPatch)
-      const result = view.get('[data-testid="test-result"]')
-      expect(result.text()).toContain('已就绪')
-      expect(result.text()).toContain('DSH Web Host 连接成功')
-
-      await view.get('[data-action="save-config"]').trigger('click')
-      await flushPromises()
-      expect(saveSpy).not.toHaveBeenCalled()
-      const modal = activeConfirm(view)
-      expect(modal).toBeTruthy()
-      expect(modal!.props('title')).toContain('确认更换 Agent 服务地址')
-      expect(modal!.props('message')).toContain('OpenCode / DSH 服务切换')
-      modal!.vm.$emit('confirm')
-      await flushPromises()
-      expect(saveSpy).toHaveBeenCalledWith('agent', expectedPatch)
-      expect(view.emitted('saved')).toHaveLength(1)
-    } finally {
-      testSpy.mockRestore()
-      saveSpy.mockRestore()
-    }
-    view.unmount()
-  })
-
-  it('renders the fused header, KPI strip and full node table without a duplicate pool heading', async () => {
-    const healthy = makeExecutionNode()
-    const degraded = makeExecutionNode({
+  it('renders dynamic multi-agent health, endpoints and addresses in the 7-column table', async () => {
+    const healthy = makeOpencodeNode()
+    const dual = makeDualAgentNode({
       id: 'id-2',
       node_id: 'node-b',
       display_name: '北京节点',
-      description: '边缘节点',
+      description: '边缘双引擎节点',
       storage_strategy: 'xfs_reflink',
-      status: 'draining',
+      status: 'enabled',
       revision: 5,
       workspace_agent_url: 'https://agent-b.example.test:8443/agent',
-      opencode_url: 'https://opencode-b.example.test/oc',
+      agent_endpoints: {
+        opencode: { ...makeDualAgentNode().agent_endpoints.opencode!, url: 'https://opencode-b.example.test/oc' },
+        dsh: makeDshEndpoint({ url: 'https://dsh-b.example.test/dsh' }),
+      },
       workspace_agent_timeout_seconds: 120,
       max_workspaces: 100,
       max_concurrent_sessions: 20,
@@ -434,34 +449,41 @@ describe('AgentExecutionCenter', () => {
         hot_task_count: 5,
       },
       health: {
-        ...makeExecutionNode().health,
-        node_id: 'node-b',
+        ...makeDualAgentNode().health,
         health_status: 'degraded',
-        workspace_agent_ok: false,
-        opencode_ok: true,
-        workspace_agent_error_code: 'WORKSPACE_AGENT_AUTH_FAILED',
-        workspace_agent_error: '工作区执行节点鉴权失败。',
+        agents: {
+          opencode: { ok: true, latency_ms: 20, error_code: null, error: null, version: '2.1.0' },
+          dsh: { ok: false, latency_ms: 180, error_code: 'DSH_AUTH_FAILED', error: 'DSH 服务鉴权失败。', version: null },
+        },
         latency_ms: 180,
       },
       can_delete: false,
       delete_block_reason: '执行节点仍在使用中，无法删除：关联工作区 2 个',
     })
-    mocks.get.mockResolvedValue({ data: { items: [healthy, degraded], total: 2 } })
+    const dshOnly = makeDshNode({
+      id: 'id-3',
+      node_id: 'node-c',
+      display_name: 'DSH 节点',
+      description: '仅 DSH 节点',
+      status: 'draining',
+      revision: 2,
+      workspace_agent_url: 'https://agent-c.example.test',
+      agent_endpoints: {
+        dsh: makeDshEndpoint({ url: 'https://dsh-c.example.test' }),
+      },
+    })
+    mocks.get.mockResolvedValue({ data: { items: [healthy, dual, dshOnly], total: 3 } })
 
     const view = mountCenter()
     await flushPromises()
 
     expect(view.findAll('h3').map(heading => heading.text())).not.toContain('执行节点池')
-    expect(view.find('.nodes-panel-head').exists()).toBe(false)
+    expect(view.get('.panel-heading h3').text()).toBe('执行节点列表')
     expect(view.findAll('[data-action="refresh"]')).toHaveLength(1)
     expect(view.findAll('[data-action="create"]')).toHaveLength(1)
-    expect(view.get('.panel-heading h3').text()).toBe('执行节点列表')
     expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
-    expect(view.get('[data-testid="header-subtitle"]').text()).toBe('1/1 个启用节点在线健康 · 共 2 个节点')
-    expect(mocks.get).toHaveBeenCalledWith(
-      '/admin/execution-nodes',
-      expect.objectContaining({ params: { refresh_health: false } }),
-    )
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('OpenCode 执行节点集群在线健康 · 2/2 个启用节点健康')
 
     const rowA = view.get('[data-node-id="node-a"]')
     expect(rowA.text()).toContain('上海节点')
@@ -469,8 +491,8 @@ describe('AgentExecutionCenter', () => {
     expect(rowA.get('[data-status="enabled"]').text()).toContain('启用')
     expect(rowA.get('[data-health="healthy"]').text()).toContain('健康')
     expect(rowA.get('[data-strategy="worktree"]').text()).toContain('worktree')
-    expect(rowA.text()).toContain('https://agent-a.example.test')
-    expect(rowA.text()).toContain('https://opencode-a.example.test')
+    expect(rowA.get('[data-url="agent"]').text()).toContain('https://agent-a.example.test')
+    expect(rowA.get('[data-url="opencode"]').text()).toContain('https://opencode-a.example.test')
     expect(rowA.text()).toContain('5 / 50')
     expect(rowA.text()).toContain('已用 4 · 预占 1')
     expect(rowA.text()).toContain('2 / 10')
@@ -480,32 +502,44 @@ describe('AgentExecutionCenter', () => {
     expect(rowA.get('[data-endpoint="agent"]').text()).toContain('正常')
     expect(rowA.get('[data-endpoint="opencode"]').text()).toContain('OpenCode')
     expect(rowA.get('[data-endpoint="opencode"]').text()).toContain('正常')
+    expect(rowA.find('[data-endpoint="dsh"]').exists()).toBe(false)
 
     const rowB = view.get('[data-node-id="node-b"]')
-    expect(rowB.get('[data-status="draining"]').text()).toContain('排空')
     expect(rowB.get('[data-health="degraded"]').text()).toContain('降级')
     expect(rowB.get('[data-strategy="xfs_reflink"]').text()).toContain('xfs_reflink')
-    expect(rowB.text()).toContain('https://agent-b.example.test:8443/agent')
-    expect(rowB.text()).toContain('https://opencode-b.example.test/oc')
+    expect(rowB.get('[data-url="agent"]').text()).toContain('https://agent-b.example.test:8443/agent')
+    expect(rowB.get('[data-url="opencode"]').text()).toContain('https://opencode-b.example.test/oc')
+    expect(rowB.get('[data-url="opencode"]').text()).toContain('OpenCode')
+    expect(rowB.get('[data-url="dsh"]').text()).toContain('https://dsh-b.example.test/dsh')
+    expect(rowB.get('[data-url="dsh"]').text()).toContain('DSH')
     expect(rowB.text()).toContain('3 / 100')
-    expect(rowB.get('[data-endpoint="agent"]').text()).toContain('失败')
     expect(rowB.get('[data-endpoint="opencode"]').text()).toContain('正常')
+    expect(rowB.get('[data-endpoint="dsh"]').text()).toContain('DSH')
+    expect(rowB.get('[data-endpoint="dsh"]').text()).toContain('失败')
+    expect(rowB.get('[data-endpoint="dsh"]').attributes('title')).toContain('DSH_AUTH_FAILED')
     expect(rowB.get('[data-heat="high"]').text()).toContain('高')
     expect(rowB.get('[data-heat="high"]').text()).toContain('78')
 
-    expect(view.get('[data-kpi="total"] .kpi-value').text()).toBe('2')
-    expect(view.get('[data-kpi="healthy"] .kpi-value').text()).toBe('1')
-    expect(view.get('[data-kpi="workspaces"] .kpi-value').text()).toBe('8 / 150')
-    expect(view.get('[data-kpi="sessions"] .kpi-value').text()).toBe('7 / 30')
+    const rowC = view.get('[data-node-id="node-c"]')
+    expect(rowC.get('[data-status="draining"]').text()).toContain('排空')
+    expect(rowC.find('[data-endpoint="opencode"]').exists()).toBe(false)
+    expect(rowC.get('[data-endpoint="dsh"]').text()).toContain('正常')
+    expect(rowC.get('[data-url="dsh"]').text()).toContain('https://dsh-c.example.test')
+    expect(rowC.find('[data-url="opencode"]').exists()).toBe(false)
+
+    expect(view.get('[data-kpi="total"] .kpi-value').text()).toBe('3')
+    expect(view.get('[data-kpi="healthy"] .kpi-value').text()).toBe('2')
+    expect(view.get('[data-kpi="workspaces"] .kpi-value').text()).toBe('13 / 200')
+    expect(view.get('[data-kpi="sessions"] .kpi-value').text()).toBe('9 / 40')
     view.unmount()
   })
 
   it('confirms status switches, patches revisions, emits refresh-capability and keeps header status live', async () => {
-    mocks.get.mockResolvedValue({ data: { items: [makeExecutionNode({ status: 'enabled', revision: 3 })], total: 1 } })
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode({ status: 'enabled', revision: 3 })], total: 1 } })
     mocks.patch
-      .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'draining', revision: 4 }) })
-      .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'disabled', revision: 5 }) })
-      .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'enabled', revision: 6 }) })
+      .mockResolvedValueOnce({ data: makeOpencodeNode({ status: 'draining', revision: 4 }) })
+      .mockResolvedValueOnce({ data: makeOpencodeNode({ status: 'disabled', revision: 5 }) })
+      .mockResolvedValueOnce({ data: makeOpencodeNode({ status: 'enabled', revision: 6 }) })
 
     const view = mountCenter()
     await flushPromises()
@@ -558,14 +592,14 @@ describe('AgentExecutionCenter', () => {
   })
 
   it('refuses protected nodes and surfaces 409 EXECUTION_NODE_IN_USE details', async () => {
-    const protectedNode = makeExecutionNode({
+    const protectedNode = makeOpencodeNode({
       id: 'id-2',
       node_id: 'node-b',
       display_name: '受保护节点',
       can_delete: false,
       delete_block_reason: '执行节点仍在使用中，无法删除：关联工作区 2 个',
     })
-    const busyNode = makeExecutionNode({
+    const busyNode = makeOpencodeNode({
       id: 'id-3',
       node_id: 'node-c',
       display_name: '占用节点',
@@ -632,13 +666,14 @@ describe('AgentExecutionCenter', () => {
     expect(mocks.delete).toHaveBeenCalledWith('/admin/execution-nodes/node-a')
     expect(view.find('[data-node-id="node-a"]').exists()).toBe(false)
     expect(view.get('[data-kpi="total"] .kpi-value').text()).toBe('0')
-    expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
-    expect(view.get('[data-testid="header-subtitle"]').text()).toContain('暂未注册执行节点')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('未配置')
+    expect(view.get('[data-testid="header-subtitle"]').text()).toContain('尚未在执行节点中配置 OpenCode · 共 0 个节点')
     expect(view.emitted('refresh-capability')).toHaveLength(1)
     view.unmount()
   })
 
-  it('runs a row connectivity test, renders diagnostics, updates header and emits refresh-capability', async () => {
+  it('runs a row connectivity test, renders multi-agent diagnostics and updates live header health', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [makeDualAgentNode()], total: 1 } })
     mocks.post.mockResolvedValue({
       data: makeConnectionTestResult({
         ok: false,
@@ -655,10 +690,15 @@ describe('AgentExecutionCenter', () => {
           },
           capacity: { total: 1024, used: 512, free: 512 },
         },
-        opencode: {
-          ok: false,
-          error_code: 'OPENCODE_AUTH_FAILED',
-          error: 'OpenCode 服务鉴权失败。',
+        agents: {
+          opencode: { ok: true, latency_ms: 22, error_code: null, error: null, version: '2.1.0' },
+          dsh: {
+            ok: false,
+            latency_ms: 88,
+            error_code: 'DSH_AUTH_FAILED',
+            error: 'DSH 服务鉴权失败。',
+            version: null,
+          },
         },
         latency_ms: 88,
         last_checked_at: '2026-12-02T01:02:03Z',
@@ -676,12 +716,20 @@ describe('AgentExecutionCenter', () => {
     expect(diagnostics.get('[data-diagnostic-overall]').text()).toContain('降级')
     expect(diagnostics.get('[data-diagnostic="workspace-agent"]').text()).toContain('node-a')
     expect(diagnostics.get('[data-diagnostic="workspace-agent"]').text()).toContain('/srv/workspaces')
-    expect(diagnostics.get('[data-diagnostic="opencode"]').text()).toContain('OPENCODE_AUTH_FAILED')
-    expect(diagnostics.get('[data-diagnostic="opencode"]').text()).toContain('OpenCode 鉴权失败')
+    const opencode = diagnostics.get('[data-diagnostic="opencode"]')
+    expect(opencode.text()).toContain('2.1.0')
+    expect(opencode.text()).toContain('用户名 opencode')
+    const dsh = diagnostics.get('[data-diagnostic="dsh"]')
+    expect(dsh.text()).toContain('DSH_AUTH_FAILED')
+    expect(dsh.text()).toContain('DSH 服务鉴权失败')
     expect(view.find('[data-node-id="node-a"] [data-health="degraded"]').exists()).toBe(true)
+    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(view.find('[data-alert="cluster"]').exists()).toBe(false)
+    expect(view.emitted('refresh-capability')).toHaveLength(1)
+
+    await selectEngine(view, 'dsh')
     expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
     expect(view.find('[data-alert="cluster"]').exists()).toBe(true)
-    expect(view.emitted('refresh-capability')).toHaveLength(1)
     view.unmount()
   })
 
@@ -689,7 +737,7 @@ describe('AgentExecutionCenter', () => {
     mocks.get.mockResolvedValue({ data: { items: [], total: 0 } })
     const view = mountCenter()
     await flushPromises()
-    expect(view.get('[data-testid="header-status"]').text()).toContain('不可用')
+    expect(view.get('[data-testid="header-status"]').text()).toContain('未配置')
     const form = () => view.getComponent(ExecutionNodeFormModal)
     expect(form().props('show')).toBe(false)
 
@@ -702,7 +750,7 @@ describe('AgentExecutionCenter', () => {
     expect(form().props('show')).toBe(false)
 
     await view.get('[data-action="create"]').trigger('click')
-    const created = makeExecutionNode({
+    const created = makeOpencodeNode({
       id: 'id-new',
       node_id: 'node-new',
       display_name: '新节点',
@@ -713,7 +761,8 @@ describe('AgentExecutionCenter', () => {
 
     expect(view.find('[data-node-id="node-new"]').exists()).toBe(true)
     expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
-    expect(view.get('[data-testid="header-subtitle"]').text()).toBe('1/1 个启用节点在线健康 · 共 1 个节点')
+    expect(view.get('[data-testid="header-subtitle"]').text())
+      .toBe('OpenCode 执行节点集群在线健康 · 1/1 个启用节点健康')
     expect(form().props('show')).toBe(false)
     expect(view.emitted('refresh-capability')).toHaveLength(1)
 
@@ -723,20 +772,43 @@ describe('AgentExecutionCenter', () => {
     view.unmount()
   })
 
-  it('keeps legacy execution nodes maintainable when the default engine is non-OpenCode', async () => {
-    const view = mountCenter(makeService('dsh'))
+  it('keeps legacy local engines simple with inline save and existing-node notice', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [makeOpencodeNode()], total: 1 } })
+    const view = mountCenter()
     await flushPromises()
 
-    expect(view.get('[data-testid="header-mode"]').text()).toBe('DSH')
-    expect(view.get('[data-testid="header-status"]').text()).toContain('已就绪')
-    expect(view.find('[data-action="refresh"]').exists()).toBe(false)
-    expect(view.find('[data-action="save-config"]').exists()).toBe(true)
-    expect(view.get('[data-testid="legacy-notice"]').text())
-      .toContain('当前默认引擎为 DSH，以下执行节点仍负责存量 OpenCode 工作区的路由与运维。')
+    await selectEngine(view, 'claude-code')
+    expect(view.get('[data-testid="header-mode"]').text()).toBe('Claude Code CLI')
+    expect(view.get('[data-testid="engine-desc"]').text()).toContain('Claude Code CLI 为已废弃的本机引擎')
+    const legacyNotice = view.get('[data-testid="legacy-notice"]')
+    expect(legacyNotice.text()).toContain('当前默认引擎为 Claude Code CLI')
+    expect(legacyNotice.text()).toContain('存量托管工作区')
+    expect(view.find('[data-action="save-engine"]').exists()).toBe(true)
+    expect(view.find('[data-action="cancel-engine"]').exists()).toBe(true)
+    expect(view.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(view.find('#feature-agent-dsh_url').exists()).toBe(false)
     expect(view.find('[data-node-id="node-a"]').exists()).toBe(true)
-    expect(view.findAll('[data-action="create"]')).toHaveLength(1)
-    expect(view.get('.panel-heading [data-action="create"]').text()).toContain('新增执行节点')
-    expect(view.find('.agent-engine-card #feature-agent-dsh_url').exists()).toBe(true)
+    expect(view.find('.panel-heading [data-action="create"]').exists()).toBe(true)
+
+    const updatedConfig = agentConfig('claude-code')
+    const saveSpy = vi.spyOn(featureConfigApi, 'save').mockResolvedValue({
+      data: { config: updatedConfig, applied: true, message: '' },
+    } as Awaited<ReturnType<typeof featureConfigApi.save>>)
+    try {
+      await view.get('[data-action="save-engine"]').trigger('click')
+      await flushPromises()
+      expect(saveSpy).toHaveBeenCalledWith('agent', { revision: 2, values: { backend: 'claude-code' } })
+      expect(view.emitted('saved')).toHaveLength(1)
+    } finally {
+      saveSpy.mockRestore()
+    }
+
+    await selectEngine(view, 'opencode')
+    await selectEngine(view, 'mock')
+    expect(view.get('[data-testid="header-mode"]').text()).toBe('Mock')
+    expect(view.find('[data-action="test-config"]').exists()).toBe(true)
+    expect(view.find('[data-action="save-config"]').exists()).toBe(true)
+    expect(view.find('[data-action="refresh"]').exists()).toBe(false)
     view.unmount()
   })
 })

@@ -168,14 +168,12 @@ def test_node_provision_redelivery_retries_failed_stage_without_repinning(scenar
             workspace_agent_url="http://node.invalid",
             workspace_agent_token="token",
             workspace_agent_timeout_seconds=30.0,
-            opencode_url="http://node.invalid:4097",
-            opencode_username="opencode",
-            opencode_password="",
+            agent_endpoints={"opencode": {"url": "http://node.invalid:4097", "username": "opencode", "password": ""}},
             max_workspaces=10,
             max_concurrent_sessions=4,
             data_root="/data",
             path_style="posix",
-            address_generation=1,
+            agent_address_generations={"opencode": 1},
             revision=1,
         )
     )

@@ -14,7 +14,10 @@ function makeNode(overrides: Partial<WorkspaceExecutionNodeItem> = {}): Workspac
     status: 'enabled',
     health_status: 'healthy',
     workspace_agent_ok: true,
-    opencode_ok: true,
+    supported_backends: ['opencode'],
+    agents: {
+      opencode: { ok: true, error_code: null },
+    },
     workspace_count: 4,
     pending_workspace_count: 1,
     max_workspaces: 50,
@@ -71,6 +74,7 @@ describe('ExecutionNodeSelector', () => {
     expect(view.get('[data-option="auto"]').attributes('aria-selected')).toBe('true')
     const option = view.get('.node-option[data-node-id="node-solo"]')
     expect(option.attributes('disabled')).toBeUndefined()
+    expect(option.get('[data-engines]').text()).toBe('OpenCode')
     await option.trigger('click')
     expect(view.emitted('update:modelValue')).toEqual([['node-solo']])
     view.unmount()
@@ -159,6 +163,7 @@ describe('ExecutionNodeSelector', () => {
       makeNode({ node_id: 'node-x', display_name: '禁用节点', status: 'disabled', selectable: false, disabled_reason_code: 'NODE_DISABLED' }),
       makeNode({ node_id: 'node-u', display_name: '离线节点', health_status: 'unhealthy', selectable: false, disabled_reason_code: 'NODE_UNHEALTHY' }),
       makeNode({ node_id: 'node-f', display_name: '满配额节点', selectable: false, disabled_reason_code: 'NODE_WORKSPACE_QUOTA_EXCEEDED' }),
+      makeNode({ node_id: 'node-g', display_name: '未配引擎节点', selectable: false, disabled_reason_code: 'NODE_AGENT_UNCONFIGURED' }),
     ]
     const view = mountSelector({ nodes })
     const banner = view.get('[data-node-unavailable]')
@@ -167,9 +172,55 @@ describe('ExecutionNodeSelector', () => {
     expect(banner.text()).toContain('执行节点已禁用，不能承接新工作区')
     expect(banner.text()).toContain('执行节点当前不健康或离线')
     expect(banner.text()).toContain('执行节点工作区配额已满')
+    expect(banner.text()).toContain('执行节点未配置当前默认 Agent 引擎，不能承接新工作区')
     expect(view.find('[data-node-trigger]').exists()).toBe(false)
     await view.get('.node-refresh-btn').trigger('click')
     expect(view.emitted('refresh')).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('shows supported agent engines on node options and localizes NODE_AGENT_UNCONFIGURED', async () => {
+    const nodes = [
+      makeNode({
+        node_id: 'node-oc',
+        display_name: 'OpenCode 节点',
+        supported_backends: ['opencode'],
+        agents: { opencode: { ok: true, error_code: null } },
+      }),
+      makeNode({
+        node_id: 'node-dsh',
+        display_name: 'DSH 节点',
+        supported_backends: ['dsh'],
+        agents: { dsh: { ok: true, error_code: null } },
+      }),
+      makeNode({
+        node_id: 'node-dual',
+        display_name: '双引擎节点',
+        supported_backends: ['opencode', 'dsh'],
+        agents: {
+          opencode: { ok: true, error_code: null },
+          dsh: { ok: true, error_code: null },
+        },
+      }),
+      makeNode({
+        node_id: 'node-missing',
+        display_name: '缺引擎节点',
+        supported_backends: ['dsh'],
+        agents: { dsh: { ok: true, error_code: null } },
+        selectable: false,
+        disabled_reason_code: 'NODE_AGENT_UNCONFIGURED',
+      }),
+    ]
+    const view = mountSelector({ nodes })
+    await view.get('[data-node-trigger]').trigger('click')
+
+    expect(view.get('.node-option[data-node-id="node-oc"] [data-engines]').text()).toBe('OpenCode')
+    expect(view.get('.node-option[data-node-id="node-dsh"] [data-engines]').text()).toBe('DSH')
+    expect(view.get('.node-option[data-node-id="node-dual"] [data-engines]').text()).toBe('OpenCode / DSH')
+    const disabled = view.get('.node-option[data-node-id="node-missing"]')
+    expect(disabled.attributes('disabled')).toBeDefined()
+    expect(disabled.text()).toContain('执行节点未配置当前默认 Agent 引擎，不能承接新工作区')
+    expect(disabled.find('.reason-tag').attributes('data-reason-code')).toBe('NODE_AGENT_UNCONFIGURED')
     view.unmount()
   })
 })

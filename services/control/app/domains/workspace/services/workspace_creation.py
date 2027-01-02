@@ -197,7 +197,13 @@ def _resolve_hosted_placement(
             requested = str(target_node_id or "").strip()
             mode = "manual" if requested and requested.lower() != "auto" else "auto"
         return {"node_id": frozen_id, "display_name": display_name, "profile": profile, "allocation_mode": mode}
-    selected = node_scheduler.select_node_for_workspace(db, target_node_id=target_node_id)
+    from app.agents.selection import default_backend_name
+
+    selected = node_scheduler.select_node_for_workspace(
+        db,
+        target_node_id=target_node_id,
+        required_backend=default_backend_name(),
+    )
     profile = workspace_host.node_profile(selected.node_id)
     _persist_node_profile(db, selected.node_id, profile)
     requested = str(target_node_id or "").strip()

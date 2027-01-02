@@ -216,7 +216,7 @@ def _binding_scope_node_id(binding) -> str | None:
 
 
 def _binding_scope_matches(name: str, binding: dict | None, node_id: str | None) -> bool:
-    if name != "opencode":
+    if name not in SERVER_AGENTS:
         return True
     expected = node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
     if binding is None:
@@ -922,7 +922,7 @@ def _node_claim_blocked(db, claim_target, job_id: str, execution_kind: str, back
     if not node_id:
         return False
     node_row = _lock_claim_node(db, node_id)
-    if backend_name == "opencode":
+    if backend_name in SERVER_AGENTS:
         disabled = node_row is not None and node_row.status == "disabled"
         if node_row is None:
             from app.workspace_node.registry import registry as node_registry

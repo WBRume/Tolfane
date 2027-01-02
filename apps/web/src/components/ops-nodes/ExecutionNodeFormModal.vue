@@ -10,12 +10,16 @@ import {
   updateExecutionNode,
 } from '@/services/executionNodeApi'
 import type {
-  ExecutionNodeConnectionTestPayload,
+  ExecutionNodeAgentEndpoints,
+  ExecutionNodeAgentEndpointsInput,
   ExecutionNodeConnectionTestResult,
   ExecutionNodeCreatePayload,
+  ExecutionNodeDshEndpointInput,
   ExecutionNodeItem,
+  ExecutionNodeOpenCodeEndpointInput,
   ExecutionNodeStatus,
   ExecutionNodeStorageStrategy,
+  ExecutionNodeTestPayload,
   ExecutionNodeUpdatePayload,
 } from '@/types/executionNode'
 import ExecutionNodeDiagnostics from './ExecutionNodeDiagnostics.vue'
@@ -30,10 +34,17 @@ interface ExecutionNodeFormState {
   workspace_agent_url: string
   workspace_agent_token: string
   workspace_agent_timeout_seconds: number
+  opencode_enabled: boolean
   opencode_url: string
   opencode_username: string
   opencode_password: string
   clear_opencode_password: boolean
+  dsh_enabled: boolean
+  dsh_url: string
+  dsh_browser_token: string
+  dsh_browser_cookie: string
+  clear_dsh_browser_token: boolean
+  clear_dsh_browser_cookie: boolean
   max_workspaces: number
   max_concurrent_sessions: number
 }
@@ -70,16 +81,25 @@ function emptyForm(): ExecutionNodeFormState {
     workspace_agent_url: '',
     workspace_agent_token: '',
     workspace_agent_timeout_seconds: 300,
+    opencode_enabled: true,
     opencode_url: '',
     opencode_username: 'opencode',
     opencode_password: '',
     clear_opencode_password: false,
+    dsh_enabled: false,
+    dsh_url: '',
+    dsh_browser_token: '',
+    dsh_browser_cookie: '',
+    clear_dsh_browser_token: false,
+    clear_dsh_browser_cookie: false,
     max_workspaces: 50,
     max_concurrent_sessions: 10,
   }
 }
 
 function formFromNode(node: ExecutionNodeItem): ExecutionNodeFormState {
+  const opencode = node.agent_endpoints?.opencode
+  const dsh = node.agent_endpoints?.dsh
   return {
     node_id: node.node_id,
     display_name: node.display_name,
@@ -90,10 +110,17 @@ function formFromNode(node: ExecutionNodeItem): ExecutionNodeFormState {
     // Never backfill secrets: the server masked placeholder is only used as a placeholder.
     workspace_agent_token: '',
     workspace_agent_timeout_seconds: node.workspace_agent_timeout_seconds,
-    opencode_url: node.opencode_url,
-    opencode_username: node.opencode_username,
+    opencode_enabled: Boolean(opencode),
+    opencode_url: opencode?.url ?? '',
+    opencode_username: opencode?.username || 'opencode',
     opencode_password: '',
     clear_opencode_password: false,
+    dsh_enabled: Boolean(dsh),
+    dsh_url: dsh?.url ?? '',
+    dsh_browser_token: '',
+    dsh_browser_cookie: '',
+    clear_dsh_browser_token: false,
+    clear_dsh_browser_cookie: false,
     max_workspaces: node.max_workspaces,
     max_concurrent_sessions: node.max_concurrent_sessions,
   }
@@ -103,6 +130,10 @@ function clearSensitiveState() {
   form.workspace_agent_token = ''
   form.opencode_password = ''
   form.clear_opencode_password = false
+  form.dsh_browser_token = ''
+  form.dsh_browser_cookie = ''
+  form.clear_dsh_browser_token = false
+  form.clear_dsh_browser_cookie = false
   error.value = ''
   testError.value = ''
   testResult.value = null
@@ -130,7 +161,13 @@ const editingWorkspaceUsage = computed(() => {
 })
 const strategyLocked = computed(() => isEdit.value && editingWorkspaceUsage.value > 0)
 const agentTokenConfigured = computed(() => Boolean(props.node?.workspace_agent_token_configured))
-const opencodePasswordConfigured = computed(() => Boolean(props.node?.opencode_password_configured))
+const opencodeEndpoint = computed(() => props.node?.agent_endpoints?.opencode)
+const dshEndpoint = computed(() => props.node?.agent_endpoints?.dsh)
+const opencodeConfigured = computed(() => Boolean(opencodeEndpoint.value))
+const dshConfigured = computed(() => Boolean(dshEndpoint.value))
+const opencodePasswordConfigured = computed(() => Boolean(opencodeEndpoint.value?.has_password))
+const dshTokenConfigured = computed(() => Boolean(dshEndpoint.value?.has_browser_token))
+const dshCookieConfigured = computed(() => Boolean(dshEndpoint.value?.has_browser_cookie))
 const tokenRequired = computed(() => !isEdit.value || !agentTokenConfigured.value)
 
 const title = computed(() => t(isEdit.value ? 'ops_nodes.form.edit_title' : 'ops_nodes.form.create_title'))
@@ -152,7 +189,7 @@ const passwordPlaceholder = computed(() => {
   if (!isEdit.value) return t('ops_nodes.form.password_placeholder')
   if (opencodePasswordConfigured.value) {
     return t('ops_nodes.form.password_keep_placeholder', {
-      masked: props.node?.opencode_password_masked || SECRET_MASK,
+      masked: opencodeEndpoint.value?.password_masked || SECRET_MASK,
     })
   }
   return t('ops_nodes.form.password_not_configured_placeholder')
@@ -163,29 +200,118 @@ const passwordHint = computed(() => {
   return t(isEdit.value ? 'ops_nodes.form.password_keep_hint' : 'ops_nodes.form.password_create_hint')
 })
 
-function setClearPassword(value: boolean) {
+const dshTokenPlaceholder = computed(() => {
+  if (form.clear_dsh_browser_token) return t('ops_nodes.form.dsh_token_cleared_placeholder')
+  if (!isEdit.value) return t('ops_nodes.form.dsh_token_placeholder')
+  if (dshTokenConfigured.value) {
+    return t('ops_nodes.form.token_keep_placeholder', {
+      masked: dshEndpoint.value?.browser_token_masked || SECRET_MASK,
+    })
+  }
+  return t('ops_nodes.form.dsh_token_not_configured_placeholder')
+})
+
+const dshTokenHint = computed(() => {
+  if (form.clear_dsh_browser_token) return t('ops_nodes.form.clear_dsh_token_hint')
+  return t(isEdit.value ? 'ops_nodes.form.token_keep_hint' : 'ops_nodes.form.dsh_token_create_hint')
+})
+
+const dshCookiePlaceholder = computed(() => {
+  if (form.clear_dsh_browser_cookie) return t('ops_nodes.form.dsh_cookie_cleared_placeholder')
+  if (!isEdit.value) return t('ops_nodes.form.dsh_cookie_placeholder')
+  if (dshCookieConfigured.value) {
+    return t('ops_nodes.form.token_keep_placeholder', {
+      masked: dshEndpoint.value?.browser_cookie_masked || SECRET_MASK,
+    })
+  }
+  return t('ops_nodes.form.dsh_cookie_not_configured_placeholder')
+})
+
+const dshCookieHint = computed(() => {
+  if (form.clear_dsh_browser_cookie) return t('ops_nodes.form.clear_dsh_cookie_hint')
+  return t(isEdit.value ? 'ops_nodes.form.token_keep_hint' : 'ops_nodes.form.dsh_cookie_create_hint')
+})
+
+function setClearOpencodePassword(value: boolean) {
   form.clear_opencode_password = value
   if (value) form.opencode_password = ''
 }
 
-function buildTestPayload(): ExecutionNodeConnectionTestPayload {
-  const node = props.node
-  const payload: ExecutionNodeConnectionTestPayload = {
+function setClearDshToken(value: boolean) {
+  form.clear_dsh_browser_token = value
+  if (value) form.dsh_browser_token = ''
+}
+
+function setClearDshCookie(value: boolean) {
+  form.clear_dsh_browser_cookie = value
+  if (value) form.dsh_browser_cookie = ''
+}
+
+function buildAgentEndpoints(): ExecutionNodeAgentEndpointsInput {
+  const endpoints: ExecutionNodeAgentEndpointsInput = {}
+  if (form.opencode_enabled) {
+    const opencode: ExecutionNodeOpenCodeEndpointInput = {
+      enabled: true,
+      url: form.opencode_url.trim(),
+      username: form.opencode_username.trim(),
+    }
+    if (form.clear_opencode_password) opencode.clear_password = true
+    else if (form.opencode_password) opencode.password = form.opencode_password
+    endpoints.opencode = opencode
+  }
+  if (form.dsh_enabled) {
+    const dsh: ExecutionNodeDshEndpointInput = {
+      enabled: true,
+      url: form.dsh_url.trim(),
+    }
+    if (form.clear_dsh_browser_token) dsh.clear_browser_token = true
+    else if (form.dsh_browser_token) dsh.browser_token = form.dsh_browser_token
+    if (form.clear_dsh_browser_cookie) dsh.clear_browser_cookie = true
+    else if (form.dsh_browser_cookie) dsh.browser_cookie = form.dsh_browser_cookie
+    endpoints.dsh = dsh
+  }
+  return endpoints
+}
+
+const diagnosticEndpoints = computed<ExecutionNodeAgentEndpoints>(() => {
+  const endpoints: ExecutionNodeAgentEndpoints = {}
+  if (form.opencode_enabled) {
+    const hasExistingPassword = Boolean(opencodeEndpoint.value?.has_password) && !form.clear_opencode_password
+    endpoints.opencode = {
+      url: form.opencode_url.trim(),
+      username: form.opencode_username.trim() || 'opencode',
+      has_password: Boolean(form.opencode_password) || hasExistingPassword,
+      password_masked: opencodeEndpoint.value?.password_masked || (form.opencode_password ? SECRET_MASK : ''),
+      address_generation: opencodeEndpoint.value?.address_generation ?? 1,
+    }
+  }
+  if (form.dsh_enabled) {
+    endpoints.dsh = {
+      url: form.dsh_url.trim(),
+      has_browser_token: Boolean(form.dsh_browser_token)
+        || (Boolean(dshEndpoint.value?.has_browser_token) && !form.clear_dsh_browser_token),
+      browser_token_masked: dshEndpoint.value?.browser_token_masked
+        || (form.dsh_browser_token ? SECRET_MASK : ''),
+      has_browser_cookie: Boolean(form.dsh_browser_cookie)
+        || (Boolean(dshEndpoint.value?.has_browser_cookie) && !form.clear_dsh_browser_cookie),
+      browser_cookie_masked: dshEndpoint.value?.browser_cookie_masked
+        || (form.dsh_browser_cookie ? SECRET_MASK : ''),
+      address_generation: dshEndpoint.value?.address_generation ?? 1,
+    }
+  }
+  return endpoints
+})
+
+function buildTestPayload(): ExecutionNodeTestPayload {
+  const payload: ExecutionNodeTestPayload = {
     node_id: form.node_id.trim(),
     storage_strategy: form.storage_strategy,
     workspace_agent_url: form.workspace_agent_url.trim(),
     workspace_agent_timeout_seconds: Number(form.workspace_agent_timeout_seconds),
-    opencode_url: form.opencode_url.trim(),
-    opencode_username: form.opencode_username.trim(),
+    agent_endpoints: buildAgentEndpoints(),
   }
-  if (node) payload.existing_node_id = node.node_id
+  if (props.node) payload.existing_node_id = props.node.node_id
   if (form.workspace_agent_token) payload.workspace_agent_token = form.workspace_agent_token
-  if (node) {
-    payload.clear_opencode_password = form.clear_opencode_password
-    if (!form.clear_opencode_password && form.opencode_password) payload.opencode_password = form.opencode_password
-  } else if (form.opencode_password) {
-    payload.opencode_password = form.opencode_password
-  }
   return payload
 }
 
@@ -237,12 +363,26 @@ function validateForm(): string {
   if (tokenRequired.value && !form.workspace_agent_token.trim()) return t('ops_nodes.form.token_required')
   const tokenIssue = secretIssue(form.workspace_agent_token)
   if (tokenIssue) return tokenIssue
-  if (!isValidHttpUrl(form.opencode_url)) return t('ops_nodes.form.invalid_opencode_url')
-  const username = form.opencode_username.trim()
-  if (!username || username.length > 120) return t('ops_nodes.form.opencode_username_required')
-  if (!form.clear_opencode_password) {
-    const passwordIssue = secretIssue(form.opencode_password)
-    if (passwordIssue) return passwordIssue
+  if (!form.opencode_enabled && !form.dsh_enabled) return t('ops_nodes.form.agent_backend_required')
+  if (form.opencode_enabled) {
+    if (!isValidHttpUrl(form.opencode_url)) return t('ops_nodes.form.invalid_opencode_url')
+    const username = form.opencode_username.trim()
+    if (!username || username.length > 120) return t('ops_nodes.form.opencode_username_required')
+    if (!form.clear_opencode_password) {
+      const passwordIssue = secretIssue(form.opencode_password)
+      if (passwordIssue) return passwordIssue
+    }
+  }
+  if (form.dsh_enabled) {
+    if (!isValidHttpUrl(form.dsh_url)) return t('ops_nodes.form.invalid_dsh_url')
+    if (!form.clear_dsh_browser_token) {
+      const tokenIssueValue = secretIssue(form.dsh_browser_token)
+      if (tokenIssueValue) return tokenIssueValue
+    }
+    if (!form.clear_dsh_browser_cookie) {
+      const cookieIssue = secretIssue(form.dsh_browser_cookie)
+      if (cookieIssue) return cookieIssue
+    }
   }
   if (isEdit.value && strategyLocked.value && props.node && form.storage_strategy !== props.node.storage_strategy) {
     return t('ops_nodes.form.storage_strategy_locked')
@@ -290,6 +430,7 @@ async function submit() {
   const node = props.node
   saving.value = true
   try {
+    const agentEndpoints = buildAgentEndpoints()
     let saved: ExecutionNodeItem
     if (node) {
       const payload: ExecutionNodeUpdatePayload = {
@@ -299,16 +440,13 @@ async function submit() {
         storage_strategy: form.storage_strategy,
         workspace_agent_url: form.workspace_agent_url.trim(),
         workspace_agent_timeout_seconds: Number(form.workspace_agent_timeout_seconds),
-        opencode_url: form.opencode_url.trim(),
-        opencode_username: form.opencode_username.trim(),
+        agent_endpoints: agentEndpoints,
         max_workspaces: Number(form.max_workspaces),
         max_concurrent_sessions: Number(form.max_concurrent_sessions),
         revision: node.revision,
       }
       // Blank credentials keep the stored ciphertext; never send the masked placeholder.
       if (form.workspace_agent_token) payload.workspace_agent_token = form.workspace_agent_token
-      if (form.clear_opencode_password) payload.clear_opencode_password = true
-      else if (form.opencode_password) payload.opencode_password = form.opencode_password
       saved = await updateExecutionNode(node.node_id, payload)
     } else {
       const payload: ExecutionNodeCreatePayload = {
@@ -320,9 +458,7 @@ async function submit() {
         workspace_agent_url: form.workspace_agent_url.trim(),
         workspace_agent_token: form.workspace_agent_token,
         workspace_agent_timeout_seconds: Number(form.workspace_agent_timeout_seconds),
-        opencode_url: form.opencode_url.trim(),
-        opencode_username: form.opencode_username.trim(),
-        opencode_password: form.opencode_password,
+        agent_endpoints: agentEndpoints,
         max_workspaces: Number(form.max_workspaces),
         max_concurrent_sessions: Number(form.max_concurrent_sessions),
       }
@@ -332,6 +468,10 @@ async function submit() {
     form.workspace_agent_token = ''
     form.opencode_password = ''
     form.clear_opencode_password = false
+    form.dsh_browser_token = ''
+    form.dsh_browser_cookie = ''
+    form.clear_dsh_browser_token = false
+    form.clear_dsh_browser_cookie = false
     testResult.value = null
     testedSignature.value = ''
     emit('saved', saved)
@@ -558,58 +698,187 @@ onBeforeUnmount(() => {
         </fieldset>
 
         <fieldset class="node-form-section" :disabled="busy">
-          <legend>{{ $t('ops_nodes.form.sections.opencode') }}</legend>
-          <div class="mgmt-form-grid">
-            <div class="mgmt-field">
-              <label for="node-form-opencode-url">{{ $t('ops_nodes.form.opencode_url') }}</label>
+          <legend>{{ $t('ops_nodes.form.sections.agent_backends') }}</legend>
+          <p class="field-hint agent-backend-intro">{{ $t('ops_nodes.form.agent_backend_intro') }}</p>
+
+          <div
+            class="agent-backend-card"
+            :class="{ 'is-enabled': form.opencode_enabled }"
+            data-backend-card="opencode"
+          >
+            <label class="agent-backend-head" for="node-form-opencode-enabled">
               <input
-                id="node-form-opencode-url"
-                v-model="form.opencode_url"
-                data-field="opencode_url"
-                class="mgmt-input"
-                type="url"
-                autocomplete="off"
-                spellcheck="false"
-                :placeholder="$t('ops_nodes.form.opencode_url_placeholder')"
+                id="node-form-opencode-enabled"
+                v-model="form.opencode_enabled"
+                data-field="opencode_enabled"
+                class="agent-backend-check"
+                type="checkbox"
+                :disabled="busy"
               />
-            </div>
-            <div class="mgmt-field">
-              <label for="node-form-opencode-username">{{ $t('ops_nodes.form.opencode_username') }}</label>
-              <input
-                id="node-form-opencode-username"
-                v-model="form.opencode_username"
-                data-field="opencode_username"
-                class="mgmt-input"
-                type="text"
-                maxlength="120"
-                autocomplete="off"
-                :placeholder="$t('ops_nodes.form.opencode_username_placeholder')"
-              />
-            </div>
-            <div class="mgmt-field full">
-              <label for="node-form-opencode-password">{{ $t('ops_nodes.form.opencode_password') }}</label>
-              <input
-                id="node-form-opencode-password"
-                v-model="form.opencode_password"
-                data-field="opencode_password"
-                class="mgmt-input"
-                type="password"
-                autocomplete="new-password"
-                :disabled="form.clear_opencode_password"
-                :placeholder="passwordPlaceholder"
-              />
-              <span class="field-hint">{{ passwordHint }}</span>
-              <div v-if="isEdit" class="clear-password-row">
-                <ToggleSwitch
-                  :model-value="form.clear_opencode_password"
-                  :disabled="busy"
-                  data-field="clear_opencode_password"
-                  :aria-label="$t('ops_nodes.form.clear_opencode_password')"
-                  @update:model-value="setClearPassword"
+              <span class="agent-backend-copy">
+                <strong>{{ $t('ops_nodes.form.opencode_card_title') }}</strong>
+                <span>{{ $t('ops_nodes.form.opencode_card_desc') }}</span>
+              </span>
+            </label>
+            <div
+              v-if="form.opencode_enabled"
+              class="agent-backend-fields mgmt-form-grid"
+              data-backend-fields="opencode"
+            >
+              <div class="mgmt-field">
+                <label for="node-form-opencode-url">{{ $t('ops_nodes.form.opencode_url') }}</label>
+                <input
+                  id="node-form-opencode-url"
+                  v-model="form.opencode_url"
+                  data-field="opencode_url"
+                  class="mgmt-input"
+                  type="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  :placeholder="$t('ops_nodes.form.opencode_url_placeholder')"
                 />
-                <div class="clear-password-copy">
-                  <span class="clear-password-label">{{ $t('ops_nodes.form.clear_opencode_password') }}</span>
-                  <span class="field-hint">{{ $t('ops_nodes.form.clear_opencode_aria_hint') }}</span>
+              </div>
+              <div class="mgmt-field">
+                <label for="node-form-opencode-username">{{ $t('ops_nodes.form.opencode_username') }}</label>
+                <input
+                  id="node-form-opencode-username"
+                  v-model="form.opencode_username"
+                  data-field="opencode_username"
+                  class="mgmt-input"
+                  type="text"
+                  maxlength="120"
+                  autocomplete="off"
+                  :placeholder="$t('ops_nodes.form.opencode_username_placeholder')"
+                />
+              </div>
+              <div class="mgmt-field full">
+                <label for="node-form-opencode-password">{{ $t('ops_nodes.form.opencode_password') }}</label>
+                <input
+                  id="node-form-opencode-password"
+                  v-model="form.opencode_password"
+                  data-field="opencode_password"
+                  class="mgmt-input"
+                  type="password"
+                  autocomplete="new-password"
+                  :disabled="form.clear_opencode_password"
+                  :placeholder="passwordPlaceholder"
+                />
+                <span class="field-hint">{{ passwordHint }}</span>
+                <div
+                  v-if="isEdit && opencodeConfigured"
+                  class="clear-password-row"
+                  data-field="clear_opencode_password"
+                >
+                  <ToggleSwitch
+                    :model-value="form.clear_opencode_password"
+                    :disabled="busy"
+                    :aria-label="$t('ops_nodes.form.clear_opencode_password')"
+                    @update:model-value="setClearOpencodePassword"
+                  />
+                  <div class="clear-password-copy">
+                    <span class="clear-password-label">{{ $t('ops_nodes.form.clear_opencode_password') }}</span>
+                    <span class="field-hint">{{ $t('ops_nodes.form.clear_opencode_aria_hint') }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div
+            class="agent-backend-card"
+            :class="{ 'is-enabled': form.dsh_enabled }"
+            data-backend-card="dsh"
+          >
+            <label class="agent-backend-head" for="node-form-dsh-enabled">
+              <input
+                id="node-form-dsh-enabled"
+                v-model="form.dsh_enabled"
+                data-field="dsh_enabled"
+                class="agent-backend-check"
+                type="checkbox"
+                :disabled="busy"
+              />
+              <span class="agent-backend-copy">
+                <strong>{{ $t('ops_nodes.form.dsh_card_title') }}</strong>
+                <span>{{ $t('ops_nodes.form.dsh_card_desc') }}</span>
+              </span>
+            </label>
+            <div
+              v-if="form.dsh_enabled"
+              class="agent-backend-fields mgmt-form-grid"
+              data-backend-fields="dsh"
+            >
+              <div class="mgmt-field full">
+                <label for="node-form-dsh-url">{{ $t('ops_nodes.form.dsh_url') }}</label>
+                <input
+                  id="node-form-dsh-url"
+                  v-model="form.dsh_url"
+                  data-field="dsh_url"
+                  class="mgmt-input"
+                  type="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  :placeholder="$t('ops_nodes.form.dsh_url_placeholder')"
+                />
+              </div>
+              <div class="mgmt-field full">
+                <label for="node-form-dsh-token">{{ $t('ops_nodes.form.dsh_browser_token') }}</label>
+                <input
+                  id="node-form-dsh-token"
+                  v-model="form.dsh_browser_token"
+                  data-field="dsh_browser_token"
+                  class="mgmt-input"
+                  type="password"
+                  autocomplete="new-password"
+                  :disabled="form.clear_dsh_browser_token"
+                  :placeholder="dshTokenPlaceholder"
+                />
+                <span class="field-hint">{{ dshTokenHint }}</span>
+                <div
+                  v-if="isEdit && dshConfigured"
+                  class="clear-password-row"
+                  data-field="clear_dsh_browser_token"
+                >
+                  <ToggleSwitch
+                    :model-value="form.clear_dsh_browser_token"
+                    :disabled="busy"
+                    :aria-label="$t('ops_nodes.form.clear_dsh_browser_token')"
+                    @update:model-value="setClearDshToken"
+                  />
+                  <div class="clear-password-copy">
+                    <span class="clear-password-label">{{ $t('ops_nodes.form.clear_dsh_browser_token') }}</span>
+                    <span class="field-hint">{{ $t('ops_nodes.form.clear_dsh_token_aria_hint') }}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mgmt-field full">
+                <label for="node-form-dsh-cookie">{{ $t('ops_nodes.form.dsh_browser_cookie') }}</label>
+                <input
+                  id="node-form-dsh-cookie"
+                  v-model="form.dsh_browser_cookie"
+                  data-field="dsh_browser_cookie"
+                  class="mgmt-input"
+                  type="password"
+                  autocomplete="new-password"
+                  :disabled="form.clear_dsh_browser_cookie"
+                  :placeholder="dshCookiePlaceholder"
+                />
+                <span class="field-hint">{{ dshCookieHint }}</span>
+                <div
+                  v-if="isEdit && dshConfigured"
+                  class="clear-password-row"
+                  data-field="clear_dsh_browser_cookie"
+                >
+                  <ToggleSwitch
+                    :model-value="form.clear_dsh_browser_cookie"
+                    :disabled="busy"
+                    :aria-label="$t('ops_nodes.form.clear_dsh_browser_cookie')"
+                    @update:model-value="setClearDshCookie"
+                  />
+                  <div class="clear-password-copy">
+                    <span class="clear-password-label">{{ $t('ops_nodes.form.clear_dsh_browser_cookie') }}</span>
+                    <span class="field-hint">{{ $t('ops_nodes.form.clear_dsh_cookie_aria_hint') }}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -638,7 +907,7 @@ onBeforeUnmount(() => {
           <div v-if="testResult" class="test-result" data-test-result>
             <ExecutionNodeDiagnostics
               :result="testResult"
-              :username="form.opencode_username"
+              :endpoints="diagnosticEndpoints"
               :closable="false"
             />
             <p v-if="testStale" class="test-stale" data-testid="test-stale" role="status">

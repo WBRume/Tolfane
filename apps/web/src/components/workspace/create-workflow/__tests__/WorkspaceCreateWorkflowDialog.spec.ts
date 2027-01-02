@@ -19,7 +19,18 @@ vi.mock('@/services/managementApi', () => ({
 }))
 vi.mock('@/stores/systemConfig', () => ({ useSystemConfigStore: () => mocks.config }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string) => (
+      key === 'ops_nodes.agent_backends.opencode'
+        ? 'OpenCode'
+        : key === 'ops_nodes.agent_backends.dsh'
+          ? 'DSH'
+          : key
+    ),
+    te: () => true,
+  }),
+}))
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn(), success: vi.fn() } }))
 
 const path = '/data/workspaces/Script workspace-20261206-2'
@@ -33,7 +44,10 @@ function makeNode(overrides: Partial<WorkspaceExecutionNodeItem> = {}): Workspac
     status: 'enabled',
     health_status: 'healthy',
     workspace_agent_ok: true,
-    opencode_ok: true,
+    supported_backends: ['opencode'],
+    agents: {
+      opencode: { ok: true, error_code: null },
+    },
     workspace_count: 4,
     pending_workspace_count: 1,
     max_workspaces: 50,
@@ -210,7 +224,16 @@ describe('WorkspaceCreateWorkflowDialog', () => {
   it('defaults to auto and forwards a manually chosen target_node_id to preflight and creation', async () => {
     useNodes([
       makeNode({ node_id: 'node-a', display_name: '上海节点' }),
-      makeNode({ node_id: 'node-b', display_name: '北京节点', workspace_count: 8, active_sessions: 4, heat_score: 48, heat_level: 'medium' }),
+      makeNode({
+        node_id: 'node-b',
+        display_name: '北京节点',
+        supported_backends: ['opencode', 'dsh'],
+        agents: { opencode: { ok: true, error_code: null }, dsh: { ok: true, error_code: null } },
+        workspace_count: 8,
+        active_sessions: 4,
+        heat_score: 48,
+        heat_level: 'medium',
+      }),
     ])
     const wrapper = mountDialog()
     await flushPromises()
@@ -218,6 +241,11 @@ describe('WorkspaceCreateWorkflowDialog', () => {
     expect(wrapper.get('[data-node-trigger]').text()).toContain('workspace_create.node_selector.auto')
     expect(wrapper.get('[data-node-trigger]').text()).toContain('workspace_create.node_selector.auto_hint')
     expect(wrapper.get('[data-node-trigger]').text()).toContain('2 / 2')
+
+    await wrapper.get('[data-node-trigger]').trigger('click')
+    expect(wrapper.get('.node-option[data-node-id="node-a"] [data-engines]').text()).toBe('OpenCode')
+    expect(wrapper.get('.node-option[data-node-id="node-b"] [data-engines]').text()).toBe('OpenCode / DSH')
+    await wrapper.get('[data-node-trigger]').trigger('click')
 
     await fillAndWaitPreflight(wrapper)
     expect(mocks.post).toHaveBeenCalledWith('/workspaces/preflight', { name: 'Script workspace' }, expect.anything())
@@ -268,6 +296,11 @@ describe('WorkspaceCreateWorkflowDialog', () => {
         node_id: 'node-full', display_name: '满配额节点', workspace_count: 50, pending_workspace_count: 0,
         selectable: false, disabled_reason_code: 'NODE_WORKSPACE_QUOTA_EXCEEDED',
       }),
+      makeNode({
+        node_id: 'node-no-agent', display_name: '缺引擎节点',
+        supported_backends: ['dsh'], agents: { dsh: { ok: true, error_code: null } },
+        selectable: false, disabled_reason_code: 'NODE_AGENT_UNCONFIGURED',
+      }),
     ])
     const wrapper = mountDialog()
     await flushPromises()
@@ -280,6 +313,7 @@ describe('WorkspaceCreateWorkflowDialog', () => {
       ['node-disabled', 'NODE_DISABLED'],
       ['node-offline', 'NODE_UNHEALTHY'],
       ['node-full', 'NODE_WORKSPACE_QUOTA_EXCEEDED'],
+      ['node-no-agent', 'NODE_AGENT_UNCONFIGURED'],
     ] as const
     for (const [nodeId, code] of expected) {
       const option = wrapper.get(`.node-option[data-node-id="${nodeId}"]`)

@@ -198,15 +198,13 @@ class ExecutionNodeConfig:
     workspace_agent_url: str
     workspace_agent_token: str = field(repr=False)
     workspace_agent_timeout_seconds: float
-    opencode_url: str
-    opencode_username: str
-    opencode_password: str = field(repr=False)
     max_workspaces: int
     max_concurrent_sessions: int
     data_root: str | None
     path_style: str | None
-    address_generation: int
     revision: int
+    agent_endpoints: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    agent_address_generations: dict[str, int] = field(default_factory=dict)
     updated_by: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -220,6 +218,33 @@ class ExecutionNodeConfig:
             "data_root": self.data_root,
             "path_style": self.path_style,
         }
+
+    def configured_backends(self) -> tuple[str, ...]:
+        from app.workspace_node.agent_endpoints import supported_node_agent_names
+
+        return tuple(name for name in supported_node_agent_names() if name in (self.agent_endpoints or {}))
+
+    def has_agent(self, backend: str) -> bool:
+        return backend in (self.agent_endpoints or {})
+
+    def agent_endpoint(self, backend: str) -> dict[str, str] | None:
+        endpoint = (self.agent_endpoints or {}).get(backend)
+        return dict(endpoint) if isinstance(endpoint, dict) else None
+
+    def agent_adapter_kwargs(self, backend: str) -> dict[str, Any] | None:
+        from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+
+        endpoint = self.agent_endpoint(backend)
+        spec = NODE_AGENT_SPECS.get(backend)
+        if endpoint is None or spec is None:
+            return None
+        return spec.to_adapter_kwargs(endpoint)
+
+    def agent_generation(self, backend: str) -> int:
+        value = (self.agent_address_generations or {}).get(backend)
+        if value is None:
+            return 1 if self.has_agent(backend) else 0
+        return int(value)
 
 
 def _config_from_row(row: ExecutionNode) -> ExecutionNodeConfig:
@@ -238,28 +263,29 @@ def _config_from_row(row: ExecutionNode) -> ExecutionNodeConfig:
             label="执行节点代理令牌",
         ),
         "workspace_agent_timeout_seconds": validate_timeout(row.workspace_agent_timeout_seconds),
-        "opencode_url": validate_http_url(row.opencode_url, "OpenCode 服务地址"),
-        "opencode_username": validate_text(
-            row.opencode_username or "opencode",
-            label="OpenCode 用户名",
-            max_length=120,
-            required=True,
-        ),
-        "opencode_password": validate_secret_input(
-            decrypt_secret(row.opencode_password_encrypted or ""),
-            required=False,
-            label="OpenCode 密码",
-        ),
         "max_workspaces": validate_positive_int(row.max_workspaces, label="最大工作区数"),
         "max_concurrent_sessions": validate_positive_int(row.max_concurrent_sessions, label="最大并发会话数"),
         "data_root": validate_optional_text(row.data_root, label="数据根目录", max_length=500),
         "path_style": validate_optional_choice(row.path_style, PATH_STYLES, label="路径风格"),
-        "address_generation": validate_positive_int(row.address_generation, label="地址代次"),
         "revision": validate_positive_int(row.revision, label="配置版本"),
         "updated_by": row.updated_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
+    from app.workspace_node.agent_endpoints import (
+        decrypt_agent_endpoints,
+        validate_and_merge_agent_endpoints,
+    )
+
+    endpoints = validate_and_merge_agent_endpoints(
+        decrypt_agent_endpoints(row.agent_endpoints_encrypted or ""),
+    )
+    raw_generations = row.agent_address_generations if isinstance(row.agent_address_generations, dict) else {}
+    generations: dict[str, int] = {}
+    for name in endpoints:
+        generations[name] = validate_positive_int(raw_generations.get(name) or 1, label="地址代次")
+    identity["agent_endpoints"] = endpoints
+    identity["agent_address_generations"] = generations
     return ExecutionNodeConfig(**identity)
 
 
@@ -358,19 +384,48 @@ class ExecutionNodeRegistry:
         )
         url = validate_http_url(url_raw, "WORKSPACE_AGENT_URL")
         token = validate_secret_input(token_raw, required=True, label="WORKSPACE_AGENT_TOKEN")
-        opencode_url = validate_http_url(str(settings.OPENCODE_SERVER_URL or "").strip(), "OPENCODE_SERVER_URL")
-        username = validate_text(
-            settings.OPENCODE_SERVER_USERNAME or "opencode",
-            label="OPENCODE_SERVER_USERNAME",
-            max_length=120,
-            required=True,
+        endpoints: dict[str, dict[str, str]] = {}
+        opencode_url_raw = str(settings.OPENCODE_SERVER_URL or "").strip()
+        if opencode_url_raw:
+            opencode_url = validate_http_url(opencode_url_raw, "OPENCODE_SERVER_URL")
+            username = validate_text(
+                settings.OPENCODE_SERVER_USERNAME or "opencode",
+                label="OPENCODE_SERVER_USERNAME",
+                max_length=120,
+                required=True,
+            )
+            password = validate_secret_input(
+                settings.OPENCODE_SERVER_PASSWORD or "",
+                required=False,
+                label="OPENCODE_SERVER_PASSWORD",
+            )
+            endpoints["opencode"] = {"url": opencode_url, "username": username, "password": password}
+        dsh_url_raw = str(settings.DSH_SERVER_URL or "").strip()
+        if dsh_url_raw:
+            dsh_url = validate_http_url(dsh_url_raw, "DSH_SERVER_URL")
+            browser_token = validate_secret_input(
+                getattr(settings, "DSH_BROWSER_TOKEN", "") or "",
+                required=False,
+                label="DSH_BROWSER_TOKEN",
+            )
+            browser_cookie = validate_secret_input(
+                getattr(settings, "DSH_BROWSER_COOKIE", "") or "",
+                required=False,
+                label="DSH_BROWSER_COOKIE",
+            )
+            endpoints["dsh"] = {
+                "url": dsh_url,
+                "browser_token": browser_token,
+                "browser_cookie": browser_cookie,
+            }
+        from app.workspace_node.agent_endpoints import (
+            encrypt_agent_endpoints,
+            validate_and_merge_agent_endpoints,
         )
-        password = validate_secret_input(
-            settings.OPENCODE_SERVER_PASSWORD or "",
-            required=False,
-            label="OPENCODE_SERVER_PASSWORD",
-        )
+
+        endpoints = validate_and_merge_agent_endpoints(endpoints)
         timeout = validate_timeout(settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)
+        generations = dict.fromkeys(endpoints, 1)
         row = ExecutionNode(
             id=str(uuid.uuid4()),
             node_id=node_id,
@@ -381,14 +436,12 @@ class ExecutionNodeRegistry:
             workspace_agent_url=url,
             workspace_agent_token_encrypted=encrypt_secret(token),
             workspace_agent_timeout_seconds=timeout,
-            opencode_url=opencode_url,
-            opencode_username=username,
-            opencode_password_encrypted=encrypt_secret(password),
+            agent_endpoints_encrypted=encrypt_agent_endpoints(endpoints),
+            agent_address_generations=generations,
             max_workspaces=50,
             max_concurrent_sessions=10,
             data_root=None,
             path_style=None,
-            address_generation=1,
             revision=1,
         )
         db.add(row)

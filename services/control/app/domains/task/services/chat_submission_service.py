@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from app.agents.service_binding import (
     EXECUTION_NODE_DISABLED,
     EXECUTION_NODE_DISABLED_MESSAGE,
-    opencode_node_disabled,
+    agent_node_disabled,
 )
 from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
@@ -190,7 +190,7 @@ def _require_new_session_allowed_sync(db, task_id):
     task = db.get(Task, task_id)
     if task is None:
         raise SubmissionError("Task not found", "TASK_NOT_FOUND", 404)
-    if opencode_node_disabled(db, task=task):
+    if agent_node_disabled(db, task=task):
         raise SubmissionError(EXECUTION_NODE_DISABLED_MESSAGE, EXECUTION_NODE_DISABLED, 409)
 
 
@@ -213,7 +213,7 @@ def _accept_sync(
     if previous is not None:
         return previous
     task = db.get(Task, task_id)
-    if opencode_node_disabled(db, task=task):
+    if agent_node_disabled(db, task=task):
         raise SubmissionError(EXECUTION_NODE_DISABLED_MESSAGE, EXECUTION_NODE_DISABLED, 409)
     from app.domains.task.services.repository_updates.storage import require_available
 

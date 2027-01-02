@@ -244,6 +244,8 @@ def draft(db, feature, values, revision, reset=False):
 
 
 def _agent_address_generations(db, resolved, next_revision, reset):
+    from app.workspace_node.agent_endpoints import supported_node_agent_names
+
     row = db.get(FeatureConfig, "agent")
     generations = dict(row.agent_address_generations or {}) if row else {}
     try:
@@ -252,8 +254,8 @@ def _agent_address_generations(db, resolved, next_revision, reset):
         if not reset:
             raise
         # A reset can recover unreadable saved credentials and addresses.
-        previous = {"opencode_url": "", "dsh_url": ""}
-    for name in ("opencode", "dsh"):
+        previous = {f"{name}_url": "" for name in supported_node_agent_names()}
+    for name in supported_node_agent_names():
         key = f"{name}_url"
         if previous[key].rstrip("/") != resolved[key].rstrip("/"):
             generations[name] = next_revision
@@ -261,15 +263,17 @@ def _agent_address_generations(db, resolved, next_revision, reset):
 
 
 def agent_address_probe_draft(db, values, revision, reset):
+    from app.workspace_node.agent_endpoints import is_node_hosted_agent
+
     resolved, _ = draft(db, "agent", values, revision, reset)
     generations = _agent_address_generations(db, resolved, revision + 1, reset)
     from app.workspace_node.registry import registry as execution_node_registry
 
-    managed_opencode = execution_node_registry.has_nodes()
+    managed = execution_node_registry.has_nodes()
     return [
         {**resolved, "backend": backend}
         for backend, generation in generations.items()
-        if generation == revision + 1 and not (managed_opencode and backend == "opencode")
+        if generation == revision + 1 and not (managed and is_node_hosted_agent(backend))
     ]
 
 

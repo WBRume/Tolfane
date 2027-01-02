@@ -34,14 +34,14 @@ def _register_storage_node(node_id="storage-node"):
             workspace_agent_url=f"http://{node_id}.test:7000",
             workspace_agent_token="token",
             workspace_agent_timeout_seconds=30.0,
-            opencode_url=f"http://{node_id}.test:4097",
-            opencode_username="opencode",
-            opencode_password="",
+            agent_endpoints={
+                "opencode": {"url": f"http://{node_id}.test:4097", "username": "opencode", "password": ""}
+            },
             max_workspaces=10,
             max_concurrent_sessions=4,
             data_root=f"/srv/{node_id}",
             path_style="posix",
-            address_generation=1,
+            agent_address_generations={"opencode": 1},
             revision=1,
         )
     )

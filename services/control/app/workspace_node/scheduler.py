@@ -12,6 +12,7 @@ from app.domains.system_config.models.execution_node import ExecutionNode
 from app.domains.task.models.deletion import TaskDeletionCleanup
 from app.domains.task.models.task import Task
 from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
+from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
 from app.workspace_node.health import NodeHealthSnapshot, capacity_disk_used_ratio, health_monitor, unknown_snapshot
 from app.workspace_node.registry import ExecutionNodeConfig, ExecutionNodeError, registry
 
@@ -123,12 +124,37 @@ def _health_status(health) -> str:
     return str(getattr(health, "health_status", "unknown"))
 
 
-def evaluate_node_selectability(node, usage, health) -> tuple[bool, str | None]:
+def _healthy_for_backend(health, backend: str) -> bool:
+    if hasattr(health, "is_healthy_for"):
+        return bool(health.is_healthy_for(backend))
+    if isinstance(health, dict):
+        if not health.get("workspace_agent_ok"):
+            return False
+        agents = health.get("agents") if isinstance(health.get("agents"), dict) else {}
+        status = agents.get(backend)
+        if isinstance(status, dict):
+            return bool(status.get("ok"))
+        return bool(status)
+    return False
+
+
+def evaluate_node_selectability(
+    node,
+    usage,
+    health,
+    *,
+    required_backend: str | None = None,
+) -> tuple[bool, str | None]:
     if getattr(node, "status", None) == "disabled":
         return False, "NODE_DISABLED"
     if getattr(node, "status", None) == "draining":
         return False, "NODE_DRAINING"
-    if _health_status(health) != "healthy":
+    if required_backend in NODE_AGENT_SPECS:
+        if not node.has_agent(required_backend):
+            return False, "NODE_AGENT_UNCONFIGURED"
+        if not _healthy_for_backend(health, required_backend):
+            return False, "NODE_UNHEALTHY"
+    elif _health_status(health) != "healthy":
         return False, "NODE_UNHEALTHY"
     used = int(usage.get("workspace_count", 0)) + int(usage.get("pending_workspace_count", 0))
     if used >= int(node.max_workspaces):
@@ -141,6 +167,7 @@ def _selection_error(reason: str | None, node_id: str) -> ExecutionNodeError:
         "NODE_DISABLED": (409, "执行节点已禁用，不能承接新工作区。"),
         "NODE_DRAINING": (409, "执行节点正在排空，暂不接受新工作区。"),
         "NODE_UNHEALTHY": (503, "执行节点当前不健康，暂不可用。"),
+        "NODE_AGENT_UNCONFIGURED": (409, "执行节点未配置所需的 Agent 引擎，不能承接新工作区。"),
         "NODE_WORKSPACE_QUOTA_EXCEEDED": (409, "执行节点工作区配额已满。"),
     }
     status_code, message = mapping.get(reason or "", (409, "执行节点不可用。"))
@@ -182,28 +209,42 @@ def selection_score(
     return 0.45 * workspace_remaining + 0.35 * session_remaining + 0.20 * disk_available
 
 
-def _select_explicit_node(db, node_id: str, health_snapshots) -> ExecutionNodeConfig:
+def _select_explicit_node(db, node_id: str, health_snapshots, *, required_backend=None) -> ExecutionNodeConfig:
     node = registry.get(node_id)
     if node is None:
         raise ExecutionNodeError("执行节点不存在。", status_code=404, code="EXECUTION_NODE_NOT_FOUND")
     usage = node_usage_counts(db, [node.node_id])[node.node_id]
     health = _resolve_snapshot(node.node_id, health_snapshots)
-    selectable, reason = evaluate_node_selectability(node, usage, health)
+    selectable, reason = evaluate_node_selectability(node, usage, health, required_backend=required_backend)
     if not selectable:
         raise _selection_error(reason, node.node_id)
     return node
 
 
-def _select_automatic_node(db, health_snapshots) -> ExecutionNodeConfig:
+def _select_automatic_node(db, health_snapshots, *, required_backend=None) -> ExecutionNodeConfig:
     nodes = registry.list_all()
     if not nodes:
         raise ExecutionNodeError("系统中没有已注册的执行节点。", status_code=503, code="NO_EXECUTION_NODES")
     enabled = [node for node in nodes if node.status == "enabled"]
     if not enabled:
         raise ExecutionNodeError("没有已启用的执行节点。", status_code=503, code="NO_ENABLED_EXECUTION_NODES")
-    healthy = [
-        node for node in enabled if _health_status(_resolve_snapshot(node.node_id, health_snapshots)) == "healthy"
-    ]
+    if required_backend in NODE_AGENT_SPECS:
+        configured = [node for node in enabled if node.has_agent(required_backend)]
+        if not configured:
+            raise ExecutionNodeError(
+                "没有已配置当前 Agent 引擎的执行节点。",
+                status_code=503,
+                code="NODE_AGENT_UNCONFIGURED",
+            )
+        healthy = [
+            node
+            for node in configured
+            if _healthy_for_backend(_resolve_snapshot(node.node_id, health_snapshots), required_backend)
+        ]
+    else:
+        healthy = [
+            node for node in enabled if _health_status(_resolve_snapshot(node.node_id, health_snapshots)) == "healthy"
+        ]
     if not healthy:
         raise ExecutionNodeError("没有健康的执行节点。", status_code=503, code="NO_HEALTHY_EXECUTION_NODES")
     usage_map = node_usage_counts(db, [node.node_id for node in healthy])
@@ -224,8 +265,14 @@ def _select_automatic_node(db, health_snapshots) -> ExecutionNodeConfig:
     return ranked[0][1]
 
 
-def select_node_for_workspace(db, *, target_node_id=None, health_snapshots=None) -> ExecutionNodeConfig:
+def select_node_for_workspace(
+    db,
+    *,
+    target_node_id=None,
+    health_snapshots=None,
+    required_backend: str | None = None,
+) -> ExecutionNodeConfig:
     target = str(target_node_id).strip() if target_node_id is not None else ""
     if target and target.lower() != "auto":
-        return _select_explicit_node(db, target, health_snapshots)
-    return _select_automatic_node(db, health_snapshots)
+        return _select_explicit_node(db, target, health_snapshots, required_backend=required_backend)
+    return _select_automatic_node(db, health_snapshots, required_backend=required_backend)

@@ -11,6 +11,7 @@ import ExecutionNodeTable from '@/components/ops-nodes/ExecutionNodeTable.vue'
 import {
   executionNodeErrorCode,
   formatExecutionNodeError,
+  nodeAgentLabel,
 } from '@/components/ops-nodes/executionNodeFormat'
 import {
   CircleHelp,
@@ -39,6 +40,8 @@ interface Notice {
   text: string
 }
 
+const NODE_HOSTED_ENGINES = new Set(['opencode', 'dsh'])
+
 const props = withDefaults(defineProps<{
   service?: AgentServiceView
   serviceLoading?: boolean
@@ -64,14 +67,11 @@ const hasConfig = computed(() => Boolean(props.service?.config))
 
 const {
   values,
-  secretActions,
   busy,
   testResult,
   testStale,
   invalidSecret,
   error,
-  updateSecret,
-  setSecretAction,
   test,
   save,
 } = useFeatureConfig(() => config.value)
@@ -100,7 +100,6 @@ const editingNode = shallowRef<ExecutionNodeItem | null>(null)
 const pendingStatus = shallowRef<{ node: ExecutionNodeItem; target: ExecutionNodeStatus } | null>(null)
 const pendingDelete = shallowRef<ExecutionNodeItem | null>(null)
 const notice = shallowRef<Notice | null>(null)
-const pendingSave = shallowRef(false)
 
 const backendField = computed<FeatureField | undefined>(() => (
   config.value.fields.find(field => field.key === 'backend')
@@ -119,48 +118,56 @@ const selectedEngine = computed(() => {
   const draft = values.backend
   return typeof draft === 'string' && draft ? draft : savedEngine.value
 })
-const isOpencode = computed(() => selectedEngine.value === 'opencode')
-const isDsh = computed(() => selectedEngine.value === 'dsh')
+const isNodeHostedEngine = computed(() => NODE_HOSTED_ENGINES.has(selectedEngine.value))
 const engineDirty = computed(() => Boolean(backendField.value) && selectedEngine.value !== savedEngine.value)
 const modeLabel = computed(() => {
   const key = `agent_center.modes.${selectedEngine.value}`
   return te(key) ? t(key) : t('feature_config.options.' + selectedEngine.value, selectedEngine.value)
 })
+const engineLabel = computed(() => {
+  if (te(`ops_nodes.agent_backends.${selectedEngine.value}`)) {
+    return nodeAgentLabel(selectedEngine.value, t, te)
+  }
+  return modeLabel.value
+})
 const engineDescription = computed(() => {
   const key = `agent_center.engine_desc.${selectedEngine.value}`
   return te(key) ? t(key) : t('agent_center.engine_desc.fallback', { engine: modeLabel.value })
 })
-
-const isFieldVisible = (field: FeatureField) => Object.entries(field.visible_when ?? {})
-  .every(([key, allowed]) => allowed.includes(String(values[key] ?? '')))
-const dshFields = computed(() => (isDsh.value
-  ? config.value.fields.filter(field => field.key.startsWith('dsh_') && isFieldVisible(field))
-  : []))
-const inputId = (key: string) => `feature-agent-${key}`
 const onEngineChange = (value: string) => { values.backend = value }
-const onSecretInput = (key: string, event: Event) => updateSecret(key, (event.target as HTMLInputElement).value)
-const normalizeAddress = (value: unknown) => String(value ?? '').trim().replace(/\/+$/, '')
-const dshAddressChanged = computed(() => {
-  if (!hasConfig.value) return false
-  const field = config.value.fields.find(item => item.key === 'dsh_url')
-  if (!field) return false
-  return normalizeAddress(values.dsh_url) !== normalizeAddress(field.value)
-})
 
 const enabledNodes = computed(() => items.value.filter(node => node.status === 'enabled'))
-const healthyEnabledNodes = computed(() => (
-  enabledNodes.value.filter(node => node.health.health_status === 'healthy')
-))
 const abnormalEnabledNodes = computed(() => (
   enabledNodes.value.filter(node => node.health.health_status !== 'healthy')
 ))
+
+const configuredNodes = computed(() => (
+  items.value.filter(node => Boolean(node.agent_endpoints?.[selectedEngine.value]))
+))
+const enabledConfiguredNodes = computed(() => (
+  configuredNodes.value.filter(node => node.status === 'enabled')
+))
+const healthyEnabledConfiguredNodes = computed(() => (
+  enabledConfiguredNodes.value.filter(node => (
+    Boolean(node.health.workspace_agent_ok)
+    && Boolean(node.health.agents?.[selectedEngine.value]?.ok)
+  ))
+))
+const abnormalEnabledConfiguredNodes = computed(() => (
+  enabledConfiguredNodes.value.filter(node => !(
+    Boolean(node.health.workspace_agent_ok)
+    && Boolean(node.health.agents?.[selectedEngine.value]?.ok)
+  ))
+))
+
 const capabilityStatus = computed<CapabilityStatus>(() => props.service?.capability?.status ?? 'UNAVAILABLE')
 const clusterState = computed<CapabilityStatus | null>(() => {
-  if (!isOpencode.value) return null
+  if (!isNodeHostedEngine.value) return null
   if (loading.value && !items.value.length) return null
-  const enabled = enabledNodes.value.length
+  if (!configuredNodes.value.length) return 'NOT_CONFIGURED'
+  const enabled = enabledConfiguredNodes.value.length
   if (!enabled) return 'UNAVAILABLE'
-  const healthy = healthyEnabledNodes.value.length
+  const healthy = healthyEnabledConfiguredNodes.value.length
   if (healthy === enabled) return 'READY'
   return healthy > 0 ? 'DEGRADED' : 'UNAVAILABLE'
 })
@@ -171,22 +178,38 @@ const headerStatusLabel = computed(() => (
     : t('feature_config.status_' + headerStatus.value)
 ))
 const headerSubtitle = computed(() => {
-  if (!isOpencode.value) return props.service?.capability?.explanation || engineDescription.value
+  if (!isNodeHostedEngine.value) return props.service?.capability?.explanation || engineDescription.value
   if (loading.value && !items.value.length) {
     return props.service?.capability?.explanation || t('agent_center.cluster_loading')
   }
   const total = items.value.length
-  const enabled = enabledNodes.value.length
-  const healthy = healthyEnabledNodes.value.length
-  if (!total) return t('agent_center.cluster_summary_empty')
-  if (!enabled) return t('agent_center.cluster_summary_disabled', { total })
-  if (healthy === enabled) return t('agent_center.cluster_summary_ready', { healthy, enabled, total })
-  if (healthy > 0) return t('agent_center.cluster_summary_degraded', { healthy, enabled, total })
-  return t('agent_center.cluster_summary_no_healthy', { enabled, total })
+  const configured = configuredNodes.value.length
+  const enabled = enabledConfiguredNodes.value.length
+  const healthy = healthyEnabledConfiguredNodes.value.length
+  const engine = engineLabel.value
+  if (!configured) return t('agent_center.cluster_summary_not_configured', { engine, total })
+  if (!enabled) return t('agent_center.cluster_summary_no_healthy', { engine, enabled, total, configured })
+  if (healthy === enabled) return t('agent_center.cluster_summary_ready', { engine, healthy, enabled, total })
+  if (healthy > 0) return t('agent_center.cluster_summary_degraded', { engine, healthy, enabled, total, configured })
+  return t('agent_center.cluster_summary_no_healthy', { engine, enabled, total, configured })
 })
 const clusterAlertText = computed(() => {
+  if (loading.value && !items.value.length) return ''
+  if (isNodeHostedEngine.value) {
+    if (!configuredNodes.value.length) {
+      return t('agent_center.cluster_alert_not_configured', { engine: engineLabel.value })
+    }
+    const abnormal = abnormalEnabledConfiguredNodes.value
+    if (!abnormal.length) return ''
+    return t('agent_center.cluster_alert', {
+      count: abnormal.length,
+      degraded: abnormal.filter(node => node.health.health_status === 'degraded').length,
+      unhealthy: abnormal.filter(node => node.health.health_status === 'unhealthy').length,
+      unknown: abnormal.filter(node => node.health.health_status === 'unknown').length,
+    })
+  }
   const abnormal = abnormalEnabledNodes.value
-  if (!abnormal.length || (loading.value && !items.value.length)) return ''
+  if (!abnormal.length) return ''
   return t('agent_center.cluster_alert', {
     count: abnormal.length,
     degraded: abnormal.filter(node => node.health.health_status === 'degraded').length,
@@ -195,9 +218,9 @@ const clusterAlertText = computed(() => {
   })
 })
 const showNodesSection = computed(() => (
-  isOpencode.value || savedEngine.value === 'opencode' || items.value.length > 0
+  isNodeHostedEngine.value || NODE_HOSTED_ENGINES.has(savedEngine.value) || items.value.length > 0
 ))
-const showLegacyNotice = computed(() => !isOpencode.value && items.value.length > 0)
+const showLegacyNotice = computed(() => !isNodeHostedEngine.value && items.value.length > 0)
 
 const failureText = computed(() => (
   failure.value ? formatExecutionNodeError(failure.value, 'ops_nodes.load_failed', t, te) : ''
@@ -234,7 +257,6 @@ watch(() => (auth.user?.is_admin ? auth.user.id : null), (id) => {
   editingNode.value = null
   pendingStatus.value = null
   pendingDelete.value = null
-  pendingSave.value = false
   notice.value = null
   if (id) void load(false)
 }, { immediate: true })
@@ -369,18 +391,8 @@ async function performSave() {
 }
 
 async function runSave() {
-  if (pendingSave.value || busy.value || invalidSecret.value) return
-  if (dshAddressChanged.value) {
-    pendingSave.value = true
-    return
-  }
+  if (busy.value || invalidSecret.value) return
   await performSave()
-}
-
-async function confirmSave() {
-  const pending = pendingSave.value
-  pendingSave.value = false
-  if (pending) await performSave()
 }
 
 function cancelEngineChange() {
@@ -408,7 +420,7 @@ function cancelEngineChange() {
         </div>
 
         <div class="agent-header-actions">
-          <template v-if="isOpencode">
+          <template v-if="isNodeHostedEngine">
             <button type="button" class="btn-secondary agent-action-btn" data-action="refresh" :disabled="loading"
               :title="$t('ops_nodes.refresh_hint')" @click="refreshAll">
               <RefreshCw class="agent-btn-icon" :class="{ spin: loading }" />
@@ -451,7 +463,7 @@ function cancelEngineChange() {
 
           <p class="engine-desc" data-testid="engine-desc">{{ engineDescription }}</p>
 
-          <div v-if="engineDirty && isOpencode" class="engine-dirty-actions">
+          <div v-if="engineDirty" class="engine-dirty-actions" data-section="engine-dirty-actions">
             <button type="button" class="btn-primary agent-inline-btn" data-action="save-engine"
               :disabled="!!busy || invalidSecret || !!config.error" @click="runSave">
               {{ $t(busy === 'save' ? 'feature_config.saving' : 'agent_center.save_engine') }}
@@ -469,45 +481,6 @@ function cancelEngineChange() {
         <template v-else>
           <p v-if="config.error" class="agent-form-error" role="alert">{{ config.error }}</p>
           <p v-if="error" class="agent-form-error" role="alert">{{ error }}</p>
-
-          <div v-if="dshFields.length" class="dsh-fields" data-section="dsh-fields">
-            <div class="dsh-fields-heading">{{ $t('agent_center.dsh_section_title') }}</div>
-            <div class="dsh-grid">
-              <div v-for="field in dshFields" :key="field.key" class="dsh-field" :data-field="field.key"
-                :class="{ wide: field.kind === 'secret' || field.kind === 'url' || field.kind === 'https' }">
-                <div class="dsh-field-head">
-                  <label :for="inputId(field.key)">{{ field.label }}</label>
-                  <el-tooltip v-if="field.hint" :content="field.hint" placement="top" :show-after="80">
-                    <button type="button" class="engine-help" :aria-label="field.label + '：' + field.hint">
-                      <CircleHelp />
-                    </button>
-                  </el-tooltip>
-                </div>
-                <template v-if="field.kind === 'secret'">
-                  <input :id="inputId(field.key)" :value="values[field.key]" type="password"
-                    autocomplete="new-password" :maxlength="field.maximum" :disabled="!!busy"
-                    :placeholder="field.has_value ? String(field.value) : $t('feature_config.secret_placeholder')"
-                    @input="onSecretInput(field.key, $event)" />
-                  <div class="dsh-secret-meta">
-                    <p>{{ $t('feature_config.secret_hint_' + secretActions[field.key]) }}</p>
-                    <div class="dsh-secret-actions">
-                      <button v-if="secretActions[field.key] !== 'keep'" type="button" class="text-btn"
-                        @click="setSecretAction(field.key, 'keep')">
-                        {{ $t('feature_config.undo') }}
-                      </button>
-                      <button type="button" class="text-btn danger" data-action="clear-secret"
-                        :disabled="secretActions[field.key] === 'clear' || (!field.has_value && !values[field.key])"
-                        @click="setSecretAction(field.key, 'clear')">
-                        {{ $t('feature_config.clear_secret') }}
-                      </button>
-                    </div>
-                  </div>
-                </template>
-                <input v-else :id="inputId(field.key)" v-model="values[field.key]" type="text"
-                  :maxlength="field.maximum" :disabled="!!busy" />
-              </div>
-            </div>
-          </div>
 
           <div v-if="testResult" class="probe-result" :class="testResult.status" role="status" aria-live="polite"
             data-testid="test-result">
@@ -553,7 +526,7 @@ function cancelEngineChange() {
               <h3>{{ $t('ops_nodes.table.title') }}</h3>
               <p>{{ $t('ops_nodes.table.subtitle', { total: items.length }) }}</p>
             </div>
-            <button v-if="!isOpencode" type="button" class="btn-secondary agent-table-create"
+            <button v-if="!isNodeHostedEngine" type="button" class="btn-secondary agent-table-create"
               data-action="create" @click="openCreate">
               <Plus class="agent-btn-icon" />
               <span>{{ $t('ops_nodes.create') }}</span>
@@ -579,10 +552,6 @@ function cancelEngineChange() {
         :emphasis-label="$t('ops_nodes.confirm.node_label')" :emphasis-value="pendingEmphasis"
         :cancel-text="$t('common.cancel')" :confirm-text="$t('ops_nodes.delete.confirm')" tone="danger"
         :loading="Boolean(deleteBusy)" @cancel="pendingDelete = null" @confirm="confirmDelete" />
-
-      <ConfirmActionModal :show="pendingSave" :title="$t('feature_config.agent_switch_title')"
-        :message="$t('feature_config.agent_switch_warning')" :cancel-text="$t('common.cancel')"
-        :confirm-text="$t('feature_config.save')" tone="warning" @cancel="pendingSave = false" @confirm="confirmSave" />
 
       <ExecutionNodeFormModal :show="formOpen" :node="editingNode" @close="closeForm" @saved="onSaved" />
     </section>

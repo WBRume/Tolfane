@@ -248,9 +248,19 @@ async def preflight_workspace(
 
 @router.get("/execution-nodes")
 async def list_workspace_execution_nodes(
+    backend: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from app.agents.selection import default_backend_name, normalize_backend_name
+    from app.agents.service_binding import SERVER_AGENTS
+
+    if backend is not None and backend.strip():
+        required_backend = normalize_backend_name(backend)
+        if required_backend not in SERVER_AGENTS:
+            raise HTTPException(status_code=400, detail=f"Unsupported agent backend: {backend!r}")
+    else:
+        required_backend = default_backend_name()
     nodes = execution_node_registry.list_all()
     await node_health.health_monitor.ensure_checked(nodes, timeout=2.5)
     usage_map = node_scheduler.node_usage_counts(db, [node.node_id for node in nodes]) if nodes else {}
@@ -267,7 +277,12 @@ async def list_workspace_execution_nodes(
             disk_used_ratio=node_health.capacity_disk_used_ratio(snapshot.capacity),
             hot_task_count=int(usage.get("active_sessions", 0)),
         )
-        selectable, reason = node_scheduler.evaluate_node_selectability(node, usage, snapshot)
+        selectable, reason = node_scheduler.evaluate_node_selectability(
+            node,
+            usage,
+            snapshot,
+            required_backend=required_backend,
+        )
         items.append(
             {
                 "node_id": node.node_id,
@@ -277,7 +292,18 @@ async def list_workspace_execution_nodes(
                 "status": node.status,
                 "health_status": snapshot.health_status,
                 "workspace_agent_ok": bool(snapshot.workspace_agent_ok),
-                "opencode_ok": bool(snapshot.opencode_ok),
+                "supported_backends": list(node.configured_backends()),
+                "agents": {
+                    name: {
+                        "ok": snapshot.agent_ok(name),
+                        "error_code": (
+                            snapshot.agents[name].error_code
+                            if snapshot.agents.get(name) and not snapshot.agent_ok(name)
+                            else None
+                        ),
+                    }
+                    for name in node.configured_backends()
+                },
                 "workspace_count": int(usage.get("workspace_count", 0)),
                 "pending_workspace_count": int(usage.get("pending_workspace_count", 0)),
                 "max_workspaces": int(node.max_workspaces),

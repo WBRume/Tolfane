@@ -6,6 +6,7 @@ import {
   updateExecutionNodeStatus,
 } from '@/services/executionNodeApi'
 import type {
+  ExecutionNodeAgentHealth,
   ExecutionNodeConnectionTestResult,
   ExecutionNodeItem,
   ExecutionNodeStatus,
@@ -39,21 +40,25 @@ export function useExecutionNodes() {
   function applyTestResult(nodeId: string, result: ExecutionNodeConnectionTestResult) {
     const current = items.value.find(item => item.node_id === nodeId)
     if (!current) return
+    const agents: Record<string, ExecutionNodeAgentHealth> = {}
+    for (const [name, health] of Object.entries(result.agents ?? {})) {
+      agents[name] = {
+        ok: Boolean(health.ok),
+        latency_ms: health.latency_ms ?? null,
+        error_code: health.error_code ?? null,
+        error: health.error ?? null,
+        version: health.version ?? null,
+      }
+    }
     upsertNode({
       ...current,
       health: {
-        ...current.health,
-        node_id: result.node_id,
         health_status: result.health_status,
         workspace_agent_ok: result.workspace_agent.ok,
-        opencode_ok: result.opencode.ok,
         workspace_agent_error_code: result.workspace_agent.error_code,
         workspace_agent_error: result.workspace_agent.error,
-        opencode_error_code: result.opencode.error_code,
-        opencode_error: result.opencode.error,
+        agents,
         latency_ms: result.latency_ms,
-        identity: result.workspace_agent.identity,
-        capacity: result.workspace_agent.capacity,
         last_checked_at: result.last_checked_at,
         last_healthy_at: result.ok ? result.last_checked_at : current.health.last_healthy_at,
         consecutive_failures: result.ok ? 0 : current.health.consecutive_failures + 1,

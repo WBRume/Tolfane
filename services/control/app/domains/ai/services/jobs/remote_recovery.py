@@ -68,7 +68,7 @@ def legacy_binding_unknown(db, job) -> bool:
 
     node_id = (
         resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
-        if job.agent_backend == "opencode"
+        if job.agent_backend in SERVER_AGENTS
         else None
     )
     return bool(

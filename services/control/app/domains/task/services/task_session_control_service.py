@@ -69,10 +69,10 @@ def _require_new_session_allowed(db: Session, task: Task, *, backend: str | None
     from app.agents.service_binding import (
         EXECUTION_NODE_DISABLED,
         EXECUTION_NODE_DISABLED_MESSAGE,
-        opencode_node_disabled,
+        agent_node_disabled,
     )
 
-    if opencode_node_disabled(db, task=task, backend=backend):
+    if agent_node_disabled(db, task=task, backend=backend):
         raise TaskSessionControlError(
             EXECUTION_NODE_DISABLED_MESSAGE,
             status_code=409,

@@ -17,7 +17,7 @@ from pydantic import SecretStr
 from app.config import settings
 from app.core.source_validation import git, revision
 from app.workspace_node import client
-from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import ExecutionNodeConfig, registry
 
 
@@ -63,15 +63,19 @@ def running_native_node(
         workspace_agent_url=url,
         workspace_agent_token=token,
         workspace_agent_timeout_seconds=float(getattr(settings, "WORKSPACE_AGENT_TIMEOUT_SECONDS", 300.0) or 300.0),
-        opencode_url=opencode_url,
-        opencode_username="opencode",
-        opencode_password="",
         max_workspaces=50,
         max_concurrent_sessions=10,
         data_root=None,
         path_style=None,
-        address_generation=1,
         revision=1,
+        agent_endpoints={
+            "opencode": {
+                "url": opencode_url,
+                "username": "opencode",
+                "password": "",
+            }
+        },
+        agent_address_generations={"opencode": 1},
     )
     previous_settings = {
         key: getattr(settings, key)
@@ -114,7 +118,7 @@ def running_native_node(
                 node_id=node_id,
                 health_status="healthy",
                 workspace_agent_ok=True,
-                opencode_ok=True,
+                agents={"opencode": AgentHealthStatus(ok=True)},
                 latency_ms=1,
                 identity={
                     "node_id": node_id,

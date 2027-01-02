@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -15,10 +14,18 @@ from app.database import SessionLocal
 from app.domains.system_config.models.execution_node import ExecutionNode
 from app.workspace_node import health as node_health
 from app.workspace_node import registry as registry_module
+from app.workspace_node.agent_endpoints import (
+    compute_next_generations,
+    decrypt_agent_endpoints,
+    encrypt_agent_endpoints,
+    serialize_public_agent_endpoints,
+    validate_and_merge_agent_endpoints,
+)
 from app.workspace_node.health import (
     NodeHealthSnapshot,
     capacity_disk_used_ratio,
     compute_node_heat,
+    serialize_health_snapshot,
     unknown_snapshot,
 )
 from app.workspace_node.registry import (
@@ -52,9 +59,7 @@ CREATE_FIELDS = frozenset(
         "workspace_agent_url",
         "workspace_agent_token",
         "workspace_agent_timeout_seconds",
-        "opencode_url",
-        "opencode_username",
-        "opencode_password",
+        "agent_endpoints",
         "max_workspaces",
         "max_concurrent_sessions",
     }
@@ -68,17 +73,14 @@ UPDATE_FIELDS = frozenset(
         "workspace_agent_url",
         "workspace_agent_token",
         "workspace_agent_timeout_seconds",
-        "opencode_url",
-        "opencode_username",
-        "opencode_password",
-        "clear_opencode_password",
+        "agent_endpoints",
         "max_workspaces",
         "max_concurrent_sessions",
         "revision",
     }
 )
 STATUS_FIELDS = frozenset({"status", "revision"})
-TEST_FIELDS = CREATE_FIELDS | {"existing_node_id", "clear_opencode_password"}
+TEST_FIELDS = CREATE_FIELDS | {"existing_node_id"}
 DELETE_BLOCK_KEYS = (
     ("workspace_count", "关联工作区"),
     ("pending_workspace_count", "创建中的工作区任务"),
@@ -156,19 +158,8 @@ def _new_row(data: dict[str, Any]) -> ExecutionNode:
         label="执行节点代理令牌",
     )
     timeout = _validate(validate_timeout, data.get("workspace_agent_timeout_seconds", 300.0))
-    opencode_url = _validate(validate_http_url, data.get("opencode_url"), "OpenCode 服务地址")
-    opencode_username = _text(
-        data.get("opencode_username", "opencode"),
-        label="OpenCode 用户名",
-        max_length=120,
-        required=True,
-    )
-    opencode_password = _validate(
-        validate_secret_input,
-        data.get("opencode_password", ""),
-        required=False,
-        label="OpenCode 密码",
-    )
+    endpoints = _validate(validate_and_merge_agent_endpoints, data.get("agent_endpoints"))
+    generations = compute_next_generations({}, endpoints, {})
     return ExecutionNode(
         id=str(uuid.uuid4()),
         node_id=node_id,
@@ -179,14 +170,12 @@ def _new_row(data: dict[str, Any]) -> ExecutionNode:
         workspace_agent_url=agent_url,
         workspace_agent_token_encrypted=encrypt_secret(token),
         workspace_agent_timeout_seconds=timeout,
-        opencode_url=opencode_url,
-        opencode_username=opencode_username,
-        opencode_password_encrypted=encrypt_secret(opencode_password),
+        agent_endpoints_encrypted=encrypt_agent_endpoints(endpoints),
+        agent_address_generations=generations,
         max_workspaces=_positive_int(data.get("max_workspaces", 50), "最大工作区数"),
         max_concurrent_sessions=_positive_int(data.get("max_concurrent_sessions", 10), "最大并发会话数"),
         data_root=None,
         path_style=None,
-        address_generation=1,
         revision=1,
     )
 
@@ -210,22 +199,126 @@ def _apply_plain_fields(row: ExecutionNode, data: dict[str, Any]) -> None:
             validate_timeout,
             data["workspace_agent_timeout_seconds"],
         )
-    if "opencode_url" in data:
-        new_url = _validate(validate_http_url, data["opencode_url"], "OpenCode 服务地址")
-        if new_url != row.opencode_url.rstrip("/"):
-            row.opencode_url = new_url
-            row.address_generation = int(row.address_generation or 1) + 1
-    if "opencode_username" in data:
-        row.opencode_username = _text(
-            data["opencode_username"],
-            label="OpenCode 用户名",
-            max_length=120,
-            required=True,
-        )
     if "max_workspaces" in data:
         row.max_workspaces = _positive_int(data["max_workspaces"], "最大工作区数")
     if "max_concurrent_sessions" in data:
         row.max_concurrent_sessions = _positive_int(data["max_concurrent_sessions"], "最大并发会话数")
+
+
+def _host_node_id(host: Any) -> str | None:
+    if not isinstance(host, dict):
+        return None
+    node_id = host.get("node_id")
+    return node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
+
+
+def _reject_removed_agent_backends(
+    db,
+    row: ExecutionNode,
+    old_endpoints: dict[str, dict[str, str]],
+    new_endpoints: dict[str, dict[str, str]],
+) -> None:
+    removed = set(old_endpoints) - set(new_endpoints)
+    if not removed:
+        return
+    from app.agents.selection import default_backend_name, normalize_backend_name
+    from app.domains.ai.models.ai_job import AiJob
+    from app.domains.auth.models.user import Workspace
+    from app.domains.task.models.task import Task
+    from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobStatus, ProvisionJobType
+    from app.workspace_node.scheduler import ACTIVE_JOB_STATUSES
+
+    default_backend = default_backend_name()
+    workspaces = [
+        workspace for workspace in db.query(Workspace).all() if _host_node_id(workspace.workspace_host) == row.node_id
+    ]
+    workspace_ids = [workspace.id for workspace in workspaces]
+    workspace_backend = {
+        workspace.id: normalize_backend_name(workspace.agent_backend) or default_backend for workspace in workspaces
+    }
+    used_backends: set[str] = set()
+    blocking_workspaces: set[str] = set()
+    for workspace in workspaces:
+        if workspace_backend[workspace.id] in removed:
+            used_backends.add(workspace_backend[workspace.id])
+            blocking_workspaces.add(workspace.id)
+    task_backends: dict[str, str] = {}
+    if workspace_ids:
+        for task in db.query(Task).filter(Task.workspace_id.in_(workspace_ids)).all():
+            backend = normalize_backend_name(task.agent_backend)
+            if backend:
+                task_backends[task.id] = backend
+                if backend in removed:
+                    used_backends.add(backend)
+                    blocking_workspaces.add(task.workspace_id)
+    blocking_jobs = 0
+    if workspace_ids:
+        jobs = (
+            db.query(AiJob).filter(AiJob.workspace_id.in_(workspace_ids), AiJob.status.in_(ACTIVE_JOB_STATUSES)).all()
+        )
+        for job in jobs:
+            binding = job.agent_service_binding if isinstance(job.agent_service_binding, dict) else {}
+            backend = (
+                normalize_backend_name(binding.get("backend"))
+                or normalize_backend_name(job.agent_backend)
+                or task_backends.get(job.task_id)
+                or workspace_backend.get(job.workspace_id)
+                or default_backend
+            )
+            if backend in removed:
+                used_backends.add(backend)
+                blocking_jobs += 1
+    pending_provisions = 0
+    rows = (
+        db.query(ProvisionJob)
+        .filter(
+            ProvisionJob.job_type == ProvisionJobType.CREATE_WORKSPACE,
+            ProvisionJob.status.in_((ProvisionJobStatus.PENDING, ProvisionJobStatus.RUNNING)),
+        )
+        .all()
+    )
+    for provision in rows:
+        context = provision.context_json if isinstance(provision.context_json, dict) else {}
+        node_id = _host_node_id(context.get("workspace_host"))
+        if not node_id:
+            target = context.get("target_node_id")
+            node_id = (
+                target.strip()
+                if isinstance(target, str) and target.strip() and target.strip().lower() != "auto"
+                else None
+            )
+        if node_id == row.node_id and default_backend in removed:
+            used_backends.add(default_backend)
+            pending_provisions += 1
+    if used_backends:
+        backend_list = "、".join(sorted(used_backends))
+        raise ExecutionNodeError(
+            f"执行节点仍有工作区或活跃作业正在使用 Agent 后端：{backend_list}，无法移除。",
+            status_code=409,
+            code="EXECUTION_NODE_IN_USE",
+            details={
+                "backends": sorted(used_backends),
+                "workspace_count": len(blocking_workspaces),
+                "active_jobs": blocking_jobs,
+                "pending_workspace_count": pending_provisions,
+            },
+        )
+
+
+def _apply_agent_endpoints(db, row: ExecutionNode, data: dict[str, Any]) -> None:
+    if "agent_endpoints" not in data:
+        return
+    old_endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted or "")
+    new_endpoints = _validate(
+        validate_and_merge_agent_endpoints,
+        data["agent_endpoints"],
+        existing_endpoints=old_endpoints,
+    )
+    _reject_removed_agent_backends(db, row, old_endpoints, new_endpoints)
+    old_generations = row.agent_address_generations if isinstance(row.agent_address_generations, dict) else {}
+    generations = compute_next_generations(old_endpoints, new_endpoints, old_generations)
+    row.agent_endpoints_encrypted = encrypt_agent_endpoints(new_endpoints)
+    row.agent_address_generations = generations
 
 
 def _apply_secret_fields(row: ExecutionNode, data: dict[str, Any]) -> None:
@@ -239,23 +332,6 @@ def _apply_secret_fields(row: ExecutionNode, data: dict[str, Any]) -> None:
                 label="执行节点代理令牌",
             )
             row.workspace_agent_token_encrypted = encrypt_secret(token)
-    clear_password = data.get("clear_opencode_password", False)
-    if not isinstance(clear_password, bool):
-        raise _invalid("clear_opencode_password 必须是布尔值。")
-    password_value = data.get("opencode_password")
-    if clear_password:
-        if password_value not in (None, ""):
-            raise _invalid("不能同时清空并设置 OpenCode 密码。")
-        row.opencode_password_encrypted = ""
-        return
-    if "opencode_password" in data and password_value not in (None, ""):
-        password = _validate(
-            validate_secret_input,
-            password_value,
-            required=False,
-            label="OpenCode 密码",
-        )
-        row.opencode_password_encrypted = encrypt_secret(password)
 
 
 def _delete_reason(counts: dict[str, int]) -> str:
@@ -282,6 +358,9 @@ def _serialize_row(
     usage = {key: int(counts.get(key, 0)) for key in USAGE_KEYS}
     usage["disk_used_ratio"] = heat["disk_used_ratio"]
     blocking = any(int(counts.get(key, 0)) > 0 for key, _ in DELETE_BLOCK_KEYS)
+    endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted or "")
+    generations = row.agent_address_generations if isinstance(row.agent_address_generations, dict) else {}
+    public_endpoints = serialize_public_agent_endpoints(endpoints, generations)
     item: dict[str, Any] = {
         "id": row.id,
         "node_id": row.node_id,
@@ -291,20 +370,17 @@ def _serialize_row(
         "status": row.status,
         "workspace_agent_url": sanitize_url(row.workspace_agent_url),
         "workspace_agent_timeout_seconds": row.workspace_agent_timeout_seconds,
-        "opencode_url": sanitize_url(row.opencode_url),
-        "opencode_username": row.opencode_username,
+        "agent_endpoints": public_endpoints,
         "max_workspaces": row.max_workspaces,
         "max_concurrent_sessions": row.max_concurrent_sessions,
         "data_root": row.data_root,
         "path_style": row.path_style,
-        "address_generation": row.address_generation,
         "revision": row.revision,
         "updated_by": row.updated_by,
         "created_at": utc_isoformat(row.created_at) if row.created_at else None,
         "updated_at": utc_isoformat(row.updated_at) if row.updated_at else None,
         "workspace_agent_token_configured": bool(row.workspace_agent_token_encrypted),
-        "opencode_password_configured": bool(row.opencode_password_encrypted),
-        "health": asdict(snapshot),
+        "health": serialize_health_snapshot(snapshot),
         "usage": usage,
         "heat": heat,
         "can_delete": not blocking,
@@ -312,7 +388,6 @@ def _serialize_row(
     }
     if include_sensitive_admin_fields:
         item["workspace_agent_token_masked"] = mask_secret("x" if row.workspace_agent_token_encrypted else "")
-        item["opencode_password_masked"] = mask_secret("x" if row.opencode_password_encrypted else "")
     return item
 
 
@@ -404,6 +479,7 @@ def update_node(db, node_id: str, payload, actor_id) -> dict[str, Any]:
         raise _conflict()
     if "storage_strategy" in data:
         _reject_storage_strategy_change(db, row, data["storage_strategy"])
+    _apply_agent_endpoints(db, row, data)
     _apply_plain_fields(row, data)
     _apply_secret_fields(row, data)
     row.revision = int(row.revision) + 1
@@ -478,19 +554,6 @@ def _resolve_test_connection(db, payload) -> tuple[ExecutionNodeConfig, Executio
     else:
         token_raw = token_value
     token = _validate(validate_secret_input, token_raw, required=True, label="执行节点代理令牌")
-    clear_password = data.get("clear_opencode_password", False)
-    if not isinstance(clear_password, bool):
-        raise _invalid("clear_opencode_password 必须是布尔值。")
-    password_value = data.get("opencode_password")
-    if clear_password:
-        if password_value not in (None, ""):
-            raise _invalid("不能同时清空并设置 OpenCode 密码。")
-        password_raw = ""
-    elif password_value in (None, ""):
-        password_raw = _validate(decrypt_secret, existing.opencode_password_encrypted or "") if existing else ""
-    else:
-        password_raw = password_value
-    password = _validate(validate_secret_input, password_raw, required=False, label="OpenCode 密码")
     agent_url = _validate(
         validate_http_url,
         _pick_test_value(data, "workspace_agent_url", existing, "workspace_agent_url"),
@@ -506,17 +569,19 @@ def _resolve_test_connection(db, payload) -> tuple[ExecutionNodeConfig, Executio
         validate_timeout,
         _pick_test_value(data, "workspace_agent_timeout_seconds", existing, "workspace_agent_timeout_seconds", 300.0),
     )
-    opencode_url = _validate(
-        validate_http_url,
-        _pick_test_value(data, "opencode_url", existing, "opencode_url"),
-        "OpenCode 服务地址",
+    existing_endpoints = decrypt_agent_endpoints(existing.agent_endpoints_encrypted or "") if existing else {}
+    raw_endpoints = data.get("agent_endpoints", existing_endpoints)
+    endpoints = _validate(
+        validate_and_merge_agent_endpoints,
+        raw_endpoints,
+        existing_endpoints=existing_endpoints,
     )
-    username = _text(
-        _pick_test_value(data, "opencode_username", existing, "opencode_username", "opencode"),
-        label="OpenCode 用户名",
-        max_length=120,
-        required=True,
+    existing_generations = (
+        dict(existing.agent_address_generations or {})
+        if existing and isinstance(existing.agent_address_generations, dict)
+        else {}
     )
+    generations = compute_next_generations(existing_endpoints, endpoints, existing_generations)
     config = ExecutionNodeConfig(
         id=existing.id if existing else "",
         node_id=node_id,
@@ -527,15 +592,13 @@ def _resolve_test_connection(db, payload) -> tuple[ExecutionNodeConfig, Executio
         workspace_agent_url=agent_url,
         workspace_agent_token=token,
         workspace_agent_timeout_seconds=timeout,
-        opencode_url=opencode_url,
-        opencode_username=username,
-        opencode_password=password,
         max_workspaces=existing.max_workspaces if existing else 50,
         max_concurrent_sessions=existing.max_concurrent_sessions if existing else 10,
         data_root=existing.data_root if existing else None,
         path_style=existing.path_style if existing else None,
-        address_generation=existing.address_generation if existing else 1,
         revision=existing.revision if existing else 1,
+        agent_endpoints=endpoints,
+        agent_address_generations=generations,
     )
     return config, existing
 
@@ -562,9 +625,11 @@ def _apply_identity_from_snapshot(db, row: ExecutionNode, snapshot: NodeHealthSn
 def format_connection_test_result(config: ExecutionNodeConfig, snapshot: NodeHealthSnapshot) -> dict[str, Any]:
     return {
         "ok": snapshot.health_status == "healthy",
-        "health_status": snapshot.health_status,
         "node_id": config.node_id,
         "storage_strategy": config.storage_strategy,
+        "health_status": snapshot.health_status,
+        "latency_ms": snapshot.latency_ms,
+        "last_checked_at": snapshot.last_checked_at,
         "workspace_agent": {
             "ok": snapshot.workspace_agent_ok,
             "error_code": snapshot.workspace_agent_error_code,
@@ -572,13 +637,7 @@ def format_connection_test_result(config: ExecutionNodeConfig, snapshot: NodeHea
             "identity": snapshot.identity,
             "capacity": snapshot.capacity,
         },
-        "opencode": {
-            "ok": snapshot.opencode_ok,
-            "error_code": snapshot.opencode_error_code,
-            "error": snapshot.opencode_error,
-        },
-        "latency_ms": snapshot.latency_ms,
-        "last_checked_at": snapshot.last_checked_at,
+        "agents": {name: status.as_public_dict() for name, status in snapshot.agents.items()},
     }
 
 

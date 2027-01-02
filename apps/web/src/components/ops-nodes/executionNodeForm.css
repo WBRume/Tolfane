@@ -188,6 +188,68 @@
   cursor: not-allowed;
 }
 
+.agent-backend-intro {
+  margin: 0 0 0.75rem;
+}
+
+.agent-backend-card {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.agent-backend-card + .agent-backend-card {
+  margin-top: 0.75rem;
+}
+
+.agent-backend-card.is-enabled {
+  border-color: #bae6fd;
+  background: #f8fcff;
+}
+
+.agent-backend-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.agent-backend-check {
+  width: 16px;
+  height: 16px;
+  margin: 0.1rem 0 0;
+  flex-shrink: 0;
+  accent-color: var(--color-primary-600, #0284c7);
+  cursor: pointer;
+}
+
+.agent-backend-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.agent-backend-copy strong {
+  color: #1e293b;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.agent-backend-copy span {
+  color: #64748b;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.agent-backend-fields {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed #e2e8f0;
+}
+
 .clear-password-row {
   display: flex;
   align-items: flex-start;

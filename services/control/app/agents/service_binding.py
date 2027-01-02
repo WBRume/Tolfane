@@ -9,12 +9,13 @@ from app.agents.errors import AgentConfigurationError
 from app.agents.registry import backend_config_kwargs, create_agent_backend
 from app.domains.system_config.models.feature_config import FeatureConfig
 from app.domains.system_config.services import feature_config_service as configs
+from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
 
-SERVER_AGENTS = frozenset({"opencode", "dsh"})
+SERVER_AGENTS = frozenset(NODE_AGENT_SPECS)
 OLD_SERVICE_UNKNOWN = "OLD_AGENT_SERVICE_UNKNOWN"
 OLD_SERVICE_MESSAGE = "旧服务不可达，执行结果未知"
 EXECUTION_NODE_DISABLED = "EXECUTION_NODE_DISABLED"
-EXECUTION_NODE_DISABLED_MESSAGE = "工作区所属执行节点已禁用，无法发起新的 OpenCode 会话"
+EXECUTION_NODE_DISABLED_MESSAGE = "工作区所属执行节点已禁用，无法发起新的 Agent 会话"
 
 
 @dataclass(frozen=True)
@@ -101,20 +102,17 @@ def _execution_node_row(db, node_id: str, *, lock: bool = False):
     return query.first()
 
 
-def _node_agent_service(row) -> AgentService:
-    from app.workspace_node.registry import decrypt_secret
+def _node_agent_service(row, name: str) -> AgentService:
+    from app.workspace_node.agent_endpoints import decrypt_agent_endpoints
 
-    password = decrypt_secret(row.opencode_password_encrypted or "")
-    return AgentService(
-        "opencode",
-        int(row.address_generation or 1),
-        {
-            "server_url": row.opencode_url,
-            "username": row.opencode_username or "opencode",
-            "password": password,
-        },
-        node_id=row.node_id,
-    )
+    endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted or "")
+    endpoint = endpoints.get(name)
+    spec = NODE_AGENT_SPECS.get(name)
+    if not isinstance(endpoint, dict) or spec is None:
+        raise AgentConfigurationError(f"执行节点 {row.node_id} 未配置 {name} Agent 后端。")
+    generations = row.agent_address_generations if isinstance(row.agent_address_generations, dict) else {}
+    generation = int(generations.get(name) or 1)
+    return AgentService(name, generation, spec.to_adapter_kwargs(endpoint), node_id=row.node_id)
 
 
 def configured_service(
@@ -126,7 +124,7 @@ def configured_service(
     node_id=None,
     lock=False,
 ) -> AgentService:
-    if name == "opencode":
+    if name in SERVER_AGENTS:
         from app.workspace_node.registry import registry as node_registry
 
         resolved = resolve_execution_node_id(db, task_id=task_id, workspace_id=workspace_id, node_id=node_id)
@@ -134,9 +132,9 @@ def configured_service(
             row = _execution_node_row(db, resolved, lock=lock)
             if row is None:
                 raise AgentConfigurationError(f"执行节点 {resolved} 不存在或已移除。")
-            return _node_agent_service(row)
+            return _node_agent_service(row, name)
         if node_registry.has_nodes() and managed_target_without_node(db, task_id=task_id, workspace_id=workspace_id):
-            raise AgentConfigurationError("工作区缺少执行节点归属信息，无法路由 OpenCode 会话。")
+            raise AgentConfigurationError("工作区缺少执行节点归属信息，无法路由 Agent 会话。")
     # Read the committed configuration even if this worker's hot-reload is lagging.
     row = (
         db.query(FeatureConfig).filter_by(feature="agent").populate_existing().with_for_update(read=True).first()
@@ -153,16 +151,17 @@ def _address_generation(row, name):
 
 
 def agent_address_generation(db, name: str, *, node_id: str | None = None) -> int:
-    if name == "opencode" and node_id:
+    if name in SERVER_AGENTS and node_id:
         from app.domains.system_config.models.execution_node import ExecutionNode
 
         row = (
-            db.query(ExecutionNode.address_generation)
+            db.query(ExecutionNode.agent_address_generations)
             .filter(ExecutionNode.node_id == node_id)
             .order_by(ExecutionNode.node_id.asc())
             .first()
         )
-        return int(row[0] or 0) if row else 0
+        generations = row[0] if row and isinstance(row[0], dict) else {}
+        return int(generations.get(name) or 0)
     return _address_generation(db.get(FeatureConfig, "agent"), name)
 
 
@@ -198,7 +197,7 @@ def _node_status(db, node_id: str) -> str | None:
     return config.status if config is not None else None
 
 
-def node_disabled_for_opencode(
+def node_disabled_for_agent(
     db,
     *,
     task=None,
@@ -206,7 +205,7 @@ def node_disabled_for_opencode(
     workspace_id=None,
     backend=None,
 ) -> tuple[bool, str | None]:
-    """Whether a new OpenCode session for this non-local target is blocked."""
+    """Whether a new server Agent session for this non-local target is blocked."""
     from app.domains.task.models.task import Task
 
     if task is None and task_id:
@@ -216,7 +215,7 @@ def node_disabled_for_opencode(
             return False, None
         workspace_id = workspace_id or getattr(task, "workspace_id", None)
     name = _task_backend_name(db, task, workspace_id=workspace_id, backend=backend)
-    if name != "opencode":
+    if name not in SERVER_AGENTS:
         return False, None
     resolved = resolve_execution_node_id(
         db,
@@ -228,14 +227,41 @@ def node_disabled_for_opencode(
     return _node_status(db, resolved) == "disabled", resolved
 
 
+def node_disabled_for_opencode(
+    db,
+    *,
+    task=None,
+    task_id=None,
+    workspace_id=None,
+    backend=None,
+) -> tuple[bool, str | None]:
+    return node_disabled_for_agent(
+        db,
+        task=task,
+        task_id=task_id,
+        workspace_id=workspace_id,
+        backend=backend,
+    )
+
+
 def opencode_node_disabled(db, *, task=None, task_id=None, workspace_id=None, backend=None) -> bool:
-    return node_disabled_for_opencode(
+    return node_disabled_for_agent(
         db,
         task=task,
         task_id=task_id,
         workspace_id=workspace_id,
         backend=backend,
     )[0]
+
+
+def agent_node_disabled(db, *, task=None, task_id=None, workspace_id=None, backend=None) -> bool:
+    return opencode_node_disabled(
+        db,
+        task=task,
+        task_id=task_id,
+        workspace_id=workspace_id,
+        backend=backend,
+    )
 
 
 def same_directory(actual: str, expected: str) -> bool:

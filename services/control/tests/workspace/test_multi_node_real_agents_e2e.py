@@ -42,6 +42,7 @@ from app.domains.workflow.services import provision_job_service
 from app.domains.workspace.routers import workspace as workspace_router
 from app.workspace_node import client as workspace_host
 from app.workspace_node import maintenance
+from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
 from app.workspace_node.health import health_monitor
 from app.workspace_node.registry import encrypt_secret, registry
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
@@ -177,10 +178,12 @@ def _create_database(tmp_path: Path):
 
 
 def _add_execution_node(factory, config, *, password: str, max_workspaces: int):
+    opencode = dict(config.agent_endpoint("opencode") or {})
+    opencode.update({"username": "opencode", "password": password})
     config = replace(
         config,
-        opencode_username="opencode",
-        opencode_password=password,
+        agent_endpoints={"opencode": opencode},
+        agent_address_generations={"opencode": 1},
         workspace_agent_timeout_seconds=10.0,
         max_workspaces=max_workspaces,
         max_concurrent_sessions=4,
@@ -199,14 +202,12 @@ def _add_execution_node(factory, config, *, password: str, max_workspaces: int):
             workspace_agent_url=config.workspace_agent_url,
             workspace_agent_token_encrypted=encrypt_secret(config.workspace_agent_token),
             workspace_agent_timeout_seconds=config.workspace_agent_timeout_seconds,
-            opencode_url=config.opencode_url,
-            opencode_username=config.opencode_username,
-            opencode_password_encrypted=encrypt_secret(password),
+            agent_endpoints_encrypted=encrypt_agent_endpoints(config.agent_endpoints),
+            agent_address_generations=dict(config.agent_address_generations),
             max_workspaces=config.max_workspaces,
             max_concurrent_sessions=config.max_concurrent_sessions,
             data_root=None,
             path_style=None,
-            address_generation=1,
             revision=1,
         )
         db.add(row)
@@ -432,9 +433,9 @@ def test_two_real_workspace_agents_isolation_storage_and_crash_recovery(monkeypa
             snapshot = snapshots[node_id]
             assert snapshot.health_status == "healthy", (
                 snapshot.workspace_agent_error_code,
-                snapshot.opencode_error_code,
+                snapshot.agents["opencode"].error_code,
             )
-            assert snapshot.workspace_agent_ok and snapshot.opencode_ok
+            assert snapshot.workspace_agent_ok and snapshot.agent_ok("opencode")
         assert oc_a.paths().count("/api/info") == 1 and oc_b.paths().count("/api/info") == 1
         assert all(auth == oc_a.expected_auth for auth in oc_a.auth_headers())
         assert all(auth == oc_b.expected_auth for auth in oc_b.auth_headers())
@@ -575,7 +576,7 @@ def test_two_real_workspace_agents_isolation_storage_and_crash_recovery(monkeypa
             assert snapshots["node-a"].health_status in {"degraded", "unhealthy"}
             assert snapshots["node-a"].workspace_agent_ok is False
             assert snapshots["node-b"].health_status == "healthy"
-            assert snapshots["node-b"].workspace_agent_ok and snapshots["node-b"].opencode_ok
+            assert snapshots["node-b"].workspace_agent_ok and snapshots["node-b"].agent_ok("opencode")
 
             dead_overview = client.get("/api/admin/storage/overview", params={"node_id": "node-a"})
             assert dead_overview.status_code == 200, dead_overview.text

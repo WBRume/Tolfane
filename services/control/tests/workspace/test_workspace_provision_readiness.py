@@ -23,7 +23,7 @@ from app.domains.workflow.services import provision_job_service as provision
 from app.domains.workspace.models.workspace_repository import WorkspaceRepositoryState
 from app.domains.workspace.services import workspace_service
 from app.workspace_node import client as workspace_host
-from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import ExecutionNodeConfig, registry
 from tests.ai.jobs.domain_job_test_utils import run_provision_job
 
@@ -40,14 +40,12 @@ def register_hosted_node(node_id, profile):
             workspace_agent_url="http://node.test:7000",
             workspace_agent_token="token",
             workspace_agent_timeout_seconds=30.0,
-            opencode_url="http://node.test:4097",
-            opencode_username="opencode",
-            opencode_password="",
+            agent_endpoints={"opencode": {"url": "http://node.test:4097", "username": "opencode", "password": ""}},
             max_workspaces=10,
             max_concurrent_sessions=4,
             data_root=profile["data_root"],
             path_style=profile["path_style"],
-            address_generation=1,
+            agent_address_generations={"opencode": 1},
             revision=1,
         )
     )
@@ -57,7 +55,7 @@ def register_hosted_node(node_id, profile):
             node_id=node_id,
             health_status="healthy",
             workspace_agent_ok=True,
-            opencode_ok=True,
+            agents={"opencode": AgentHealthStatus(ok=True)},
             latency_ms=1,
             identity={
                 "node_id": node_id,

@@ -189,9 +189,19 @@ async def _cancel_dsh_without_engine(session_id: str | None, task_id: str | None
     from app.agents.adapters.dsh.dsh_server_adapter import DshServerAdapter
     from app.domains.local_resource.service import provider_for_task
 
-    adapter = (await run_db(provider_for_task, task_id) if task_id else None) or DshServerAdapter(
-        str(settings.DSH_SERVER_URL or "http://127.0.0.1:3080")
-    )
+    adapter = await run_db(provider_for_task, task_id) if task_id else None
+    if adapter is None and task_id:
+        from app.agents.service_binding import configured_service
+
+        def _build_dsh_adapter(db):
+            return configured_service(db, "dsh", task_id=task_id).adapter()
+
+        try:
+            adapter = await run_db_txn(_build_dsh_adapter)
+        except Exception:
+            adapter = None
+    if adapter is None:
+        adapter = DshServerAdapter(str(settings.DSH_SERVER_URL or "http://127.0.0.1:3080"))
     try:
         await adapter.cancel(session_id=sid)
     finally:

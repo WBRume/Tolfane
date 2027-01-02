@@ -1,4 +1,6 @@
 import type {
+  ExecutionNodeAgentEndpoint,
+  ExecutionNodeAgentEndpoints,
   ExecutionNodeHealthStatus,
   ExecutionNodeItem,
   ExecutionNodeStatus,
@@ -35,6 +37,27 @@ export interface ExecutionNodeSummary {
 export const STATUS_OPTIONS: ExecutionNodeStatus[] = ['enabled', 'draining', 'disabled']
 export const STRATEGY_OPTIONS: ExecutionNodeStorageStrategy[] = ['worktree', 'xfs_reflink']
 
+export function nodeAgentLabel(backend: string, t: Translator, te?: KeyExists): string {
+  const key = `ops_nodes.agent_backends.${backend}`
+  if (!te || te(key)) return t(key)
+  return backend
+}
+
+export function formatNodeAgentList(backends: string[], t: Translator, te?: KeyExists): string {
+  return backends.map(backend => nodeAgentLabel(backend, t, te)).join(' / ')
+}
+
+export function nodeAgentEndpointEntries(
+  endpoints: ExecutionNodeAgentEndpoints | null | undefined,
+): Array<[string, ExecutionNodeAgentEndpoint]> {
+  if (!endpoints) return []
+  const entries: Array<[string, ExecutionNodeAgentEndpoint]> = []
+  for (const [name, value] of Object.entries(endpoints)) {
+    if (value) entries.push([name, value])
+  }
+  return entries
+}
+
 export function executionNodeErrorDetail(error: unknown): ExecutionNodeErrorDetail | null {
   const detail = (error as { response?: { data?: { detail?: unknown } } } | null | undefined)?.response?.data?.detail
   if (typeof detail === 'object' && detail !== null) return detail as ExecutionNodeErrorDetail
@@ -63,6 +86,17 @@ export function formatExecutionNodeError(
     if (code === 'EXECUTION_NODE_IN_USE') {
       const details = detail?.details
       if (details) {
+        const backends = Array.isArray(details.backends)
+          ? details.backends.filter((item): item is string => typeof item === 'string' && item.length > 0)
+          : []
+        if (backends.length) {
+          return t('ops_nodes.errors.EXECUTION_NODE_IN_USE_BACKENDS', {
+            backends: formatNodeAgentList(backends, t, te),
+            workspaces: countValue(details, 'workspace_count'),
+            pending: countValue(details, 'pending_workspace_count'),
+            jobs: countValue(details, 'active_jobs'),
+          })
+        }
         return t('ops_nodes.errors.EXECUTION_NODE_IN_USE', {
           workspaces: countValue(details, 'workspace_count'),
           pending: countValue(details, 'pending_workspace_count'),

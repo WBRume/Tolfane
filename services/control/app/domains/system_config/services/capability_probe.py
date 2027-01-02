@@ -250,9 +250,12 @@ def make_agent(values):
 
 
 async def _probe_managed_agent(values, draft):
+    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
     from app.workspace_node.health import health_monitor
     from app.workspace_node.registry import registry as execution_node_registry
 
+    backend = values["backend"]
+    label = NODE_AGENT_SPECS[backend].label if backend in NODE_AGENT_SPECS else backend
     nodes = execution_node_registry.list_all()
     snapshots = {node.node_id: health_monitor.get(node.node_id) for node in nodes}
     if draft or any(snapshot.health_status == "unknown" for snapshot in snapshots.values()):
@@ -260,40 +263,63 @@ async def _probe_managed_agent(values, draft):
         snapshots = {node.node_id: health_monitor.get(node.node_id) for node in nodes}
     total = len(nodes)
     enabled_nodes = [node for node in nodes if node.status == "enabled"]
-    healthy_enabled = [node for node in enabled_nodes if snapshots[node.node_id].health_status == "healthy"]
-    healthy_total = sum(1 for node in nodes if snapshots[node.node_id].health_status == "healthy")
-    opencode_ok_count = sum(1 for node in nodes if snapshots[node.node_id].opencode_ok)
+    configured_nodes = [node for node in nodes if node.has_agent(backend)]
+    enabled_configured = [node for node in configured_nodes if node.status == "enabled"]
+    healthy_configured = [
+        node
+        for node in configured_nodes
+        if snapshots[node.node_id].workspace_agent_ok and snapshots[node.node_id].agent_ok(backend)
+    ]
+    healthy_enabled_configured = [
+        node
+        for node in enabled_configured
+        if snapshots[node.node_id].workspace_agent_ok and snapshots[node.node_id].agent_ok(backend)
+    ]
     facts = {
         "managed_by_execution_nodes": True,
+        "backend": backend,
         "node_count": total,
         "enabled_count": len(enabled_nodes),
-        "healthy_count": healthy_total,
-        "healthy_enabled_count": len(healthy_enabled),
-        "opencode_ok_count": opencode_ok_count,
+        "configured_node_count": len(configured_nodes),
+        "enabled_configured_count": len(enabled_configured),
+        "healthy_configured_count": len(healthy_configured),
+        "healthy_enabled_configured_count": len(healthy_enabled_configured),
+        "configured_nodes": len(configured_nodes),
+        "enabled_configured": len(enabled_configured),
+        "healthy_enabled_configured": len(healthy_enabled_configured),
     }
-    if enabled_nodes and len(healthy_enabled) == len(enabled_nodes):
+    if not configured_nodes:
+        return result(
+            "agent",
+            "NOT_CONFIGURED",
+            backend,
+            f"尚未在执行节点中配置 {label} Agent 引擎，请在下方编辑或新增节点启用",
+            "请在下方编辑或新增执行节点，启用该 Agent 引擎后保存",
+            **facts,
+        )
+    if enabled_configured and len(healthy_enabled_configured) == len(enabled_configured):
         return result(
             "agent",
             "READY",
-            values["backend"],
-            f"OpenCode 执行节点集群在线健康（{len(healthy_enabled)}/{len(enabled_nodes)} 个启用节点健康，共 {total} 个节点）",
+            backend,
+            f"{label} 执行节点集群在线健康（{len(healthy_enabled_configured)}/{len(enabled_configured)} 个启用节点健康，共 {len(configured_nodes)} 个节点配置该引擎）",
             "可在下方执行节点池中动态维护节点、热切换排空或测试连通性",
             **facts,
         )
-    if healthy_enabled:
+    if healthy_enabled_configured:
         return result(
             "agent",
             "DEGRADED",
-            values["backend"],
-            f"OpenCode 执行节点集群部分异常（{len(healthy_enabled)}/{len(enabled_nodes)} 个启用节点健康，共 {total} 个节点）",
+            backend,
+            f"{label} 执行节点集群部分异常（{len(healthy_enabled_configured)}/{len(enabled_configured)} 个启用节点健康，共 {len(configured_nodes)} 个节点配置该引擎）",
             "请检查下方执行节点列表中的降级或离线节点",
             **facts,
         )
     return result(
         "agent",
         "UNAVAILABLE",
-        values["backend"],
-        f"当前无健康可用的 OpenCode 执行节点（启用 {len(enabled_nodes)} 个 / 共 {total} 个节点）",
+        backend,
+        f"当前无健康可用的 {label} 执行节点（启用并配置 {len(enabled_configured)} 个 / 配置该引擎共 {len(configured_nodes)} 个节点）",
         "请在下方执行节点池中新增、启用节点或排查连通性",
         **facts,
     )
@@ -301,8 +327,9 @@ async def _probe_managed_agent(values, draft):
 
 async def probe_agent(values, app, draft):
     from app.agents.registry import backend_registration
+    from app.workspace_node.agent_endpoints import is_node_hosted_agent
 
-    if values["backend"] == "opencode":
+    if is_node_hosted_agent(values["backend"]):
         from app.workspace_node.registry import registry as execution_node_registry
 
         if execution_node_registry.has_nodes():

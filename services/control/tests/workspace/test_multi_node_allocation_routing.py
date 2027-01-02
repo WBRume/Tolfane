@@ -24,7 +24,7 @@ from app.domains.workspace.routers import workspace as workspace_router
 from app.domains.workspace.services import workspace_creation
 from app.workspace_node import client as workspace_host
 from app.workspace_node import scheduler
-from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import ExecutionNodeConfig, ExecutionNodeError, registry
 from tests.conftest import make_user
 
@@ -58,19 +58,23 @@ def register_node(
         workspace_agent_url=url or f"http://{node_id}.test:7000",
         workspace_agent_token=token or f"secret-token-{node_id}",
         workspace_agent_timeout_seconds=30.0,
-        opencode_url=f"http://{node_id}.test:4097",
-        opencode_username="opencode",
-        opencode_password="",
         max_workspaces=max_workspaces,
         max_concurrent_sessions=max_concurrent_sessions,
         data_root=data_root,
         path_style=path_style,
-        address_generation=1,
         revision=1,
+        agent_endpoints={
+            "opencode": {
+                "url": f"http://{node_id}.test:4097",
+                "username": "opencode",
+                "password": "",
+            }
+        },
+        agent_address_generations={"opencode": 1},
     )
     registry.register(config)
     if health != "unknown":
-        agent_ok = health in {"healthy", "degraded"} if health != "degraded" else True
+        agent_ok = health in {"healthy", "degraded"}
         opencode_ok = health == "healthy"
         capacity = None
         if disk_ratio is not None:
@@ -83,9 +87,13 @@ def register_node(
                 node_id=node_id,
                 health_status=health,
                 workspace_agent_ok=agent_ok,
-                opencode_ok=opencode_ok,
                 workspace_agent_error_code=None if agent_ok else "WORKSPACE_AGENT_UNREACHABLE",
-                opencode_error_code=None if opencode_ok else "OPENCODE_UNREACHABLE",
+                agents={
+                    "opencode": AgentHealthStatus(
+                        ok=opencode_ok,
+                        error_code=None if opencode_ok else "OPENCODE_UNREACHABLE",
+                    )
+                },
                 latency_ms=2,
                 identity={
                     "node_id": node_id,
@@ -374,7 +382,8 @@ def test_execution_nodes_endpoint_returns_redacted_summary(db):
         "status",
         "health_status",
         "workspace_agent_ok",
-        "opencode_ok",
+        "supported_backends",
+        "agents",
         "workspace_count",
         "pending_workspace_count",
         "max_workspaces",
@@ -391,6 +400,7 @@ def test_execution_nodes_endpoint_returns_redacted_summary(db):
         assert not {
             "workspace_agent_url",
             "opencode_url",
+            "agent_endpoints",
             "data_root",
             "workspace_agent_token",
             "token",
@@ -398,6 +408,8 @@ def test_execution_nodes_endpoint_returns_redacted_summary(db):
     by_id = {item["node_id"]: item for item in body["items"]}
     assert by_id["node-a"]["selectable"] is True
     assert by_id["node-a"]["disabled_reason_code"] is None
+    assert by_id["node-a"]["supported_backends"] == ["opencode"]
+    assert by_id["node-a"]["agents"] == {"opencode": {"ok": True, "error_code": None}}
     assert by_id["node-b"]["selectable"] is False
     assert by_id["node-b"]["disabled_reason_code"] == "NODE_DRAINING"
     text = response.text
@@ -510,8 +522,13 @@ def test_workspace_refs_explicit_node_and_automatic_fallback(monkeypatch):
             node_id="node-a",
             health_status="unhealthy",
             workspace_agent_ok=False,
-            opencode_ok=False,
             workspace_agent_error_code="WORKSPACE_AGENT_UNREACHABLE",
+            agents=registry.require("node-a").configured_backends()
+            and {
+                name: AgentHealthStatus(ok=False, error_code="OPENCODE_UNREACHABLE")
+                for name in registry.require("node-a").configured_backends()
+            }
+            or {},
         )
     )
     with pytest.raises(GitRefAccessError) as exc:

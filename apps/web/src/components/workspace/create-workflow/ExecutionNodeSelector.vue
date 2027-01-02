@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, ExclamationTriangleIcon, RefreshCw } from '@/components/icons'
+import { nodeAgentLabel } from '@/components/ops-nodes/executionNodeFormat'
 import type { WorkspaceExecutionNodeItem } from '@/types/executionNode'
 
 const props = withDefaults(defineProps<{
@@ -56,6 +57,11 @@ function reasonLabel(item: WorkspaceExecutionNodeItem): string {
 
 function workspaceUsed(item: WorkspaceExecutionNodeItem): number {
   return item.workspace_count + item.pending_workspace_count
+}
+
+function supportedEnginesLabel(item: WorkspaceExecutionNodeItem): string {
+  const backends = Array.isArray(item.supported_backends) ? item.supported_backends : []
+  return backends.map(backend => nodeAgentLabel(backend, t, te)).join(' / ')
 }
 
 function heatLabel(item: WorkspaceExecutionNodeItem): string {
@@ -241,6 +247,9 @@ onBeforeUnmount(() => {
                 <strong class="option-name">{{ singleNode.display_name }}</strong>
                 <code class="node-id">{{ singleNode.node_id }}</code>
                 <span class="option-strategy">{{ singleNode.storage_strategy }}</span>
+                <span v-if="supportedEnginesLabel(singleNode)" class="option-engines" data-engines>
+                  {{ supportedEnginesLabel(singleNode) }}
+                </span>
               </span>
               <span class="option-vitals">
                 <span class="health-badge" :data-health="singleNode.health_status">
@@ -377,6 +386,9 @@ onBeforeUnmount(() => {
                 <strong class="option-name">{{ item.display_name }}</strong>
                 <code class="node-id">{{ item.node_id }}</code>
                 <span class="option-strategy">{{ item.storage_strategy }}</span>
+                <span v-if="supportedEnginesLabel(item)" class="option-engines" data-engines>
+                  {{ supportedEnginesLabel(item) }}
+                </span>
               </span>
               <span class="option-vitals">
                 <span class="health-badge" :data-health="item.health_status">
@@ -826,6 +838,18 @@ onBeforeUnmount(() => {
 }
 
 .option-strategy::before {
+  content: '·';
+  margin-right: 0.3rem;
+  color: #cbd5e1;
+}
+
+.option-engines {
+  color: #64748b;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.option-engines::before {
   content: '·';
   margin-right: 0.3rem;
   color: #cbd5e1;

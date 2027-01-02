@@ -30,7 +30,8 @@ from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.task.services.task_records import deletion
 from app.domains.workspace.models.workspace_repository import WorkspaceRepository, WorkspaceRepositoryState
 from app.workspace_node import maintenance
-from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import (
     ExecutionNodeConfig,
     decrypt_secret,
@@ -62,6 +63,14 @@ def add_node(
     address_generation=1,
 ):
     data_root = data_root or f"/data/{node_id}"
+    endpoints = {
+        "opencode": {
+            "url": f"http://{node_id}.test:4097",
+            "username": "opencode",
+            "password": f"password-{node_id}",
+        }
+    }
+    generations = {"opencode": address_generation}
     row = db.query(ExecutionNode).filter_by(node_id=node_id).first()
     if row is None:
         row = ExecutionNode(
@@ -74,14 +83,12 @@ def add_node(
             workspace_agent_url=f"http://{node_id}.test:7000",
             workspace_agent_token_encrypted=encrypt_secret(f"token-{node_id}"),
             workspace_agent_timeout_seconds=timeout,
-            opencode_url=f"http://{node_id}.test:4097",
-            opencode_username="opencode",
-            opencode_password_encrypted=encrypt_secret(f"password-{node_id}"),
+            agent_endpoints_encrypted=encrypt_agent_endpoints(endpoints),
+            agent_address_generations=generations,
             max_workspaces=10,
             max_concurrent_sessions=max_sessions,
             data_root=data_root,
             path_style="posix",
-            address_generation=address_generation,
             revision=1,
         )
         db.add(row)
@@ -96,15 +103,13 @@ def add_node(
         workspace_agent_url=row.workspace_agent_url,
         workspace_agent_token=decrypt_secret(row.workspace_agent_token_encrypted),
         workspace_agent_timeout_seconds=row.workspace_agent_timeout_seconds,
-        opencode_url=row.opencode_url,
-        opencode_username=row.opencode_username,
-        opencode_password=decrypt_secret(row.opencode_password_encrypted),
         max_workspaces=row.max_workspaces,
         max_concurrent_sessions=row.max_concurrent_sessions,
         data_root=row.data_root,
         path_style=row.path_style,
-        address_generation=row.address_generation,
         revision=row.revision,
+        agent_endpoints=endpoints,
+        agent_address_generations=generations,
     )
     registry.register(config)
     return config, row
@@ -172,9 +177,13 @@ def snapshot(
         node_id=node_id,
         health_status=health_status,
         workspace_agent_ok=agent_ok,
-        opencode_ok=oc_ok,
         workspace_agent_error_code=workspace_agent_error_code,
-        opencode_error_code=None if oc_ok else "OPENCODE_UNREACHABLE",
+        agents={
+            "opencode": AgentHealthStatus(
+                ok=oc_ok,
+                error_code=None if oc_ok else "OPENCODE_UNREACHABLE",
+            )
+        },
         capacity=capacity,
         last_checked_at=now,
         last_healthy_at=now if health_status == "healthy" else None,
@@ -199,15 +208,19 @@ def make_config(node_id, *, timeout=0.05):
         workspace_agent_url=f"http://{node_id}.test:7000",
         workspace_agent_token=f"token-{node_id}",
         workspace_agent_timeout_seconds=timeout,
-        opencode_url=f"http://{node_id}.test:4097",
-        opencode_username="opencode",
-        opencode_password="",
         max_workspaces=10,
         max_concurrent_sessions=4,
         data_root=f"/data/{node_id}",
         path_style="posix",
-        address_generation=1,
         revision=1,
+        agent_endpoints={
+            "opencode": {
+                "url": f"http://{node_id}.test:4097",
+                "username": "opencode",
+                "password": "",
+            }
+        },
+        agent_address_generations={"opencode": 1},
     )
 
 

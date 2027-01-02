@@ -17,7 +17,7 @@ from app.domains.system_config.routers import features
 from app.domains.system_config.services import capability_probe as probes
 from app.domains.system_config.services import feature_config_service as configs
 from app.domains.system_config.services import feature_runtime
-from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import ExecutionNodeConfig
 from app.workspace_node.registry import registry as execution_node_registry
 
@@ -30,7 +30,23 @@ def clean_feature_state(monkeypatch):
     feature_settings.replace({})
 
 
-def register_node(node_id, *, status="enabled"):
+def register_node(node_id, *, status="enabled", backends=("opencode",)):
+    endpoints = {}
+    generations = {}
+    for name in backends:
+        if name == "opencode":
+            endpoints["opencode"] = {
+                "url": f"http://{node_id}.test:4097",
+                "username": "opencode",
+                "password": "opencode-secret-password",
+            }
+        elif name == "dsh":
+            endpoints["dsh"] = {
+                "url": f"http://{node_id}.test:3080",
+                "browser_token": "dsh-token-secret",
+                "browser_cookie": "",
+            }
+        generations[name] = 1
     config = ExecutionNodeConfig(
         id=f"id-{node_id}",
         node_id=node_id,
@@ -41,27 +57,26 @@ def register_node(node_id, *, status="enabled"):
         workspace_agent_url=f"http://{node_id}.test:7000",
         workspace_agent_token="agent-secret-token-123456",
         workspace_agent_timeout_seconds=30.0,
-        opencode_url=f"http://{node_id}.test:4097",
-        opencode_username="opencode",
-        opencode_password="opencode-secret-password",
         max_workspaces=10,
         max_concurrent_sessions=4,
         data_root=f"/data/{node_id}",
         path_style="posix",
-        address_generation=1,
         revision=1,
+        agent_endpoints=endpoints,
+        agent_address_generations=generations,
     )
     execution_node_registry.register(config)
     return config
 
 
-def record_health(node_id, status="healthy", *, opencode_ok=None):
+def record_health(node_id, status="healthy", *, opencode_ok=None, backend="opencode"):
     healthy = status == "healthy"
+    agent_ok = healthy if opencode_ok is None else opencode_ok
     snapshot = NodeHealthSnapshot(
         node_id=node_id,
         health_status=status,
         workspace_agent_ok=healthy,
-        opencode_ok=healthy if opencode_ok is None else opencode_ok,
+        agents={backend: AgentHealthStatus(ok=agent_ok)},
         latency_ms=5,
         last_checked_at="2026-12-02T00:00:00+00:00",
         last_healthy_at="2026-12-02T00:00:00+00:00" if healthy else None,
@@ -99,15 +114,20 @@ def test_managed_agent_probe_reports_ready_cluster_without_single_node_backend(m
     assert status["status"] == "READY"
     assert status["mode"] == "opencode"
     assert status["title"] == "Agent 与执行节点"
-    assert status["explanation"] == "OpenCode 执行节点集群在线健康（2/2 个启用节点健康，共 3 个节点）"
+    assert status["explanation"] == "OpenCode 执行节点集群在线健康（2/2 个启用节点健康，共 3 个节点配置该引擎）"
     assert status["guidance"] == "可在下方执行节点池中动态维护节点、热切换排空或测试连通性"
     assert status["facts"] == {
         "managed_by_execution_nodes": True,
+        "backend": "opencode",
         "node_count": 3,
         "enabled_count": 2,
-        "healthy_count": 2,
-        "healthy_enabled_count": 2,
-        "opencode_ok_count": 2,
+        "configured_node_count": 3,
+        "enabled_configured_count": 2,
+        "healthy_configured_count": 2,
+        "healthy_enabled_configured_count": 2,
+        "configured_nodes": 3,
+        "enabled_configured": 2,
+        "healthy_enabled_configured": 2,
     }
     serialized = json.dumps(status, ensure_ascii=False)
     assert "http://" not in serialized
@@ -125,24 +145,29 @@ def test_managed_agent_probe_reports_degraded_and_unavailable_clusters():
 
     degraded = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
     assert degraded["status"] == "DEGRADED"
-    assert degraded["explanation"] == "OpenCode 执行节点集群部分异常（1/2 个启用节点健康，共 3 个节点）"
+    assert degraded["explanation"] == "OpenCode 执行节点集群部分异常（1/2 个启用节点健康，共 3 个节点配置该引擎）"
     assert degraded["guidance"] == "请检查下方执行节点列表中的降级或离线节点"
-    assert degraded["facts"]["healthy_count"] == 2
-    assert degraded["facts"]["healthy_enabled_count"] == 1
-    assert degraded["facts"]["opencode_ok_count"] == 2
+    assert degraded["facts"]["healthy_configured_count"] == 2
+    assert degraded["facts"]["healthy_enabled_configured_count"] == 1
+    assert degraded["facts"]["configured_node_count"] == 3
 
     record_health("node-a", "unhealthy", opencode_ok=False)
     unavailable = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
     assert unavailable["status"] == "UNAVAILABLE"
-    assert unavailable["explanation"] == "当前无健康可用的 OpenCode 执行节点（启用 2 个 / 共 3 个节点）"
+    assert unavailable["explanation"] == "当前无健康可用的 OpenCode 执行节点（启用并配置 2 个 / 配置该引擎共 3 个节点）"
     assert unavailable["guidance"] == "请在下方执行节点池中新增、启用节点或排查连通性"
     assert unavailable["facts"] == {
         "managed_by_execution_nodes": True,
+        "backend": "opencode",
         "node_count": 3,
         "enabled_count": 2,
-        "healthy_count": 1,
-        "healthy_enabled_count": 0,
-        "opencode_ok_count": 1,
+        "configured_node_count": 3,
+        "enabled_configured_count": 2,
+        "healthy_configured_count": 1,
+        "healthy_enabled_configured_count": 0,
+        "configured_nodes": 3,
+        "enabled_configured": 2,
+        "healthy_enabled_configured": 0,
     }
 
 
@@ -189,7 +214,7 @@ def test_public_agent_exposes_execution_node_pool_metadata(db):
     assert "execution_node_count" not in speech
 
 
-def test_agent_address_probe_skips_global_opencode_only_when_nodes_are_registered(db, monkeypatch):
+def test_agent_address_probe_skips_all_server_agents_when_nodes_are_registered(db, monkeypatch):
     monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://global-old:4097")
     monkeypatch.setattr(settings, "DSH_SERVER_URL", "http://dsh-old:3080")
     values = {
@@ -202,8 +227,7 @@ def test_agent_address_probe_skips_global_opencode_only_when_nodes_are_registere
 
     register_node("node-a")
     managed = configs.agent_address_probe_draft(db, values, 0, False)
-    assert [target["backend"] for target in managed] == ["dsh"]
-    assert managed[0]["dsh_url"] == "http://dsh-new:3080"
+    assert managed == []
 
 
 @pytest.fixture
@@ -226,7 +250,7 @@ def agent_api(db, monkeypatch):
         yield client, app, db
 
 
-def test_save_agent_with_nodes_skips_global_opencode_probe_but_keeps_dsh_probe(agent_api, monkeypatch):
+def test_save_agent_with_nodes_skips_all_global_server_agent_probes(agent_api, monkeypatch):
     client, _, db = agent_api
     register_node("node-a")
     record_health("node-a")
@@ -246,14 +270,11 @@ def test_save_agent_with_nodes_skips_global_opencode_probe_but_keeps_dsh_probe(a
     )
 
     assert response.status_code == 200
-    assert probe.await_count == 1
-    target = probe.await_args_list[0].args[1]
-    assert target["backend"] == "dsh"
-    assert target["dsh_url"] == "http://dsh-changed:3080"
+    assert probe.await_count == 0
     assert configs.read(db, "agent")[0]["backend"] == "opencode"
 
 
-def test_unmanaged_opencode_and_managed_dsh_keep_single_node_probe(monkeypatch):
+def test_unmanaged_server_agents_probe_single_node_but_managed_missing_backend_is_not_configured(monkeypatch):
     backend = SimpleNamespace(probe=AsyncMock(), close=AsyncMock())
     make_agent = Mock(return_value=backend)
     monkeypatch.setattr(probes, "make_agent", make_agent)
@@ -265,8 +286,8 @@ def test_unmanaged_opencode_and_managed_dsh_keep_single_node_probe(monkeypatch):
     register_node("node-a")
     dsh_values = {"backend": "dsh", "dsh_url": "http://dsh-global:3080"}
     managed_dsh = asyncio.run(probes.probe_agent(dsh_values, SimpleNamespace(), False))
-    assert managed_dsh["status"] == "READY"
+    assert managed_dsh["status"] == "NOT_CONFIGURED"
     assert managed_dsh["mode"] == "dsh"
-    assert make_agent.call_count == 2
-    assert backend.probe.await_count == 2
-    assert backend.close.await_count == 2
+    assert make_agent.call_count == 1
+    assert backend.probe.await_count == 1
+    assert backend.close.await_count == 1

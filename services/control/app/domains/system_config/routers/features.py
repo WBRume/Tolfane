@@ -69,7 +69,9 @@ async def save_feature(feature: str, request: Request, response: Response, user=
             target["backend"] for target, status in zip(targets, statuses, strict=True) if status["status"] != "READY"
         ]
         if failed:
-            names = " / ".join("OpenCode" if name == "opencode" else "DSH" for name in failed)
+            from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+
+            names = " / ".join(NODE_AGENT_SPECS[name].label if name in NODE_AGENT_SPECS else name for name in failed)
             raise HTTPException(422, f"{names} 服务连接或协议校验失败，地址未保存")
     saved = await transaction(lambda db: configs.save(db, feature, values, revision, user.id, reset))
     audit_log(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -20,15 +20,31 @@ logger = get_logger(__name__, category="workspace_node")
 
 
 @dataclass(frozen=True)
+class AgentHealthStatus:
+    ok: bool
+    latency_ms: int | None = None
+    error_code: str | None = None
+    error: str | None = None
+    version: str | None = None
+
+    def as_public_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "latency_ms": self.latency_ms,
+            "error_code": self.error_code,
+            "error": self.error,
+            "version": self.version,
+        }
+
+
+@dataclass(frozen=True)
 class NodeHealthSnapshot:
     node_id: str
     health_status: Literal["healthy", "degraded", "unhealthy", "unknown"]
     workspace_agent_ok: bool
-    opencode_ok: bool
     workspace_agent_error_code: str | None = None
     workspace_agent_error: str | None = None
-    opencode_error_code: str | None = None
-    opencode_error: str | None = None
+    agents: dict[str, AgentHealthStatus] = field(default_factory=dict)
     latency_ms: int | None = None
     identity: dict | None = None
     capacity: dict | None = None
@@ -36,13 +52,42 @@ class NodeHealthSnapshot:
     last_healthy_at: str | None = None
     consecutive_failures: int = 0
 
+    def agent_ok(self, backend: str) -> bool:
+        status = self.agents.get(backend)
+        return bool(status and status.ok)
+
+    def all_agents_ok(self) -> bool:
+        return bool(self.agents) and all(status.ok for status in self.agents.values())
+
+    def any_agent_ok(self) -> bool:
+        return any(status.ok for status in self.agents.values())
+
+    def is_healthy_for(self, backend: str | None = None) -> bool:
+        if backend is None:
+            return self.health_status == "healthy"
+        return bool(self.workspace_agent_ok and self.agent_ok(backend))
+
+
+def serialize_health_snapshot(snapshot: NodeHealthSnapshot) -> dict[str, Any]:
+    return {
+        "health_status": snapshot.health_status,
+        "workspace_agent_ok": snapshot.workspace_agent_ok,
+        "workspace_agent_error_code": snapshot.workspace_agent_error_code,
+        "workspace_agent_error": snapshot.workspace_agent_error,
+        "agents": {name: status.as_public_dict() for name, status in snapshot.agents.items()},
+        "latency_ms": snapshot.latency_ms,
+        "last_checked_at": snapshot.last_checked_at,
+        "last_healthy_at": snapshot.last_healthy_at,
+        "consecutive_failures": snapshot.consecutive_failures,
+    }
+
 
 def unknown_snapshot(node_id: str) -> NodeHealthSnapshot:
     return NodeHealthSnapshot(
         node_id=node_id,
         health_status="unknown",
         workspace_agent_ok=False,
-        opencode_ok=False,
+        agents={},
     )
 
 
@@ -62,16 +107,6 @@ def _agent_failure(started: float, code: str, message: str) -> dict[str, Any]:
         "error": message,
         "identity": None,
         "capacity": None,
-    }
-
-
-def _opencode_failure(started: float, code: str, message: str) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "latency_ms": _elapsed_ms(started),
-        "error_code": code,
-        "error": message,
-        "version": None,
     }
 
 
@@ -139,53 +174,12 @@ async def probe_opencode(
     *,
     timeout: float = 4.0,
 ) -> dict[str, Any]:
-    started = time.perf_counter()
-    auth = (username, password) if password else None
-    request_timeout = httpx.Timeout(timeout, connect=min(timeout, 5.0))
-    try:
-        async with httpx.AsyncClient(
-            base_url=url.rstrip("/"),
-            auth=auth,
-            timeout=request_timeout,
-            trust_env=False,
-            follow_redirects=False,
-            verify=shared_ssl_context(),
-        ) as client:
-            response = await client.get(url.rstrip("/") + "/api/info")
-    except httpx.TimeoutException:
-        return _opencode_failure(started, "OPENCODE_TIMEOUT", "OpenCode 服务探测超时。")
-    except httpx.TransportError:
-        return _opencode_failure(started, "OPENCODE_UNREACHABLE", "无法连接 OpenCode 服务。")
-    except Exception:
-        return _opencode_failure(started, "OPENCODE_UNREACHABLE", "OpenCode 服务探测失败。")
-    if response.status_code in {401, 403}:
-        return _opencode_failure(started, "OPENCODE_AUTH_FAILED", "OpenCode 服务鉴权失败。")
-    if response.status_code != 200:
-        return _opencode_failure(
-            started,
-            "OPENCODE_HTTP_ERROR",
-            f"OpenCode 服务返回异常状态（HTTP {response.status_code}）。",
-        )
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = None
-    if not isinstance(payload, dict):
-        return _opencode_failure(started, "OPENCODE_INVALID_RESPONSE", "OpenCode 服务返回了无效响应。")
-    version = str(payload.get("version") or "")
-    if not version.startswith("2."):
-        return _opencode_failure(
-            started,
-            "OPENCODE_VERSION_UNSUPPORTED",
-            "OpenCode 服务版本不受支持，需要 2.x。",
-        )
-    return {
-        "ok": True,
-        "latency_ms": _elapsed_ms(started),
-        "error_code": None,
-        "error": None,
-        "version": version,
-    }
+    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+
+    return await NODE_AGENT_SPECS["opencode"].probe(
+        {"url": url, "username": username, "password": password},
+        timeout,
+    )
 
 
 def _failed_exception_result(result: BaseException, prefix: str) -> dict[str, Any]:
@@ -200,41 +194,62 @@ def _failed_exception_result(result: BaseException, prefix: str) -> dict[str, An
     }
 
 
+def _agent_status_from_result(result: Any) -> AgentHealthStatus:
+    if not isinstance(result, dict):
+        return AgentHealthStatus(ok=False, error_code="PROBE_FAILED", error="执行节点接口探测异常。")
+    return AgentHealthStatus(
+        ok=bool(result.get("ok")),
+        latency_ms=result.get("latency_ms"),
+        error_code=None if result.get("ok") else result.get("error_code"),
+        error=None if result.get("ok") else result.get("error"),
+        version=result.get("version"),
+    )
+
+
 async def probe_node_endpoints(
     node: ExecutionNodeConfig,
     *,
     timeout: float = 4.0,
     previous: NodeHealthSnapshot | None = None,
 ) -> NodeHealthSnapshot:
+    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+
     started = time.perf_counter()
-    agent_result, opencode_result = await asyncio.gather(
-        probe_workspace_agent(
-            node.workspace_agent_url,
-            node.workspace_agent_token,
-            expected_node_id=node.node_id,
-            expected_strategy=node.storage_strategy,
-            timeout=timeout,
-        ),
-        probe_opencode(
-            node.opencode_url,
-            node.opencode_username,
-            node.opencode_password,
-            timeout=timeout,
-        ),
-        return_exceptions=True,
+    configured = node.configured_backends()
+    agent_probe = probe_workspace_agent(
+        node.workspace_agent_url,
+        node.workspace_agent_token,
+        expected_node_id=node.node_id,
+        expected_strategy=node.storage_strategy,
+        timeout=timeout,
     )
-    for result in (agent_result, opencode_result):
+    backend_probes = []
+    for name in configured:
+        endpoint = node.agent_endpoint(name) or {}
+        spec = NODE_AGENT_SPECS.get(name)
+        if spec is None:
+            backend_probes.append(asyncio.sleep(0, result=_failed_exception_result(ValueError(name), name.upper())))
+        else:
+            backend_probes.append(spec.probe(endpoint, timeout))
+    results = await asyncio.gather(agent_probe, *backend_probes, return_exceptions=True)
+    for result in results:
         if isinstance(result, asyncio.CancelledError):
             raise result
+    agent_result = results[0]
     if isinstance(agent_result, BaseException):
         agent_result = _failed_exception_result(agent_result, "WORKSPACE_AGENT")
-    if isinstance(opencode_result, BaseException):
-        opencode_result = _failed_exception_result(opencode_result, "OPENCODE")
+    agents: dict[str, AgentHealthStatus] = {}
+    for index, name in enumerate(configured):
+        result = results[index + 1]
+        if isinstance(result, BaseException):
+            result = _failed_exception_result(result, name.upper())
+        agents[name] = _agent_status_from_result(result)
     agent_ok = bool(agent_result.get("ok"))
-    opencode_ok = bool(opencode_result.get("ok"))
-    if agent_ok and opencode_ok:
+    all_agents_ok = bool(agents) and all(item.ok for item in agents.values())
+    any_agent_ok = any(item.ok for item in agents.values())
+    if agent_ok and all_agents_ok:
         status: Literal["healthy", "degraded", "unhealthy"] = "healthy"
-    elif agent_ok or opencode_ok:
+    elif agent_ok or any_agent_ok:
         status = "degraded"
     else:
         status = "unhealthy"
@@ -249,11 +264,9 @@ async def probe_node_endpoints(
         node_id=node.node_id,
         health_status=status,
         workspace_agent_ok=agent_ok,
-        opencode_ok=opencode_ok,
         workspace_agent_error_code=None if agent_ok else agent_result.get("error_code"),
         workspace_agent_error=None if agent_ok else agent_result.get("error"),
-        opencode_error_code=None if opencode_ok else opencode_result.get("error_code"),
-        opencode_error=None if opencode_ok else opencode_result.get("error"),
+        agents=agents,
         latency_ms=_elapsed_ms(started),
         identity=agent_result.get("identity") if agent_ok else None,
         capacity=agent_result.get("capacity") if agent_ok else None,
@@ -374,11 +387,11 @@ class NodeHealthMonitor:
         self.record_snapshot(snapshot)
         if snapshot.health_status != "healthy":
             logger.warning(
-                "Execution node {} is {}: workspace_agent={} opencode={}",
+                "Execution node {} is {}: workspace_agent={} agents={}",
                 node_cfg.node_id,
                 snapshot.health_status,
                 snapshot.workspace_agent_error_code or "ok",
-                snapshot.opencode_error_code or "ok",
+                {name: status.error_code or "ok" for name, status in snapshot.agents.items()},
             )
         if persist_identity and snapshot.workspace_agent_ok and isinstance(snapshot.identity, dict):
             data_root = snapshot.identity.get("data_root")
@@ -398,15 +411,18 @@ class NodeHealthMonitor:
     def _record_exception(self, node_id: str, error: BaseException) -> NodeHealthSnapshot:
         previous = self.get(node_id)
         now = _now_iso()
+        config = registry.get(node_id)
+        agents = {
+            name: AgentHealthStatus(ok=False, error_code="PROBE_FAILED", error="执行节点健康探测异常。")
+            for name in (config.configured_backends() if config is not None else ())
+        }
         snapshot = NodeHealthSnapshot(
             node_id=node_id,
             health_status="unhealthy",
             workspace_agent_ok=False,
-            opencode_ok=False,
             workspace_agent_error_code="PROBE_FAILED",
             workspace_agent_error="执行节点健康探测异常。",
-            opencode_error_code="PROBE_FAILED",
-            opencode_error="执行节点健康探测异常。",
+            agents=agents,
             latency_ms=None,
             identity=None,
             capacity=None,

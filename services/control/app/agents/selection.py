@@ -109,11 +109,11 @@ def opencode_server_kwargs() -> dict[str, str]:
     return backend_config_kwargs("opencode")
 
 
-def _opencode_node_adapter(*, task_id=None, workspace_id=None, node_id=None):
-    from app.agents.adapters.opencode.opencode_adapter import OpenCodeAdapter
+def _node_server_adapter(name: str, *, task_id=None, workspace_id=None, node_id=None):
     from app.agents.errors import AgentConfigurationError
-    from app.agents.service_binding import managed_target_without_node, resolve_execution_node_id
-    from app.workspace_node.registry import decrypt_secret
+    from app.agents.registry import create_agent_backend
+    from app.agents.service_binding import SERVER_AGENTS, managed_target_without_node, resolve_execution_node_id
+    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS, decrypt_agent_endpoints
     from app.workspace_node.registry import registry as node_registry
 
     resolved = node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
@@ -126,18 +126,18 @@ def _opencode_node_adapter(*, task_id=None, workspace_id=None, node_id=None):
                 if node_registry.has_nodes() and managed_target_without_node(
                     db, task_id=task_id, workspace_id=workspace_id
                 ):
-                    raise AgentConfigurationError("工作区缺少执行节点归属信息，无法路由 OpenCode 会话。")
+                    raise AgentConfigurationError("工作区缺少执行节点归属信息，无法路由 Agent 会话。")
                 return None
     if not resolved:
         return None
+    if name not in SERVER_AGENTS:
+        return None
     config = node_registry.get(resolved)
     if config is not None:
-        return OpenCodeAdapter(
-            server_url=config.opencode_url,
-            username=config.opencode_username,
-            password=config.opencode_password,
-            runtime_credentials=False,
-        )
+        kwargs = config.agent_adapter_kwargs(name)
+        if kwargs is None:
+            raise AgentConfigurationError(f"执行节点 {resolved} 未配置 {name} Agent 后端。")
+        return create_agent_backend(name, **kwargs, runtime_credentials=False)
     from app.database import SessionLocal
     from app.domains.system_config.models.execution_node import ExecutionNode
 
@@ -145,12 +145,12 @@ def _opencode_node_adapter(*, task_id=None, workspace_id=None, node_id=None):
         row = db.query(ExecutionNode).filter_by(node_id=resolved).first()
         if row is None:
             raise AgentConfigurationError(f"执行节点 {resolved} 不存在或已移除。")
-        return OpenCodeAdapter(
-            server_url=row.opencode_url,
-            username=row.opencode_username or "opencode",
-            password=decrypt_secret(row.opencode_password_encrypted or ""),
-            runtime_credentials=False,
-        )
+        endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted or "")
+        endpoint = endpoints.get(name)
+        spec = NODE_AGENT_SPECS.get(name)
+        if not isinstance(endpoint, dict) or spec is None:
+            raise AgentConfigurationError(f"执行节点 {resolved} 未配置 {name} Agent 后端。")
+        return create_agent_backend(name, **spec.to_adapter_kwargs(endpoint), runtime_credentials=False)
 
 
 def create_agent_backend_by_name(
@@ -162,6 +162,7 @@ def create_agent_backend_by_name(
 ):
     """Construct the registered runtime, preserving task-local and per-node routing."""
     from app.agents.registry import create_runtime_backend
+    from app.agents.service_binding import SERVER_AGENTS
 
     if task_id:
         from app.domains.local_resource.service import provider_for_task
@@ -178,8 +179,8 @@ def create_agent_backend_by_name(
         from app.agents.service_binding import AgentService
 
         return AgentService.restore(binding).adapter()
-    if name == "opencode" and (node_id or task_id or workspace_id):
-        backend = _opencode_node_adapter(task_id=task_id, workspace_id=workspace_id, node_id=node_id)
+    if name in SERVER_AGENTS and (node_id or task_id or workspace_id):
+        backend = _node_server_adapter(name, task_id=task_id, workspace_id=workspace_id, node_id=node_id)
         if backend is not None:
             return backend
     return create_runtime_backend(name)
