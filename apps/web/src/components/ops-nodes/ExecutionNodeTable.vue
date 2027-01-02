@@ -90,7 +90,11 @@ function deleteBlockText(node: ExecutionNodeItem): string {
             </td>
 
             <td data-col="status">
-              <span class="mgmt-status-pill" :class="statusTone(row.node.status)" :data-status="row.node.status">
+              <span
+                class="node-status-tag"
+                :class="statusTone(row.node.status)"
+                :data-status="row.node.status"
+              >
                 {{ $t('ops_nodes.status.' + row.node.status) }}
               </span>
               <span class="status-revision">rev {{ row.node.revision }}</span>
@@ -98,7 +102,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 
             <td data-col="health">
               <span
-                class="mgmt-status-pill health-pill"
+                class="health-inline"
                 :class="healthTone(row.node.health.health_status)"
                 :data-health="row.node.health.health_status"
               >
@@ -149,8 +153,8 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 
             <td data-col="address">
               <span
-                class="mgmt-status-pill strategy-pill"
-                :class="row.node.storage_strategy === 'xfs_reflink' ? 'blue' : 'gray'"
+                class="strategy-tag"
+                :class="{ 'is-reflink': row.node.storage_strategy === 'xfs_reflink' }"
                 :data-strategy="row.node.storage_strategy"
                 :title="$t('ops_nodes.strategy_hint.' + row.node.storage_strategy)"
               >
@@ -201,7 +205,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
                 {{ $t('ops_nodes.table.active_jobs', { jobs: row.node.usage.active_jobs }) }}
               </div>
               <div class="heat-row">
-                <span class="heat-pill" :data-heat="row.node.heat.heat_level">
+                <span class="heat-inline" :data-heat="row.node.heat.heat_level">
                   {{ $t('ops_nodes.heat.' + row.node.heat.heat_level) }} · {{ row.node.heat.heat_score }}
                 </span>
                 <span v-if="row.node.usage.disk_used_ratio != null" class="disk-ratio">
@@ -311,8 +315,17 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 
 .node-table th,
 .node-table td {
-  padding-top: 0.85rem;
-  padding-bottom: 0.85rem;
+  padding: 0.75rem 0.5rem;
+}
+
+.node-table th:first-child,
+.node-table td:first-child {
+  padding-left: 0.9rem;
+}
+
+.node-table th:last-child,
+.node-table td:last-child {
+  padding-right: 0.75rem;
 }
 
 .node-identity {
@@ -344,7 +357,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 
 .node-desc {
   margin: 0.35rem 0 0;
-  max-width: 18rem;
+  max-width: 14.5rem;
   white-space: normal;
   color: var(--color-text-muted, #64748b);
   font-size: 0.76rem;
@@ -356,7 +369,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   align-items: center;
   gap: 0.3rem;
   margin: 0.3rem 0 0;
-  max-width: 18rem;
+  max-width: 14.5rem;
   color: #64748b;
   font-size: 0.72rem;
 }
@@ -368,16 +381,70 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   font-size: 0.72rem;
 }
 
+.node-status-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.node-status-tag.blue {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.node-status-tag.amber {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.node-status-tag.gray {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+}
+
 .status-revision {
   display: block;
   margin-top: 0.3rem;
   color: #94a3b8;
-  font-size: 0.7rem;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
 }
 
-.health-pill {
-  gap: 0.32rem;
+.health-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #64748b;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.health-inline.green {
+  color: #047857;
+}
+
+.health-inline.amber {
+  color: #b45309;
+}
+
+.health-inline.red {
+  color: #b91c1c;
+}
+
+.health-inline.gray {
+  color: #64748b;
 }
 
 .health-dot {
@@ -388,37 +455,60 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   flex-shrink: 0;
 }
 
+.health-inline.green .health-dot {
+  background: #10b981;
+}
+
+.health-inline.amber .health-dot {
+  background: #f59e0b;
+}
+
+.health-inline.red .health-dot {
+  background: #ef4444;
+}
+
+.health-inline.gray .health-dot {
+  background: #94a3b8;
+}
+
 .health-endpoints {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.4rem;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  margin-top: 0.38rem;
 }
 
 .endpoint {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.08rem 0.4rem;
-  border-radius: 9999px;
-  border: 1px solid #fecaca;
+  gap: 0.28rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
   background: #fef2f2;
   color: #b91c1c;
   font-size: 0.68rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .endpoint.is-ok {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
+  padding: 0;
+  background: transparent;
+  color: #475569;
+  font-weight: 500;
 }
 
 .endpoint-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: currentColor;
+  background: #ef4444;
+  flex-shrink: 0;
+}
+
+.endpoint.is-ok .endpoint-dot {
+  background: #10b981;
 }
 
 .health-meta {
@@ -428,9 +518,24 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   font-variant-numeric: tabular-nums;
 }
 
-.strategy-pill {
+.strategy-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #334155;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.69rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.strategy-tag.is-reflink {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
 }
 
 .node-urls {
@@ -438,7 +543,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   flex-direction: column;
   gap: 0.22rem;
   margin-top: 0.4rem;
-  max-width: 15rem;
+  max-width: 12.5rem;
 }
 
 .node-url {
@@ -477,10 +582,10 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 }
 
 .quota-meter {
-  width: 9.5rem;
+  width: 6.5rem;
   height: 6px;
   margin-top: 0.4rem;
-  border-radius: 9999px;
+  border-radius: 3px;
   background: #e2e8f0;
   overflow: hidden;
 }
@@ -515,32 +620,33 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   margin-top: 0.45rem;
 }
 
-.heat-pill {
+.heat-inline {
   display: inline-flex;
   align-items: center;
-  padding: 0.12rem 0.5rem;
-  border-radius: 9999px;
-  border: 1px solid #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
-  font-size: 0.7rem;
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #047857;
+  font-size: 0.69rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.heat-pill[data-heat='medium'] {
+.heat-inline[data-heat='medium'] {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.heat-inline[data-heat='high'] {
   border-color: #fde68a;
   background: #fffbeb;
-  color: #92400e;
+  color: #b45309;
 }
 
-.heat-pill[data-heat='high'] {
-  border-color: #fed7aa;
-  background: #fff7ed;
-  color: #c2410c;
-}
-
-.heat-pill[data-heat='critical'] {
+.heat-inline[data-heat='critical'] {
   border-color: #fecaca;
   background: #fef2f2;
   color: #b91c1c;
@@ -553,22 +659,22 @@ function deleteBlockText(node: ExecutionNodeItem): string {
 }
 
 .node-actions-cell {
-  min-width: 13.5rem;
+  min-width: 11.5rem;
 }
 
 .status-switch {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: #f1f5f9;
   border: 1px solid #e2e8f0;
 }
 
 .status-switch-btn {
-  padding: 0.2rem 0.5rem;
+  padding: 0.2rem 0.42rem;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: #64748b;
   font-size: 0.7rem;
@@ -611,16 +717,16 @@ function deleteBlockText(node: ExecutionNodeItem): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
   margin-top: 0.5rem;
 }
 
 .row-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.24rem;
   height: 28px;
-  padding: 0 0.55rem;
+  padding: 0 0.45rem;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #ffffff;

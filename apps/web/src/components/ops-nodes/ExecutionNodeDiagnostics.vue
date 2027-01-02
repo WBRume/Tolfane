@@ -68,7 +68,8 @@ const opencodeOkText = computed(() => t('ops_nodes.diagnostics.opencode_ok', {
   <section class="node-diagnostics" :data-health="result.health_status" role="status" aria-live="polite">
     <header class="diag-head">
       <div class="diag-summary">
-        <span class="mgmt-status-pill" :class="healthTone(result.health_status)" data-diagnostic-overall>
+        <span class="diag-status-tag" :class="healthTone(result.health_status)" data-diagnostic-overall>
+          <span class="diag-status-dot" aria-hidden="true" />
           {{ $t('ops_nodes.health.' + result.health_status) }}
         </span>
         <code class="diag-node">{{ result.node_id }}</code>
@@ -212,6 +213,52 @@ const opencodeOkText = computed(() => t('ops_nodes.diagnostics.opencode_ok', {
   flex-wrap: wrap;
   gap: 0.45rem 0.75rem;
   min-width: 0;
+}
+
+.diag-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.diag-status-tag.green {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.diag-status-tag.amber {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.diag-status-tag.red {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.diag-status-tag.gray {
+  border-color: #e2e8f0;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.diag-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .diag-node {

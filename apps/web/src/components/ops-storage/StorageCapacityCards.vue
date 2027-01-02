@@ -273,14 +273,14 @@ const nodeMetrics = computed(() => {
 .level {
   display: inline-flex;
   align-items: center;
-  padding: 0.16rem 0.62rem;
-  border-radius: var(--radius-full, 9999px);
-  font-size: 0.72rem;
+  padding: 0.13rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid #bbf7d0;
+  font-size: 0.7rem;
   font-weight: 700;
   white-space: nowrap;
   background: #f0fdf4;
   color: #15803d;
-  border: 1px solid #bbf7d0;
 }
 
 .watermark {
@@ -312,7 +312,7 @@ const nodeMetrics = computed(() => {
   position: relative;
   height: 8px;
   background: #e2e8f0;
-  border-radius: var(--radius-full, 9999px);
+  border-radius: 3px;
 }
 
 .volume-fill {
@@ -333,9 +333,9 @@ const nodeMetrics = computed(() => {
 }
 
 [data-level='warning'] .level {
-  background: #fffbeb;
-  color: #92400e;
   border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
 }
 
 [data-level='warning'] .watermark-used,
@@ -348,9 +348,9 @@ const nodeMetrics = computed(() => {
 }
 
 [data-level='critical'] .level {
+  border-color: #fecaca;
   background: #fef2f2;
   color: #b91c1c;
-  border-color: #fecaca;
 }
 
 [data-level='critical'] .watermark-used,
@@ -473,14 +473,13 @@ const nodeMetrics = computed(() => {
 .unavailable-health {
   display: inline-flex;
   align-items: center;
-  gap: 0.28rem;
-  padding: 0.08rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid #fecaca;
+  gap: 0.3rem;
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
   background: #fef2f2;
   color: #b91c1c;
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .unavailable-health .health-dot {

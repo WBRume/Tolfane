@@ -157,13 +157,19 @@ const showCollect = computed(() => (
 .selected-node {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.65rem;
-  border-radius: var(--radius-full, 9999px);
+  gap: 0.38rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   color: var(--color-text-title, #0f172a);
   font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.selected-node > svg {
+  color: var(--color-primary-600, #0284c7);
+  flex-shrink: 0;
 }
 
 .selected-node strong {
@@ -171,6 +177,8 @@ const showCollect = computed(() => (
 }
 
 .selected-node code {
+  padding-left: 0.38rem;
+  border-left: 1px solid #e2e8f0;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.68rem;
   color: var(--color-text-muted, #64748b);
@@ -179,13 +187,13 @@ const showCollect = computed(() => (
 .storage-mode {
   display: inline-flex;
   align-items: center;
-  padding: 0.2rem 0.65rem;
-  border-radius: var(--radius-full, 9999px);
-  background: var(--color-primary-50, #f0f9ff);
-  border: 1px solid var(--color-primary-100, #e0f2fe);
-  color: var(--color-primary-700, #0369a1);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  padding: 0.16rem 0.42rem;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -193,14 +201,13 @@ const showCollect = computed(() => (
 .node-state {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.7rem;
-  border-radius: var(--radius-full, 9999px);
+  gap: 0.38rem;
+  padding: 0.16rem 0.2rem;
+  border-radius: 4px;
   font-size: 0.75rem;
-  font-weight: 600;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
+  font-weight: 700;
+  background: transparent;
+  color: #64748b;
   transition: all var(--transition-fast, 150ms ease);
 }
 
@@ -213,25 +220,24 @@ const showCollect = computed(() => (
 }
 
 .node-state[data-status='online'] {
-  background: #ecfdf5;
+  background: transparent;
   color: #047857;
-  border-color: rgba(16, 185, 129, 0.28);
 }
 
 .node-state[data-status='online'] .node-state-dot {
   background: #10b981;
-  box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.2);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
 }
 
 .node-state[data-status='unreachable'] {
+  padding: 0.16rem 0.48rem;
   background: #fef2f2;
   color: #b91c1c;
-  border-color: rgba(239, 68, 68, 0.28);
 }
 
 .node-state[data-status='unreachable'] .node-state-dot {
   background: #ef4444;
-  box-shadow: 0 0 0 2.5px rgba(239, 68, 68, 0.18);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.16);
 }
 
 .storage-action-btn {

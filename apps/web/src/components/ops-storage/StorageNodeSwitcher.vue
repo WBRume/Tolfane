@@ -380,9 +380,9 @@ function onGridKeydown(event: KeyboardEvent) {
 }
 
 .node-card.is-selected {
-  border-color: #0ea5e9;
+  border: 1.5px solid #38bdf8;
   background: linear-gradient(180deg, rgba(240, 249, 255, 0.9), #ffffff);
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+  box-shadow: 0 6px 16px -10px rgba(14, 165, 233, 0.35), 0 2px 6px -3px rgba(15, 23, 42, 0.06);
 }
 
 .node-card.is-offline {
@@ -396,7 +396,8 @@ function onGridKeydown(event: KeyboardEvent) {
 }
 
 .node-card.is-offline.is-selected {
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
+  border-width: 1.5px;
+  box-shadow: 0 4px 14px -10px rgba(239, 68, 68, 0.35);
 }
 
 .card-top {
@@ -442,11 +443,11 @@ function onGridKeydown(event: KeyboardEvent) {
 .strategy-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0.08rem 0.45rem;
-  border-radius: 6px;
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
   border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #64748b;
+  background: #f1f5f9;
+  color: #334155;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.68rem;
   font-weight: 600;
@@ -458,9 +459,10 @@ function onGridKeydown(event: KeyboardEvent) {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
-  background: #0ea5e9;
-  color: #ffffff;
+  border-radius: 6px;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  color: #0284c7;
   flex-shrink: 0;
 }
 
@@ -468,7 +470,7 @@ function onGridKeydown(event: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.3rem;
+  gap: 0.3rem 0.45rem;
 }
 
 .status-pill,
@@ -477,19 +479,22 @@ function onGridKeydown(event: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  padding: 0.1rem 0.5rem;
-  border-radius: var(--radius-full, 9999px);
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
   font-size: 0.7rem;
-  font-weight: 600;
   white-space: nowrap;
 }
 
-.status-pill[data-status='enabled'] { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
-.status-pill[data-status='draining'] { background: #fffbeb; border-color: #fde68a; color: #b45309; }
-.status-pill[data-status='disabled'] { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }
+.status-pill {
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 700;
+}
+
+.status-pill[data-status='enabled'] { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.status-pill[data-status='draining'] { border-color: #fde68a; background: #fffbeb; color: #b45309; }
+.status-pill[data-status='disabled'] { border-color: #cbd5e1; background: #f1f5f9; color: #475569; }
 
 .health-dot {
   width: 6px;
@@ -499,16 +504,38 @@ function onGridKeydown(event: KeyboardEvent) {
   flex-shrink: 0;
 }
 
-.health-chip[data-health='healthy'] { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
-.health-chip[data-health='healthy'] .health-dot { background: #10b981; }
-.health-chip[data-health='degraded'] { background: #fffbeb; border-color: #fde68a; color: #b45309; }
-.health-chip[data-health='degraded'] .health-dot { background: #f59e0b; }
-.health-chip[data-health='unhealthy'] { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-.health-chip[data-health='unhealthy'] .health-dot { background: #ef4444; }
-.health-chip[data-health='offline'] { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-.health-chip[data-health='offline'] .health-dot { background: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18); }
+.health-chip {
+  padding: 0.1rem 0.15rem;
+  border-radius: 4px;
+  background: transparent;
+  color: #64748b;
+  font-weight: 700;
+}
 
-.heat-badge[data-heat='low'] { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+.health-chip[data-health='healthy'] { color: #047857; }
+.health-chip[data-health='healthy'] .health-dot { background: #10b981; }
+.health-chip[data-health='degraded'] { color: #b45309; }
+.health-chip[data-health='degraded'] .health-dot { background: #f59e0b; }
+.health-chip[data-health='unhealthy'],
+.health-chip[data-health='offline'] {
+  padding: 0.1rem 0.38rem;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.health-chip[data-health='unhealthy'] .health-dot { background: #ef4444; }
+.health-chip[data-health='offline'] .health-dot { background: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.16); }
+
+.heat-badge {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #047857;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.heat-badge[data-heat='low'] { background: #f8fafc; border-color: #e2e8f0; color: #047857; }
 .heat-badge[data-heat='medium'] { background: #f0f9ff; border-color: #bae6fd; color: #0369a1; }
 .heat-badge[data-heat='high'] { background: #fffbeb; border-color: #fde68a; color: #b45309; }
 .heat-badge[data-heat='critical'] { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
@@ -550,7 +577,7 @@ function onGridKeydown(event: KeyboardEvent) {
 .metric-track {
   display: block;
   height: 5px;
-  border-radius: 999px;
+  border-radius: 3px;
   background: #e2e8f0;
   overflow: hidden;
 }
@@ -570,17 +597,19 @@ function onGridKeydown(event: KeyboardEvent) {
 .metric-track-static .metric-fill[data-level='ok'] { background: #cbd5e1; }
 
 .offline-tag {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.35rem;
-  align-self: flex-start;
-  padding: 0.16rem 0.55rem;
-  border-radius: 999px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
   border: 1px solid #fecaca;
   background: #fef2f2;
   color: #b91c1c;
   font-size: 0.7rem;
   font-weight: 700;
+  line-height: 1.4;
 }
 
 .offline-tag code {

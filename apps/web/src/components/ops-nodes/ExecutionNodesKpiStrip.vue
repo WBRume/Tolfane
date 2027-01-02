@@ -171,7 +171,7 @@ defineProps<{
 
 .kpi-meter {
   height: 6px;
-  border-radius: 9999px;
+  border-radius: 3px;
   background: #e2e8f0;
   overflow: hidden;
 }

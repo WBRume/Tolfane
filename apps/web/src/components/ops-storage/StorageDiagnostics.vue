@@ -241,14 +241,15 @@ function isRetry(task: StorageTask): task is RetryTask {
 <style scoped src="@/styles/management/management-shared.css"></style>
 <style scoped src="./storageTables.css"></style>
 <style scoped>
-/* 与任务会话 SessionHeader.vue 统一的分段胶囊切换器 */
+/* 方角分段切换器，与 ExecutionNodeTable 状态切换器保持统一 */
 .storage-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-full, 9999px);
-  background: rgba(148, 163, 184, 0.16);
+  padding: 2px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
   max-width: 100%;
   overflow-x: auto;
 }
@@ -256,28 +257,28 @@ function isRetry(task: StorageTask): task is RetryTask {
 .storage-tab-btn {
   border: none;
   background: transparent;
-  color: var(--color-text-muted, #64748b);
-  border-radius: var(--radius-full, 9999px);
-  padding: 0.34rem 0.9rem;
+  color: #64748b;
+  border-radius: 6px;
+  padding: 0.32rem 0.85rem;
   font-size: 0.78rem;
   font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
   transition:
-    background-color 0.18s ease,
-    color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .storage-tab-btn:hover {
-  color: var(--color-text-body, #334155);
+  color: #334155;
 }
 
 .storage-tab-btn[aria-selected='true'] {
-  background: var(--color-surface-white, #ffffff);
-  color: var(--color-primary-700, #0369a1);
+  background: #ffffff;
+  color: #0369a1;
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .storage-tab-btn:focus-visible {
@@ -334,17 +335,17 @@ function isRetry(task: StorageTask): task is RetryTask {
   align-items: center;
   justify-content: center;
   min-width: 1.35rem;
-  padding: 0.08rem 0.45rem;
-  border-radius: var(--radius-full, 9999px);
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
   background: #f1f5f9;
   color: #475569;
   font-size: 0.72rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .count-pill[data-alert='true'] {
   background: #fffbeb;
-  border: 1px solid #fde68a;
   color: #b45309;
 }
 
@@ -397,9 +398,9 @@ function isRetry(task: StorageTask): task is RetryTask {
 .phase-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.1rem 0.5rem;
-  border-radius: var(--radius-full, 9999px);
-  font-size: 0.7rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.69rem;
   font-weight: 600;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
@@ -421,18 +422,19 @@ function isRetry(task: StorageTask): task is RetryTask {
 .attention-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.14rem 0.55rem;
-  border-radius: var(--radius-full, 9999px);
-  background: #fffbeb;
+  padding: 0.12rem 0.42rem;
+  border-radius: 4px;
   border: 1px solid #fde68a;
+  background: #fffbeb;
   color: #b45309;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
 }
 
 .hibernate-btn {
   display: inline-flex;
   padding: 0.25rem 0.75rem;
+  border-radius: 6px;
   font-weight: 600;
 }
 

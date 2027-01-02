@@ -130,7 +130,7 @@ const largest = computed(() => Math.max(1, ...rows.value.map(row => row.value?.b
   max-width: 13rem;
   height: 6px;
   background: #e2e8f0;
-  border-radius: var(--radius-full, 9999px);
+  border-radius: 3px;
   overflow: hidden;
 }
 
@@ -146,12 +146,12 @@ const largest = computed(() => Math.max(1, ...rows.value.map(row => row.value?.b
 .shared-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.14rem 0.58rem;
-  border-radius: var(--radius-full, 9999px);
+  padding: 0.12rem 0.42rem;
+  border-radius: 4px;
   background: var(--color-primary-50, #f0f9ff);
   border: 1px solid var(--color-primary-100, #e0f2fe);
   color: var(--color-primary-700, #0369a1);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
 }
 
