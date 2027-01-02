@@ -22,6 +22,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import AdminGuard from '@/components/config/AdminGuard.vue'
 import FeatureConfigForm from '@/components/system-config/FeatureConfigForm.vue'
+import ExecutionNodesPanel from '@/components/ops-nodes/ExecutionNodesPanel.vue'
 import WorkspaceCreationSettings from '@/components/system-config/WorkspaceCreationSettings.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import SearchIndexManagement from '@/components/global-search/SearchIndexManagement.vue'
@@ -112,6 +113,7 @@ const currentService = computed(() => services.value.find(s => s.feature === cur
 const configActionsEl = ref<HTMLElement | null>(null)
 
 const targetTitle = computed(() => {
+  if (currentTarget.value === 'agent') return t('feature_config.features.agent')
   if (currentTarget.value === 'mgmt') return t('system_config.tab_mgmt_selection')
   if (currentTarget.value === 'root') return t('system_config.tab_workspace_root')
   if (currentTarget.value === 'create-policy') return t('system_config.workspace_create_policy')
@@ -153,6 +155,10 @@ const onConfigSaved = (config: FeatureConfig, applied: boolean) => {
 
 const goBackToOverview = () => {
   void router.push('/config/system')
+}
+
+const goToAgentConfig = () => {
+  void router.push('/config/system/agent')
 }
 
 onMounted(() => {
@@ -223,7 +229,13 @@ watch(() => route.params.feature, () => {
         <main class="detail-main-content">
           <!-- 1. Platform feature forms (Speech, Search, Diagnosis, OAuth, Agent) -->
           <div v-if="currentService" class="service-form-wrapper">
-            <FeatureConfigForm v-if="currentService.config" :config="currentService.config" :action-target="configActionsEl" @saved="onConfigSaved">
+            <FeatureConfigForm
+              v-if="currentService.config"
+              :config="currentService.config"
+              :action-target="configActionsEl"
+              :hide-opencode-settings="true"
+              @saved="onConfigSaved"
+            >
               <template v-if="currentService.feature === 'search'" #search-index-management>
                 <SearchIndexManagement :revision="currentService.config.revision" @changed="refresh()" />
               </template>
@@ -331,6 +343,19 @@ watch(() => route.params.feature, () => {
                 </div>
               </div>
 
+              <div
+                v-if="systemConfigStore.executionNodeCount > 0"
+                class="managed-root-notice"
+                role="note"
+              >
+                <p class="managed-root-text">
+                  {{ $t('system_config.workspace_root_managed_notice', { count: systemConfigStore.executionNodeCount }) }}
+                </p>
+                <button type="button" class="managed-root-link" @click="goToAgentConfig">
+                  {{ $t('system_config.workspace_root_managed_link') }}
+                </button>
+              </div>
+
               <div class="field-container">
                 <label for="workspace-root-input" class="field-label">{{ $t('system_config.workspace_root_label') }}</label>
                 <div class="input-with-action">
@@ -413,7 +438,11 @@ watch(() => route.params.feature, () => {
                 <span v-if="currentTarget === 'root'">{{ $t(rootPolicyEnabled ? 'system_config.workspace_root_enabled' : 'system_config.workspace_root_disabled') }}</span>
                 <span v-else>基础设置规则已生效</span>
               </div>
-              <p v-if="currentTarget === 'root'" class="diag-desc">{{ $t('system_config.workspace_root_effect_env') }}</p>
+              <p v-if="currentTarget === 'root'" class="diag-desc">
+                {{ systemConfigStore.executionNodeCount > 0
+                  ? $t('system_config.workspace_root_managed_notice', { count: systemConfigStore.executionNodeCount })
+                  : $t('system_config.workspace_root_effect_env') }}
+              </p>
               <p v-else class="diag-desc">工作区基础参数直接作用于平台项目生成器与文件存储底座。</p>
             </div>
 
@@ -436,6 +465,10 @@ watch(() => route.params.feature, () => {
           </section>
         </aside>
       </div>
+
+      <section v-if="currentTarget === 'agent'" class="execution-nodes-section" data-section="execution-nodes">
+        <ExecutionNodesPanel @changed="refresh(true)" />
+      </section>
     </div>
   </AdminGuard>
 </template>
@@ -584,7 +617,7 @@ watch(() => route.params.feature, () => {
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 12px;
   font-weight: 600;
 }
@@ -1029,5 +1062,49 @@ watch(() => route.params.feature, () => {
   background: #ffffff;
   border-radius: 12px;
   border: 1px solid #dbe4ed;
+}
+
+.execution-nodes-section {
+  margin-top: 24px;
+  min-width: 0;
+}
+
+.managed-root-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border: 1px solid #bae6fd;
+  border-radius: 8px;
+  background: #f0f9ff;
+  color: #075985;
+}
+
+.managed-root-text {
+  margin: 0;
+  flex: 1 1 320px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.managed-root-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0369a1;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.managed-root-link:hover {
+  color: #0c4a6e;
 }
 </style>

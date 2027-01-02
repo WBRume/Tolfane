@@ -5,7 +5,7 @@ import zh from '@/locales/zh.json'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import ExecutionNodeFormModal from '@/components/ops-nodes/ExecutionNodeFormModal.vue'
 import { makeConnectionTestResult, makeExecutionNode } from '@/components/ops-nodes/__tests__/fixtures'
-import OpsExecutionNodesView from '../OpsExecutionNodesView.vue'
+import ExecutionNodesPanel from '../ExecutionNodesPanel.vue'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -28,8 +28,8 @@ vi.mock('@/utils/api', () => ({
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 
-function mountPage() {
-  return mount(OpsExecutionNodesView, {
+function mountPanel() {
+  return mount(ExecutionNodesPanel, {
     global: {
       plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
       stubs: { teleport: true },
@@ -37,11 +37,11 @@ function mountPage() {
   })
 }
 
-function activeConfirm(view: ReturnType<typeof mountPage>) {
+function activeConfirm(view: ReturnType<typeof mountPanel>) {
   return view.findAllComponents(ConfirmActionModal).find(component => component.props('show'))
 }
 
-describe('OpsExecutionNodesView', () => {
+describe('ExecutionNodesPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.auth.user.is_admin = true
@@ -54,7 +54,7 @@ describe('OpsExecutionNodesView', () => {
 
   it('blocks non-admin access and makes no API requests', async () => {
     mocks.auth.user.is_admin = false
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
     expect(view.find('.mgmt-readonly-banner').exists()).toBe(true)
     expect(mocks.get).not.toHaveBeenCalled()
@@ -62,7 +62,7 @@ describe('OpsExecutionNodesView', () => {
     view.unmount()
   })
 
-  it('renders health, runtime status, sanitized endpoints, quota usage and heat', async () => {
+  it('renders the compact panel header, health, runtime status, endpoints, quota usage and heat', async () => {
     const healthy = makeExecutionNode()
     const degraded = makeExecutionNode({
       id: 'id-2',
@@ -108,9 +108,12 @@ describe('OpsExecutionNodesView', () => {
     })
     mocks.get.mockResolvedValue({ data: { items: [healthy, degraded], total: 2 } })
 
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
 
+    expect(view.get('.nodes-panel-head h3').text()).toBe('执行节点池')
+    expect(view.find('.nodes-panel-head [data-action="refresh"]').exists()).toBe(true)
+    expect(view.find('.nodes-panel-head [data-action="create"]').exists()).toBe(true)
     expect(mocks.get).toHaveBeenCalledWith(
       '/admin/execution-nodes',
       expect.objectContaining({ params: { refresh_health: false } }),
@@ -152,9 +155,10 @@ describe('OpsExecutionNodesView', () => {
     view.unmount()
   })
 
-  it('requests immediate health probes when refreshing status', async () => {
-    const view = mountPage()
+  it('requests immediate health probes and emits changed after refreshing status', async () => {
+    const view = mountPanel()
     await flushPromises()
+    expect(view.emitted('changed')).toBeUndefined()
     mocks.get.mockClear()
     await view.get('[data-action="refresh"]').trigger('click')
     await flushPromises()
@@ -162,17 +166,18 @@ describe('OpsExecutionNodesView', () => {
       '/admin/execution-nodes',
       expect.objectContaining({ params: { refresh_health: true } }),
     )
+    expect(view.emitted('changed')).toHaveLength(1)
     view.unmount()
   })
 
-  it('confirms draining, disabled and enabled switches and patches status with revision', async () => {
+  it('confirms draining, disabled and enabled switches, patches status with revision and emits changed', async () => {
     mocks.get.mockResolvedValue({ data: { items: [makeExecutionNode({ status: 'enabled', revision: 3 })], total: 1 } })
     mocks.patch
       .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'draining', revision: 4 }) })
       .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'disabled', revision: 5 }) })
       .mockResolvedValueOnce({ data: makeExecutionNode({ status: 'enabled', revision: 6 }) })
 
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
 
     await view.get('[data-node-id="node-a"] [data-action="status"][data-target="draining"]').trigger('click')
@@ -188,6 +193,7 @@ describe('OpsExecutionNodesView', () => {
       revision: 3,
     })
     expect(view.find('[data-node-id="node-a"] [data-status="draining"]').exists()).toBe(true)
+    expect(view.emitted('changed')).toHaveLength(1)
 
     await view.get('[data-node-id="node-a"] [data-action="status"][data-target="disabled"]').trigger('click')
     modal = activeConfirm(view)
@@ -201,6 +207,7 @@ describe('OpsExecutionNodesView', () => {
       revision: 4,
     })
     expect(view.find('[data-node-id="node-a"] [data-status="disabled"]').exists()).toBe(true)
+    expect(view.emitted('changed')).toHaveLength(2)
 
     await view.get('[data-node-id="node-a"] [data-action="status"][data-target="enabled"]').trigger('click')
     modal = activeConfirm(view)
@@ -213,6 +220,7 @@ describe('OpsExecutionNodesView', () => {
       revision: 5,
     })
     expect(view.find('[data-node-id="node-a"] [data-status="enabled"]').exists()).toBe(true)
+    expect(view.emitted('changed')).toHaveLength(3)
     view.unmount()
   })
 
@@ -251,7 +259,7 @@ describe('OpsExecutionNodesView', () => {
       },
     })
 
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
 
     expect(view.get('[data-node-id="node-b"] [data-delete-blocked="true"]').attributes('title'))
@@ -273,11 +281,12 @@ describe('OpsExecutionNodesView', () => {
     expect(notice).toContain('创建中工作区 1 个')
     expect(notice).toContain('活跃作业 3 个')
     expect(view.find('[data-node-id="node-c"]').exists()).toBe(true)
+    expect(view.emitted('changed')).toBeUndefined()
     view.unmount()
   })
 
-  it('deletes an idle node after confirmation', async () => {
-    const view = mountPage()
+  it('deletes an idle node after confirmation and emits changed', async () => {
+    const view = mountPanel()
     await flushPromises()
 
     await view.get('[data-node-id="node-a"] [data-action="delete"]').trigger('click')
@@ -290,10 +299,11 @@ describe('OpsExecutionNodesView', () => {
     expect(mocks.delete).toHaveBeenCalledWith('/admin/execution-nodes/node-a')
     expect(view.find('[data-node-id="node-a"]').exists()).toBe(false)
     expect(view.get('[data-kpi="total"] .kpi-value').text()).toBe('0')
+    expect(view.emitted('changed')).toHaveLength(1)
     view.unmount()
   })
 
-  it('runs a row connectivity test and renders workspace-agent and opencode diagnostics', async () => {
+  it('runs a row connectivity test, renders diagnostics and emits changed', async () => {
     mocks.post.mockResolvedValue({
       data: makeConnectionTestResult({
         ok: false,
@@ -319,7 +329,7 @@ describe('OpsExecutionNodesView', () => {
         last_checked_at: '2026-12-02T01:02:03Z',
       }),
     })
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
 
     await view.get('[data-node-id="node-a"] [data-action="test"]').trigger('click')
@@ -334,11 +344,12 @@ describe('OpsExecutionNodesView', () => {
     expect(diagnostics.get('[data-diagnostic="opencode"]').text()).toContain('OPENCODE_AUTH_FAILED')
     expect(diagnostics.get('[data-diagnostic="opencode"]').text()).toContain('OpenCode 鉴权失败')
     expect(view.find('[data-node-id="node-a"] [data-health="degraded"]').exists()).toBe(true)
+    expect(view.emitted('changed')).toHaveLength(1)
     view.unmount()
   })
 
   it('opens the create and edit form modals', async () => {
-    const view = mountPage()
+    const view = mountPanel()
     await flushPromises()
     const form = () => view.getComponent(ExecutionNodeFormModal)
     expect(form().props('show')).toBe(false)
@@ -354,6 +365,26 @@ describe('OpsExecutionNodesView', () => {
     await view.get('[data-node-id="node-a"] [data-action="edit"]').trigger('click')
     expect(form().props('show')).toBe(true)
     expect(form().props('node')).toMatchObject({ node_id: 'node-a' })
+    view.unmount()
+  })
+
+  it('emits changed after a node is saved from the form modal', async () => {
+    const view = mountPanel()
+    await flushPromises()
+
+    await view.get('[data-action="create"]').trigger('click')
+    const created = makeExecutionNode({
+      id: 'id-new',
+      node_id: 'node-new',
+      display_name: '新节点',
+      revision: 1,
+    })
+    view.getComponent(ExecutionNodeFormModal).vm.$emit('saved', created)
+    await flushPromises()
+
+    expect(view.find('[data-node-id="node-new"]').exists()).toBe(true)
+    expect(view.getComponent(ExecutionNodeFormModal).props('show')).toBe(false)
+    expect(view.emitted('changed')).toHaveLength(1)
     view.unmount()
   })
 })

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import {
   FolderIcon,
   AdjustmentsHorizontalIcon,
@@ -17,6 +18,7 @@ import { useServiceCapabilities, type serviceFeatures } from '@/composables/useS
 import { useSystemConfigStore } from '@/stores/systemConfig'
 
 const router = useRouter()
+const { t } = useI18n()
 const systemConfigStore = useSystemConfigStore()
 
 const { services, loading, error, readyCount, refresh } = useServiceCapabilities()
@@ -38,6 +40,14 @@ const getServiceIcon = (feature: (typeof serviceFeatures)[number]) => {
 const goToDetail = (target: string) => {
   void router.push(`/config/system/${target}`)
 }
+
+const workspaceEffectivePath = computed(() => {
+  if (systemConfigStore.managedWorkspaceBase) return systemConfigStore.managedWorkspaceBase
+  if (systemConfigStore.executionNodeCount > 1) {
+    return t('system_config.workspace_root_per_node', { count: systemConfigStore.executionNodeCount })
+  }
+  return systemConfigStore.workspaceRootDir || '—'
+})
 
 const workspacePolicyCards = computed(() => [
   {
@@ -159,7 +169,11 @@ onMounted(() => {
                     {{ $t('feature_config.options.' + item.capability.mode, item.capability.mode) }}
                   </span>
                 </div>
-                <div v-if="item.capability?.explanation" class="prop-explanation">
+                <div
+                  v-if="item.capability?.explanation"
+                  class="prop-explanation"
+                  :class="{ 'is-full': item.feature === 'agent' }"
+                >
                   {{ item.capability.explanation }}
                 </div>
                 <div v-else class="prop-explanation placeholder">
@@ -260,8 +274,8 @@ onMounted(() => {
               <div class="card-body">
                 <div class="setting-row">
                   <span class="setting-label">生效路径</span>
-                  <span class="setting-value mono">
-                    {{ systemConfigStore.managedWorkspaceBase || systemConfigStore.workspaceRootDir || '—' }}
+                  <span class="setting-value mono" :title="workspaceEffectivePath">
+                    {{ workspaceEffectivePath }}
                   </span>
                 </div>
                 <p class="prop-explanation">{{ $t('system_config.workspace_root_desc') }}</p>
@@ -554,7 +568,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -668,6 +682,12 @@ onMounted(() => {
 
 .prop-explanation.placeholder {
   color: #94a3b8;
+}
+
+.prop-explanation.is-full {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
 }
 
 .card-foot {

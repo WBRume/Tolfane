@@ -27,6 +27,8 @@ export interface FeatureConfig {
   fields: FeatureField[]
   error?: string
   providers?: { id: string; label: string; transports: string[]; default_transport: string }[]
+  managed_by_execution_nodes?: boolean
+  execution_node_count?: number
 }
 export interface Capability {
   feature: FeatureId

@@ -152,6 +152,103 @@ it('shows only the settings for the selected Agent backend', async () => {
   }
 })
 
+it('hides deprecated OpenCode fields for execution-node managed agents and keeps DSH fields', async () => {
+  const config: FeatureConfig = {
+    ...configuration,
+    feature: 'agent',
+    managed_by_execution_nodes: true,
+    fields: [
+      { ...field('backend', '默认 Agent 后端', '', 'opencode'), kind: 'select', options: ['opencode', 'dsh'] },
+      { ...field('opencode_url', 'OpenCode 服务地址', '', 'http://localhost:4096'), visible_when: { backend: ['opencode'] } },
+      { ...field('opencode_username', 'OpenCode 用户名', '', 'opencode'), visible_when: { backend: ['opencode'] } },
+      { ...field('opencode_password', 'OpenCode 密码', '', ''), kind: 'secret', visible_when: { backend: ['opencode'] } },
+      { ...field('dsh_url', 'DSH Web Host 地址', '', 'http://localhost:3080'), visible_when: { backend: ['dsh'] } },
+    ],
+  }
+  const wrapper = mount(FeatureConfigForm, {
+    props: { config },
+    global: { plugins: [i18n], stubs: { teleport: true, 'el-tooltip': true } },
+  })
+  try {
+    expect(wrapper.find('#feature-agent-backend').exists()).toBe(true)
+    expect(wrapper.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-opencode_username').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-opencode_password').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-dsh_url').exists()).toBe(false)
+
+    wrapper.getComponent(BaseSelect).vm.$emit('update:modelValue', 'dsh')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-dsh_url').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('hides OpenCode fields when hideOpencodeSettings is passed explicitly', () => {
+  const config: FeatureConfig = {
+    ...configuration,
+    feature: 'agent',
+    fields: [
+      { ...field('backend', '默认 Agent 后端', '', 'opencode'), kind: 'select', options: ['opencode', 'dsh'] },
+      { ...field('opencode_url', 'OpenCode 服务地址', '', 'http://localhost:4096'), visible_when: { backend: ['opencode'] } },
+      { ...field('dsh_url', 'DSH Web Host 地址', '', 'http://localhost:3080'), visible_when: { backend: ['dsh'] } },
+    ],
+  }
+  const wrapper = mount(FeatureConfigForm, {
+    props: { config, hideOpencodeSettings: true },
+    global: { plugins: [i18n], stubs: { teleport: true, 'el-tooltip': true } },
+  })
+  try {
+    expect(wrapper.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-dsh_url').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('skips address confirmation for hidden opencode_url but still confirms dsh_url changes', async () => {
+  const config: FeatureConfig = {
+    ...configuration,
+    feature: 'agent',
+    revision: 2,
+    managed_by_execution_nodes: true,
+    fields: [
+      { ...field('backend', '默认 Agent 后端', '', 'opencode'), kind: 'select', options: ['opencode', 'dsh'] },
+      {
+        ...field('opencode_url', 'OpenCode 服务地址', '', 'http://saved:4096'),
+        environment_value: 'http://env:4096',
+        visible_when: { backend: ['opencode'] },
+      },
+      { ...field('dsh_url', 'DSH Web Host 地址', '', 'http://dsh-saved:3080'), visible_when: { backend: ['dsh'] } },
+    ],
+  }
+  const response = { data: { config, applied: true } } as Awaited<ReturnType<typeof featureConfigApi.save>>
+  const save = vi.spyOn(featureConfigApi, 'save').mockResolvedValue(response)
+  const wrapper = mount(FeatureConfigForm, {
+    props: { config, hideOpencodeSettings: true },
+    global: { plugins: [i18n], stubs: { teleport: true, 'el-tooltip': true } },
+  })
+  try {
+    await wrapper.get('.reset-config button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(save).toHaveBeenCalledWith('agent', { revision: config.revision, values: {}, reset: true })
+
+    save.mockClear()
+    wrapper.getComponent(BaseSelect).vm.$emit('update:modelValue', 'dsh')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('#feature-agent-dsh_url').setValue('http://dsh-new:3080')
+    await wrapper.get('form').trigger('submit')
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.get('.modal-message').text()).toContain('OpenCode / DSH 服务切换')
+    expect(save).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    save.mockRestore()
+  }
+})
+
 it('saves a changed Agent address only after confirmation in the shared dialog', async () => {
   const config: FeatureConfig = {
     ...configuration,

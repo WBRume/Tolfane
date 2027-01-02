@@ -153,6 +153,15 @@ def public_value(field, value):
     return value
 
 
+def _agent_execution_node_meta(feature):
+    if feature != "agent":
+        return {}
+    from app.workspace_node.registry import registry as execution_node_registry
+
+    nodes = execution_node_registry.list_all()
+    return {"managed_by_execution_nodes": bool(nodes), "execution_node_count": len(nodes)}
+
+
 def public(db, feature):
     try:
         values, overrides, revision = read(db, feature)
@@ -167,6 +176,7 @@ def public(db, feature):
             "configured": True,
             "fields": [],
             "error": str(exc),
+            **_agent_execution_node_meta(feature),
         }
     row = db.get(FeatureConfig, feature)
     legacy_fields = (
@@ -178,6 +188,7 @@ def public(db, feature):
         "revision": revision,
         "configured": bool(overrides),
         **({"providers": provider_catalog()} if feature == "speech" else {}),
+        **_agent_execution_node_meta(feature),
         "fields": [
             {
                 "key": field.key,
@@ -252,8 +263,13 @@ def _agent_address_generations(db, resolved, next_revision, reset):
 def agent_address_probe_draft(db, values, revision, reset):
     resolved, _ = draft(db, "agent", values, revision, reset)
     generations = _agent_address_generations(db, resolved, revision + 1, reset)
+    from app.workspace_node.registry import registry as execution_node_registry
+
+    managed_opencode = execution_node_registry.has_nodes()
     return [
-        {**resolved, "backend": backend} for backend, generation in generations.items() if generation == revision + 1
+        {**resolved, "backend": backend}
+        for backend, generation in generations.items()
+        if generation == revision + 1 and not (managed_opencode and backend == "opencode")
     ]
 
 

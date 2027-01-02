@@ -1,0 +1,272 @@
+"""Agent capability and configuration integration with the execution node pool."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.config import settings
+from app.core.feature_settings import feature_settings
+from app.dependencies import get_current_user
+from app.domains.system_config.routers import features
+from app.domains.system_config.services import capability_probe as probes
+from app.domains.system_config.services import feature_config_service as configs
+from app.domains.system_config.services import feature_runtime
+from app.workspace_node.health import NodeHealthSnapshot, health_monitor
+from app.workspace_node.registry import ExecutionNodeConfig
+from app.workspace_node.registry import registry as execution_node_registry
+
+
+@pytest.fixture(autouse=True)
+def clean_feature_state(monkeypatch):
+    feature_settings.replace({})
+    monkeypatch.setattr(settings, "FEATURE_CONFIG_MASTER_KEY", SecretStr(""))
+    yield
+    feature_settings.replace({})
+
+
+def register_node(node_id, *, status="enabled"):
+    config = ExecutionNodeConfig(
+        id=f"id-{node_id}",
+        node_id=node_id,
+        display_name=f"Node {node_id}",
+        description="",
+        storage_strategy="worktree",
+        status=status,
+        workspace_agent_url=f"http://{node_id}.test:7000",
+        workspace_agent_token="agent-secret-token-123456",
+        workspace_agent_timeout_seconds=30.0,
+        opencode_url=f"http://{node_id}.test:4097",
+        opencode_username="opencode",
+        opencode_password="opencode-secret-password",
+        max_workspaces=10,
+        max_concurrent_sessions=4,
+        data_root=f"/data/{node_id}",
+        path_style="posix",
+        address_generation=1,
+        revision=1,
+    )
+    execution_node_registry.register(config)
+    return config
+
+
+def record_health(node_id, status="healthy", *, opencode_ok=None):
+    healthy = status == "healthy"
+    snapshot = NodeHealthSnapshot(
+        node_id=node_id,
+        health_status=status,
+        workspace_agent_ok=healthy,
+        opencode_ok=healthy if opencode_ok is None else opencode_ok,
+        latency_ms=5,
+        last_checked_at="2026-12-02T00:00:00+00:00",
+        last_healthy_at="2026-12-02T00:00:00+00:00" if healthy else None,
+    )
+    health_monitor.record_snapshot(snapshot)
+    return snapshot
+
+
+def agent_values():
+    return {
+        "backend": "opencode",
+        "opencode_url": "http://global-opencode:4097",
+        "opencode_username": "opencode",
+        "opencode_password": "global-secret-password",
+    }
+
+
+def test_managed_agent_probe_reports_ready_cluster_without_single_node_backend(monkeypatch):
+    register_node("node-a")
+    register_node("node-b")
+    register_node("node-c", status="disabled")
+    record_health("node-a")
+    record_health("node-b")
+    record_health("node-c", "unhealthy", opencode_ok=False)
+
+    make_agent = Mock(side_effect=AssertionError("single-node OpenCode backend must not be created"))
+    monkeypatch.setattr(probes, "make_agent", make_agent)
+    probe_all = AsyncMock(side_effect=AssertionError("known healthy cluster must not be re-probed"))
+    monkeypatch.setattr(health_monitor, "probe_all_nodes", probe_all)
+
+    status = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+
+    assert make_agent.call_count == 0
+    assert probe_all.await_count == 0
+    assert status["status"] == "READY"
+    assert status["mode"] == "opencode"
+    assert status["title"] == "Agent 与执行节点"
+    assert status["explanation"] == "OpenCode 执行节点集群在线健康（2/2 个启用节点健康，共 3 个节点）"
+    assert status["guidance"] == "可在下方执行节点池中动态维护节点、热切换排空或测试连通性"
+    assert status["facts"] == {
+        "managed_by_execution_nodes": True,
+        "node_count": 3,
+        "enabled_count": 2,
+        "healthy_count": 2,
+        "healthy_enabled_count": 2,
+        "opencode_ok_count": 2,
+    }
+    serialized = json.dumps(status, ensure_ascii=False)
+    assert "http://" not in serialized
+    assert "global-secret-password" not in serialized
+    assert "agent-secret-token" not in serialized
+
+
+def test_managed_agent_probe_reports_degraded_and_unavailable_clusters():
+    register_node("node-a")
+    register_node("node-b")
+    register_node("node-c", status="draining")
+    record_health("node-a")
+    record_health("node-b", "unhealthy", opencode_ok=False)
+    record_health("node-c")
+
+    degraded = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+    assert degraded["status"] == "DEGRADED"
+    assert degraded["explanation"] == "OpenCode 执行节点集群部分异常（1/2 个启用节点健康，共 3 个节点）"
+    assert degraded["guidance"] == "请检查下方执行节点列表中的降级或离线节点"
+    assert degraded["facts"]["healthy_count"] == 2
+    assert degraded["facts"]["healthy_enabled_count"] == 1
+    assert degraded["facts"]["opencode_ok_count"] == 2
+
+    record_health("node-a", "unhealthy", opencode_ok=False)
+    unavailable = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+    assert unavailable["status"] == "UNAVAILABLE"
+    assert unavailable["explanation"] == "当前无健康可用的 OpenCode 执行节点（启用 2 个 / 共 3 个节点）"
+    assert unavailable["guidance"] == "请在下方执行节点池中新增、启用节点或排查连通性"
+    assert unavailable["facts"] == {
+        "managed_by_execution_nodes": True,
+        "node_count": 3,
+        "enabled_count": 2,
+        "healthy_count": 1,
+        "healthy_enabled_count": 0,
+        "opencode_ok_count": 1,
+    }
+
+
+def test_managed_agent_probe_runs_cluster_probe_for_unknown_nodes_or_draft(monkeypatch):
+    register_node("node-a")
+    register_node("node-b")
+    calls = []
+
+    async def fake_probe_all(*, timeout=4.0):
+        calls.append(timeout)
+        for node in execution_node_registry.list_all():
+            record_health(node.node_id)
+        return {node.node_id: health_monitor.get(node.node_id) for node in execution_node_registry.list_all()}
+
+    monkeypatch.setattr(health_monitor, "probe_all_nodes", fake_probe_all)
+    monkeypatch.setattr(probes, "make_agent", Mock(side_effect=AssertionError("must use node pool")))
+
+    initial = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+    assert initial["status"] == "READY"
+    assert calls == [4.0]
+
+    cached = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+    assert cached["status"] == "READY"
+    assert calls == [4.0]
+
+    draft = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), True))
+    assert draft["status"] == "READY"
+    assert calls == [4.0, 4.0]
+
+
+def test_public_agent_exposes_execution_node_pool_metadata(db):
+    initial = configs.public(db, "agent")
+    assert initial["managed_by_execution_nodes"] is False
+    assert initial["execution_node_count"] == 0
+
+    register_node("node-a")
+    register_node("node-b", status="draining")
+    managed = configs.public(db, "agent")
+    assert managed["managed_by_execution_nodes"] is True
+    assert managed["execution_node_count"] == 2
+
+    speech = configs.public(db, "speech")
+    assert "managed_by_execution_nodes" not in speech
+    assert "execution_node_count" not in speech
+
+
+def test_agent_address_probe_skips_global_opencode_only_when_nodes_are_registered(db, monkeypatch):
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://global-old:4097")
+    monkeypatch.setattr(settings, "DSH_SERVER_URL", "http://dsh-old:3080")
+    values = {
+        "opencode_url": "http://global-new:4097",
+        "dsh_url": "http://dsh-new:3080",
+    }
+
+    unmanaged = configs.agent_address_probe_draft(db, values, 0, False)
+    assert {target["backend"] for target in unmanaged} == {"opencode", "dsh"}
+
+    register_node("node-a")
+    managed = configs.agent_address_probe_draft(db, values, 0, False)
+    assert [target["backend"] for target in managed] == ["dsh"]
+    assert managed[0]["dsh_url"] == "http://dsh-new:3080"
+
+
+@pytest.fixture
+def agent_api(db, monkeypatch):
+    async def transaction(fn):
+        try:
+            response = fn(db)
+            db.commit()
+            return response
+        except Exception:
+            db.rollback()
+            raise
+
+    for module in (features, feature_runtime, probes):
+        monkeypatch.setattr(module, "run_db_txn", transaction)
+    app = FastAPI()
+    app.include_router(features.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="admin", is_admin=True)
+    with TestClient(app) as client:
+        yield client, app, db
+
+
+def test_save_agent_with_nodes_skips_global_opencode_probe_but_keeps_dsh_probe(agent_api, monkeypatch):
+    client, _, db = agent_api
+    register_node("node-a")
+    record_health("node-a")
+    probe = AsyncMock(return_value={"status": "READY", "feature": "agent"})
+    monkeypatch.setattr(probes, "probe", probe)
+
+    response = client.put(
+        "/api/system-configs/features/agent",
+        json={
+            "revision": 0,
+            "values": {
+                "backend": "opencode",
+                "opencode_url": "http://global-changed:4097",
+                "dsh_url": "http://dsh-changed:3080",
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert probe.await_count == 1
+    target = probe.await_args_list[0].args[1]
+    assert target["backend"] == "dsh"
+    assert target["dsh_url"] == "http://dsh-changed:3080"
+    assert configs.read(db, "agent")[0]["backend"] == "opencode"
+
+
+def test_unmanaged_opencode_and_managed_dsh_keep_single_node_probe(monkeypatch):
+    backend = SimpleNamespace(probe=AsyncMock(), close=AsyncMock())
+    make_agent = Mock(return_value=backend)
+    monkeypatch.setattr(probes, "make_agent", make_agent)
+
+    unmanaged = asyncio.run(probes.probe_agent(agent_values(), SimpleNamespace(), False))
+    assert unmanaged["status"] == "READY"
+    assert make_agent.call_count == 1
+
+    register_node("node-a")
+    dsh_values = {"backend": "dsh", "dsh_url": "http://dsh-global:3080"}
+    managed_dsh = asyncio.run(probes.probe_agent(dsh_values, SimpleNamespace(), False))
+    assert managed_dsh["status"] == "READY"
+    assert managed_dsh["mode"] == "dsh"
+    assert make_agent.call_count == 2
+    assert backend.probe.await_count == 2
+    assert backend.close.await_count == 2

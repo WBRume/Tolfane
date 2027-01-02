@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, ChevronDown, ExclamationTriangleIcon, RefreshCw, ServerCog } from '@/components/icons'
+import { Check, ChevronDown, ExclamationTriangleIcon, RefreshCw } from '@/components/icons'
 import type { WorkspaceExecutionNodeItem } from '@/types/executionNode'
 
 const props = withDefaults(defineProps<{
@@ -109,13 +109,11 @@ onBeforeUnmount(() => {
     @keydown.esc="open = false"
   >
     <div class="node-selector-heading">
-      <span class="node-selector-title">
-        <ServerCog class="w-4 h-4" aria-hidden="true" />
-        {{ $t('workspace_create.node_selector.label') }}
-      </span>
+      <span class="node-selector-title">{{ $t('workspace_create.node_selector.label') }}</span>
       <button
         type="button"
         class="node-refresh-btn"
+        data-node-refresh
         :disabled="loading"
         :title="$t('workspace_create.node_selector.refresh')"
         @click="emit('refresh')"
@@ -131,6 +129,7 @@ onBeforeUnmount(() => {
       class="node-unavailable"
       role="alert"
       data-node-unavailable
+      data-all-unavailable
     >
       <div class="node-unavailable-title">
         <ExclamationTriangleIcon class="w-4 h-4" aria-hidden="true" />
@@ -157,29 +156,31 @@ onBeforeUnmount(() => {
     >
       <div class="node-single-line">
         <span class="node-single-target">
+          <span class="node-auto-tag" data-selection-mode>
+            {{ isAuto ? $t('workspace_create.node_selector.auto') : $t('workspace_create.node_selector.manual_selected') }}
+          </span>
           <span class="node-single-caption">{{ $t('workspace_create.node_selector.single_summary', { name: singleNode.display_name }) }}</span>
           <code class="node-id">{{ singleNode.node_id }}</code>
         </span>
-        <span class="node-auto-pill" data-selection-mode>
-          {{ isAuto ? $t('workspace_create.node_selector.auto') : $t('workspace_create.node_selector.manual_selected') }}
-        </span>
-        <span class="node-badge health-badge" :data-health="singleNode.health_status">
-          <span class="health-dot" aria-hidden="true" />
-          {{ $t(`workspace_create.node_selector.health.${singleNode.health_status}`) }}
-        </span>
-        <span class="node-badge status-pill" :data-status="singleNode.status">
-          {{ $t(`workspace_create.node_selector.status.${singleNode.status}`) }}
-        </span>
-        <span class="node-badge heat-pill" :data-heat="singleNode.heat_level">
-          {{ $t('workspace_create.node_selector.heat') }} {{ heatLabel(singleNode) }} · {{ singleNode.heat_score }}
-        </span>
-        <span class="node-single-metric" data-metric="quota">
-          {{ $t('workspace_create.node_selector.quota') }}
-          {{ $t('workspace_create.node_selector.quota_value', { used: workspaceUsed(singleNode), max: singleNode.max_workspaces }) }}
-        </span>
-        <span class="node-single-metric" data-metric="sessions">
-          {{ $t('workspace_create.node_selector.sessions') }}
-          {{ $t('workspace_create.node_selector.sessions_value', { active: singleNode.active_sessions, max: singleNode.max_concurrent_sessions }) }}
+        <span class="node-single-meta">
+          <span class="health-badge" :data-health="singleNode.health_status">
+            <span class="health-dot" aria-hidden="true" />
+            {{ $t(`workspace_create.node_selector.health.${singleNode.health_status}`) }}
+          </span>
+          <span class="status-text" :data-status="singleNode.status">
+            {{ $t(`workspace_create.node_selector.status.${singleNode.status}`) }}
+          </span>
+          <span class="node-single-metric" data-metric="quota">
+            {{ $t('workspace_create.node_selector.quota') }}
+            {{ $t('workspace_create.node_selector.quota_value', { used: workspaceUsed(singleNode), max: singleNode.max_workspaces }) }}
+          </span>
+          <span class="node-single-metric" data-metric="sessions">
+            {{ $t('workspace_create.node_selector.sessions') }}
+            {{ $t('workspace_create.node_selector.sessions_value', { active: singleNode.active_sessions, max: singleNode.max_concurrent_sessions }) }}
+          </span>
+          <span class="node-single-metric metric-heat" data-metric="heat" :data-heat="singleNode.heat_level">
+            {{ $t('workspace_create.node_selector.heat') }} {{ heatLabel(singleNode) }} · {{ singleNode.heat_score }}
+          </span>
         </span>
         <button
           type="button"
@@ -210,7 +211,6 @@ onBeforeUnmount(() => {
           :aria-selected="isAuto"
           @click="selectAuto"
         >
-          <span class="option-check" aria-hidden="true"><Check v-if="isAuto" class="w-3.5 h-3.5" /></span>
           <span class="option-copy">
             <strong>{{ $t('workspace_create.node_selector.auto') }}</strong>
             <small>
@@ -219,6 +219,9 @@ onBeforeUnmount(() => {
                 : $t('workspace_create.node_selector.auto_hint') }}
             </small>
           </span>
+          <span class="option-check" aria-hidden="true">
+            <Check v-if="isAuto" class="w-4 h-4" />
+          </span>
         </button>
         <button
           type="button"
@@ -226,37 +229,60 @@ onBeforeUnmount(() => {
           class="node-option"
           :class="{ 'is-selected': modelValue === singleNode.node_id, 'is-disabled': !singleNode.selectable }"
           :data-node-id="singleNode.node_id"
+          :data-selectable="singleNode.selectable ? 'true' : 'false'"
           :aria-selected="modelValue === singleNode.node_id"
           :aria-disabled="!singleNode.selectable"
           :disabled="!singleNode.selectable"
           @click="selectNode(singleNode)"
         >
-          <span class="option-check" aria-hidden="true"><Check v-if="modelValue === singleNode.node_id" class="w-3.5 h-3.5" /></span>
           <span class="option-main">
-            <span class="option-title">
-              <strong>{{ singleNode.display_name }}</strong>
-              <code class="node-id">{{ singleNode.node_id }}</code>
-            </span>
-            <span class="option-badges">
-              <span class="node-badge health-badge" :data-health="singleNode.health_status">
-                <span class="health-dot" aria-hidden="true" />
-                {{ $t(`workspace_create.node_selector.health.${singleNode.health_status}`) }}
+            <span class="option-primary">
+              <span class="option-identity">
+                <strong class="option-name">{{ singleNode.display_name }}</strong>
+                <code class="node-id">{{ singleNode.node_id }}</code>
+                <span class="option-strategy">{{ singleNode.storage_strategy }}</span>
               </span>
-              <span class="node-badge status-pill" :data-status="singleNode.status">
-                {{ $t(`workspace_create.node_selector.status.${singleNode.status}`) }}
-              </span>
-              <span class="node-badge heat-pill" :data-heat="singleNode.heat_level">
-                {{ heatLabel(singleNode) }} · {{ singleNode.heat_score }}
+              <span class="option-vitals">
+                <span class="health-badge" :data-health="singleNode.health_status">
+                  <span class="health-dot" aria-hidden="true" />
+                  {{ $t(`workspace_create.node_selector.health.${singleNode.health_status}`) }}
+                </span>
+                <span class="status-text" :data-status="singleNode.status">
+                  {{ $t(`workspace_create.node_selector.status.${singleNode.status}`) }}
+                </span>
               </span>
             </span>
             <span class="option-metrics">
-              <span>{{ $t('workspace_create.node_selector.quota') }}
-                {{ $t('workspace_create.node_selector.quota_value', { used: workspaceUsed(singleNode), max: singleNode.max_workspaces }) }}
+              <span data-metric="quota">
+                {{ $t('workspace_create.node_selector.quota') }}
+                <strong>{{ $t('workspace_create.node_selector.quota_value', { used: workspaceUsed(singleNode), max: singleNode.max_workspaces }) }}</strong>
               </span>
-              <span>{{ $t('workspace_create.node_selector.sessions') }}
-                {{ $t('workspace_create.node_selector.sessions_value', { active: singleNode.active_sessions, max: singleNode.max_concurrent_sessions }) }}
+              <span class="metric-sep" aria-hidden="true">·</span>
+              <span data-metric="sessions">
+                {{ $t('workspace_create.node_selector.sessions') }}
+                <strong>{{ $t('workspace_create.node_selector.sessions_value', { active: singleNode.active_sessions, max: singleNode.max_concurrent_sessions }) }}</strong>
+              </span>
+              <span class="metric-sep" aria-hidden="true">·</span>
+              <span data-metric="disk">
+                {{ $t('workspace_create.node_selector.disk') }}
+                <strong>{{ singleNode.disk_used_ratio != null ? `${Math.round(singleNode.disk_used_ratio * 100)}%` : $t('workspace_create.node_selector.disk_unknown') }}</strong>
+              </span>
+              <span class="metric-sep" aria-hidden="true">·</span>
+              <span class="metric-heat" data-metric="heat" :data-heat="singleNode.heat_level">
+                {{ $t('workspace_create.node_selector.heat') }}
+                <strong>{{ heatLabel(singleNode) }} · {{ singleNode.heat_score }}</strong>
               </span>
             </span>
+            <span
+              v-if="!singleNode.selectable"
+              class="reason-tag"
+              :data-reason-code="singleNode.disabled_reason_code || 'NODE_UNAVAILABLE'"
+            >
+              {{ $t('workspace_create.node_selector.disabled_option') }}：{{ reasonLabel(singleNode) }}
+            </span>
+          </span>
+          <span class="option-check" aria-hidden="true">
+            <Check v-if="modelValue === singleNode.node_id" class="w-4 h-4" />
           </span>
         </button>
       </div>
@@ -276,34 +302,24 @@ onBeforeUnmount(() => {
       >
         <span class="trigger-copy">
           <template v-if="isAuto">
-            <strong>{{ $t('workspace_create.node_selector.auto') }}</strong>
-            <small>
-              {{ resolvedLabel
+            <strong class="trigger-strong">{{ $t('workspace_create.node_selector.auto') }}</strong>
+            <span class="trigger-note">
+              · {{ resolvedLabel
                 ? $t('workspace_create.node_selector.auto_resolved', { node: resolvedLabel })
                 : $t('workspace_create.node_selector.auto_hint') }}
-            </small>
+            </span>
           </template>
           <template v-else-if="selectedNode">
-            <span class="option-title">
-              <strong>{{ selectedNode.display_name }}</strong>
-              <code class="node-id">{{ selectedNode.node_id }}</code>
+            <strong class="trigger-strong">{{ selectedNode.display_name }}</strong>
+            <code class="node-id">{{ selectedNode.node_id }}</code>
+            <span class="health-badge" :data-health="selectedNode.health_status">
+              <span class="health-dot" aria-hidden="true" />
+              {{ $t(`workspace_create.node_selector.health.${selectedNode.health_status}`) }}
             </span>
-            <small class="trigger-badges">
-              <span class="node-badge health-badge" :data-health="selectedNode.health_status">
-                <span class="health-dot" aria-hidden="true" />
-                {{ $t(`workspace_create.node_selector.health.${selectedNode.health_status}`) }}
-              </span>
-              <span class="node-badge status-pill" :data-status="selectedNode.status">
-                {{ $t(`workspace_create.node_selector.status.${selectedNode.status}`) }}
-              </span>
-              <span class="node-badge heat-pill" :data-heat="selectedNode.heat_level">
-                {{ heatLabel(selectedNode) }} · {{ selectedNode.heat_score }}
-              </span>
-            </small>
           </template>
           <template v-else>
-            <strong>{{ $t('workspace_create.node_selector.auto') }}</strong>
-            <small>{{ $t('workspace_create.node_selector.auto_hint') }}</small>
+            <strong class="trigger-strong">{{ $t('workspace_create.node_selector.auto') }}</strong>
+            <span class="trigger-note">· {{ $t('workspace_create.node_selector.auto_hint') }}</span>
           </template>
         </span>
         <span class="trigger-tail">
@@ -328,7 +344,6 @@ onBeforeUnmount(() => {
           :aria-selected="isAuto"
           @click="selectAuto"
         >
-          <span class="option-check" aria-hidden="true"><Check v-if="isAuto" class="w-3.5 h-3.5" /></span>
           <span class="option-copy">
             <strong>{{ $t('workspace_create.node_selector.auto') }}</strong>
             <small>
@@ -336,6 +351,9 @@ onBeforeUnmount(() => {
                 ? $t('workspace_create.node_selector.auto_resolved', { node: resolvedLabel })
                 : $t('workspace_create.node_selector.auto_hint') }}
             </small>
+          </span>
+          <span class="option-check" aria-hidden="true">
+            <Check v-if="isAuto" class="w-4 h-4" />
           </span>
         </button>
 
@@ -353,38 +371,42 @@ onBeforeUnmount(() => {
           :disabled="!item.selectable"
           @click="selectNode(item)"
         >
-          <span class="option-check" aria-hidden="true"><Check v-if="modelValue === item.node_id" class="w-3.5 h-3.5" /></span>
           <span class="option-main">
-            <span class="option-title">
-              <strong>{{ item.display_name }}</strong>
-              <code class="node-id">{{ item.node_id }}</code>
-            </span>
-            <span class="option-desc" v-if="item.description">{{ item.description }}</span>
-            <span class="option-badges">
-              <span class="node-badge health-badge" :data-health="item.health_status">
-                <span class="health-dot" aria-hidden="true" />
-                {{ $t(`workspace_create.node_selector.health.${item.health_status}`) }}
+            <span class="option-primary">
+              <span class="option-identity">
+                <strong class="option-name">{{ item.display_name }}</strong>
+                <code class="node-id">{{ item.node_id }}</code>
+                <span class="option-strategy">{{ item.storage_strategy }}</span>
               </span>
-              <span class="node-badge status-pill" :data-status="item.status">
-                {{ $t(`workspace_create.node_selector.status.${item.status}`) }}
+              <span class="option-vitals">
+                <span class="health-badge" :data-health="item.health_status">
+                  <span class="health-dot" aria-hidden="true" />
+                  {{ $t(`workspace_create.node_selector.health.${item.health_status}`) }}
+                </span>
+                <span class="status-text" :data-status="item.status">
+                  {{ $t(`workspace_create.node_selector.status.${item.status}`) }}
+                </span>
               </span>
-              <span class="node-badge heat-pill" :data-heat="item.heat_level">
-                {{ $t('workspace_create.node_selector.heat') }} {{ heatLabel(item) }} · {{ item.heat_score }}
-              </span>
-              <span class="node-badge strategy-badge">{{ item.storage_strategy }}</span>
             </span>
             <span class="option-metrics">
               <span data-metric="quota">
-                <em>{{ $t('workspace_create.node_selector.quota') }}</em>
+                {{ $t('workspace_create.node_selector.quota') }}
                 <strong>{{ $t('workspace_create.node_selector.quota_value', { used: workspaceUsed(item), max: item.max_workspaces }) }}</strong>
               </span>
+              <span class="metric-sep" aria-hidden="true">·</span>
               <span data-metric="sessions">
-                <em>{{ $t('workspace_create.node_selector.sessions') }}</em>
+                {{ $t('workspace_create.node_selector.sessions') }}
                 <strong>{{ $t('workspace_create.node_selector.sessions_value', { active: item.active_sessions, max: item.max_concurrent_sessions }) }}</strong>
               </span>
+              <span class="metric-sep" aria-hidden="true">·</span>
               <span data-metric="disk">
-                <em>{{ $t('workspace_create.node_selector.disk') }}</em>
+                {{ $t('workspace_create.node_selector.disk') }}
                 <strong>{{ item.disk_used_ratio != null ? `${Math.round(item.disk_used_ratio * 100)}%` : $t('workspace_create.node_selector.disk_unknown') }}</strong>
+              </span>
+              <span class="metric-sep" aria-hidden="true">·</span>
+              <span class="metric-heat" data-metric="heat" :data-heat="item.heat_level">
+                {{ $t('workspace_create.node_selector.heat') }}
+                <strong>{{ heatLabel(item) }} · {{ item.heat_score }}</strong>
               </span>
             </span>
             <span
@@ -394,6 +416,9 @@ onBeforeUnmount(() => {
             >
               {{ $t('workspace_create.node_selector.disabled_option') }}：{{ reasonLabel(item) }}
             </span>
+          </span>
+          <span class="option-check" aria-hidden="true">
+            <Check v-if="modelValue === item.node_id" class="w-4 h-4" />
           </span>
         </button>
       </div>
@@ -405,11 +430,7 @@ onBeforeUnmount(() => {
 .node-selector {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.85rem 0.95rem;
-  border-radius: 12px;
-  border: 1px solid #dbeafe;
-  background: linear-gradient(180deg, rgba(240, 249, 255, 0.72), rgba(255, 255, 255, 0.92));
+  gap: 0.35rem;
 }
 
 .node-selector-heading {
@@ -420,26 +441,34 @@ onBeforeUnmount(() => {
 }
 
 .node-selector-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: #0c4a6e;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #475569;
 }
 
 .node-refresh-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #475569;
+  padding: 0.1rem 0.25rem;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #64748b;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.node-refresh-btn:hover:not(:disabled),
+.node-refresh-btn:focus-visible {
+  color: #0f172a;
+}
+
+.node-refresh-btn:focus-visible {
+  outline: 1px solid #0ea5e9;
+  outline-offset: 2px;
 }
 
 .node-refresh-btn:disabled {
@@ -448,55 +477,21 @@ onBeforeUnmount(() => {
 }
 
 .node-id {
-  padding: 0.05rem 0.38rem;
-  border-radius: 5px;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  color: #475569;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #64748b;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.72rem;
+  white-space: nowrap;
 }
 
-.node-single-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.6rem;
-}
-
-.node-single-target {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.node-single-caption {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.node-auto-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.12rem 0.45rem;
-  border-radius: 4px;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
-  color: #0369a1;
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
-.node-badge {
+.health-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  padding: 0.1rem 0.2rem;
-  border-radius: 4px;
-  color: #475569;
-  font-size: 0.7rem;
+  color: #64748b;
+  font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -509,55 +504,76 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.health-badge {
-  padding: 0.08rem 0.1rem;
-  background: transparent;
-  color: #64748b;
-  font-weight: 700;
-}
-
 .health-badge[data-health='healthy'] { color: #047857; }
 .health-badge[data-health='healthy'] .health-dot { background: #10b981; }
 .health-badge[data-health='degraded'] { color: #b45309; }
 .health-badge[data-health='degraded'] .health-dot { background: #f59e0b; }
-.health-badge[data-health='unhealthy'] {
-  padding: 0.08rem 0.38rem;
-  background: #fef2f2;
-  color: #b91c1c;
-}
+.health-badge[data-health='unhealthy'] { color: #b91c1c; }
 .health-badge[data-health='unhealthy'] .health-dot { background: #ef4444; }
+.health-badge[data-health='unknown'] .health-dot { background: #94a3b8; }
 
-.status-pill {
-  padding: 0.1rem 0.4rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #475569;
-  font-weight: 700;
+.status-text {
+  color: #94a3b8;
+  font-size: 0.7rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.status-pill[data-status='enabled'] { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
-.status-pill[data-status='draining'] { border-color: #fde68a; background: #fffbeb; color: #b45309; }
-.status-pill[data-status='disabled'] { border-color: #e2e8f0; background: #f8fafc; color: #475569; }
+.status-text[data-status='draining'] { color: #b45309; }
+.status-text[data-status='disabled'] { color: #64748b; }
 
-.heat-pill {
-  padding: 0.1rem 0.4rem;
+.node-single-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.55rem;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
   border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #047857;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+  background: #ffffff;
+  transition: border-color 0.15s ease;
 }
 
-.heat-pill[data-heat='low'] { background: #f8fafc; border-color: #e2e8f0; color: #047857; }
-.heat-pill[data-heat='medium'] { background: #f0f9ff; border-color: #bae6fd; color: #0369a1; }
-.heat-pill[data-heat='high'] { background: #fffbeb; border-color: #fde68a; color: #b45309; }
-.heat-pill[data-heat='critical'] { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.node-single-line:focus-within {
+  border-color: #0ea5e9;
+}
+
+.node-single-target {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.node-auto-tag {
+  color: #64748b;
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.node-single-caption {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.node-single-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.5rem;
+  min-width: 0;
+}
 
 .node-single-metric {
+  color: #64748b;
   font-size: 0.72rem;
-  color: #475569;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .node-summary-toggle {
@@ -565,14 +581,26 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.25rem;
   margin-left: auto;
-  padding: 0.18rem 0.5rem;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0369a1;
-  font-size: 0.72rem;
+  padding: 0.1rem 0.2rem;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #0284c7;
+  font-size: 0.74rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.node-summary-toggle:hover {
+  color: #0369a1;
+}
+
+.node-summary-toggle:focus-visible {
+  outline: 1px solid #0ea5e9;
+  outline-offset: 2px;
 }
 
 .node-summary-toggle svg,
@@ -590,21 +618,31 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.7rem;
+  gap: 0.6rem;
   width: 100%;
-  padding: 0.62rem 0.75rem;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 
 .node-selector-trigger:hover:not(:disabled) {
-  border-color: #7dd3fc;
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.1);
+  border-color: #cbd5e1;
+}
+
+.node-selector-trigger[aria-expanded='true'],
+.node-selector-trigger[aria-expanded='true']:hover:not(:disabled),
+.node-selector-trigger:focus-visible,
+.node-selector-trigger:focus-visible:hover:not(:disabled) {
+  border-color: #0ea5e9;
+  outline: none;
+  box-shadow: none;
 }
 
 .node-selector-trigger:disabled {
@@ -614,22 +652,34 @@ onBeforeUnmount(() => {
 
 .trigger-copy {
   display: flex;
-  flex-direction: column;
-  gap: 0.18rem;
+  align-items: center;
+  gap: 0.45rem;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
   font-size: 0.82rem;
 }
 
-.trigger-copy small {
-  color: #64748b;
-  font-size: 0.73rem;
+.trigger-strong {
+  flex-shrink: 0;
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.trigger-badges {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+.trigger-note {
+  min-width: 0;
+  color: #64748b;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trigger-copy .node-id,
+.trigger-copy .health-badge {
+  flex-shrink: 0;
 }
 
 .trigger-tail {
@@ -641,176 +691,204 @@ onBeforeUnmount(() => {
 }
 
 .trigger-count {
+  color: #94a3b8;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .node-options {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.4rem;
-  border-radius: 10px;
+  gap: 0.1rem;
+  margin-top: 0.25rem;
+  max-height: 240px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 0.3rem;
+  border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
-  box-shadow: 0 10px 26px -18px rgba(15, 23, 42, 0.35);
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.12);
 }
 
 .node-options-inline {
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .node-option {
   display: flex;
   align-items: flex-start;
-  gap: 0.55rem;
+  gap: 0.5rem;
   width: 100%;
-  padding: 0.58rem 0.62rem;
-  border-radius: 9px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  box-sizing: border-box;
+  padding: 0.5rem 0.65rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: #0f172a;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 .node-option:hover:not(:disabled) {
-  border-color: #7dd3fc;
-  background: #f0f9ff;
+  background: #f8fafc;
 }
 
-.node-option.is-selected {
-  border-color: #38bdf8;
-  background: #f0f9ff;
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+.node-option.is-selected,
+.node-option.is-selected:hover:not(:disabled) {
+  background: #f1f5f9;
 }
 
 .node-option:disabled,
 .node-option.is-disabled {
   cursor: not-allowed;
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #94a3b8;
+  background: transparent;
+  opacity: 0.6;
 }
 
-.node-option:disabled .option-title strong,
-.node-option.is-disabled .option-title strong {
-  color: #94a3b8;
-}
-
-.option-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  margin-top: 0.1rem;
-  border-radius: 50%;
-  border: 1.5px solid #cbd5e1;
-  color: #ffffff;
-  background: #ffffff;
-  flex-shrink: 0;
-}
-
-.node-option.is-selected .option-check {
-  border-color: #0ea5e9;
-  background: #0ea5e9;
+.node-option:disabled .option-name,
+.node-option.is-disabled .option-name {
+  color: #64748b;
 }
 
 .node-option-auto {
   align-items: center;
 }
 
+.option-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 0.05rem;
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.node-option-auto .option-check {
+  margin-top: 0;
+}
+
 .option-copy,
 .option-main {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.22rem;
   min-width: 0;
   flex: 1;
-  font-size: 0.8rem;
 }
 
-.option-copy small,
-.option-desc {
+.option-copy {
+  gap: 0.15rem;
+}
+
+.option-copy strong {
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.option-copy small {
   color: #64748b;
   font-size: 0.73rem;
 }
 
-.option-title {
-  display: inline-flex;
+.option-primary {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.option-identity {
+  display: inline-flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 0.4rem;
+  min-width: 0;
 }
 
-.option-badges {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+.option-name {
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
-.strategy-badge {
-  padding: 0.08rem 0.38rem;
-  border: 1px solid #e2e8f0;
-  background: #f1f5f9;
-  color: #334155;
+.option-strategy {
+  color: #94a3b8;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.68rem;
-  font-weight: 600;
+  white-space: nowrap;
+}
+
+.option-strategy::before {
+  content: '·';
+  margin-right: 0.3rem;
+  color: #cbd5e1;
+}
+
+.option-vitals {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .option-metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem 0.9rem;
-  color: #475569;
-  font-size: 0.73rem;
-}
-
-.option-metrics > span {
-  display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-}
-
-.option-metrics em {
-  font-style: normal;
+  gap: 0.1rem 0.4rem;
   color: #64748b;
-}
-
-.option-metrics strong {
-  font-weight: 700;
-  color: #1e293b;
+  font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
 }
 
-.node-option:disabled .option-metrics strong,
-.node-option:disabled .option-metrics em {
-  color: #94a3b8;
+.option-metrics strong {
+  font-weight: 600;
+  color: #475569;
+}
+
+.metric-sep {
+  color: #cbd5e1;
+}
+
+.metric-heat {
+  color: #64748b;
+}
+
+.metric-heat strong {
+  color: inherit;
+}
+
+.metric-heat[data-heat='high'] {
+  color: #b45309;
+}
+
+.metric-heat[data-heat='critical'] {
+  color: #b91c1c;
 }
 
 .reason-tag {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  padding: 0.12rem 0.45rem;
-  border-radius: 4px;
-  border: 1px solid #fecaca;
-  background: #fef2f2;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: #b91c1c;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.45;
 }
 
 .node-unavailable {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.7rem 0.8rem;
-  border-radius: 10px;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
   border: 1px solid #fecaca;
   background: #fef2f2;
   color: #991b1b;
@@ -819,13 +897,13 @@ onBeforeUnmount(() => {
 .node-unavailable-title {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.82rem;
+  gap: 0.35rem;
+  font-size: 0.8rem;
 }
 
 .node-unavailable-hint {
   margin: 0;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   line-height: 1.5;
   color: #b91c1c;
 }
@@ -836,28 +914,22 @@ onBeforeUnmount(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.32rem;
-  font-size: 0.75rem;
+  gap: 0.25rem;
+  font-size: 0.74rem;
 }
 
 .node-unavailable-list li {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .node-unavailable-list code {
-  padding: 0.04rem 0.35rem;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid #fecaca;
+  color: #991b1b;
+  opacity: 0.75;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.7rem;
-}
-
-.node-unavailable-list .reason-tag {
-  background: #ffffff;
 }
 
 .spin {

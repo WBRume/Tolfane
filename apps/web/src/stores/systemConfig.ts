@@ -11,6 +11,7 @@ interface SystemConfigs {
   workspace_root_configured: boolean
   workspace_create_policy: WorkspaceCreatePolicy
   workspace_allow_duplicate_name: boolean
+  execution_node_count?: number
 }
 
 export const useSystemConfigStore = defineStore('systemConfig', () => {
@@ -20,6 +21,7 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
   const workspaceRootConfigured = shallowRef(false)
   const workspaceCreatePolicy = shallowRef<WorkspaceCreatePolicy>('admin_only')
   const workspaceAllowDuplicateName = shallowRef(false)
+  const executionNodeCount = shallowRef(0)
   const loaded = shallowRef(false)
   let pending: Promise<void> | null = null
 
@@ -30,6 +32,7 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
     workspaceRootConfigured.value = data.workspace_root_configured === true
     workspaceCreatePolicy.value = data.workspace_create_policy === 'authorized_users' ? 'authorized_users' : 'admin_only'
     workspaceAllowDuplicateName.value = data.workspace_allow_duplicate_name === true
+    executionNodeCount.value = typeof data.execution_node_count === 'number' ? data.execution_node_count : 0
     loaded.value = true
   }
 
@@ -69,6 +72,7 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
     workspaceRootConfigured,
     workspaceCreatePolicy,
     workspaceAllowDuplicateName,
+    executionNodeCount,
     loaded,
     load,
     updateProjectProductManagementEnabled,

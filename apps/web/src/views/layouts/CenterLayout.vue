@@ -9,7 +9,7 @@ Serves centers distinguished by route meta.center:
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Package, FolderKanban, GitFork, ServerCog, Wrench, BookMarked, Briefcase, Layers, SlidersHorizontal, UserIcon, Database, Cpu } from '@/components/icons'
+import { Package, FolderKanban, GitFork, ServerCog, Wrench, BookMarked, Briefcase, Layers, SlidersHorizontal, UserIcon, Database } from '@/components/icons'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemConfigStore } from '@/stores/systemConfig'
@@ -116,12 +116,6 @@ const opsNavItems = computed(() => [
     icon: Database,
     to: '/ops/storage',
     active: routeName.value === 'opsStorage',
-  }, {
-    key: 'nodes',
-    label: t('ops_nodes.title'),
-    icon: Cpu,
-    to: '/ops/nodes',
-    active: routeName.value === 'opsNodes',
   }] : []),
 ])
 

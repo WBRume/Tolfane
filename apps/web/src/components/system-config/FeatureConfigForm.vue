@@ -9,7 +9,11 @@ import { useFeatureConfig } from '@/composables/useFeatureConfig'
 import type { FeatureConfig, FeatureId, FeatureField } from '@/services/featureConfigApi'
 import { formatApiError } from '@/utils/error'
 
-const props = defineProps<{ config: FeatureConfig; actionTarget?: HTMLElement | null }>()
+const props = withDefaults(defineProps<{
+  config: FeatureConfig
+  actionTarget?: HTMLElement | null
+  hideOpencodeSettings?: boolean
+}>(), { actionTarget: null, hideOpencodeSettings: false })
 const emit = defineEmits<{ saved: [config: FeatureConfig, applied: boolean] }>()
 const { t } = useI18n()
 const { values, secretActions, busy, testResult, testStale, invalidSecret, error, updateSecret, setSecretAction, test, save } =
@@ -37,10 +41,14 @@ const sections: Record<FeatureId, { name: string; keys: string[] }[]> = {
 }
 const isVisible = (field: FeatureField) => Object.entries(field.visible_when ?? {})
   .every(([key, allowed]) => allowed.includes(String(values[key])))
-const groups = computed(() => sections[props.config.feature].map(section => ({
-  name: section.name,
-  fields: props.config.fields.filter(field => (section.keys.includes(field.key) || field.group === section.name) && isVisible(field)),
-})).filter(section => section.fields.length))
+const managedByExecutionNodes = computed(() => props.config.feature === 'agent'
+  && (props.hideOpencodeSettings || props.config.managed_by_execution_nodes === true))
+const groups = computed(() => sections[props.config.feature]
+  .filter(section => !(managedByExecutionNodes.value && section.name === 'opencode'))
+  .map(section => ({
+    name: section.name,
+    fields: props.config.fields.filter(field => (section.keys.includes(field.key) || field.group === section.name) && isVisible(field)),
+  })).filter(section => section.fields.length))
 const selectedProvider = computed(() => props.config.providers?.find(plugin => plugin.id === values.provider))
 const fieldOptions = (field: FeatureField) => field.options
   .filter(value => field.key !== 'transport' || value === 'auto' || !selectedProvider.value
@@ -64,8 +72,9 @@ const runTest = async () => {
 }
 const runSave = async (reset = false) => {
   if (pendingSave.value || busy.value) return
+  const addressKeys = managedByExecutionNodes.value ? ['dsh_url'] : ['opencode_url', 'dsh_url']
   const addressChanged = props.config.feature === 'agent' && props.config.fields.some(field =>
-    ['opencode_url', 'dsh_url'].includes(field.key)
+    addressKeys.includes(field.key)
     && normalizeAddress(reset ? field.environment_value ?? field.value : values[field.key]) !== normalizeAddress(field.value))
   if (addressChanged) {
     pendingSave.value = { config: props.config, reset }

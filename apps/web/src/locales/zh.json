@@ -5040,6 +5040,8 @@
   },
   "ops_nodes": {
     "title": "执行节点",
+    "panel_title": "执行节点池",
+    "panel_subtitle": "统一维护执行节点注册、连通性探测、配额占用与热切换。",
     "subtitle": "注册与调度托管工作区的执行节点，实时探测连通性、配额占用与综合热度。",
     "refresh": "刷新状态",
     "refreshing": "正在探测...",
@@ -5313,6 +5315,9 @@
     "workspace_root_disabled": "工作区根目录未配置",
     "workspace_root_placeholder": "例如：D:\\workspaces（留空 = 使用 env 默认值）",
     "workspace_root_invalid": "请输入绝对路径，且不能是文件系统根目录",
+    "workspace_root_per_node": "按执行节点独立管理（{count} 个节点）",
+    "workspace_root_managed_notice": "当前已注册 {count} 个执行节点：各节点工作区根目录由「Agent 与执行节点」中各节点的 data_root 决定，本地根目录仅用于传统非托管模式。",
+    "workspace_root_managed_link": "前往 Agent 与执行节点",
     "save": "保存",
     "saving": "保存中...",
     "saved": "配置已更新",
@@ -5664,7 +5669,7 @@
       "speech": "语音输入",
       "search": "全局搜索",
       "oauth": "三方登录",
-      "agent": "Agent 引擎"
+      "agent": "Agent 与执行节点"
     },
     "groups": {
       "recognition": "识别服务",

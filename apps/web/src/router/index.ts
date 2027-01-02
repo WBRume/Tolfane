@@ -224,8 +224,7 @@ const router = createRouter({
         },
         {
           path: 'nodes',
-          name: 'opsNodes',
-          component: () => import('../views/ops/OpsExecutionNodesView.vue'),
+          redirect: '/config/system/agent',
         },
         {
           path: '',

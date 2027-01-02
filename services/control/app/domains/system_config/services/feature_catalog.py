@@ -207,5 +207,5 @@ CATALOG = {
         ),
     ),
     # Agent fields are resolved at request time from the adapter registry.
-    "agent": ("Agent 引擎", ()),
+    "agent": ("Agent 与执行节点", ()),
 }

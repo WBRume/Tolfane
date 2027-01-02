@@ -5036,6 +5036,8 @@
   },
   "ops_nodes": {
     "title": "Execution Nodes",
+    "panel_title": "Execution node pool",
+    "panel_subtitle": "Manage execution node registration, connectivity probes, quota usage and hot switching in one place.",
     "subtitle": "Register and schedule execution nodes for managed workspaces, with live connectivity probes, quota usage and composite heat.",
     "refresh": "Refresh status",
     "refreshing": "Probing...",
@@ -5309,6 +5311,9 @@
     "workspace_root_disabled": "Workspace root not configured",
     "workspace_root_placeholder": "e.g. D:\\workspaces (leave empty to use the env default)",
     "workspace_root_invalid": "Enter an absolute path; filesystem root directories are not allowed",
+    "workspace_root_per_node": "Managed per execution node ({count} nodes)",
+    "workspace_root_managed_notice": "{count} execution node(s) registered: each node's workspace root is determined by its data_root under Agent & Execution Nodes; the local root only applies to traditional unmanaged deployments.",
+    "workspace_root_managed_link": "Go to Agent & Execution Nodes",
     "save": "Save",
     "saving": "Saving...",
     "saved": "Config updated",
@@ -5660,7 +5665,7 @@
       "speech": "Speech input",
       "search": "Global search",
       "oauth": "Third-party login",
-      "agent": "Agent engine"
+      "agent": "Agent & Execution Nodes"
     },
     "groups": {
       "recognition": "Recognition service",

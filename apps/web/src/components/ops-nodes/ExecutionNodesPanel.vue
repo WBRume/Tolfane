@@ -5,7 +5,6 @@ import { ElMessage } from 'element-plus'
 import AdminGuard from '@/components/config/AdminGuard.vue'
 import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import ExecutionNodeFormModal from '@/components/ops-nodes/ExecutionNodeFormModal.vue'
-import ExecutionNodesHeader from '@/components/ops-nodes/ExecutionNodesHeader.vue'
 import ExecutionNodesKpiStrip from '@/components/ops-nodes/ExecutionNodesKpiStrip.vue'
 import ExecutionNodeTable from '@/components/ops-nodes/ExecutionNodeTable.vue'
 import {
@@ -15,12 +14,14 @@ import {
 import { useExecutionNodes } from '@/composables/useExecutionNodes'
 import { useAuthStore } from '@/stores/auth'
 import type { ExecutionNodeItem, ExecutionNodeStatus } from '@/types/executionNode'
-import { X } from '@/components/icons'
+import { Plus, RefreshCw, X } from '@/components/icons'
 
 interface Notice {
   tone: 'warning' | 'error'
   text: string
 }
+
+const emit = defineEmits<{ changed: [] }>()
 
 const { t, te } = useI18n()
 const auth = useAuthStore()
@@ -89,9 +90,10 @@ watch(() => auth.user?.is_admin ? auth.user.id : null, (id) => {
   if (id) void load(false)
 }, { immediate: true })
 
-function refresh() {
+async function refresh() {
   notice.value = null
-  void load(true)
+  await load(true)
+  emit('changed')
 }
 
 function retryLoad() {
@@ -115,6 +117,7 @@ async function confirmStatus() {
       name: updated.display_name,
       status: t(`ops_nodes.status.${updated.status}`),
     }))
+    emit('changed')
   } catch (error) {
     pendingStatus.value = null
     const text = formatExecutionNodeError(error, 'ops_nodes.errors.status_failed', t, te)
@@ -143,6 +146,7 @@ async function confirmDelete() {
     await removeNode(node.node_id)
     pendingDelete.value = null
     ElMessage.success(t('ops_nodes.messages.deleted', { name: node.display_name }))
+    emit('changed')
   } catch (error) {
     pendingDelete.value = null
     const text = formatExecutionNodeError(error, 'ops_nodes.errors.delete_failed', t, te)
@@ -163,6 +167,7 @@ async function runRowTest(node: ExecutionNodeItem) {
     } else {
       ElMessage.warning(t('ops_nodes.messages.test_failed', { name: node.display_name }))
     }
+    emit('changed')
   } catch (error) {
     const text = formatExecutionNodeError(error, 'ops_nodes.errors.test_failed', t, te)
     notice.value = { tone: 'error', text }
@@ -196,18 +201,41 @@ function onSaved(saved: ExecutionNodeItem) {
   ElMessage.success(t(wasEditing ? 'ops_nodes.messages.updated' : 'ops_nodes.messages.created', {
     name: saved.display_name,
   }))
+  emit('changed')
 }
 </script>
 
 <template>
   <AdminGuard show-hint>
-    <section class="execution-nodes-page">
-      <ExecutionNodesHeader
-        :loading="loading"
-        :probing="probing"
-        @refresh="refresh"
-        @create="openCreate"
-      />
+    <section class="execution-nodes-panel">
+      <header class="nodes-panel-head">
+        <div class="nodes-panel-copy">
+          <h3>{{ $t('ops_nodes.panel_title') }}</h3>
+          <p>{{ $t('ops_nodes.panel_subtitle') }}</p>
+        </div>
+        <div class="nodes-panel-actions">
+          <button
+            type="button"
+            class="nodes-action-btn"
+            data-action="refresh"
+            :disabled="loading"
+            :title="$t('ops_nodes.refresh_hint')"
+            @click="refresh"
+          >
+            <RefreshCw class="w-4 h-4" :class="{ spin: loading }" />
+            <span>{{ $t(probing ? 'ops_nodes.refreshing' : 'ops_nodes.refresh') }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn-primary nodes-primary-btn"
+            data-action="create"
+            @click="openCreate"
+          >
+            <Plus class="w-4 h-4" />
+            <span>{{ $t('ops_nodes.create') }}</span>
+          </button>
+        </div>
+      </header>
 
       <div v-if="notice" class="nodes-notice" :data-tone="notice.tone" role="alert">
         <span>{{ notice.text }}</span>
@@ -297,12 +325,85 @@ function onSaved(saved: ExecutionNodeItem) {
 <style scoped src="@/styles/management/management-shared.css"></style>
 <style scoped src="@/components/ops-storage/storageTables.css"></style>
 <style scoped>
-.execution-nodes-page {
+.execution-nodes-panel {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
   min-width: 0;
-  padding-bottom: 1.5rem;
+}
+
+.nodes-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+.nodes-panel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.nodes-panel-copy h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.nodes-panel-copy p {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted, #64748b);
+  line-height: 1.5;
+}
+
+.nodes-panel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.nodes-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  height: 36px;
+  padding: 0 0.9rem;
+  border-radius: 10px;
+  background: var(--color-surface-white, #ffffff);
+  color: var(--color-text-body, #334155);
+  border: 1px solid #e2e8f0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  transition: all var(--transition-fast, 150ms ease);
+}
+
+.nodes-action-btn:hover:not(:disabled) {
+  background: var(--color-primary-50, #f0f9ff);
+  border-color: #bae6fd;
+  color: var(--color-primary-600, #0284c7);
+  transform: translateY(-1px);
+}
+
+.nodes-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.nodes-primary-btn {
+  height: 36px;
+  padding: 0 0.95rem;
+  border-radius: 10px;
+  font-size: 0.8125rem;
 }
 
 .nodes-notice {
@@ -370,5 +471,19 @@ function onSaved(saved: ExecutionNodeItem) {
   padding: 0 0.8rem;
   border-radius: 8px;
   font-size: 0.78rem;
+}
+
+/* Keep the embedded 7-column table comfortably inside the detail page width. */
+.execution-nodes-panel :deep(.node-desc),
+.execution-nodes-panel :deep(.node-root) {
+  max-width: 12rem;
+}
+
+.execution-nodes-panel :deep(.node-urls) {
+  max-width: 10.5rem;
+}
+
+.execution-nodes-panel :deep(.node-actions-cell) {
+  min-width: 10.5rem;
 }
 </style>
