@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -73,6 +75,28 @@ class AgentStopResult:
     error_message: str | None = None
     remaining_pids: tuple[int, ...] = ()
     recovered_result: AgentRunResult | None = None
+
+
+@dataclass(frozen=True)
+class AgentProbeResult:
+    """Structured, secret-free connectivity probe result."""
+
+    ok: bool
+    latency_ms: int | None = None
+    error_code: str | None = None
+    error: str | None = None
+    version: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def as_public_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "latency_ms": self.latency_ms,
+            "error_code": self.error_code,
+            "error": self.error,
+            "version": self.version,
+            "details": dict(self.details),
+        }
 
 
 @dataclass(frozen=True)
@@ -856,6 +880,34 @@ class AgentBackend(ABC):
         默认未实现时由测试端点给出“后端实例创建成功”的降级结果。
         """
         raise AgentError(f"{self.name} backend does not implement probe")
+
+    async def probe_health(self, *, timeout: float = 4.0) -> AgentProbeResult:
+        """Default structured probe built on ``probe()`` without leaking details."""
+        prefix = "".join(character if character.isalnum() else "_" for character in str(self.name or "")).strip("_")
+        prefix = (prefix or type(self).__name__).upper()
+        started = time.perf_counter()
+
+        def elapsed() -> int:
+            return max(0, int(round((time.perf_counter() - started) * 1000)))
+
+        try:
+            async with asyncio.timeout(timeout):
+                await self.probe()
+        except TimeoutError:
+            return AgentProbeResult(
+                ok=False,
+                latency_ms=elapsed(),
+                error_code=f"{prefix}_TIMEOUT",
+                error="Agent 服务探测超时。",
+            )
+        except Exception:
+            return AgentProbeResult(
+                ok=False,
+                latency_ms=elapsed(),
+                error_code=f"{prefix}_PROBE_FAILED",
+                error="Agent 服务探测失败。",
+            )
+        return AgentProbeResult(ok=True, latency_ms=elapsed())
 
     async def fork_session(
         self,

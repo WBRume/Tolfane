@@ -250,12 +250,12 @@ def make_agent(values):
 
 
 async def _probe_managed_agent(values, draft):
-    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+    from app.agents.registry import backend_registration
     from app.workspace_node.health import health_monitor
     from app.workspace_node.registry import registry as execution_node_registry
 
     backend = values["backend"]
-    label = NODE_AGENT_SPECS[backend].label if backend in NODE_AGENT_SPECS else backend
+    label = backend_registration(backend).display_short_label
     nodes = execution_node_registry.list_all()
     snapshots = {node.node_id: health_monitor.get(node.node_id) for node in nodes}
     if draft or any(snapshot.health_status == "unknown" for snapshot in snapshots.values()):
@@ -326,10 +326,9 @@ async def _probe_managed_agent(values, draft):
 
 
 async def probe_agent(values, app, draft):
-    from app.agents.registry import backend_registration
-    from app.workspace_node.agent_endpoints import is_node_hosted_agent
+    from app.agents.registry import backend_registration, is_node_hosted_backend
 
-    if is_node_hosted_agent(values["backend"]):
+    if is_node_hosted_backend(values["backend"]):
         from app.workspace_node.registry import registry as execution_node_registry
 
         if execution_node_registry.has_nodes():

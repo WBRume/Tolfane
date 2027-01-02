@@ -30,7 +30,7 @@ def _upgrade_table():
 
 
 def _migrate_up() -> None:
-    from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+    from app.workspace_node.endpoint_store import encrypt_agent_endpoints
     from app.workspace_node.registry import decrypt_secret
 
     bind = op.get_bind()
@@ -84,7 +84,7 @@ def _parse_generations(value) -> dict:
 
 
 def _migrate_down() -> None:
-    from app.workspace_node.agent_endpoints import decrypt_agent_endpoints
+    from app.workspace_node.endpoint_store import decrypt_agent_endpoints
     from app.workspace_node.registry import encrypt_secret
 
     bind = op.get_bind()

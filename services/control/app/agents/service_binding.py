@@ -6,12 +6,10 @@ import posixpath
 from dataclasses import dataclass, field
 
 from app.agents.errors import AgentConfigurationError
-from app.agents.registry import backend_config_kwargs, create_agent_backend
+from app.agents.registry import backend_config_kwargs, create_agent_backend, is_node_hosted_backend
 from app.domains.system_config.models.feature_config import FeatureConfig
 from app.domains.system_config.services import feature_config_service as configs
-from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
 
-SERVER_AGENTS = frozenset(NODE_AGENT_SPECS)
 OLD_SERVICE_UNKNOWN = "OLD_AGENT_SERVICE_UNKNOWN"
 OLD_SERVICE_MESSAGE = "旧服务不可达，执行结果未知"
 EXECUTION_NODE_DISABLED = "EXECUTION_NODE_DISABLED"
@@ -103,16 +101,17 @@ def _execution_node_row(db, node_id: str, *, lock: bool = False):
 
 
 def _node_agent_service(row, name: str) -> AgentService:
-    from app.workspace_node.agent_endpoints import decrypt_agent_endpoints
+    from app.agents.registry import node_hosted_backends
+    from app.workspace_node.endpoint_store import decrypt_agent_endpoints
 
     endpoints = decrypt_agent_endpoints(row.agent_endpoints_encrypted or "")
     endpoint = endpoints.get(name)
-    spec = NODE_AGENT_SPECS.get(name)
-    if not isinstance(endpoint, dict) or spec is None:
+    registration = node_hosted_backends().get(name)
+    if not isinstance(endpoint, dict) or registration is None:
         raise AgentConfigurationError(f"执行节点 {row.node_id} 未配置 {name} Agent 后端。")
     generations = row.agent_address_generations if isinstance(row.agent_address_generations, dict) else {}
     generation = int(generations.get(name) or 1)
-    return AgentService(name, generation, spec.to_adapter_kwargs(endpoint), node_id=row.node_id)
+    return AgentService(name, generation, registration.to_adapter_kwargs(endpoint), node_id=row.node_id)
 
 
 def configured_service(
@@ -124,7 +123,7 @@ def configured_service(
     node_id=None,
     lock=False,
 ) -> AgentService:
-    if name in SERVER_AGENTS:
+    if is_node_hosted_backend(name):
         from app.workspace_node.registry import registry as node_registry
 
         resolved = resolve_execution_node_id(db, task_id=task_id, workspace_id=workspace_id, node_id=node_id)
@@ -151,7 +150,7 @@ def _address_generation(row, name):
 
 
 def agent_address_generation(db, name: str, *, node_id: str | None = None) -> int:
-    if name in SERVER_AGENTS and node_id:
+    if is_node_hosted_backend(name) and node_id:
         from app.domains.system_config.models.execution_node import ExecutionNode
 
         row = (
@@ -215,7 +214,7 @@ def node_disabled_for_agent(
             return False, None
         workspace_id = workspace_id or getattr(task, "workspace_id", None)
     name = _task_backend_name(db, task, workspace_id=workspace_id, backend=backend)
-    if name not in SERVER_AGENTS:
+    if not is_node_hosted_backend(name):
         return False, None
     resolved = resolve_execution_node_id(
         db,

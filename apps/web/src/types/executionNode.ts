@@ -18,31 +18,37 @@ export interface ExecutionNodeCapacity {
   free?: number | null
 }
 
-export interface ExecutionNodeOpenCodeEndpoint {
-  url: string
-  username: string
-  has_password: boolean
-  password_masked: string
-  address_generation: number
+export type AgentEndpointFieldKind = 'url' | 'text' | 'secret'
+
+export interface AgentEndpointFieldSchema {
+  key: string
+  label: string
+  kind: AgentEndpointFieldKind
+  required: boolean
+  default: string
+  max_length: number
+  placeholder: string
+  hint: string
+  clearable: boolean
+  address_key: boolean
+  full_width: boolean
 }
 
-export interface ExecutionNodeDshEndpoint {
-  url: string
-  has_browser_token: boolean
-  browser_token_masked: string
-  has_browser_cookie: boolean
-  browser_cookie_masked: string
-  address_generation: number
+export interface NodeAgentSchema {
+  name: string
+  label: string
+  short_label: string
+  description: string
+  status?: 'active' | 'pending' | 'deprecated' | null
+  fields: AgentEndpointFieldSchema[]
 }
 
-export type ExecutionNodeAgentEndpoint =
-  | ExecutionNodeOpenCodeEndpoint
-  | ExecutionNodeDshEndpoint
-  | Record<string, unknown>
+export interface ExecutionNodeAgentEndpoint {
+  address_generation: number
+  [key: string]: unknown
+}
 
 export interface ExecutionNodeAgentEndpoints {
-  opencode?: ExecutionNodeOpenCodeEndpoint
-  dsh?: ExecutionNodeDshEndpoint
   [key: string]: ExecutionNodeAgentEndpoint | undefined
 }
 
@@ -52,6 +58,7 @@ export interface ExecutionNodeAgentHealth {
   error_code: string | null
   error: string | null
   version?: string | null
+  details?: Record<string, string | number | boolean | null>
 }
 
 export interface ExecutionNodeHealth {
@@ -114,29 +121,16 @@ export interface ExecutionNodeItem {
 export interface ExecutionNodeListResponse {
   items: ExecutionNodeItem[]
   total: number
+  agent_schemas?: NodeAgentSchema[]
 }
 
-export interface ExecutionNodeOpenCodeEndpointInput {
+export interface ExecutionNodeAgentEndpointInput {
   enabled?: boolean
-  url: string
-  username?: string
-  password?: string
-  clear_password?: boolean
-}
-
-export interface ExecutionNodeDshEndpointInput {
-  enabled?: boolean
-  url: string
-  browser_token?: string
-  browser_cookie?: string
-  clear_browser_token?: boolean
-  clear_browser_cookie?: boolean
+  [key: string]: unknown
 }
 
 export interface ExecutionNodeAgentEndpointsInput {
-  opencode?: ExecutionNodeOpenCodeEndpointInput
-  dsh?: ExecutionNodeDshEndpointInput
-  [key: string]: ExecutionNodeOpenCodeEndpointInput | ExecutionNodeDshEndpointInput | Record<string, unknown> | undefined
+  [key: string]: ExecutionNodeAgentEndpointInput | undefined
 }
 
 export interface ExecutionNodeCreatePayload {
@@ -194,9 +188,6 @@ export interface ExecutionNodeTestPayload {
   workspace_agent_timeout_seconds?: number
   agent_endpoints?: ExecutionNodeAgentEndpointsInput
 }
-
-/** @deprecated Use ExecutionNodeTestPayload. */
-export type ExecutionNodeConnectionTestPayload = ExecutionNodeTestPayload
 
 export interface ExecutionNodeConnectionTestResult {
   ok: boolean

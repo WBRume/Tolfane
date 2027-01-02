@@ -297,15 +297,20 @@ async def test_message_pagination_reads_all_pages_without_repeating_order():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("payload", [{"healthy": True, "version": "1.18.0"}, {"version": "2.0.16"}])
-async def test_probe_requires_v2(payload):
+async def test_probe_requires_v2(payload, monkeypatch):
     calls = []
 
     def handler(request):
         calls.append(request.url.path)
         return httpx.Response(200, json=payload)
 
+    original = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        return original(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
     adapter = OpenCodeAdapter("http://agent")
-    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
         if payload["version"].startswith("2."):
             await adapter.probe()
@@ -318,17 +323,21 @@ async def test_probe_requires_v2(payload):
 
 
 @pytest.mark.asyncio
-async def test_probe_sends_basic_auth_when_password_configured():
+async def test_probe_sends_basic_auth_when_password_configured(monkeypatch):
     seen = {}
 
     def handler(request):
         seen["authorization"] = request.headers.get("authorization")
         return httpx.Response(200, json={"version": "2.0.16"})
 
+    original = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        return original(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
     adapter = OpenCodeAdapter("http://agent", username="opencode", password="secret")
     try:
-        client = await adapter._ensure_client()
-        client._transport = httpx.MockTransport(handler)
         await adapter.probe()
     finally:
         await adapter.close()
@@ -336,20 +345,26 @@ async def test_probe_sends_basic_auth_when_password_configured():
 
 
 @pytest.mark.asyncio
-async def test_probe_surfaces_authentication_rejection():
+async def test_probe_surfaces_authentication_rejection(monkeypatch):
     def handler(request):
         return httpx.Response(401, headers={"www-authenticate": 'Basic realm="Secure Area"'})
 
+    original = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        return original(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
     adapter = OpenCodeAdapter("http://agent", username="opencode", password="wrong")
-    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
+        result = await adapter.probe_health()
+        assert result.ok is False and result.error_code == "OPENCODE_AUTH_FAILED"
+        assert "wrong" not in json.dumps(result.as_public_dict())
         with pytest.raises(AgentError) as excinfo:
             await adapter.probe()
     finally:
         await adapter.close()
-    message = str(excinfo.value)
-    assert "rejected authentication" in message
-    assert "OPENCODE_SERVER_PASSWORD" in message
+    assert "OPENCODE_AUTH_FAILED" in str(excinfo.value)
 
 
 def test_server_backend_reads_opencode_credentials_from_settings(monkeypatch):

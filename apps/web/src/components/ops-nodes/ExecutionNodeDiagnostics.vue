@@ -3,16 +3,17 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@/components/icons'
 import type {
-  ExecutionNodeAgentEndpoints,
-  ExecutionNodeAgentHealth,
   ExecutionNodeConnectionTestResult,
+  NodeAgentSchema,
 } from '@/types/executionNode'
 import {
   endpointErrorText,
+  formatAgentDetailEntries,
   formatBytes,
   formatDateTime,
   healthTone,
   nodeAgentLabel,
+  type AgentDetailEntry,
 } from './executionNodeFormat'
 
 interface AgentDiagnosticCard {
@@ -22,16 +23,16 @@ interface AgentDiagnosticCard {
   errorCode: string | null
   errorText: string
   rawError: string | null
-  okText: string
   version: string | null
+  details: AgentDetailEntry[]
 }
 
 const props = withDefaults(defineProps<{
   result: ExecutionNodeConnectionTestResult
-  endpoints?: ExecutionNodeAgentEndpoints | null
+  schemas?: NodeAgentSchema[]
   closable?: boolean
 }>(), {
-  endpoints: null,
+  schemas: () => [],
   closable: true,
 })
 
@@ -68,28 +69,18 @@ const agentErrorText = computed(() => endpointErrorText(
   te,
 ))
 
-function agentOkText(name: string, health: ExecutionNodeAgentHealth): string {
-  if (name === 'opencode') {
-    const username = props.endpoints?.opencode?.username || '—'
-    return t('ops_nodes.diagnostics.opencode_ok', { username })
-  }
-  if (name === 'dsh') return t('ops_nodes.diagnostics.dsh_ok')
-  if (health.ok) return t('ops_nodes.diagnostics.agent_ok')
-  return t('ops_nodes.diagnostics.failed')
-}
-
 const agentCards = computed<AgentDiagnosticCard[]>(() => (
   Object.entries(props.result.agents ?? {}).map(([name, health]) => {
     const errorText = endpointErrorText(health.error_code, health.error, t, te)
     return {
       name,
-      label: nodeAgentLabel(name, t, te),
+      label: nodeAgentLabel(name, t, te, props.schemas),
       ok: Boolean(health.ok),
       errorCode: health.error_code ?? null,
       errorText,
       rawError: health.error && health.error !== errorText ? health.error : null,
-      okText: agentOkText(name, health),
       version: health.version ?? null,
+      details: formatAgentDetailEntries(health.details, t, te),
     }
   })
 ))
@@ -184,10 +175,20 @@ const agentCards = computed<AgentDiagnosticCard[]>(() => (
           </span>
         </header>
         <template v-if="agent.ok">
-          <p class="diag-line">{{ agent.okText }}</p>
+          <p class="diag-line">{{ $t('ops_nodes.diagnostics.agent_ok') }}</p>
           <p v-if="agent.version" class="diag-line">
             {{ $t('ops_nodes.diagnostics.version', { version: agent.version }) }}
           </p>
+          <ul v-if="agent.details.length" class="diag-detail-list">
+            <li
+              v-for="detail in agent.details"
+              :key="detail.key"
+              class="diag-line diag-detail-line"
+              :data-detail="detail.key"
+            >
+              {{ $t('ops_nodes.diagnostics.detail_line', { label: detail.label, value: detail.value }) }}
+            </li>
+          </ul>
         </template>
         <template v-else>
           <p class="diag-error-code">
@@ -434,6 +435,19 @@ const agentCards = computed<AgentDiagnosticCard[]>(() => (
   color: #1e293b;
   font-size: 0.78rem;
   line-height: 1.5;
+}
+
+.diag-detail-list {
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.diag-detail-line {
+  color: #475569;
 }
 
 .diag-error-code {

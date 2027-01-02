@@ -91,11 +91,13 @@ async def list_execution_nodes(
             await node_health.health_monitor.probe_all_nodes(timeout=4.0)
         except Exception as exc:
             logger.warning("Execution node health refresh failed: {}", type(exc).__name__)
+    from app.agents.registry import node_hosted_agent_schemas
+
     try:
         items = service.list_nodes(db)
     except (ExecutionNodeError, ExecutionNodeConfigError) as exc:
         raise _http_exception(exc) from None
-    return {"items": items, "total": len(items)}
+    return {"items": items, "total": len(items), "agent_schemas": node_hosted_agent_schemas()}
 
 
 @router.post("/test-connection")

@@ -4,11 +4,15 @@ import { createI18n } from 'vue-i18n'
 import zh from '@/locales/zh.json'
 import ExecutionNodeFormModal from '../ExecutionNodeFormModal.vue'
 import {
+  DEFAULT_AGENT_SCHEMAS,
   makeConnectionTestResult,
+  makeCustomWebhostNode,
+  makeCustomWebhostSchema,
   makeDshNode,
   makeDualAgentNode,
   makeExecutionNode,
 } from './fixtures'
+import type { ExecutionNodeItem, NodeAgentSchema } from '@/types/executionNode'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -29,9 +33,17 @@ vi.mock('@/utils/api', () => ({
   getApiServerUrl: () => '',
 }))
 
-function mountModal(options: { show?: boolean; node?: ReturnType<typeof makeExecutionNode> | null } = {}) {
+function mountModal(options: {
+  show?: boolean
+  node?: ExecutionNodeItem | null
+  schemas?: NodeAgentSchema[]
+} = {}) {
   return mount(ExecutionNodeFormModal, {
-    props: { show: options.show ?? true, node: options.node ?? null },
+    props: {
+      show: options.show ?? true,
+      node: options.node ?? null,
+      schemas: options.schemas ?? DEFAULT_AGENT_SCHEMAS,
+    },
     global: {
       plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
       stubs: { teleport: true },
@@ -94,9 +106,9 @@ describe('ExecutionNodeFormModal', () => {
     expect(dshCookie.placeholder).toContain('********')
     expect(dshCookie.placeholder).toContain('留空保持原凭据')
 
-    expect(view.find('[data-field="clear_opencode_password"]').exists()).toBe(true)
-    expect(view.find('[data-field="clear_dsh_browser_token"]').exists()).toBe(true)
-    expect(view.find('[data-field="clear_dsh_browser_cookie"]').exists()).toBe(true)
+    expect(view.find('[data-clear-field="opencode.password"]').exists()).toBe(true)
+    expect(view.find('[data-clear-field="dsh.browser_token"]').exists()).toBe(true)
+    expect(view.find('[data-clear-field="dsh.browser_cookie"]').exists()).toBe(true)
     expect((view.get('[data-field="node_id"]').element as HTMLInputElement).disabled).toBe(true)
     expect(view.get('button[data-strategy="worktree"]').attributes('disabled')).toBeDefined()
     expect(view.get('[data-field-hint="strategy_locked"]').text()).toContain('无法修改存储策略')
@@ -198,7 +210,7 @@ describe('ExecutionNodeFormModal', () => {
     })
     const view = mountModal({ node: makeDualAgentNode({ revision: 4 }) })
     await view.get('[data-field="opencode_password"]').setValue('will-be-cleared')
-    await view.get('[data-field="clear_opencode_password"] input[type="checkbox"]').setValue(true)
+    await view.get('[data-clear-field="opencode.password"] input[type="checkbox"]').setValue(true)
     const passwordInput = view.get('[data-field="opencode_password"]').element as HTMLInputElement
     expect(passwordInput.disabled).toBe(true)
     expect(passwordInput.value).toBe('')
@@ -242,7 +254,7 @@ describe('ExecutionNodeFormModal', () => {
   it('clears DSH token and cookie independently and disables only the cleared inputs', async () => {
     const view = mountModal({ node: makeDualAgentNode({ revision: 6 }) })
     await view.get('[data-field="dsh_browser_token"]').setValue('tmp-token')
-    await view.get('[data-field="clear_dsh_browser_token"] input[type="checkbox"]').setValue(true)
+    await view.get('[data-clear-field="dsh.browser_token"] input[type="checkbox"]').setValue(true)
     const tokenInput = view.get('[data-field="dsh_browser_token"]').element as HTMLInputElement
     const cookieInput = view.get('[data-field="dsh_browser_cookie"]').element as HTMLInputElement
     expect(tokenInput.disabled).toBe(true)
@@ -251,7 +263,7 @@ describe('ExecutionNodeFormModal', () => {
     expect((view.get('[data-field="opencode_password"]').element as HTMLInputElement).disabled).toBe(false)
 
     await view.get('[data-field="dsh_browser_cookie"]').setValue('tmp-cookie')
-    await view.get('[data-field="clear_dsh_browser_cookie"] input[type="checkbox"]').setValue(true)
+    await view.get('[data-clear-field="dsh.browser_cookie"] input[type="checkbox"]').setValue(true)
     expect(cookieInput.disabled).toBe(true)
     expect(cookieInput.value).toBe('')
 
@@ -273,7 +285,7 @@ describe('ExecutionNodeFormModal', () => {
     expect((view.get('[data-field="opencode_enabled"]').element as HTMLInputElement).checked).toBe(true)
     expect((view.get('[data-field="dsh_enabled"]').element as HTMLInputElement).checked).toBe(false)
     expect(view.find('[data-backend-fields="dsh"]').exists()).toBe(false)
-    expect(view.find('[data-field="clear_opencode_password"]').exists()).toBe(false)
+    expect(view.find('[data-clear-field="opencode.password"]').exists()).toBe(false)
 
     await fillNodeBasics(view)
     await view.get('[data-field="opencode_enabled"]').setValue(false)
@@ -397,7 +409,7 @@ describe('ExecutionNodeFormModal', () => {
     expect((view.get('[data-field="opencode_enabled"]').element as HTMLInputElement).checked).toBe(false)
     expect((view.get('[data-field="dsh_enabled"]').element as HTMLInputElement).checked).toBe(true)
     expect(view.find('[data-backend-fields="opencode"]').exists()).toBe(false)
-    expect(view.find('[data-field="clear_dsh_browser_token"]').exists()).toBe(true)
+    expect(view.find('[data-clear-field="dsh.browser_token"]').exists()).toBe(true)
 
     await view.get('form').trigger('submit')
     await flushPromises()
@@ -430,7 +442,14 @@ describe('ExecutionNodeFormModal', () => {
           capacity: { total: 1000, used: 250, free: 750 },
         },
         agents: {
-          opencode: { ok: true, latency_ms: 20, error_code: null, error: null, version: '2.1.0' },
+          opencode: {
+            ok: true,
+            latency_ms: 20,
+            error_code: null,
+            error: null,
+            version: '2.4.2',
+            details: { username: 'opencode' },
+          },
           dsh: {
             ok: false,
             latency_ms: 88,
@@ -477,8 +496,9 @@ describe('ExecutionNodeFormModal', () => {
     expect(agent.text()).toContain('/srv/data')
     expect(agent.text()).toContain('连接正常')
     const opencode = view.get('[data-test-result] [data-diagnostic="opencode"]')
-    expect(opencode.text()).toContain('鉴权通过 · 用户名 opencode')
-    expect(opencode.text()).toContain('版本 2.1.0')
+    expect(opencode.text()).toContain('服务连接正常')
+    expect(opencode.text()).toContain('用户名：opencode')
+    expect(opencode.text()).toContain('版本 2.4.2')
     const dsh = view.get('[data-test-result] [data-diagnostic="dsh"]')
     expect(dsh.text()).toContain('DSH_AUTH_FAILED')
     expect(dsh.text()).toContain('DSH 服务鉴权失败')
@@ -490,15 +510,30 @@ describe('ExecutionNodeFormModal', () => {
     mocks.post.mockResolvedValueOnce({
       data: makeConnectionTestResult({
         agents: {
-          opencode: { ok: true, latency_ms: 20, error_code: null, error: null, version: '2.1.0' },
-          dsh: { ok: true, latency_ms: 16, error_code: null, error: null, version: null },
+          opencode: {
+            ok: true,
+            latency_ms: 20,
+            error_code: null,
+            error: null,
+            version: '2.4.2',
+            details: { username: 'opencode' },
+          },
+          dsh: {
+            ok: true,
+            latency_ms: 16,
+            error_code: null,
+            error: null,
+            version: null,
+            details: { auth_mode: 'none' },
+          },
         },
       }),
     })
     await view.get('[data-action="test-connection"]').trigger('click')
     await flushPromises()
     const dshOk = view.get('[data-test-result] [data-diagnostic="dsh"]')
-    expect(dshOk.text()).toContain('WebHost 鉴权通过')
+    expect(dshOk.text()).toContain('服务连接正常')
+    expect(dshOk.text()).toContain('认证方式：无鉴权')
     expect(view.find('[data-testid="test-stale"]').exists()).toBe(false)
     view.unmount()
   })
@@ -539,6 +574,40 @@ describe('ExecutionNodeFormModal', () => {
     view.unmount()
   })
 
+  it('keeps user-entered input when the parent passes a fresh schemas array reference while open', async () => {
+    const view = mountModal({ node: null, schemas: [...DEFAULT_AGENT_SCHEMAS] })
+    await fillNodeBasics(view, 'keep-input-node')
+    await view.get('[data-field="opencode_url"]').setValue('https://opencode-keep.example.test')
+    await view.get('[data-field="opencode_password"]').setValue('typed-secret')
+    await view.get('[data-field="dsh_enabled"]').setValue(true)
+    await view.get('[data-field="dsh_url"]').setValue('https://dsh-keep.example.test')
+
+    await view.setProps({ schemas: [...DEFAULT_AGENT_SCHEMAS] })
+    await flushPromises()
+
+    expect(inputValue(view, '[data-field="node_id"]')).toBe('keep-input-node')
+    expect(inputValue(view, '[data-field="display_name"]')).toBe('新节点')
+    expect(inputValue(view, '[data-field="workspace_agent_token"]')).toBe('new-secret-token')
+    expect(inputValue(view, '[data-field="opencode_url"]')).toBe('https://opencode-keep.example.test')
+    expect(inputValue(view, '[data-field="opencode_password"]')).toBe('typed-secret')
+    expect((view.get('[data-field="dsh_enabled"]').element as HTMLInputElement).checked).toBe(true)
+    expect(inputValue(view, '[data-field="dsh_url"]')).toBe('https://dsh-keep.example.test')
+    expect(view.findAll('[data-backend-card]').map(card => card.attributes('data-backend-card')))
+      .toEqual(['opencode', 'dsh'])
+
+    // A genuinely new schema is appended without touching existing drafts.
+    await view.setProps({ schemas: [...DEFAULT_AGENT_SCHEMAS, makeCustomWebhostSchema()] })
+    await flushPromises()
+    expect(view.findAll('[data-backend-card]').map(card => card.attributes('data-backend-card')))
+      .toEqual(['opencode', 'dsh', 'custom-webhost'])
+    expect((view.get('[data-field="custom-webhost_enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect(inputValue(view, '[data-field="opencode_url"]')).toBe('https://opencode-keep.example.test')
+    expect(inputValue(view, '[data-field="opencode_password"]')).toBe('typed-secret')
+    expect((view.get('[data-field="dsh_enabled"]').element as HTMLInputElement).checked).toBe(true)
+    expect(inputValue(view, '[data-field="dsh_url"]')).toBe('https://dsh-keep.example.test')
+    view.unmount()
+  })
+
   it('rejects submitting the masked placeholder as a credential', async () => {
     const view = mountModal({ node: makeExecutionNode() })
     await view.get('[data-field="opencode_password"]').setValue('********')
@@ -546,6 +615,114 @@ describe('ExecutionNodeFormModal', () => {
     await flushPromises()
     expect(mocks.put).not.toHaveBeenCalled()
     expect(view.get('.form-message.is-error').text()).toContain('********')
+    view.unmount()
+  })
+
+  it('renders a third custom-webhost backend card from schemas, validates dynamically and submits it', async () => {
+    const schemas = [...DEFAULT_AGENT_SCHEMAS, makeCustomWebhostSchema()]
+    const view = mountModal({ node: null, schemas })
+
+    expect(view.findAll('[data-backend-card]').map(card => card.attributes('data-backend-card')))
+      .toEqual(['opencode', 'dsh', 'custom-webhost'])
+    const customCard = view.get('[data-backend-card="custom-webhost"]')
+    expect(customCard.text()).toContain('Custom Web Host')
+    expect(customCard.text()).toContain('第三方 Web Agent，由执行节点托管。')
+    expect((view.get('[data-field="custom-webhost_enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect(view.find('[data-backend-fields="custom-webhost"]').exists()).toBe(false)
+
+    await fillNodeBasics(view, 'custom-node')
+    await view.get('[data-field="opencode_enabled"]').setValue(false)
+    await view.get('[data-field="custom-webhost_enabled"]').setValue(true)
+    expect(view.find('[data-backend-fields="custom-webhost"]').exists()).toBe(true)
+    expect(view.find('[data-backend-fields="opencode"]').exists()).toBe(false)
+    expect(view.find('[data-agent-field="custom-webhost.url"]').exists()).toBe(true)
+    expect(view.find('[data-agent-field="custom-webhost.region"]').exists()).toBe(true)
+    expect(view.find('[data-agent-field="custom-webhost.api_token"]').exists()).toBe(true)
+    expect(view.get('[data-field="custom-webhost_url"]').attributes('type')).toBe('url')
+    expect(view.get('[data-field="custom-webhost_url"]').attributes('maxlength')).toBe('500')
+    expect(view.get('[data-field="custom-webhost_region"]').attributes('type')).toBe('text')
+    expect(inputValue(view, '[data-field="custom-webhost_region"]')).toBe('eu-west')
+    expect(view.get('[data-field="custom-webhost_api_token"]').attributes('type')).toBe('password')
+
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(view.get('.form-message.is-error').text()).toContain('Custom 服务地址为必填项。')
+
+    await view.get('[data-field="custom-webhost_url"]').setValue('ftp://custom.example.test')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.get('.form-message.is-error').text()).toContain('请输入有效的 Custom 服务地址 HTTP(S) 地址')
+
+    await view.get('[data-field="custom-webhost_url"]').setValue(' https://custom.example.test ')
+    await view.get('[data-field="custom-webhost_region"]').setValue(' eu-west-1 ')
+    await view.get('[data-field="custom-webhost_api_token"]').setValue('custom-secret')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.post).toHaveBeenCalledWith('/admin/execution-nodes', expect.objectContaining({
+      node_id: 'custom-node',
+      agent_endpoints: {
+        'custom-webhost': {
+          enabled: true,
+          url: 'https://custom.example.test',
+          region: 'eu-west-1',
+          api_token: 'custom-secret',
+        },
+      },
+    }))
+    const [, payload] = mocks.post.mock.calls[0]!
+    expect(payload.agent_endpoints).not.toHaveProperty('opencode')
+    expect(payload.agent_endpoints).not.toHaveProperty('dsh')
+    expect(inputValue(view, '[data-field="custom-webhost_api_token"]')).toBe('')
+    view.unmount()
+  })
+
+  it('masks an existing custom-webhost secret, toggles clear_api_token and omits blank secrets on update', async () => {
+    const schemas = [...DEFAULT_AGENT_SCHEMAS, makeCustomWebhostSchema()]
+    const node = makeCustomWebhostNode({ revision: 2 })
+    const view = mountModal({ node, schemas })
+
+    expect(view.findAll('[data-backend-card]').map(card => card.attributes('data-backend-card')))
+      .toEqual(['opencode', 'dsh', 'custom-webhost'])
+    expect((view.get('[data-field="opencode_enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect((view.get('[data-field="dsh_enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect((view.get('[data-field="custom-webhost_enabled"]').element as HTMLInputElement).checked).toBe(true)
+    expect(inputValue(view, '[data-field="custom-webhost_url"]')).toBe('https://custom-a.example.test')
+    expect(inputValue(view, '[data-field="custom-webhost_region"]')).toBe('eu-west')
+    expect(inputValue(view, '[data-field="custom-webhost_api_token"]')).toBe('')
+    const tokenInput = view.get('[data-field="custom-webhost_api_token"]').element as HTMLInputElement
+    expect(tokenInput.placeholder).toContain('********')
+    expect(tokenInput.placeholder).toContain('留空保持原凭据')
+
+    const clearRow = view.get('[data-clear-field="custom-webhost.api_token"]')
+    expect(clearRow.text()).toContain('清空 API Token')
+    await view.get('[data-field="custom-webhost_api_token"]').setValue('temp-token')
+    await view.get('[data-clear-field="custom-webhost.api_token"] input[type="checkbox"]').setValue(true)
+    expect(tokenInput.disabled).toBe(true)
+    expect(tokenInput.value).toBe('')
+    expect(tokenInput.placeholder).toContain('将清空已存凭据')
+
+    mocks.put.mockResolvedValueOnce({ data: makeCustomWebhostNode({ revision: 3 }) })
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    const [, payload] = mocks.put.mock.calls[0]!
+    expect(payload.agent_endpoints).toEqual({
+      'custom-webhost': {
+        enabled: true,
+        url: 'https://custom-a.example.test',
+        region: 'eu-west',
+        clear_api_token: true,
+      },
+    })
+    expect(payload.agent_endpoints['custom-webhost']).not.toHaveProperty('api_token')
+    expect(JSON.stringify(payload)).not.toContain('********')
+    expect(inputValue(view, '[data-field="custom-webhost_api_token"]')).toBe('')
+    expect(
+      (view.get('[data-clear-field="custom-webhost.api_token"] input[type="checkbox"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(false)
+    expect(tokenInput.disabled).toBe(false)
     view.unmount()
   })
 })

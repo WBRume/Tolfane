@@ -50,6 +50,9 @@ def decrypt(row):
         values = json.loads(cipher().decrypt(row.encrypted_values.encode()))
         if not isinstance(values, dict):
             raise ValueError
+        if row.feature == "agent":
+            allowed = {field.key for field in fields_for("agent")}
+            values = {key: value for key, value in values.items() if key in allowed}
         validate_values(row.feature, values)
         return values
     except (InvalidToken, ValueError, TypeError, SystemConfigError):
@@ -156,10 +159,16 @@ def public_value(field, value):
 def _agent_execution_node_meta(feature):
     if feature != "agent":
         return {}
+    from app.agents.registry import node_hosted_agent_schemas, node_hosted_backend_names
     from app.workspace_node.registry import registry as execution_node_registry
 
     nodes = execution_node_registry.list_all()
-    return {"managed_by_execution_nodes": bool(nodes), "execution_node_count": len(nodes)}
+    return {
+        "managed_by_execution_nodes": bool(nodes),
+        "execution_node_count": len(nodes),
+        "node_hosted_backends": list(node_hosted_backend_names()),
+        "agent_schemas": node_hosted_agent_schemas(),
+    }
 
 
 def public(db, feature):
@@ -195,11 +204,6 @@ def public(db, feature):
                 "label": field.label,
                 "kind": field.kind,
                 "value": public_value(field, values[field.key]),
-                **(
-                    {"environment_value": public_value(field, field.default())}
-                    if feature == "agent" and field.key in {"opencode_url", "dsh_url"}
-                    else {}
-                ),
                 "has_value": bool(values[field.key]),
                 "source": "database"
                 if (
@@ -243,48 +247,12 @@ def draft(db, feature, values, revision, reset=False):
     return resolved, overrides
 
 
-def _agent_address_generations(db, resolved, next_revision, reset):
-    from app.workspace_node.agent_endpoints import supported_node_agent_names
-
-    row = db.get(FeatureConfig, "agent")
-    generations = dict(row.agent_address_generations or {}) if row else {}
-    try:
-        previous = effective("agent", decrypt(row))
-    except SystemConfigError:
-        if not reset:
-            raise
-        # A reset can recover unreadable saved credentials and addresses.
-        previous = {f"{name}_url": "" for name in supported_node_agent_names()}
-    for name in supported_node_agent_names():
-        key = f"{name}_url"
-        if previous[key].rstrip("/") != resolved[key].rstrip("/"):
-            generations[name] = next_revision
-    return generations
-
-
-def agent_address_probe_draft(db, values, revision, reset):
-    from app.workspace_node.agent_endpoints import is_node_hosted_agent
-
-    resolved, _ = draft(db, "agent", values, revision, reset)
-    generations = _agent_address_generations(db, resolved, revision + 1, reset)
-    from app.workspace_node.registry import registry as execution_node_registry
-
-    managed = execution_node_registry.has_nodes()
-    return [
-        {**resolved, "backend": backend}
-        for backend, generation in generations.items()
-        if generation == revision + 1 and not (managed and is_node_hosted_agent(backend))
-    ]
-
-
 def save(db, feature, values, revision, actor, reset=False):
-    resolved, overrides = draft(db, feature, values, revision, reset)
+    _, overrides = draft(db, feature, values, revision, reset)
     if not values and not reset:
         return public(db, feature)
     encrypted = cipher().encrypt(json.dumps(overrides, ensure_ascii=False).encode()).decode()
     changes = {"encrypted_values": encrypted, "revision": revision + 1, "updated_by": actor}
-    if feature == "agent":
-        changes["agent_address_generations"] = _agent_address_generations(db, resolved, revision + 1, reset)
     if revision:
         changed = db.execute(
             update(FeatureConfig)

@@ -50,7 +50,7 @@ from app.domains.task.services import (
     task_session_turn_service,
 )
 from app.workspace_node import scheduler
-from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import encrypt_agent_endpoints
 from app.workspace_node.registry import (
     ExecutionNodeConfig,
     decrypt_secret,

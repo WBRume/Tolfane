@@ -1,4 +1,5 @@
 import api from '@/utils/api'
+import type { NodeAgentSchema } from '@/types/executionNode'
 
 export type FeatureId = 'speech' | 'search' | 'oauth' | 'agent'
 export type CapabilityStatus = 'READY' | 'DEGRADED' | 'UNAVAILABLE' | 'NOT_CONFIGURED' | 'DISABLED'
@@ -27,6 +28,8 @@ export interface FeatureConfig {
   fields: FeatureField[]
   error?: string
   providers?: { id: string; label: string; transports: string[]; default_transport: string }[]
+  node_hosted_backends?: string[]
+  agent_schemas?: NodeAgentSchema[]
   managed_by_execution_nodes?: boolean
   execution_node_count?: number
 }

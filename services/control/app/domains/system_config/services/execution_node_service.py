@@ -14,7 +14,7 @@ from app.database import SessionLocal
 from app.domains.system_config.models.execution_node import ExecutionNode
 from app.workspace_node import health as node_health
 from app.workspace_node import registry as registry_module
-from app.workspace_node.agent_endpoints import (
+from app.workspace_node.endpoint_store import (
     compute_next_generations,
     decrypt_agent_endpoints,
     encrypt_agent_endpoints,

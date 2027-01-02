@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect from '@/components/BaseSelect.vue'
-import ConfirmActionModal from '@/components/ConfirmActionModal.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { CircleHelp } from '@/components/icons'
 import { useFeatureConfig } from '@/composables/useFeatureConfig'
@@ -12,8 +11,7 @@ import { formatApiError } from '@/utils/error'
 const props = withDefaults(defineProps<{
   config: FeatureConfig
   actionTarget?: HTMLElement | null
-  hideOpencodeSettings?: boolean
-}>(), { actionTarget: null, hideOpencodeSettings: false })
+}>(), { actionTarget: null })
 const emit = defineEmits<{ saved: [config: FeatureConfig, applied: boolean] }>()
 const { t } = useI18n()
 const { values, secretActions, busy, testResult, testStale, invalidSecret, error, updateSecret, setSecretAction, test, save } =
@@ -35,16 +33,11 @@ const sections: Record<FeatureId, { name: string; keys: string[] }[]> = {
   ],
   agent: [
     { name: 'engine', keys: ['backend'] },
-    { name: 'opencode', keys: ['opencode_url', 'opencode_username', 'opencode_password'] },
-    { name: 'dsh', keys: ['dsh_url', 'dsh_browser_token', 'dsh_browser_cookie'] },
   ],
 }
 const isVisible = (field: FeatureField) => Object.entries(field.visible_when ?? {})
   .every(([key, allowed]) => allowed.includes(String(values[key])))
-const managedByExecutionNodes = computed(() => props.config.feature === 'agent'
-  && (props.hideOpencodeSettings || props.config.managed_by_execution_nodes === true))
 const groups = computed(() => sections[props.config.feature]
-  .filter(section => !(managedByExecutionNodes.value && section.name === 'opencode'))
   .map(section => ({
     name: section.name,
     fields: props.config.fields.filter(field => (section.keys.includes(field.key) || field.group === section.name) && isVisible(field)),
@@ -63,35 +56,16 @@ const inputId = (key: string) => `feature-${props.config.feature}-${key}`
 const formId = computed(() => `feature-config-form-${props.config.feature}`)
 const secretInput = (key: string, event: Event) => updateSecret(key, (event.target as HTMLInputElement).value)
 const optionLabel = (value: string) => t('feature_config.options.' + value, value)
-const pendingSave = shallowRef<{ config: FeatureConfig; reset: boolean } | null>(null)
-const normalizeAddress = (value: unknown) => String(value ?? '').trim().replace(/\/+$/, '')
-watch(() => props.config, () => { pendingSave.value = null })
 
 const runTest = async () => {
   try { await test() } catch (err) { error.value = formatApiError(err, t('feature_config.failed'), t) }
 }
 const runSave = async (reset = false) => {
-  if (pendingSave.value || busy.value) return
-  const addressKeys = managedByExecutionNodes.value ? ['dsh_url'] : ['opencode_url', 'dsh_url']
-  const addressChanged = props.config.feature === 'agent' && props.config.fields.some(field =>
-    addressKeys.includes(field.key)
-    && normalizeAddress(reset ? field.environment_value ?? field.value : values[field.key]) !== normalizeAddress(field.value))
-  if (addressChanged) {
-    pendingSave.value = { config: props.config, reset }
-    return
-  }
-  await saveConfig(reset)
-}
-const saveConfig = async (reset: boolean) => {
+  if (busy.value) return
   try {
     const response = await save(reset)
     if (response) emit('saved', response.config, response.applied)
   } catch (err) { error.value = formatApiError(err, t('feature_config.failed'), t) }
-}
-const confirmSave = async () => {
-  const pending = pendingSave.value
-  pendingSave.value = null
-  if (pending?.config === props.config) await saveConfig(pending.reset)
 }
 </script>
 
@@ -196,16 +170,6 @@ const confirmSave = async () => {
         {{ t(busy === 'reset' ? 'feature_config.saving' : 'feature_config.reset') }}
       </button>
     </details>
-    <ConfirmActionModal
-      :show="!!pendingSave"
-      :title="t('feature_config.agent_switch_title')"
-      :message="t('feature_config.agent_switch_warning')"
-      :cancel-text="t('common.cancel')"
-      :confirm-text="t(pendingSave?.reset ? 'feature_config.reset' : 'feature_config.save')"
-      tone="warning"
-      @cancel="pendingSave = null"
-      @confirm="confirmSave"
-    />
   </div>
 </template>
 

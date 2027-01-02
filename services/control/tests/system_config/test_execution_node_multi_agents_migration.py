@@ -10,7 +10,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
-from app.workspace_node.agent_endpoints import decrypt_agent_endpoints, encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import decrypt_agent_endpoints, encrypt_agent_endpoints
 from app.workspace_node.registry import decrypt_secret, encrypt_secret
 
 

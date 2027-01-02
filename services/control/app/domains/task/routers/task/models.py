@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.agents.errors import AgentError
 from app.agents.model_selection import model_option, task_selection
+from app.agents.registry import is_node_hosted_backend
 from app.agents.selection import create_agent_backend_by_name, normalize_backend_name, resolve_workspace_backend
-from app.agents.service_binding import SERVER_AGENTS, resolve_execution_node_id
+from app.agents.service_binding import resolve_execution_node_id
 from app.core.offload import run_file_job
 from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, Workspace
@@ -109,7 +110,7 @@ async def get_agent_models(
                         context["backend"],
                         task_id=context["task_id"],
                         workspace_id=ws_id,
-                        node_id=context.get("node_id") if context["backend"] in SERVER_AGENTS else None,
+                        node_id=context.get("node_id") if is_node_hosted_backend(context["backend"]) else None,
                     )
                 )
                 catalog = await asyncio.wait_for(

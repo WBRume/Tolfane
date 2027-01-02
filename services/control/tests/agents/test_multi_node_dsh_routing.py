@@ -29,7 +29,7 @@ from app.domains.auth.models.user import User, Workspace, WorkspaceMember, Works
 from app.domains.system_config.models.execution_node import ExecutionNode
 from app.domains.task.models.task import Task, TaskStatus
 from app.domains.task.services import agent_session_switch, chat_submission_service
-from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import encrypt_agent_endpoints
 from app.workspace_node.registry import ExecutionNodeConfig, decrypt_secret, encrypt_secret, registry
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db
 
@@ -225,7 +225,7 @@ def test_dsh_configured_service_and_adapter_route_strictly_per_node(db, patched_
 
     # A node that is missing the DSH backend never silently falls back to global config.
     add_opencode_only = {"opencode": {"url": "http://only-oc.test:4097", "username": "opencode", "password": ""}}
-    from app.workspace_node.agent_endpoints import encrypt_agent_endpoints as encrypt
+    from app.workspace_node.endpoint_store import encrypt_agent_endpoints as encrypt
 
     row = ExecutionNode(
         id=str(uuid.uuid4()),
@@ -441,7 +441,8 @@ def test_dsh_session_quota_is_isolated_per_node_and_dispatch_binding_uses_node_c
 
 @pytest.mark.asyncio
 async def test_dsh_empty_node_credentials_do_not_fallback_to_process_env(db, monkeypatch, patched_db):
-    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS, _dsh_to_adapter_kwargs
+    from app.agents.registry import backend_registration
+    from app.workspace_node.endpoint_store import probe_agent_endpoint
 
     requests: list[dict] = []
 
@@ -492,7 +493,7 @@ async def test_dsh_empty_node_credentials_do_not_fallback_to_process_env(db, mon
         monkeypatch.setenv("DSH_BROWSER_TOKEN", "global-env-token-secret")
         monkeypatch.setenv("DSH_BROWSER_COOKIE", "dsh_session=global-env-cookie-secret")
 
-        assert _dsh_to_adapter_kwargs({"url": url}) == {
+        assert backend_registration("dsh").to_adapter_kwargs({"url": url}) == {
             "server_url": url,
             "browser_token": "",
             "browser_cookie": "",
@@ -520,8 +521,8 @@ async def test_dsh_empty_node_credentials_do_not_fallback_to_process_env(db, mon
             {"url": url},
             {"url": url, "browser_token": "", "browser_cookie": ""},
         ):
-            result = await NODE_AGENT_SPECS["dsh"].probe(endpoint, timeout=4.0)
-            assert result["ok"] is True, result
+            result = await probe_agent_endpoint("dsh", endpoint, timeout=4.0)
+            assert result.ok is True, result
 
         assert requests
         for request in requests:

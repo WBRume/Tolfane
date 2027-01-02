@@ -11,10 +11,10 @@ import uuid
 from datetime import datetime, timedelta
 
 from app.agents.errors import AgentExecutionDetached
+from app.agents.registry import is_node_hosted_backend
 from app.agents.service_binding import (
     OLD_SERVICE_MESSAGE,
     OLD_SERVICE_UNKNOWN,
-    SERVER_AGENTS,
     agent_address_generation,
     resolve_execution_node_id,
 )
@@ -68,13 +68,13 @@ def legacy_binding_unknown(db, job) -> bool:
 
     node_id = (
         resolve_execution_node_id(db, task_id=job.task_id, workspace_id=job.workspace_id)
-        if job.agent_backend in SERVER_AGENTS
+        if is_node_hosted_backend(job.agent_backend)
         else None
     )
     return bool(
         not job.agent_service_binding
         and not is_local(db.get(Task, job.task_id) if job.task_id else None)
-        and job.agent_backend in SERVER_AGENTS
+        and is_node_hosted_backend(job.agent_backend)
         and agent_address_generation(db, job.agent_backend, node_id=node_id)
     )
 

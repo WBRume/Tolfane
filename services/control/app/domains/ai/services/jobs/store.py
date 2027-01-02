@@ -24,11 +24,11 @@ from app.agents import (
     EXECUTION_KIND_LOCAL_PROCESS,
     EXECUTION_KIND_REMOTE_SESSION,
 )
+from app.agents.registry import is_node_hosted_backend, node_hosted_backend_names
 from app.agents.service_binding import (
     EXECUTION_NODE_DISABLED,
     EXECUTION_NODE_DISABLED_MESSAGE,
     OLD_SERVICE_UNKNOWN,
-    SERVER_AGENTS,
     configured_service,
     resolve_execution_node_id,
 )
@@ -216,7 +216,7 @@ def _binding_scope_node_id(binding) -> str | None:
 
 
 def _binding_scope_matches(name: str, binding: dict | None, node_id: str | None) -> bool:
-    if name not in SERVER_AGENTS:
+    if not is_node_hosted_backend(name):
         return True
     expected = node_id.strip() if isinstance(node_id, str) and node_id.strip() else None
     if binding is None:
@@ -243,11 +243,12 @@ def dispatch_service(db, job, backend_name):
             node_id=node_id,
             lock=True,
         )
-        if backend_name in SERVER_AGENTS
+        if is_node_hosted_backend(backend_name)
         else None
     )
     if not job.workspace_id:
         return (service.persist() if service else None), False
+    host_backends = node_hosted_backend_names()
     active = (
         db.query(AiJob.agent_service_binding, AiJob.failure_code, AiJob.agent_backend)
         .filter(
@@ -257,8 +258,8 @@ def dispatch_service(db, job, backend_name):
                 [AiJobStatus.RUNNING, AiJobStatus.WAITING_HITL, AiJobStatus.TERMINATING, AiJobStatus.ORPHANED]
             ),
             or_(
-                AiJob.agent_backend.in_(SERVER_AGENTS),
-                AiJob.agent_service_binding["backend"].as_string().in_(SERVER_AGENTS),
+                AiJob.agent_backend.in_(host_backends),
+                AiJob.agent_service_binding["backend"].as_string().in_(host_backends),
             ),
         )
         .with_for_update(read=True)
@@ -269,7 +270,7 @@ def dispatch_service(db, job, backend_name):
             return None, True
         if binding:
             name = binding["backend"]
-        if name in SERVER_AGENTS and _binding_scope_matches(name, binding, node_id):
+        if is_node_hosted_backend(name) and _binding_scope_matches(name, binding, node_id):
             current = (
                 service
                 if service and name == backend_name
@@ -922,7 +923,7 @@ def _node_claim_blocked(db, claim_target, job_id: str, execution_kind: str, back
     if not node_id:
         return False
     node_row = _lock_claim_node(db, node_id)
-    if backend_name in SERVER_AGENTS:
+    if is_node_hosted_backend(backend_name):
         disabled = node_row is not None and node_row.status == "disabled"
         if node_row is None:
             from app.workspace_node.registry import registry as node_registry
@@ -998,7 +999,7 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
         ):
             execution_kind = EXECUTION_KIND_LOCAL_PROCESS
         backend_name = _job_agent_for_claim(db, claim_target)
-        if context.get("job_kind") == JOB_KIND_TASK_BASELINE and backend_name in SERVER_AGENTS:
+        if context.get("job_kind") == JOB_KIND_TASK_BASELINE and is_node_hosted_backend(backend_name):
             execution_kind = resolve_execution_kind_for_backend(backend_name)
         if execution_kind != EXECUTION_KIND_REMOTE_SESSION:
             backend_name = None

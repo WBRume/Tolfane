@@ -5,7 +5,7 @@ import zh from '@/locales/zh.json'
 import BaseSelect from '@/components/BaseSelect.vue'
 import FeatureConfigForm from '@/components/system-config/FeatureConfigForm.vue'
 import AgentExecutionCenter from '@/components/ops-nodes/AgentExecutionCenter.vue'
-import { makeExecutionNode } from '@/components/ops-nodes/__tests__/fixtures'
+import { DEFAULT_AGENT_SCHEMAS, makeExecutionNode } from '@/components/ops-nodes/__tests__/fixtures'
 import SystemConfigDetailView from '../SystemConfigDetailView.vue'
 import type { Capability, FeatureConfig, FeatureField } from '@/services/featureConfigApi'
 
@@ -99,33 +99,14 @@ function agentConfig(): FeatureConfig {
     configured: true,
     managed_by_execution_nodes: true,
     execution_node_count: 2,
+    node_hosted_backends: ['opencode', 'dsh'],
+    agent_schemas: DEFAULT_AGENT_SCHEMAS,
     fields: [
       field('backend', '默认 Agent 后端', {
         kind: 'select',
         value: 'opencode',
         has_value: true,
         options: ['opencode', 'dsh'],
-      }),
-      field('opencode_url', 'OpenCode 服务地址', {
-        kind: 'url',
-        value: 'http://old-global:4097',
-        has_value: true,
-        visible_when: { backend: ['opencode'] },
-      }),
-      field('opencode_username', 'OpenCode 用户名', {
-        value: 'opencode',
-        has_value: true,
-        visible_when: { backend: ['opencode'] },
-      }),
-      field('opencode_password', 'OpenCode 密码', {
-        kind: 'secret',
-        visible_when: { backend: ['opencode'] },
-      }),
-      field('dsh_url', 'DSH Web Host 地址', {
-        kind: 'url',
-        value: 'http://dsh-global:3080',
-        has_value: true,
-        visible_when: { backend: ['dsh'] },
       }),
     ],
   }
@@ -160,7 +141,9 @@ describe('SystemConfigDetailView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.routeState.params.feature = 'agent'
-    mocks.apiGet.mockResolvedValue({ data: { items: [makeExecutionNode()], total: 1 } })
+    mocks.apiGet.mockResolvedValue({
+      data: { items: [makeExecutionNode()], total: 1, agent_schemas: DEFAULT_AGENT_SCHEMAS },
+    })
     mocks.services.value = [{
       feature: 'agent',
       title: 'Agent 与执行节点',

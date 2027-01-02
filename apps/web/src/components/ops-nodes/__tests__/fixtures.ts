@@ -1,36 +1,212 @@
 import type {
+  AgentEndpointFieldSchema,
+  ExecutionNodeAgentEndpoint,
   ExecutionNodeAgentHealth,
   ExecutionNodeConnectionTestResult,
-  ExecutionNodeDshEndpoint,
   ExecutionNodeItem,
-  ExecutionNodeOpenCodeEndpoint,
+  NodeAgentSchema,
 } from '@/types/executionNode'
 
-export function makeOpenCodeEndpoint(
-  overrides: Partial<ExecutionNodeOpenCodeEndpoint> = {},
-): ExecutionNodeOpenCodeEndpoint {
+export function makeAgentEndpointField(
+  overrides: Partial<AgentEndpointFieldSchema> = {},
+): AgentEndpointFieldSchema {
   return {
-    url: 'https://opencode-a.example.test',
-    username: 'opencode',
-    has_password: true,
-    password_masked: '********',
+    key: 'url',
+    label: '服务地址',
+    kind: 'url',
+    required: true,
+    default: '',
+    max_length: 500,
+    placeholder: 'https://example.test',
+    hint: '',
+    clearable: false,
+    address_key: false,
+    full_width: false,
+    ...overrides,
+  }
+}
+
+export function makeNodeAgentSchema(overrides: Partial<NodeAgentSchema> = {}): NodeAgentSchema {
+  return {
+    name: 'custom-webhost',
+    label: 'Custom Web Host',
+    short_label: 'Custom',
+    description: 'Third-party web agent hosted on execution nodes.',
+    status: 'active',
+    fields: [],
+    ...overrides,
+  }
+}
+
+export const DEFAULT_AGENT_SCHEMAS: NodeAgentSchema[] = [
+  {
+    name: 'opencode',
+    label: 'OpenCode v2 (Server)',
+    short_label: 'OpenCode',
+    description: '启用后由节点代理 OpenCode v2 Server 会话与任务。',
+    status: 'active',
+    fields: [
+      makeAgentEndpointField({
+        key: 'url',
+        label: 'OpenCode 服务地址',
+        kind: 'url',
+        required: true,
+        max_length: 500,
+        placeholder: 'http://127.0.0.1:4097',
+        address_key: true,
+      }),
+      makeAgentEndpointField({
+        key: 'username',
+        label: 'OpenCode 用户名',
+        kind: 'text',
+        required: true,
+        default: 'opencode',
+        max_length: 120,
+        placeholder: 'opencode',
+      }),
+      makeAgentEndpointField({
+        key: 'password',
+        label: 'OpenCode 密码',
+        kind: 'secret',
+        required: false,
+        max_length: 4096,
+        placeholder: '留空表示无密码认证',
+        hint: '编辑时留空保持原凭据不变；如需无密码认证可开启清空开关。',
+        clearable: true,
+        full_width: true,
+      }),
+    ],
+  },
+  {
+    name: 'dsh',
+    label: 'DSH (Web Host)',
+    short_label: 'DSH',
+    description: '启用后由节点代理 DSH Web Host 会话与任务。',
+    status: 'active',
+    fields: [
+      makeAgentEndpointField({
+        key: 'url',
+        label: 'DSH Web Host 地址',
+        kind: 'url',
+        required: true,
+        max_length: 500,
+        placeholder: 'http://127.0.0.1:3080',
+        address_key: true,
+        full_width: true,
+      }),
+      makeAgentEndpointField({
+        key: 'browser_token',
+        label: 'DSH 启动令牌 (Token)',
+        kind: 'secret',
+        required: false,
+        max_length: 4096,
+        placeholder: '可选：用于换取会话 Cookie 的启动令牌',
+        hint: '编辑时留空保持原令牌不变。',
+        clearable: true,
+        full_width: true,
+      }),
+      makeAgentEndpointField({
+        key: 'browser_cookie',
+        label: 'DSH 会话 Cookie',
+        kind: 'secret',
+        required: false,
+        max_length: 4096,
+        placeholder: '可选：直接传入浏览器认证 Cookie',
+        hint: '编辑时留空保持原 Cookie 不变。',
+        clearable: true,
+        full_width: true,
+      }),
+    ],
+  },
+]
+
+export function makeCustomWebhostSchema(overrides: Partial<NodeAgentSchema> = {}): NodeAgentSchema {
+  return makeNodeAgentSchema({
+    name: 'custom-webhost',
+    label: 'Custom Web Host',
+    short_label: 'Custom',
+    description: '第三方 Web Agent，由执行节点托管。',
+    status: 'active',
+    fields: [
+      makeAgentEndpointField({
+        key: 'url',
+        label: 'Custom 服务地址',
+        kind: 'url',
+        required: true,
+        max_length: 500,
+        placeholder: 'https://custom.example.test',
+        address_key: true,
+        full_width: true,
+      }),
+      makeAgentEndpointField({
+        key: 'region',
+        label: '部署区域',
+        kind: 'text',
+        required: false,
+        default: 'eu-west',
+        max_length: 64,
+        placeholder: 'eu-west',
+      }),
+      makeAgentEndpointField({
+        key: 'api_token',
+        label: 'API Token',
+        kind: 'secret',
+        required: false,
+        max_length: 4096,
+        placeholder: '输入 API Token',
+        hint: '编辑时留空保持原 Token 不变。',
+        clearable: true,
+        full_width: true,
+      }),
+    ],
+    ...overrides,
+  })
+}
+
+export function makeAgentEndpoint(
+  overrides: Partial<ExecutionNodeAgentEndpoint> = {},
+): ExecutionNodeAgentEndpoint {
+  return {
     address_generation: 1,
     ...overrides,
   }
 }
 
+export function makeOpenCodeEndpoint(
+  overrides: Partial<ExecutionNodeAgentEndpoint> = {},
+): ExecutionNodeAgentEndpoint {
+  return makeAgentEndpoint({
+    url: 'https://opencode-a.example.test',
+    username: 'opencode',
+    has_password: true,
+    password_masked: '********',
+    ...overrides,
+  })
+}
+
 export function makeDshEndpoint(
-  overrides: Partial<ExecutionNodeDshEndpoint> = {},
-): ExecutionNodeDshEndpoint {
-  return {
+  overrides: Partial<ExecutionNodeAgentEndpoint> = {},
+): ExecutionNodeAgentEndpoint {
+  return makeAgentEndpoint({
     url: 'https://dsh-a.example.test',
     has_browser_token: true,
     browser_token_masked: '********',
     has_browser_cookie: true,
     browser_cookie_masked: '********',
-    address_generation: 1,
     ...overrides,
-  }
+  })
+}
+
+export function makeCustomWebhostEndpoint(
+  overrides: Partial<ExecutionNodeAgentEndpoint> = {},
+): ExecutionNodeAgentEndpoint {
+  return makeAgentEndpoint({
+    url: 'https://custom-a.example.test',
+    region: 'eu-west',
+    has_api_token: true,
+    api_token_masked: '********',
+    ...overrides,
+  })
 }
 
 export function makeOpencodeAgentHealth(
@@ -41,7 +217,8 @@ export function makeOpencodeAgentHealth(
     latency_ms: 25,
     error_code: null,
     error: null,
-    version: '2.1.0',
+    version: '2.4.2',
+    details: { username: 'opencode' },
     ...overrides,
   }
 }
@@ -55,6 +232,21 @@ export function makeDshAgentHealth(
     error_code: null,
     error: null,
     version: null,
+    details: { auth_mode: 'cookie' },
+    ...overrides,
+  }
+}
+
+export function makeCustomWebhostAgentHealth(
+  overrides: Partial<ExecutionNodeAgentHealth> = {},
+): ExecutionNodeAgentHealth {
+  return {
+    ok: true,
+    latency_ms: 14,
+    error_code: null,
+    error: null,
+    version: null,
+    details: { region: 'eu-west' },
     ...overrides,
   }
 }
@@ -133,6 +325,26 @@ export function makeDshNode(overrides: Partial<ExecutionNodeItem> = {}): Executi
       ...base.health,
       agents: {
         dsh: makeDshAgentHealth(),
+      },
+    },
+    ...overrides,
+  }
+}
+
+/** Pure custom third-party execution node fixture. */
+export function makeCustomWebhostNode(overrides: Partial<ExecutionNodeItem> = {}): ExecutionNodeItem {
+  const base = baseExecutionNode()
+  return {
+    ...base,
+    node_id: 'node-custom',
+    display_name: '自定义节点',
+    agent_endpoints: {
+      'custom-webhost': makeCustomWebhostEndpoint(),
+    },
+    health: {
+      ...base.health,
+      agents: {
+        'custom-webhost': makeCustomWebhostAgentHealth(),
       },
     },
     ...overrides,

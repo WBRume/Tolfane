@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy.orm import sessionmaker
 
+from app.agents.registry import is_node_hosted_backend, node_hosted_backend_names
 from app.config import settings
 from app.core.feature_settings import feature_settings
 from app.dependencies import get_db
@@ -25,12 +26,10 @@ from app.domains.system_config.models.execution_node import ExecutionNode
 from app.domains.system_config.routers import admin_execution_nodes
 from app.domains.system_config.services import execution_node_service as service
 from app.workspace_node import health as node_health
-from app.workspace_node.agent_endpoints import (
+from app.workspace_node.endpoint_store import (
     compute_next_generations,
     decrypt_agent_endpoints,
-    is_node_hosted_agent,
     serialize_public_agent_endpoints,
-    supported_node_agent_names,
     validate_and_merge_agent_endpoints,
 )
 from app.workspace_node.registry import (
@@ -293,9 +292,9 @@ def _workspace(db, owner, node_id, *, agent_backend=None, name=None):
 
 
 def test_agent_endpoint_helpers_validation_generations_and_public_shape():
-    assert supported_node_agent_names() == ("opencode", "dsh")
-    assert is_node_hosted_agent("opencode") and is_node_hosted_agent("dsh")
-    assert not is_node_hosted_agent("claude-code") and not is_node_hosted_agent(None)
+    assert node_hosted_backend_names() == ("opencode", "dsh")
+    assert is_node_hosted_backend("opencode") and is_node_hosted_backend("dsh")
+    assert not is_node_hosted_backend("claude-code") and not is_node_hosted_backend(None)
 
     endpoints = validate_and_merge_agent_endpoints({"opencode": _opencode()})
     assert endpoints == {
@@ -676,36 +675,40 @@ def test_startup_bootstraps_dsh_and_opencode_endpoints_from_env(db, monkeypatch)
 
 
 def test_dsh_probe_uses_real_webhost_jsonrpc_and_token_exchange_without_leaking_secrets():
-    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+    from app.workspace_node.endpoint_store import probe_agent_endpoint
 
     with _DshWebHost() as host:
         result = asyncio.run(
-            NODE_AGENT_SPECS["dsh"].probe(
+            probe_agent_endpoint(
+                "dsh",
                 {"url": host.url, "browser_token": "token-secret-value", "browser_cookie": ""},
                 timeout=10.0,
             )
         )
-        assert result["ok"] is True, result
-        assert result["error_code"] is None
+        public = result.as_public_dict()
+        assert result.ok is True, public
+        assert result.error_code is None
+        assert result.details == {"auth_mode": "token"}
         assert any(request["method"] == "GET" and request["path"] == "/" for request in host.requests)
         assert any(request["method"] == "POST" and request["path"] == "/api/session/list" for request in host.requests)
         exchange = next(request for request in host.requests if request["method"] == "GET")
         assert exchange["query"].get("token") == ["token-secret-value"]
         post = next(request for request in host.requests if request["method"] == "POST")
         assert "dsh_session=cookie-ok" in post["headers"].get("cookie", "")
-        serialized = json.dumps(result)
+        serialized = json.dumps(public)
         assert "token-secret-value" not in serialized
         assert "cookie-ok" not in serialized
 
     with _DshWebHost(mode="auth") as host:
         auth_failed = asyncio.run(
-            NODE_AGENT_SPECS["dsh"].probe(
+            probe_agent_endpoint(
+                "dsh",
                 {"url": host.url, "browser_token": "token-secret-value", "browser_cookie": ""},
                 timeout=10.0,
             )
         )
-        assert auth_failed["ok"] is False and auth_failed["error_code"] == "DSH_AUTH_FAILED"
-        assert "token-secret-value" not in json.dumps(auth_failed)
+        assert auth_failed.ok is False and auth_failed.error_code == "DSH_AUTH_FAILED"
+        assert "token-secret-value" not in json.dumps(auth_failed.as_public_dict())
 
     for mode, code in (
         ("http_error", "DSH_HTTP_ERROR"),
@@ -715,13 +718,14 @@ def test_dsh_probe_uses_real_webhost_jsonrpc_and_token_exchange_without_leaking_
     ):
         with _DshWebHost(mode=mode) as host:
             failed = asyncio.run(
-                NODE_AGENT_SPECS["dsh"].probe(
+                probe_agent_endpoint(
+                    "dsh",
                     {"url": host.url, "browser_token": "", "browser_cookie": "dsh_session=cookie-secret"},
                     timeout=0.15 if mode == "timeout" else 10.0,
                 )
             )
-            assert failed["ok"] is False and failed["error_code"] == code, (mode, failed)
-            text = json.dumps(failed)
+            assert failed.ok is False and failed.error_code == code, (mode, failed)
+            text = json.dumps(failed.as_public_dict())
             assert "cookie-secret" not in text
             assert "Traceback" not in text and "not-json" not in text
 

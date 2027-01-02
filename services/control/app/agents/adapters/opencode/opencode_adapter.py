@@ -25,6 +25,7 @@ from app.agents.contract import (
     AgentCapabilities,
     AgentEventSink,
     AgentInputImage,
+    AgentProbeResult,
     AgentRunRequest,
     AgentRunResult,
     AgentStopResult,
@@ -92,6 +93,7 @@ class OpenCodeAdapter(AgentBackend):
         runtime_credentials: bool = False,
     ) -> None:
         self.server_url = server_url.rstrip("/")
+        self._username = username
         self._auth = (username, password) if password else None
         self._client: httpx.AsyncClient | None = None
         self._runtime_credentials = runtime_credentials
@@ -139,26 +141,59 @@ class OpenCodeAdapter(AgentBackend):
         content_type = str(response.headers.get("content-type") or "").lower()
         return response.status_code == 204 or "json" in content_type
 
-    async def probe(self) -> str:
-        client = await self._ensure_client()
-        try:
-            response = await client.get(self.server_url + "/api/info")
-        except Exception as exc:
-            raise AgentError(f"OpenCode server unreachable: {exc}") from exc
-        if response.status_code in (401, 403):
-            raise AgentError(
-                f"OpenCode server at {self.server_url} rejected authentication "
-                f"(HTTP {response.status_code}); check OPENCODE_SERVER_USERNAME/OPENCODE_SERVER_PASSWORD"
+    async def probe_health(self, *, timeout: float = 4.0) -> AgentProbeResult:
+        started = time.perf_counter()
+
+        def failure(code: str, message: str) -> AgentProbeResult:
+            return AgentProbeResult(
+                ok=False,
+                latency_ms=max(0, int(round((time.perf_counter() - started) * 1000))),
+                error_code=code,
+                error=message,
             )
-        if response.status_code != 200 or not self._is_json_response(response):
-            raise AgentError(f"OpenCode /api/info returned an unexpected response (HTTP {response.status_code})")
+
+        request_timeout = httpx.Timeout(timeout, connect=min(timeout, 5.0))
         try:
-            version = str(response.json().get("version", ""))
-        except Exception as exc:
-            raise AgentError("OpenCode /api/info returned invalid JSON") from exc
+            async with httpx.AsyncClient(
+                base_url=self.server_url,
+                auth=self._auth,
+                timeout=request_timeout,
+                trust_env=False,
+                follow_redirects=False,
+                verify=agent_ssl_context(),
+            ) as client:
+                response = await client.get(self.server_url + "/api/info")
+        except httpx.TimeoutException:
+            return failure("OPENCODE_TIMEOUT", "OpenCode 服务探测超时。")
+        except httpx.TransportError:
+            return failure("OPENCODE_UNREACHABLE", "无法连接 OpenCode 服务。")
+        except Exception:
+            return failure("OPENCODE_UNREACHABLE", "OpenCode 服务探测失败。")
+        if response.status_code in (401, 403):
+            return failure("OPENCODE_AUTH_FAILED", "OpenCode 服务鉴权失败。")
+        if response.status_code != 200:
+            return failure("OPENCODE_HTTP_ERROR", f"OpenCode 服务返回异常状态（HTTP {response.status_code}）。")
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            return failure("OPENCODE_INVALID_RESPONSE", "OpenCode 服务返回了无效响应。")
+        version = str(payload.get("version") or "")
         if not version.startswith("2."):
-            raise AgentError(f"OpenCode 2.x is required (server reported version {version or 'unknown'})")
-        return f"OpenCode server is reachable at {self.server_url} (HTTP {response.status_code})"
+            return failure("OPENCODE_VERSION_UNSUPPORTED", "OpenCode 服务版本不受支持，需要 2.x。")
+        return AgentProbeResult(
+            ok=True,
+            latency_ms=max(0, int(round((time.perf_counter() - started) * 1000))),
+            version=version,
+            details={"username": self._username},
+        )
+
+    async def probe(self) -> str:
+        result = await self.probe_health()
+        if not result.ok:
+            raise AgentError(f"OpenCode server probe failed ({result.error_code}): {result.error}")
+        return f"OpenCode server is reachable at {self.server_url} (version {result.version})"
 
     async def _create_session(self, request: AgentRunRequest) -> str:
         client = await self._ensure_client()

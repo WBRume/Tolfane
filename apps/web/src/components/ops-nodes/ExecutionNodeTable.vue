@@ -6,10 +6,12 @@ import type {
   ExecutionNodeConnectionTestResult,
   ExecutionNodeItem,
   ExecutionNodeStatus,
+  NodeAgentSchema,
 } from '@/types/executionNode'
 import ExecutionNodeDiagnostics from './ExecutionNodeDiagnostics.vue'
 import {
   STATUS_OPTIONS,
+  agentEndpointAddress,
   formatDateTime,
   healthTone,
   nodeAgentEndpointEntries,
@@ -28,13 +30,16 @@ interface RowAgentEndpoint {
   error: string | null
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   nodes: ExecutionNodeItem[]
   statusBusy: string | null
   deleteBusy: string | null
   testingId: string | null
   rowTests: Record<string, ExecutionNodeConnectionTestResult>
-}>()
+  schemas?: NodeAgentSchema[]
+}>(), {
+  schemas: () => [],
+})
 
 const emit = defineEmits<{
   status: [node: ExecutionNodeItem, target: ExecutionNodeStatus]
@@ -49,11 +54,12 @@ const { t, te } = useI18n()
 const rows = computed(() => props.nodes.map(node => {
   const usedWorkspaces = node.usage.workspace_count + node.usage.pending_workspace_count
   const agentEndpoints: RowAgentEndpoint[] = nodeAgentEndpointEntries(node.agent_endpoints).map(([name, endpoint]) => {
-    const url = typeof endpoint.url === 'string' ? endpoint.url : ''
+    const schema = props.schemas.find(item => item.name === name)
+    const url = agentEndpointAddress(endpoint, schema)
     const health = node.health.agents?.[name]
     return {
       name,
-      label: nodeAgentLabel(name, t, te),
+      label: nodeAgentLabel(name, t, te, props.schemas),
       url,
       ok: Boolean(health?.ok),
       errorCode: health?.error_code ?? null,
@@ -327,7 +333,7 @@ function deleteBlockText(node: ExecutionNodeItem): string {
             <td :colspan="7">
               <ExecutionNodeDiagnostics
                 :result="row.testResult"
-                :endpoints="row.node.agent_endpoints"
+                :schemas="schemas"
                 @close="emit('dismissTest', row.node.node_id)"
               />
             </td>

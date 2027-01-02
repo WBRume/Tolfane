@@ -42,7 +42,7 @@ from app.domains.workflow.services import provision_job_service
 from app.domains.workspace.routers import workspace as workspace_router
 from app.workspace_node import client as workspace_host
 from app.workspace_node import maintenance
-from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import encrypt_agent_endpoints
 from app.workspace_node.health import health_monitor
 from app.workspace_node.registry import encrypt_secret, registry
 from tests.ai.jobs.ai_job_test_utils import patch_ai_job_db

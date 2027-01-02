@@ -33,8 +33,8 @@ def test_default_backend_is_opencode_with_status_metadata(monkeypatch):
     options = {item["value"]: item for item in list_agent_backends()}
     assert list(options)[:3] == ["opencode", "dsh", "claude-code"]
     assert options["opencode"]["status"] == "active"
-    assert options["dsh"]["status"] == "pending"
-    assert "待适配" in options["dsh"]["label"]
+    assert options["dsh"]["status"] == "active"
+    assert options["dsh"]["label"] == "DSH (Web Host)"
     assert options["claude-code"]["status"] == "deprecated"
     assert "已废弃" in options["claude-code"]["label"]
     assert resolve_execution_kind_for_backend(None) == "REMOTE_SESSION"

@@ -3,9 +3,9 @@
 import asyncio
 
 from app.agents.errors import AgentError
+from app.agents.registry import is_node_hosted_backend
 from app.agents.selection import default_backend_name, normalize_backend_name, resolve_workspace_backend
 from app.agents.service_binding import (
-    SERVER_AGENTS,
     agent_address_generation,
     configured_service,
     resolve_execution_node_id,
@@ -42,13 +42,13 @@ class SessionSwitchError(ValueError):
 
 def session_key(backend, generation, session_id, directory, node_id=None):
     key = {"backend": backend, "generation": generation, "session_id": session_id, "directory": directory}
-    if backend in SERVER_AGENTS and node_id:
+    if is_node_hosted_backend(backend) and node_id:
         key["node_id"] = node_id
     return key
 
 
 def _task_node_id(db, task, backend):
-    if backend not in SERVER_AGENTS:
+    if not is_node_hosted_backend(backend):
         return None
     return resolve_execution_node_id(db, task_id=task.id, workspace_id=task.workspace_id)
 
@@ -60,7 +60,7 @@ def _target(db, task_id, *, preview=False):
     if preview and (task.status not in CONTINUABLE_STATUSES or task.baselined_at is not None):
         return None
     backend = task.agent_backend or resolve_workspace_backend(db, task.workspace_id)
-    if backend not in SERVER_AGENTS:
+    if not is_node_hosted_backend(backend):
         return None
     node_id = _task_node_id(db, task, backend)
     generation = agent_address_generation(db, backend, node_id=node_id)
@@ -194,7 +194,7 @@ def _pending_sessions(db, backend, generation, excluded_task_id, after, node_id=
             Task.status.in_(CONTINUABLE_STATUSES),
         )
     )
-    if backend in SERVER_AGENTS and node_id:
+    if is_node_hosted_backend(backend) and node_id:
         query = query.filter(Workspace.workspace_host["node_id"].as_string() == node_id)
     tasks = query.order_by(Task.id).limit(100).all()
     pending = [
@@ -210,7 +210,7 @@ def _pending_sessions(db, backend, generation, excluded_task_id, after, node_id=
 async def prime_session_version(key, task_id, run_txn):
     """Share positive checks for existing sessions under the same service version."""
     backend, generation = key["backend"], key["generation"]
-    node_id = key.get("node_id") if backend in SERVER_AGENTS else None
+    node_id = key.get("node_id") if is_node_hosted_backend(backend) else None
     identity = (backend, node_id, generation)
     version_key = (backend, node_id)
     if _primed_versions.get(version_key, 0) >= generation or identity in _priming_versions:
@@ -260,7 +260,7 @@ def verified_for_dispatch(task, service, session_id):
     verification = task.agent_session_verification or {}
     from app.domains.workspace_collaboration import joint
 
-    node_id = getattr(service, "node_id", None) if service.name in SERVER_AGENTS else None
+    node_id = getattr(service, "node_id", None) if is_node_hosted_backend(service.name) else None
     key = session_key(service.name, service.generation, session_id, joint.directory(task), node_id=node_id)
     return verification.get("key") == key and verification.get("status") == "verified"
 

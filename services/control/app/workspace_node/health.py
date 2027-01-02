@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import httpx
 
+from app.agents.contract import AgentProbeResult
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn
 from app.domains.system_config.models.execution_node import ExecutionNode
@@ -18,23 +19,7 @@ from app.workspace_node.registry import ExecutionNodeConfig, registry, shared_ss
 
 logger = get_logger(__name__, category="workspace_node")
 
-
-@dataclass(frozen=True)
-class AgentHealthStatus:
-    ok: bool
-    latency_ms: int | None = None
-    error_code: str | None = None
-    error: str | None = None
-    version: str | None = None
-
-    def as_public_dict(self) -> dict[str, Any]:
-        return {
-            "ok": self.ok,
-            "latency_ms": self.latency_ms,
-            "error_code": self.error_code,
-            "error": self.error,
-            "version": self.version,
-        }
+AgentHealthStatus = AgentProbeResult
 
 
 @dataclass(frozen=True)
@@ -44,7 +29,7 @@ class NodeHealthSnapshot:
     workspace_agent_ok: bool
     workspace_agent_error_code: str | None = None
     workspace_agent_error: str | None = None
-    agents: dict[str, AgentHealthStatus] = field(default_factory=dict)
+    agents: dict[str, AgentProbeResult] = field(default_factory=dict)
     latency_ms: int | None = None
     identity: dict | None = None
     capacity: dict | None = None
@@ -167,21 +152,6 @@ async def probe_workspace_agent(
     }
 
 
-async def probe_opencode(
-    url: str,
-    username: str,
-    password: str,
-    *,
-    timeout: float = 4.0,
-) -> dict[str, Any]:
-    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
-
-    return await NODE_AGENT_SPECS["opencode"].probe(
-        {"url": url, "username": username, "password": password},
-        timeout,
-    )
-
-
 def _failed_exception_result(result: BaseException, prefix: str) -> dict[str, Any]:
     return {
         "ok": False,
@@ -194,15 +164,17 @@ def _failed_exception_result(result: BaseException, prefix: str) -> dict[str, An
     }
 
 
-def _agent_status_from_result(result: Any) -> AgentHealthStatus:
-    if not isinstance(result, dict):
-        return AgentHealthStatus(ok=False, error_code="PROBE_FAILED", error="执行节点接口探测异常。")
-    return AgentHealthStatus(
-        ok=bool(result.get("ok")),
-        latency_ms=result.get("latency_ms"),
-        error_code=None if result.get("ok") else result.get("error_code"),
-        error=None if result.get("ok") else result.get("error"),
-        version=result.get("version"),
+def _agent_prefix(name: str) -> str:
+    prefix = "".join(character if character.isalnum() else "_" for character in str(name or "")).strip("_")
+    return (prefix or "AGENT").upper()
+
+
+def _failed_agent_probe(name: str) -> AgentProbeResult:
+    return AgentProbeResult(
+        ok=False,
+        latency_ms=0,
+        error_code=f"{_agent_prefix(name)}_PROBE_FAILED",
+        error="执行节点 Agent 探测异常。",
     )
 
 
@@ -212,7 +184,7 @@ async def probe_node_endpoints(
     timeout: float = 4.0,
     previous: NodeHealthSnapshot | None = None,
 ) -> NodeHealthSnapshot:
-    from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+    from app.workspace_node.endpoint_store import probe_agent_endpoint
 
     started = time.perf_counter()
     configured = node.configured_backends()
@@ -223,14 +195,9 @@ async def probe_node_endpoints(
         expected_strategy=node.storage_strategy,
         timeout=timeout,
     )
-    backend_probes = []
-    for name in configured:
-        endpoint = node.agent_endpoint(name) or {}
-        spec = NODE_AGENT_SPECS.get(name)
-        if spec is None:
-            backend_probes.append(asyncio.sleep(0, result=_failed_exception_result(ValueError(name), name.upper())))
-        else:
-            backend_probes.append(spec.probe(endpoint, timeout))
+    backend_probes = [
+        probe_agent_endpoint(name, node.agent_endpoint(name) or {}, timeout=timeout) for name in configured
+    ]
     results = await asyncio.gather(agent_probe, *backend_probes, return_exceptions=True)
     for result in results:
         if isinstance(result, asyncio.CancelledError):
@@ -238,12 +205,12 @@ async def probe_node_endpoints(
     agent_result = results[0]
     if isinstance(agent_result, BaseException):
         agent_result = _failed_exception_result(agent_result, "WORKSPACE_AGENT")
-    agents: dict[str, AgentHealthStatus] = {}
+    agents: dict[str, AgentProbeResult] = {}
     for index, name in enumerate(configured):
         result = results[index + 1]
-        if isinstance(result, BaseException):
-            result = _failed_exception_result(result, name.upper())
-        agents[name] = _agent_status_from_result(result)
+        if isinstance(result, BaseException) or not isinstance(result, AgentProbeResult):
+            result = _failed_agent_probe(name)
+        agents[name] = result
     agent_ok = bool(agent_result.get("ok"))
     all_agents_ok = bool(agents) and all(item.ok for item in agents.values())
     any_agent_ok = any(item.ok for item in agents.values())
@@ -413,7 +380,7 @@ class NodeHealthMonitor:
         now = _now_iso()
         config = registry.get(node_id)
         agents = {
-            name: AgentHealthStatus(ok=False, error_code="PROBE_FAILED", error="执行节点健康探测异常。")
+            name: AgentProbeResult(ok=False, error_code="PROBE_FAILED", error="执行节点健康探测异常。")
             for name in (config.configured_backends() if config is not None else ())
         }
         snapshot = NodeHealthSnapshot(

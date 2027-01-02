@@ -220,9 +220,9 @@ class ExecutionNodeConfig:
         }
 
     def configured_backends(self) -> tuple[str, ...]:
-        from app.workspace_node.agent_endpoints import supported_node_agent_names
+        from app.agents.registry import node_hosted_backends
 
-        return tuple(name for name in supported_node_agent_names() if name in (self.agent_endpoints or {}))
+        return tuple(name for name in node_hosted_backends() if name in (self.agent_endpoints or {}))
 
     def has_agent(self, backend: str) -> bool:
         return backend in (self.agent_endpoints or {})
@@ -232,13 +232,13 @@ class ExecutionNodeConfig:
         return dict(endpoint) if isinstance(endpoint, dict) else None
 
     def agent_adapter_kwargs(self, backend: str) -> dict[str, Any] | None:
-        from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
+        from app.agents.registry import node_hosted_backends
 
         endpoint = self.agent_endpoint(backend)
-        spec = NODE_AGENT_SPECS.get(backend)
-        if endpoint is None or spec is None:
+        registration = node_hosted_backends().get(backend)
+        if endpoint is None or registration is None:
             return None
-        return spec.to_adapter_kwargs(endpoint)
+        return registration.to_adapter_kwargs(endpoint)
 
     def agent_generation(self, backend: str) -> int:
         value = (self.agent_address_generations or {}).get(backend)
@@ -272,7 +272,7 @@ def _config_from_row(row: ExecutionNode) -> ExecutionNodeConfig:
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
-    from app.workspace_node.agent_endpoints import (
+    from app.workspace_node.endpoint_store import (
         decrypt_agent_endpoints,
         validate_and_merge_agent_endpoints,
     )
@@ -384,46 +384,9 @@ class ExecutionNodeRegistry:
         )
         url = validate_http_url(url_raw, "WORKSPACE_AGENT_URL")
         token = validate_secret_input(token_raw, required=True, label="WORKSPACE_AGENT_TOKEN")
-        endpoints: dict[str, dict[str, str]] = {}
-        opencode_url_raw = str(settings.OPENCODE_SERVER_URL or "").strip()
-        if opencode_url_raw:
-            opencode_url = validate_http_url(opencode_url_raw, "OPENCODE_SERVER_URL")
-            username = validate_text(
-                settings.OPENCODE_SERVER_USERNAME or "opencode",
-                label="OPENCODE_SERVER_USERNAME",
-                max_length=120,
-                required=True,
-            )
-            password = validate_secret_input(
-                settings.OPENCODE_SERVER_PASSWORD or "",
-                required=False,
-                label="OPENCODE_SERVER_PASSWORD",
-            )
-            endpoints["opencode"] = {"url": opencode_url, "username": username, "password": password}
-        dsh_url_raw = str(settings.DSH_SERVER_URL or "").strip()
-        if dsh_url_raw:
-            dsh_url = validate_http_url(dsh_url_raw, "DSH_SERVER_URL")
-            browser_token = validate_secret_input(
-                getattr(settings, "DSH_BROWSER_TOKEN", "") or "",
-                required=False,
-                label="DSH_BROWSER_TOKEN",
-            )
-            browser_cookie = validate_secret_input(
-                getattr(settings, "DSH_BROWSER_COOKIE", "") or "",
-                required=False,
-                label="DSH_BROWSER_COOKIE",
-            )
-            endpoints["dsh"] = {
-                "url": dsh_url,
-                "browser_token": browser_token,
-                "browser_cookie": browser_cookie,
-            }
-        from app.workspace_node.agent_endpoints import (
-            encrypt_agent_endpoints,
-            validate_and_merge_agent_endpoints,
-        )
+        from app.workspace_node.endpoint_store import bootstrap_endpoints_from_env, encrypt_agent_endpoints
 
-        endpoints = validate_and_merge_agent_endpoints(endpoints)
+        endpoints = bootstrap_endpoints_from_env()
         timeout = validate_timeout(settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)
         generations = dict.fromkeys(endpoints, 1)
         row = ExecutionNode(

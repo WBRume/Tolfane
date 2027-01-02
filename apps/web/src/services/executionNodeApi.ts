@@ -1,12 +1,12 @@
 import api from '@/utils/api'
 import type {
-  ExecutionNodeConnectionTestPayload,
   ExecutionNodeConnectionTestResult,
   ExecutionNodeCreatePayload,
   ExecutionNodeDeleteResponse,
   ExecutionNodeItem,
   ExecutionNodeListResponse,
   ExecutionNodeStatusUpdatePayload,
+  ExecutionNodeTestPayload,
   ExecutionNodeUpdatePayload,
   WorkspaceExecutionNodeListResponse,
 } from '@/types/executionNode'
@@ -51,7 +51,7 @@ export const deleteExecutionNode = async (nodeId: string): Promise<ExecutionNode
 }
 
 export const testExecutionNodeConnection = async (
-  payload: ExecutionNodeConnectionTestPayload,
+  payload: ExecutionNodeTestPayload,
 ): Promise<ExecutionNodeConnectionTestResult> => {
   const res = await api.post<ExecutionNodeConnectionTestResult>(`${BASE}/test-connection`, payload)
   return res.data

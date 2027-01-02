@@ -6,13 +6,13 @@ from typing import Any
 
 from sqlalchemy import or_
 
+from app.agents.registry import is_node_hosted_backend
 from app.domains.ai.models.ai_job import AiJob, AiJobStatus
 from app.domains.auth.models.user import Workspace
 from app.domains.system_config.models.execution_node import ExecutionNode
 from app.domains.task.models.deletion import TaskDeletionCleanup
 from app.domains.task.models.task import Task
 from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
-from app.workspace_node.agent_endpoints import NODE_AGENT_SPECS
 from app.workspace_node.health import NodeHealthSnapshot, capacity_disk_used_ratio, health_monitor, unknown_snapshot
 from app.workspace_node.registry import ExecutionNodeConfig, ExecutionNodeError, registry
 
@@ -149,7 +149,7 @@ def evaluate_node_selectability(
         return False, "NODE_DISABLED"
     if getattr(node, "status", None) == "draining":
         return False, "NODE_DRAINING"
-    if required_backend in NODE_AGENT_SPECS:
+    if is_node_hosted_backend(required_backend):
         if not node.has_agent(required_backend):
             return False, "NODE_AGENT_UNCONFIGURED"
         if not _healthy_for_backend(health, required_backend):
@@ -228,7 +228,7 @@ def _select_automatic_node(db, health_snapshots, *, required_backend=None) -> Ex
     enabled = [node for node in nodes if node.status == "enabled"]
     if not enabled:
         raise ExecutionNodeError("没有已启用的执行节点。", status_code=503, code="NO_ENABLED_EXECUTION_NODES")
-    if required_backend in NODE_AGENT_SPECS:
+    if is_node_hosted_backend(required_backend):
         configured = [node for node in enabled if node.has_agent(required_backend)]
         if not configured:
             raise ExecutionNodeError(

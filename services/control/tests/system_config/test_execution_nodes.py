@@ -36,7 +36,11 @@ from app.domains.task.services.task_records import deletion as task_deletion
 from app.domains.workflow.models.provision_job import ProvisionJob, ProvisionJobType
 from app.workspace_node import health as node_health
 from app.workspace_node import maintenance, scheduler
-from app.workspace_node.agent_endpoints import decrypt_agent_endpoints, encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import (
+    decrypt_agent_endpoints,
+    encrypt_agent_endpoints,
+    probe_agent_endpoint,
+)
 from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, compute_node_heat, health_monitor
 from app.workspace_node.registry import (
     ExecutionNodeConfig,
@@ -644,6 +648,7 @@ def test_probe_workspace_agent_success_mismatch_auth_and_timeout(monkeypatch):
 
 def test_probe_opencode_success_auth_timeout_and_unreachable(monkeypatch):
     seen = {}
+    endpoint = {"url": "http://node-a.test:4097", "username": "opencode", "password": "secret-oc"}
 
     def success(request):
         seen["path"] = request.url.path
@@ -651,38 +656,38 @@ def test_probe_opencode_success_auth_timeout_and_unreachable(monkeypatch):
         return httpx.Response(200, json={"version": "2.4.2"})
 
     calls = install_httpx_mock(monkeypatch, success)
-    result = asyncio.run(node_health.probe_opencode("http://node-a.test:4097/", "opencode", "oc-pass", timeout=1.0))
-    assert result["ok"] is True and result["version"] == "2.4.2"
+    result = asyncio.run(probe_agent_endpoint("opencode", {**endpoint, "password": "oc-pass"}, timeout=1.0))
+    assert result.ok is True and result.version == "2.4.2"
+    assert result.details == {"username": "opencode"}
     assert seen["path"] == "/api/info"
-    expected_auth = "Basic " + base64.b64encode(b"opencode:oc-pass").decode()
-    assert seen["auth"] == expected_auth
+    assert seen["auth"] == "Basic " + base64.b64encode(b"opencode:oc-pass").decode()
     assert calls[0][1]["trust_env"] is False
     assert calls[0][1]["auth"] == ("opencode", "oc-pass")
 
     seen.clear()
     install_httpx_mock(monkeypatch, success)
-    no_auth = asyncio.run(node_health.probe_opencode("http://node-a.test:4097", "opencode", "", timeout=1.0))
-    assert no_auth["ok"] is True and seen.get("auth") is None
+    no_auth = asyncio.run(probe_agent_endpoint("opencode", {**endpoint, "password": ""}, timeout=1.0))
+    assert no_auth.ok is True and seen.get("auth") is None
 
     install_httpx_mock(monkeypatch, lambda request: httpx.Response(403, json={"error": "denied"}))
-    denied = asyncio.run(node_health.probe_opencode("http://node-a.test:4097", "opencode", "secret-oc"))
-    assert denied["ok"] is False and denied["error_code"] == "OPENCODE_AUTH_FAILED"
-    assert "secret-oc" not in json.dumps(denied)
+    denied = asyncio.run(probe_agent_endpoint("opencode", endpoint))
+    assert denied.ok is False and denied.error_code == "OPENCODE_AUTH_FAILED"
+    assert "secret-oc" not in json.dumps(denied.as_public_dict())
 
     def timeout(request):
         raise httpx.ConnectTimeout("timeout", request=request)
 
     install_httpx_mock(monkeypatch, timeout)
-    timed_out = asyncio.run(node_health.probe_opencode("http://node-a.test:4097", "opencode", "secret-oc"))
-    assert timed_out["ok"] is False and timed_out["error_code"] == "OPENCODE_TIMEOUT"
+    timed_out = asyncio.run(probe_agent_endpoint("opencode", endpoint))
+    assert timed_out.ok is False and timed_out.error_code == "OPENCODE_TIMEOUT"
 
     def unreachable(request):
         raise httpx.ConnectError("cannot connect", request=request)
 
     install_httpx_mock(monkeypatch, unreachable)
-    offline = asyncio.run(node_health.probe_opencode("http://node-a.test:4097", "opencode", "secret-oc"))
-    assert offline["ok"] is False and offline["error_code"] == "OPENCODE_UNREACHABLE"
-    assert "cannot connect" not in json.dumps(offline)
+    offline = asyncio.run(probe_agent_endpoint("opencode", endpoint))
+    assert offline.ok is False and offline.error_code == "OPENCODE_UNREACHABLE"
+    assert "cannot connect" not in json.dumps(offline.as_public_dict())
 
 
 def test_probe_node_endpoints_aggregates_health_status_and_failures(monkeypatch):

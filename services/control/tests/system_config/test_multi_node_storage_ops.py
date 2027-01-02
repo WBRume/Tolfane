@@ -30,7 +30,7 @@ from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.task.services.task_records import deletion
 from app.domains.workspace.models.workspace_repository import WorkspaceRepository, WorkspaceRepositoryState
 from app.workspace_node import maintenance
-from app.workspace_node.agent_endpoints import encrypt_agent_endpoints
+from app.workspace_node.endpoint_store import encrypt_agent_endpoints
 from app.workspace_node.health import AgentHealthStatus, NodeHealthSnapshot, health_monitor
 from app.workspace_node.registry import (
     ExecutionNodeConfig,

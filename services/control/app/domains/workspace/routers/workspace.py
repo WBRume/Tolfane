@@ -252,12 +252,12 @@ async def list_workspace_execution_nodes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from app.agents.registry import is_node_hosted_backend
     from app.agents.selection import default_backend_name, normalize_backend_name
-    from app.agents.service_binding import SERVER_AGENTS
 
     if backend is not None and backend.strip():
         required_backend = normalize_backend_name(backend)
-        if required_backend not in SERVER_AGENTS:
+        if not is_node_hosted_backend(required_backend):
             raise HTTPException(status_code=400, detail=f"Unsupported agent backend: {backend!r}")
     else:
         required_backend = default_backend_name()

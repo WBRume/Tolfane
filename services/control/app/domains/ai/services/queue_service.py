@@ -41,14 +41,15 @@ QUEUE_SOURCES = {
 
 
 def _server_agent_jobs():
-    from app.agents.service_binding import SERVER_AGENTS
+    from app.agents.registry import node_hosted_backend_names
 
+    names = node_hosted_backend_names()
     return and_(
         AiJob.queue_source.is_(None),
         AiJob.process_execution_kind == "REMOTE_SESSION",
         or_(
-            AiJob.agent_backend.in_(SERVER_AGENTS),
-            AiJob.agent_service_binding["backend"].as_string().in_(SERVER_AGENTS),
+            AiJob.agent_backend.in_(names),
+            AiJob.agent_service_binding["backend"].as_string().in_(names),
         ),
     )
 

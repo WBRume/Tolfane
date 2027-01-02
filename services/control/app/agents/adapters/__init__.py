@@ -1,8 +1,7 @@
 """Agent adapters 包。"""
 
-from app.agents.registration import AgentSetting
+from app.agents.registration import EndpointFieldSchema
 from app.agents.registry import register_backend
-from app.domains.system_config.services.config_fields import ConfigField
 
 
 def register_all() -> None:
@@ -17,53 +16,95 @@ def register_all() -> None:
         "opencode",
         OpenCodeAdapter,
         label="OpenCode v2 (Server)",
+        short_label="OpenCode",
+        description="启用后由节点代理 OpenCode v2 Server 会话与任务。",
+        node_hosted=True,
         runtime_kwargs={"runtime_credentials": True},
         model_format="provider/model",
         status="active",
-        settings=(
-            AgentSetting(
-                "server_url",
-                ConfigField(
-                    "opencode_url",
-                    "OpenCode 服务地址",
-                    "OPENCODE_SERVER_URL",
-                    "url",
-                    maximum=500,
-                    hint="作用：连接 OpenCode v2.x Server（需当前 v2.x.x 最新版，不兼容 v1.x）。前提：服务已启动且后端可访问，地址需包含协议与端口。",
-                ),
+        endpoint_fields=(
+            EndpointFieldSchema(
+                key="url",
+                parameter="server_url",
+                label="OpenCode 服务地址",
+                kind="url",
+                required=True,
+                max_length=500,
+                placeholder="http://127.0.0.1:4097",
+                env="OPENCODE_SERVER_URL",
+                address_key=True,
             ),
-            AgentSetting(
-                "username", ConfigField("opencode_username", "OpenCode 用户名", "OPENCODE_SERVER_USERNAME", maximum=200)
+            EndpointFieldSchema(
+                key="username",
+                parameter="username",
+                label="OpenCode 用户名",
+                kind="text",
+                required=True,
+                default="opencode",
+                max_length=120,
+                placeholder="opencode",
+                env="OPENCODE_SERVER_USERNAME",
             ),
-            AgentSetting(
-                "password", ConfigField("opencode_password", "OpenCode 密码", "OPENCODE_SERVER_PASSWORD", "secret")
+            EndpointFieldSchema(
+                key="password",
+                parameter="password",
+                label="OpenCode 密码",
+                kind="secret",
+                required=False,
+                clearable=True,
+                full_width=True,
+                placeholder="留空表示无密码认证",
+                hint="编辑时留空保持原凭据不变；如需无密码认证可开启清空开关。",
+                env="OPENCODE_SERVER_PASSWORD",
             ),
         ),
     )
     register_backend(
         "dsh",
         DshServerAdapter,
-        label="DSH (Web Host · 待适配)",
+        label="DSH (Web Host)",
+        short_label="DSH",
+        description="启用后由节点代理 DSH Web Host 会话与任务。",
+        node_hosted=True,
         runtime_kwargs={"runtime_credentials": True},
         model_format="provider/model",
-        status="pending",
-        settings=(
-            AgentSetting(
-                "server_url",
-                ConfigField(
-                    "dsh_url",
-                    "DSH Web Host 地址",
-                    "DSH_SERVER_URL",
-                    "url",
-                    maximum=500,
-                    hint="作用：连接 DSH Web Host（领域工具与近期新特性待适配，计划后期补充）。前提：服务已启动且后端可访问，地址需包含协议与端口。",
-                ),
+        status="active",
+        endpoint_fields=(
+            EndpointFieldSchema(
+                key="url",
+                parameter="server_url",
+                label="DSH Web Host 地址",
+                kind="url",
+                required=True,
+                max_length=500,
+                placeholder="http://127.0.0.1:3080",
+                env="DSH_SERVER_URL",
+                address_key=True,
+                full_width=True,
             ),
-            AgentSetting(
-                "browser_token", ConfigField("dsh_browser_token", "DSH 启动令牌", "DSH_BROWSER_TOKEN", "secret")
+            EndpointFieldSchema(
+                key="browser_token",
+                parameter="browser_token",
+                label="DSH 启动令牌 (Token)",
+                kind="secret",
+                required=False,
+                clearable=True,
+                full_width=True,
+                placeholder="可选：用于换取会话 Cookie 的启动令牌",
+                hint="编辑时留空保持原令牌不变。",
+                env="DSH_BROWSER_TOKEN",
             ),
-            AgentSetting(
-                "browser_cookie", ConfigField("dsh_browser_cookie", "DSH 会话 Cookie", "DSH_BROWSER_COOKIE", "secret")
+            EndpointFieldSchema(
+                key="browser_cookie",
+                parameter="browser_cookie",
+                label="DSH 会话 Cookie",
+                kind="secret",
+                required=False,
+                clearable=True,
+                full_width=True,
+                placeholder="可选：直接传入浏览器认证 Cookie",
+                hint="编辑时留空保持原 Cookie 不变。",
+                env="DSH_BROWSER_COOKIE",
             ),
         ),
     )
@@ -76,5 +117,10 @@ def register_all() -> None:
         status="deprecated",
     )
     register_backend(
-        "mock", MockAdapter, label="Mock", selectable=False, runtime_factory=create_cli_bridge, probe_scope="simulation"
+        "mock",
+        MockAdapter,
+        label="Mock",
+        selectable=False,
+        runtime_factory=create_cli_bridge,
+        probe_scope="simulation",
     )

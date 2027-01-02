@@ -22,10 +22,10 @@ from app.agents import (
     AgentRunResult,
     AgentStopResult,
 )
+from app.agents.registry import is_node_hosted_backend
 from app.agents.service_binding import (
     OLD_SERVICE_MESSAGE,
     OLD_SERVICE_UNKNOWN,
-    SERVER_AGENTS,
     AgentService,
     agent_address_generation,
     matches_native_session,
@@ -66,7 +66,7 @@ def remote_locator(db, job):
     binding = job.agent_service_binding
     backend = (binding or {}).get("backend") or job.agent_backend
     node_id = _locator_node_id(db, job, binding)
-    generation = agent_address_generation(db, backend, node_id=node_id) if backend in SERVER_AGENTS else 0
+    generation = agent_address_generation(db, backend, node_id=node_id) if is_node_hosted_backend(backend) else 0
     return {
         "execution_kind": job.process_execution_kind,
         "agent_backend": backend,

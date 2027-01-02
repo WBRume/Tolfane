@@ -5,6 +5,7 @@ import type {
   ExecutionNodeItem,
   ExecutionNodeStatus,
   ExecutionNodeStorageStrategy,
+  NodeAgentSchema,
 } from '@/types/executionNode'
 import { formatApiError } from '@/utils/error'
 
@@ -37,14 +38,92 @@ export interface ExecutionNodeSummary {
 export const STATUS_OPTIONS: ExecutionNodeStatus[] = ['enabled', 'draining', 'disabled']
 export const STRATEGY_OPTIONS: ExecutionNodeStorageStrategy[] = ['worktree', 'xfs_reflink']
 
-export function nodeAgentLabel(backend: string, t: Translator, te?: KeyExists): string {
+export function nodeAgentLabel(
+  backend: string,
+  t: Translator,
+  te?: KeyExists,
+  schemas?: NodeAgentSchema[],
+): string {
+  const shortLabel = schemas?.find(schema => schema.name === backend)?.short_label
+  if (shortLabel) return shortLabel
   const key = `ops_nodes.agent_backends.${backend}`
   if (!te || te(key)) return t(key)
   return backend
 }
 
-export function formatNodeAgentList(backends: string[], t: Translator, te?: KeyExists): string {
-  return backends.map(backend => nodeAgentLabel(backend, t, te)).join(' / ')
+export function formatNodeAgentList(
+  backends: string[],
+  t: Translator,
+  te?: KeyExists,
+  schemas?: NodeAgentSchema[],
+): string {
+  return backends.map(backend => nodeAgentLabel(backend, t, te, schemas)).join(' / ')
+}
+
+export function agentEndpointAddress(
+  endpoint: ExecutionNodeAgentEndpoint | null | undefined,
+  schema?: NodeAgentSchema,
+): string {
+  if (!endpoint) return ''
+  const field = schema?.fields.find(item => item.address_key)
+    ?? schema?.fields.find(item => item.kind === 'url')
+  const candidate = field ? endpoint[field.key] : endpoint.url
+  if (typeof candidate === 'string') return candidate
+  return typeof endpoint.url === 'string' ? endpoint.url : ''
+}
+
+export function agentEndpointHasSecret(
+  endpoint: ExecutionNodeAgentEndpoint | null | undefined,
+  key: string,
+): boolean {
+  return Boolean(endpoint?.[`has_${key}`])
+}
+
+export function agentEndpointSecretMasked(
+  endpoint: ExecutionNodeAgentEndpoint | null | undefined,
+  key: string,
+): string {
+  const masked = endpoint?.[`${key}_masked`]
+  return typeof masked === 'string' ? masked : ''
+}
+
+export interface AgentDetailEntry {
+  key: string
+  label: string
+  value: string
+}
+
+export function formatAgentDetailEntries(
+  details: Record<string, string | number | boolean | null> | null | undefined,
+  t: Translator,
+  te: KeyExists,
+): AgentDetailEntry[] {
+  if (!details) return []
+  const entries: AgentDetailEntry[] = []
+  for (const [key, rawValue] of Object.entries(details)) {
+    if (rawValue === null || rawValue === undefined || rawValue === '') continue
+    const labelKey = `ops_nodes.diagnostics.detail_keys.${key}`
+    const label = te(labelKey) ? t(labelKey) : key
+    let value: string
+    if (typeof rawValue === 'boolean') {
+      if (key.startsWith('has_')) {
+        value = t(rawValue
+          ? 'ops_nodes.diagnostics.detail_configured'
+          : 'ops_nodes.diagnostics.detail_not_configured')
+      } else {
+        value = t(rawValue
+          ? 'ops_nodes.diagnostics.detail_bool_true'
+          : 'ops_nodes.diagnostics.detail_bool_false')
+      }
+    } else if (key === 'auth_mode') {
+      const modeKey = `ops_nodes.diagnostics.auth_modes.${rawValue}`
+      value = te(modeKey) ? t(modeKey) : String(rawValue)
+    } else {
+      value = String(rawValue)
+    }
+    entries.push({ key, label, value })
+  }
+  return entries
 }
 
 export function nodeAgentEndpointEntries(
@@ -79,6 +158,7 @@ export function formatExecutionNodeError(
   fallbackKey: string,
   t: Translator,
   te: KeyExists,
+  schemas?: NodeAgentSchema[],
 ): string {
   const detail = executionNodeErrorDetail(error)
   const code = typeof detail?.code === 'string' ? detail.code : null
@@ -91,7 +171,7 @@ export function formatExecutionNodeError(
           : []
         if (backends.length) {
           return t('ops_nodes.errors.EXECUTION_NODE_IN_USE_BACKENDS', {
-            backends: formatNodeAgentList(backends, t, te),
+            backends: formatNodeAgentList(backends, t, te, schemas),
             workspaces: countValue(details, 'workspace_count'),
             pending: countValue(details, 'pending_workspace_count'),
             jobs: countValue(details, 'active_jobs'),

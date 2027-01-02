@@ -26,7 +26,7 @@ import { useFeatureConfig } from '@/composables/useFeatureConfig'
 import { useAuthStore } from '@/stores/auth'
 import { formatApiError } from '@/utils/error'
 import type { Capability, CapabilityStatus, FeatureConfig, FeatureField } from '@/services/featureConfigApi'
-import type { ExecutionNodeItem, ExecutionNodeStatus } from '@/types/executionNode'
+import type { ExecutionNodeItem, ExecutionNodeStatus, NodeAgentSchema } from '@/types/executionNode'
 
 interface AgentServiceView {
   feature: string
@@ -39,8 +39,6 @@ interface Notice {
   tone: 'warning' | 'error'
   text: string
 }
-
-const NODE_HOSTED_ENGINES = new Set(['opencode', 'dsh'])
 
 const props = withDefaults(defineProps<{
   service?: AgentServiceView
@@ -78,6 +76,7 @@ const {
 
 const {
   items,
+  agentSchemas,
   loading,
   probing,
   failure,
@@ -101,6 +100,15 @@ const pendingStatus = shallowRef<{ node: ExecutionNodeItem; target: ExecutionNod
 const pendingDelete = shallowRef<ExecutionNodeItem | null>(null)
 const notice = shallowRef<Notice | null>(null)
 
+const EMPTY_SCHEMAS: NodeAgentSchema[] = []
+const effectiveSchemas = computed<NodeAgentSchema[]>(() => (
+  agentSchemas.value.length ? agentSchemas.value : (config.value.agent_schemas ?? EMPTY_SCHEMAS)
+))
+const nodeHostedEngineSet = computed<Set<string>>(() => {
+  const schemaNames = effectiveSchemas.value.map(schema => schema.name)
+  const source = schemaNames.length ? schemaNames : (config.value.node_hosted_backends ?? [])
+  return new Set(source)
+})
 const backendField = computed<FeatureField | undefined>(() => (
   config.value.fields.find(field => field.key === 'backend')
 ))
@@ -118,19 +126,27 @@ const selectedEngine = computed(() => {
   const draft = values.backend
   return typeof draft === 'string' && draft ? draft : savedEngine.value
 })
-const isNodeHostedEngine = computed(() => NODE_HOSTED_ENGINES.has(selectedEngine.value))
+const selectedSchema = computed(() => (
+  effectiveSchemas.value.find(schema => schema.name === selectedEngine.value)
+))
+const isNodeHostedEngine = computed(() => nodeHostedEngineSet.value.has(selectedEngine.value))
 const engineDirty = computed(() => Boolean(backendField.value) && selectedEngine.value !== savedEngine.value)
 const modeLabel = computed(() => {
+  if (isNodeHostedEngine.value && selectedSchema.value) return selectedSchema.value.label
   const key = `agent_center.modes.${selectedEngine.value}`
   return te(key) ? t(key) : t('feature_config.options.' + selectedEngine.value, selectedEngine.value)
 })
 const engineLabel = computed(() => {
-  if (te(`ops_nodes.agent_backends.${selectedEngine.value}`)) {
-    return nodeAgentLabel(selectedEngine.value, t, te)
+  if (isNodeHostedEngine.value) {
+    if (selectedSchema.value?.short_label) return selectedSchema.value.short_label
+    return nodeAgentLabel(selectedEngine.value, t, te, effectiveSchemas.value)
   }
   return modeLabel.value
 })
 const engineDescription = computed(() => {
+  if (isNodeHostedEngine.value) {
+    return t('agent_center.engine_desc.node_hosted', { engine: engineLabel.value })
+  }
   const key = `agent_center.engine_desc.${selectedEngine.value}`
   return te(key) ? t(key) : t('agent_center.engine_desc.fallback', { engine: modeLabel.value })
 })
@@ -218,12 +234,12 @@ const clusterAlertText = computed(() => {
   })
 })
 const showNodesSection = computed(() => (
-  isNodeHostedEngine.value || NODE_HOSTED_ENGINES.has(savedEngine.value) || items.value.length > 0
+  isNodeHostedEngine.value || nodeHostedEngineSet.value.has(savedEngine.value) || items.value.length > 0
 ))
 const showLegacyNotice = computed(() => !isNodeHostedEngine.value && items.value.length > 0)
 
 const failureText = computed(() => (
-  failure.value ? formatExecutionNodeError(failure.value, 'ops_nodes.load_failed', t, te) : ''
+  failure.value ? formatExecutionNodeError(failure.value, 'ops_nodes.load_failed', t, te, effectiveSchemas.value) : ''
 ))
 const pendingStatusTitle = computed(() => (
   pendingStatus.value ? t(`ops_nodes.status_confirm.${pendingStatus.value.target}.title`) : ''
@@ -291,7 +307,7 @@ async function confirmStatus() {
     emit('refresh-capability')
   } catch (err) {
     pendingStatus.value = null
-    const text = formatExecutionNodeError(err, 'ops_nodes.errors.status_failed', t, te)
+    const text = formatExecutionNodeError(err, 'ops_nodes.errors.status_failed', t, te, effectiveSchemas.value)
     notice.value = { tone: 'error', text }
     ElMessage.error(text)
     if (executionNodeErrorCode(err) === 'EXECUTION_NODE_CONFLICT') void load(false)
@@ -320,7 +336,7 @@ async function confirmDelete() {
     emit('refresh-capability')
   } catch (err) {
     pendingDelete.value = null
-    const text = formatExecutionNodeError(err, 'ops_nodes.errors.delete_failed', t, te)
+    const text = formatExecutionNodeError(err, 'ops_nodes.errors.delete_failed', t, te, effectiveSchemas.value)
     notice.value = { tone: 'error', text }
     ElMessage.error(text)
     if (executionNodeErrorCode(err) === 'EXECUTION_NODE_IN_USE') void load(false)
@@ -337,7 +353,7 @@ async function runRowTest(node: ExecutionNodeItem) {
     else ElMessage.warning(t('ops_nodes.messages.test_failed', { name: node.display_name }))
     emit('refresh-capability')
   } catch (err) {
-    const text = formatExecutionNodeError(err, 'ops_nodes.errors.test_failed', t, te)
+    const text = formatExecutionNodeError(err, 'ops_nodes.errors.test_failed', t, te, effectiveSchemas.value)
     notice.value = { tone: 'error', text }
     ElMessage.error(text)
   }
@@ -534,9 +550,9 @@ function cancelEngineChange() {
           </div>
           <p v-if="!items.length && loading" class="empty-table" role="status">{{ $t('ops_nodes.loading') }}</p>
           <p v-else-if="failure && !items.length" class="empty-table" role="status">{{ $t('ops_nodes.load_failed') }}</p>
-          <ExecutionNodeTable v-else :nodes="items" :status-busy="statusBusy" :delete-busy="deleteBusy"
-            :testing-id="testingId" :row-tests="rowTests" @status="requestStatus" @test="runRowTest"
-            @edit="openEdit" @delete="requestDelete" @dismiss-test="dismissTest" />
+          <ExecutionNodeTable v-else :nodes="items" :schemas="effectiveSchemas" :status-busy="statusBusy"
+            :delete-busy="deleteBusy" :testing-id="testingId" :row-tests="rowTests" @status="requestStatus"
+            @test="runRowTest" @edit="openEdit" @delete="requestDelete" @dismiss-test="dismissTest" />
         </div>
       </section>
 
@@ -553,7 +569,8 @@ function cancelEngineChange() {
         :cancel-text="$t('common.cancel')" :confirm-text="$t('ops_nodes.delete.confirm')" tone="danger"
         :loading="Boolean(deleteBusy)" @cancel="pendingDelete = null" @confirm="confirmDelete" />
 
-      <ExecutionNodeFormModal :show="formOpen" :node="editingNode" @close="closeForm" @saved="onSaved" />
+      <ExecutionNodeFormModal :show="formOpen" :node="editingNode" :schemas="effectiveSchemas"
+        @close="closeForm" @saved="onSaved" />
     </section>
   </AdminGuard>
 </template>

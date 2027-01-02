@@ -10,11 +10,13 @@ import type {
   ExecutionNodeConnectionTestResult,
   ExecutionNodeItem,
   ExecutionNodeStatus,
+  NodeAgentSchema,
 } from '@/types/executionNode'
 import { computeExecutionNodeSummary } from '@/components/ops-nodes/executionNodeFormat'
 
 export function useExecutionNodes() {
   const items = shallowRef<ExecutionNodeItem[]>([])
+  const agentSchemas = shallowRef<NodeAgentSchema[]>([])
   const loading = shallowRef(false)
   const probing = shallowRef(false)
   const failure = shallowRef<unknown>(null)
@@ -42,13 +44,15 @@ export function useExecutionNodes() {
     if (!current) return
     const agents: Record<string, ExecutionNodeAgentHealth> = {}
     for (const [name, health] of Object.entries(result.agents ?? {})) {
-      agents[name] = {
+      const entry: ExecutionNodeAgentHealth = {
         ok: Boolean(health.ok),
         latency_ms: health.latency_ms ?? null,
         error_code: health.error_code ?? null,
         error: health.error ?? null,
         version: health.version ?? null,
       }
+      if (health.details) entry.details = { ...health.details }
+      agents[name] = entry
     }
     upsertNode({
       ...current,
@@ -77,6 +81,7 @@ export function useExecutionNodes() {
       const response = await listExecutionNodes(refreshHealth, controller.signal)
       if (abort !== controller) return
       items.value = response.items
+      agentSchemas.value = response.agent_schemas ?? []
     } catch (error) {
       if (abort !== controller || controller.signal.aborted) return
       failure.value = error
@@ -138,6 +143,7 @@ export function useExecutionNodes() {
     abort?.abort()
     abort = null
     items.value = []
+    agentSchemas.value = []
     loading.value = false
     probing.value = false
     failure.value = null
@@ -151,6 +157,7 @@ export function useExecutionNodes() {
 
   return {
     items,
+    agentSchemas,
     loading,
     probing,
     failure,

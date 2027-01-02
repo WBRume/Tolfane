@@ -42,43 +42,45 @@ def publish(db):
     feature_settings.replace(configs.environment_snapshot(configs.snapshot(db)))
 
 
-def test_agent_address_generations_change_only_for_effective_address_updates(db, monkeypatch):
-    from app.agents.service_binding import configured_service
+def test_node_hosted_backend_kwargs_resolve_from_environment_and_values(monkeypatch):
+    from app.agents.registry import backend_config_kwargs
 
-    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://127.0.0.1:4097")
-    monkeypatch.setattr(settings, "DSH_SERVER_URL", "http://127.0.0.1:3080")
-    save(db, "agent", {"opencode_password": "new-secret"})
-    assert configured_service(db, "opencode").generation == 0
-    assert configured_service(db, "dsh").generation == 0
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://env-opencode:4097")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_USERNAME", "env-user")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "env-password")
+    monkeypatch.setattr(settings, "DSH_SERVER_URL", "http://env-dsh:3080")
+    monkeypatch.setattr(settings, "DSH_BROWSER_TOKEN", "env-token")
+    monkeypatch.setattr(settings, "DSH_BROWSER_COOKIE", "")
+    assert backend_config_kwargs("opencode") == {
+        "server_url": "http://env-opencode:4097",
+        "username": "env-user",
+        "password": "env-password",
+    }
+    assert backend_config_kwargs("dsh") == {
+        "server_url": "http://env-dsh:3080",
+        "browser_token": "env-token",
+        "browser_cookie": "",
+    }
+    assert backend_config_kwargs(
+        "opencode",
+        {"url": "http://draft:4097", "username": "draft-user", "password": "draft-password"},
+    ) == {
+        "server_url": "http://draft:4097",
+        "username": "draft-user",
+        "password": "draft-password",
+    }
 
-    save(db, "agent", {"opencode_url": "http://127.0.0.1:4098"}, 1)
-    bound = configured_service(db, "opencode").persist()
-    save(db, "agent", {"dsh_url": "http://127.0.0.1:3081"}, 2)
-    save(db, "agent", {"opencode_url": "http://127.0.0.1:4098/"}, 3)
-    assert configured_service(db, "opencode").generation == 2
-    assert configured_service(db, "dsh").generation == 3
 
-    save(db, "agent", {}, 4, reset=True)
-    service = configured_service(db, "opencode")
-    assert service.generation == configured_service(db, "dsh").generation == 5
-    assert service.restore(bound).kwargs["server_url"] == "http://127.0.0.1:4098"
-    assert "new-secret" not in json.dumps(bound)
-
-
-def test_agent_address_save_requires_successful_probe(feature_api, db, monkeypatch):
-    from app.agents.service_binding import configured_service
-
+def test_agent_save_rejects_removed_global_endpoint_fields(feature_api, db):
     client, _, _, _ = feature_api
     path = "/api/system-configs/features/agent"
-    probe = AsyncMock(side_effect=[{"status": "DEGRADED"}, {"status": "READY"}])
-    monkeypatch.setattr(probes, "probe", probe)
     current = client.get(path).json()
-    data = {"revision": current["revision"], "values": {"opencode_url": "http://127.0.0.1:48371"}}
-    assert client.put(path, json=data).status_code == 422
+    response = client.put(
+        path,
+        json={"revision": current["revision"], "values": {"opencode_url": "http://127.0.0.1:48371"}},
+    )
+    assert response.status_code == 422
     assert client.get(path).json()["revision"] == current["revision"]
-    assert client.put(path, json=data).status_code == 200
-    assert configured_service(db, "opencode").generation == current["revision"] + 1
-    assert all(call.args[1]["backend"] == "opencode" for call in probe.await_args_list)
 
 
 def test_environment_fallback_and_encrypted_db_precedence(db, monkeypatch):
@@ -200,20 +202,28 @@ def test_wrong_key_fails_closed_and_admin_can_restore_environment(db, monkeypatc
     assert configs.read(db, "speech")[1] == {}
 
 
-def test_live_http_acceptance_uses_saved_opencode_credentials(db, monkeypatch):
+def test_live_http_acceptance_ignores_removed_global_agent_credentials(db, monkeypatch):
     from contextlib import nullcontext
 
     from app.agents.selection import opencode_server_kwargs
     from tests.live_opencode.http_support import load_feature_settings
 
-    monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "obsolete-environment-password")
-    save(db, "agent", {"opencode_password": "saved-live-password"})
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "environment-password")
+    legacy = {"backend": "opencode", "opencode_password": "saved-legacy-password"}
+    db.add(
+        FeatureConfig(
+            feature="agent",
+            encrypted_values=configs.cipher().encrypt(json.dumps(legacy).encode()).decode(),
+            revision=1,
+        )
+    )
+    db.commit()
     monkeypatch.setattr("app.database.SessionLocal", lambda: nullcontext(db))
 
     load_feature_settings()
 
-    assert opencode_server_kwargs()["password"] == "saved-live-password"
-    assert settings.OPENCODE_SERVER_PASSWORD == "obsolete-environment-password"
+    assert opencode_server_kwargs()["password"] == "environment-password"
+    assert settings.OPENCODE_SERVER_PASSWORD == "environment-password"
 
 
 def test_live_http_acceptance_rejects_undecryptable_agent_config(db, monkeypatch):
@@ -223,7 +233,15 @@ def test_live_http_acceptance_rejects_undecryptable_agent_config(db, monkeypatch
 
     from tests.live_opencode.http_support import load_feature_settings
 
-    save(db, "agent", {"opencode_password": "saved-live-password"})
+    legacy = {"backend": "opencode", "opencode_password": "saved-legacy-password"}
+    db.add(
+        FeatureConfig(
+            feature="agent",
+            encrypted_values=configs.cipher().encrypt(json.dumps(legacy).encode()).decode(),
+            revision=1,
+        )
+    )
+    db.commit()
     monkeypatch.setattr(settings, "FEATURE_CONFIG_MASTER_KEY", SecretStr(Fernet.generate_key().decode()))
     monkeypatch.setattr("app.database.SessionLocal", lambda: nullcontext(db))
 
@@ -346,17 +364,11 @@ def test_invalid_requests_never_echo_sensitive_input(feature_api, body):
 def test_oauth_and_agent_parameters_resolve_dynamic_settings(db, monkeypatch):
     from app.agents.selection import create_agent_backend_by_name, default_backend_name, opencode_server_kwargs
 
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://127.0.0.1:9999")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_USERNAME", "runtime")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "runtime-secret")
     save(db, "oauth", {"enabled": True, "client_id": "app-id", "client_secret": "app-secret"})
-    save(
-        db,
-        "agent",
-        {
-            "backend": "opencode",
-            "opencode_url": "http://127.0.0.1:9999",
-            "opencode_username": "runtime",
-            "opencode_password": "runtime-secret",
-        },
-    )
+    save(db, "agent", {"backend": "opencode"})
     publish(db)
     assert GitHubProvider().is_configured()
     assert default_backend_name() == "opencode"
@@ -511,11 +523,15 @@ def test_unreachable_agent_is_reported_as_unavailable(monkeypatch):
 
 
 def test_agent_settings_are_visible_only_for_the_selected_backend(db):
-    fields = {field["key"]: field for field in configs.public(db, "agent")["fields"]}
-    assert list(fields["opencode_url"]["visible_when"]["backend"]) == ["opencode"]
-    assert list(fields["opencode_password"]["visible_when"]["backend"]) == ["opencode"]
-    assert list(fields["dsh_url"]["visible_when"]["backend"]) == ["dsh"]
-    assert list(fields["dsh_browser_cookie"]["visible_when"]["backend"]) == ["dsh"]
+    public = configs.public(db, "agent")
+    fields = {field["key"]: field for field in public["fields"]}
+    assert list(fields) == ["backend"]
+    assert all("environment_value" not in field for field in fields.values())
+    assert public["node_hosted_backends"] == ["opencode", "dsh"]
+    schemas = {schema["name"]: schema for schema in public["agent_schemas"]}
+    assert set(schemas) == {"opencode", "dsh"}
+    assert [field["key"] for field in schemas["opencode"]["fields"]] == ["url", "username", "password"]
+    assert [field["key"] for field in schemas["dsh"]["fields"]] == ["url", "browser_token", "browser_cookie"]
 
 
 def test_speech_probe_identifies_rate_limiter_failure_without_upstream_secret_echo(monkeypatch):
@@ -526,42 +542,60 @@ def test_speech_probe_identifies_rate_limiter_failure_without_upstream_secret_ec
     assert "private-redis" not in str(response) and "private-key" not in str(response)
 
 
-@pytest.mark.parametrize(
-    "backend_name,key,url_key",
-    [
-        ("opencode", "opencode_password", "opencode_url"),
-        ("dsh", "dsh_browser_cookie", "dsh_url"),
-    ],
-)
-def test_existing_agent_connection_refreshes_credentials_without_rebinding_session(db, backend_name, key, url_key):
+def test_existing_agent_connection_refreshes_credentials_without_rebinding_session(monkeypatch):
     from app.agents.selection import create_agent_backend_by_name
 
-    save(db, "agent", {"backend": backend_name, url_key: "http://agent:4097", key: "credential-one"})
-    publish(db)
+    cases = (
+        (
+            "opencode",
+            {
+                "AGENT_BACKEND": "opencode",
+                "OPENCODE_SERVER_URL": "http://agent:4097",
+                "OPENCODE_SERVER_USERNAME": "opencode",
+                "OPENCODE_SERVER_PASSWORD": "credential-one",
+            },
+            "OPENCODE_SERVER_PASSWORD",
+            "OPENCODE_SERVER_URL",
+        ),
+        (
+            "dsh",
+            {
+                "AGENT_BACKEND": "dsh",
+                "DSH_SERVER_URL": "http://agent:4097",
+                "DSH_BROWSER_TOKEN": "",
+                "DSH_BROWSER_COOKIE": "credential-one",
+            },
+            "DSH_BROWSER_COOKIE",
+            "DSH_SERVER_URL",
+        ),
+    )
+    for backend_name, first_env, credential_key, url_key in cases:
+        second_env = {**first_env, credential_key: "credential-two"}
+        third_env = {**second_env, url_key: "http://other-agent:4097"}
+        feature_settings.replace(first_env)
 
-    async def scenario():
-        backend = create_agent_backend_by_name()
-        first = await backend._ensure_client()
-        save(db, "agent", {key: "credential-two"}, 1)
-        publish(db)
-        second = await backend._ensure_client()
-        assert second is not first
-        assert not first.is_closed
-        if backend_name == "opencode":
-            assert backend._auth[1] == "credential-two"
-        else:
-            assert second.headers["Cookie"] == "credential-two"
-        save(db, "agent", {url_key: "http://other-agent:4097", key: "credential-three"}, 2)
-        publish(db)
-        assert await backend._ensure_client() is second
-        assert backend.server_url == "http://agent:4097"
-        new_backend = create_agent_backend_by_name()
-        assert new_backend.server_url == "http://other-agent:4097"
-        await new_backend.close()
-        await backend.close()
-        assert first.is_closed and second.is_closed
+        async def scenario(backend_name=backend_name, second_env=second_env, third_env=third_env):
+            backend = create_agent_backend_by_name()
+            first = await backend._ensure_client()
+            feature_settings.replace(second_env)
+            second = await backend._ensure_client()
+            assert second is not first
+            assert not first.is_closed
+            if backend_name == "opencode":
+                assert backend._auth[1] == "credential-two"
+            else:
+                assert second.headers["Cookie"] == "credential-two"
+            feature_settings.replace(third_env)
+            assert await backend._ensure_client() is second
+            assert backend.server_url == "http://agent:4097"
+            new_backend = create_agent_backend_by_name()
+            assert new_backend.server_url == "http://other-agent:4097"
+            await new_backend.close()
+            await backend.close()
+            assert first.is_closed and second.is_closed
 
-    asyncio.run(scenario())
+        asyncio.run(scenario())
+        feature_settings.replace({})
 
 
 def test_search_cluster_binding_keeps_old_targets_out_of_new_cluster_work(db, monkeypatch):

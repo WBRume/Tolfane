@@ -86,12 +86,7 @@ def record_health(node_id, status="healthy", *, opencode_ok=None, backend="openc
 
 
 def agent_values():
-    return {
-        "backend": "opencode",
-        "opencode_url": "http://global-opencode:4097",
-        "opencode_username": "opencode",
-        "opencode_password": "global-secret-password",
-    }
+    return {"backend": "opencode"}
 
 
 def test_managed_agent_probe_reports_ready_cluster_without_single_node_backend(monkeypatch):
@@ -202,6 +197,9 @@ def test_public_agent_exposes_execution_node_pool_metadata(db):
     initial = configs.public(db, "agent")
     assert initial["managed_by_execution_nodes"] is False
     assert initial["execution_node_count"] == 0
+    assert initial["node_hosted_backends"] == ["opencode", "dsh"]
+    assert [schema["name"] for schema in initial["agent_schemas"]] == ["opencode", "dsh"]
+    assert all(schema["fields"] for schema in initial["agent_schemas"])
 
     register_node("node-a")
     register_node("node-b", status="draining")
@@ -212,22 +210,34 @@ def test_public_agent_exposes_execution_node_pool_metadata(db):
     speech = configs.public(db, "speech")
     assert "managed_by_execution_nodes" not in speech
     assert "execution_node_count" not in speech
+    assert "node_hosted_backends" not in speech
+    assert "agent_schemas" not in speech
 
 
-def test_agent_address_probe_skips_all_server_agents_when_nodes_are_registered(db, monkeypatch):
-    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://global-old:4097")
-    monkeypatch.setattr(settings, "DSH_SERVER_URL", "http://dsh-old:3080")
-    values = {
-        "opencode_url": "http://global-new:4097",
-        "dsh_url": "http://dsh-new:3080",
+def test_legacy_agent_row_with_removed_endpoint_fields_is_tolerated_but_new_writes_reject_them(db):
+    from app.domains.system_config.models.feature_config import FeatureConfig
+    from app.domains.system_config.services.system_config_service import SystemConfigError
+
+    legacy = {
+        "backend": "opencode",
+        "opencode_url": "http://global-old:4097",
+        "opencode_username": "opencode",
+        "opencode_password": "global-secret-password",
+        "dsh_url": "http://dsh-old:3080",
     }
+    encrypted = configs.cipher().encrypt(json.dumps(legacy).encode()).decode()
+    db.add(FeatureConfig(feature="agent", encrypted_values=encrypted, revision=3))
+    db.commit()
 
-    unmanaged = configs.agent_address_probe_draft(db, values, 0, False)
-    assert {target["backend"] for target in unmanaged} == {"opencode", "dsh"}
-
-    register_node("node-a")
-    managed = configs.agent_address_probe_draft(db, values, 0, False)
-    assert managed == []
+    assert configs.decrypt(db.get(FeatureConfig, "agent")) == {"backend": "opencode"}
+    values, overrides, revision = configs.read(db, "agent")
+    assert values["backend"] == "opencode"
+    assert overrides == {"backend": "opencode"} and revision == 3
+    public = configs.public(db, "agent")
+    assert "opencode_url" not in {field["key"] for field in public["fields"]}
+    with pytest.raises(SystemConfigError) as exc:
+        configs.save(db, "agent", {"opencode_url": "http://new:4097"}, 3, "admin")
+    assert exc.value.status_code == 422
 
 
 @pytest.fixture
@@ -259,19 +269,19 @@ def test_save_agent_with_nodes_skips_all_global_server_agent_probes(agent_api, m
 
     response = client.put(
         "/api/system-configs/features/agent",
-        json={
-            "revision": 0,
-            "values": {
-                "backend": "opencode",
-                "opencode_url": "http://global-changed:4097",
-                "dsh_url": "http://dsh-changed:3080",
-            },
-        },
+        json={"revision": 0, "values": {"backend": "opencode"}},
     )
 
     assert response.status_code == 200
     assert probe.await_count == 0
     assert configs.read(db, "agent")[0]["backend"] == "opencode"
+
+    rejected = client.put(
+        "/api/system-configs/features/agent",
+        json={"revision": 1, "values": {"backend": "opencode", "opencode_url": "http://global-changed:4097"}},
+    )
+    assert rejected.status_code == 422
+    assert "opencode_url" not in rejected.text
 
 
 def test_unmanaged_server_agents_probe_single_node_but_managed_missing_backend_is_not_configured(monkeypatch):
@@ -284,7 +294,7 @@ def test_unmanaged_server_agents_probe_single_node_but_managed_missing_backend_i
     assert make_agent.call_count == 1
 
     register_node("node-a")
-    dsh_values = {"backend": "dsh", "dsh_url": "http://dsh-global:3080"}
+    dsh_values = {"backend": "dsh"}
     managed_dsh = asyncio.run(probes.probe_agent(dsh_values, SimpleNamespace(), False))
     assert managed_dsh["status"] == "NOT_CONFIGURED"
     assert managed_dsh["mode"] == "dsh"

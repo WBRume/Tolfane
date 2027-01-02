@@ -36,6 +36,7 @@ from app.agents.contract import (
     AgentCapabilities,
     AgentEventSink,
     AgentInputImage,
+    AgentProbeResult,
     AgentRunRequest,
     AgentRunResult,
     AgentStopResult,
@@ -57,6 +58,22 @@ from app.core.logging import get_logger
 
 STEERING_REQUEST_PREFIX = "agent-steer-"
 logger = get_logger(__name__, category="ai_session")
+
+
+class _DshRpcError(AgentError):
+    """Structured RPC failure carrying the real HTTP status for probe classification."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        invalid_response: bool = False,
+        failure_code: str | None = None,
+    ):
+        super().__init__(message, failure_code=failure_code)
+        self.status_code = status_code
+        self.invalid_response = invalid_response
 
 
 def _format_dsh_model(provider: Any, model: Any) -> str | None:
@@ -303,7 +320,10 @@ class DshServerAdapter(AgentBackend):
                 if response.status_code >= 400:
                     await self._client.aclose()
                     self._client = None
-                    raise AgentError(f"DSH browser token exchange failed: HTTP {response.status_code}")
+                    raise _DshRpcError(
+                        f"DSH browser token exchange failed: HTTP {response.status_code}",
+                        status_code=response.status_code,
+                    )
         return self._client
 
     async def _rpc(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -352,26 +372,90 @@ class DshServerAdapter(AgentBackend):
             if response.status_code == 404 and len(attempts) > 1:
                 continue
             if response.status_code != 200:
-                raise AgentError(f"DSH server RPC {method} failed: HTTP {response.status_code}")
-            envelope = response.json()
+                raise _DshRpcError(
+                    f"DSH server RPC {method} failed: HTTP {response.status_code}",
+                    status_code=response.status_code,
+                )
+            try:
+                envelope = response.json()
+            except ValueError:
+                raise _DshRpcError(
+                    f"DSH server RPC {method} returned invalid JSON",
+                    invalid_response=True,
+                ) from None
             result = envelope.get("result") if isinstance(envelope, dict) else None
             if not isinstance(result, dict):
-                raise AgentError(f"DSH server RPC {method} returned malformed envelope")
+                raise _DshRpcError(
+                    f"DSH server RPC {method} returned malformed envelope",
+                    invalid_response=True,
+                )
             if not result.get("ok"):
                 error = result.get("error") or {}
                 code = str(error.get("code") or "unknown")
-                raise AgentError(
+                raise _DshRpcError(
                     f"DSH server RPC {method} failed: {code} {error.get('message', '')}",
+                    invalid_response=True,
                     failure_code=code if code == "session/attachment-invalid" else None,
                 )
             self._gateway_protocol = is_gateway
             value = result.get("value")
             return value if isinstance(value, dict) else {}
-        status = last_response.status_code if last_response is not None else "unknown"
-        raise AgentError(f"DSH server RPC {method} failed: HTTP {status}")
+        status = last_response.status_code if last_response is not None else None
+        raise _DshRpcError(
+            f"DSH server RPC {method} failed: HTTP {status if status is not None else 'unknown'}",
+            status_code=status,
+        )
+
+    async def probe_health(self, *, timeout: float = 4.0) -> AgentProbeResult:
+        started = time.perf_counter()
+
+        def result(
+            *,
+            ok: bool,
+            error_code: str | None = None,
+            error: str | None = None,
+            details: dict[str, Any] | None = None,
+        ) -> AgentProbeResult:
+            return AgentProbeResult(
+                ok=ok,
+                latency_ms=max(0, int(round((time.perf_counter() - started) * 1000))),
+                error_code=error_code,
+                error=error,
+                version=None,
+                details=details or {},
+            )
+
+        def failure(code: str, message: str) -> AgentProbeResult:
+            return result(ok=False, error_code=code, error=message)
+
+        try:
+            async with asyncio.timeout(timeout):
+                await self._rpc("session.list", {})
+        except (TimeoutError, httpx.TimeoutException):
+            return failure("DSH_TIMEOUT", "DSH 服务探测超时。")
+        except _DshRpcError as exc:
+            if exc.status_code in (401, 403):
+                return failure("DSH_AUTH_FAILED", "DSH 服务鉴权失败。")
+            if exc.status_code is not None:
+                return failure("DSH_HTTP_ERROR", "DSH 服务返回异常状态。")
+            return failure("DSH_INVALID_RESPONSE", "DSH 服务返回了无效响应。")
+        except httpx.TransportError:
+            return failure("DSH_UNREACHABLE", "无法连接 DSH 服务。")
+        except OSError:
+            return failure("DSH_UNREACHABLE", "无法连接 DSH 服务。")
+        except AgentError:
+            return failure("DSH_INVALID_RESPONSE", "DSH 服务返回了无效响应。")
+        except (ValueError, json.JSONDecodeError):
+            return failure("DSH_INVALID_RESPONSE", "DSH 服务返回了无效响应。")
+        except Exception:
+            return failure("DSH_INVALID_RESPONSE", "DSH 服务返回了无效响应。")
+        auth_mode = "cookie" if self._browser_cookie else ("token" if self._browser_token else "none")
+        return result(ok=True, details={"auth_mode": auth_mode})
 
     async def probe(self) -> str:
-        await self._rpc("session.list", {})
+        result = await self.probe_health()
+        if not result.ok:
+            raise AgentError(f"DSH server probe failed ({result.error_code}): {result.error}")
         return f"DSH JSON-RPC server is reachable at {self.server_url}"
 
     async def native_session(self, session_id: str) -> dict | None:
