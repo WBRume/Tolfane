@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import zh from '@/locales/zh.json'
 import BaseSelect from '@/components/BaseSelect.vue'
 import FeatureConfigForm from '@/components/system-config/FeatureConfigForm.vue'
+import AgentExecutionCenter from '@/components/ops-nodes/AgentExecutionCenter.vue'
+import { makeExecutionNode } from '@/components/ops-nodes/__tests__/fixtures'
 import SystemConfigDetailView from '../SystemConfigDetailView.vue'
 import type { Capability, FeatureConfig, FeatureField } from '@/services/featureConfigApi'
 
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   push: vi.fn(),
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  apiPut: vi.fn(),
+  apiPatch: vi.fn(),
+  apiDelete: vi.fn(),
   routeState: { params: { feature: 'agent' } } as { params: { feature: string } },
   services: { value: [] as unknown[] },
   store: null as any,
@@ -23,6 +29,17 @@ vi.mock('vue-router', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: { id: 'admin', is_admin: true } }),
+}))
+
+vi.mock('@/utils/api', () => ({
+  default: {
+    get: mocks.apiGet,
+    post: mocks.apiPost,
+    put: mocks.apiPut,
+    patch: mocks.apiPatch,
+    delete: mocks.apiDelete,
+  },
+  getApiServerUrl: () => '',
 }))
 
 vi.mock('@/stores/systemConfig', async () => {
@@ -59,12 +76,6 @@ vi.mock('@/composables/useServiceCapabilities', async () => {
 })
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
-
-const NodesPanelStub = defineComponent({
-  name: 'ExecutionNodesPanel',
-  emits: ['changed'],
-  template: '<div data-testid="execution-nodes-panel"><button data-testid="nodes-changed" @click="$emit(\'changed\')">changed</button></div>',
-})
 
 const field = (key: string, label: string, overrides: Partial<FeatureField> = {}): FeatureField => ({
   key,
@@ -140,7 +151,6 @@ function mountView() {
       stubs: {
         teleport: true,
         'el-tooltip': true,
-        ExecutionNodesPanel: NodesPanelStub,
       },
     },
   })
@@ -150,6 +160,7 @@ describe('SystemConfigDetailView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.routeState.params.feature = 'agent'
+    mocks.apiGet.mockResolvedValue({ data: { items: [makeExecutionNode()], total: 1 } })
     mocks.services.value = [{
       feature: 'agent',
       title: 'Agent 与执行节点',
@@ -162,32 +173,59 @@ describe('SystemConfigDetailView', () => {
     mocks.store.managedWorkspaceBase = ''
   })
 
-  it('renders the unified Agent & Execution Nodes page with the node pool and hidden legacy OpenCode fields', async () => {
+  it('renders the fused Agent execution center without legacy header, sidebar, restore action or deprecated OpenCode fields', async () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.get('.title-row h2').text()).toBe('Agent 与执行节点')
+    expect(wrapper.findComponent(AgentExecutionCenter).exists()).toBe(true)
+    expect(wrapper.findComponent(FeatureConfigForm).exists()).toBe(false)
+    expect(wrapper.find('.agent-center-header').exists()).toBe(true)
+    expect(wrapper.get('.agent-title-row h2').text()).toBe('Agent 与执行节点')
+
+    expect(wrapper.find('.detail-header-card').exists()).toBe(false)
+    expect(wrapper.find('.detail-grid').exists()).toBe(false)
+    expect(wrapper.find('.detail-sidebar').exists()).toBe(false)
+    expect(wrapper.find('.diag-card').exists()).toBe(false)
+    expect(wrapper.find('.diag-box').exists()).toBe(false)
+    expect(wrapper.find('.reset-config').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('恢复环境配置')
+
+    expect(wrapper.find('#feature-agent-backend').exists()).toBe(true)
     expect(wrapper.find('#feature-agent-opencode_url').exists()).toBe(false)
     expect(wrapper.find('#feature-agent-opencode_username').exists()).toBe(false)
     expect(wrapper.find('#feature-agent-opencode_password').exists()).toBe(false)
-    expect(wrapper.find('#feature-agent-backend').exists()).toBe(true)
     expect(wrapper.find('#feature-agent-dsh_url').exists()).toBe(false)
-    expect(wrapper.getComponent(FeatureConfigForm).props('hideOpencodeSettings')).toBe(true)
-    expect(wrapper.get('.diag-box').text()).toContain('OpenCode 执行节点集群在线健康（2/2 个启用节点健康，共 2 个节点）')
+
+    expect(wrapper.findAll('[data-action="refresh"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-action="create"]')).toHaveLength(1)
+    expect(wrapper.findAll('button').filter(button => button.text() === '刷新状态')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="header-status"]').text()).toContain('已就绪')
+    expect(wrapper.get('[data-testid="header-subtitle"]').text()).toBe('1/1 个启用节点在线健康 · 共 1 个节点')
+    expect(wrapper.get('[data-testid="engine-desc"]').text()).toContain('单节点地址配置已由各执行节点独立承载')
+
+    expect(wrapper.find('[data-section="execution-nodes"]').exists()).toBe(true)
+    expect(wrapper.find('[data-node-id="node-a"]').exists()).toBe(true)
+    expect(wrapper.get('[data-kpi="total"] .kpi-value').text()).toBe('1')
+    expect(wrapper.get('.panel-heading h3').text()).toBe('执行节点列表')
+
+    mocks.refresh.mockClear()
+    await wrapper.get('[data-action="refresh"]').trigger('click')
+    await flushPromises()
+    expect(mocks.refresh).toHaveBeenCalledWith(true)
 
     wrapper.getComponent(BaseSelect).vm.$emit('update:modelValue', 'dsh')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('#feature-agent-opencode_url').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-opencode_username').exists()).toBe(false)
+    expect(wrapper.find('#feature-agent-opencode_password').exists()).toBe(false)
     expect(wrapper.find('#feature-agent-dsh_url').exists()).toBe(true)
-
-    expect(wrapper.find('[data-section="execution-nodes"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="execution-nodes-panel"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="nodes-changed"]').trigger('click')
-    expect(mocks.refresh).toHaveBeenCalledWith(true)
+    expect(wrapper.find('[data-action="refresh"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="test-config"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="save-config"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('does not render the execution node pool on other system config targets', async () => {
+  it('keeps standard layout and FeatureConfigForm for non-agent configuration targets', async () => {
     mocks.routeState.params.feature = 'speech'
     mocks.services.value = [{
       feature: 'speech',
@@ -212,8 +250,16 @@ describe('SystemConfigDetailView', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    expect(wrapper.findComponent(AgentExecutionCenter).exists()).toBe(false)
+    expect(wrapper.find('.agent-center-header').exists()).toBe(false)
     expect(wrapper.find('[data-section="execution-nodes"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="execution-nodes-panel"]').exists()).toBe(false)
+    expect(wrapper.findComponent(FeatureConfigForm).exists()).toBe(true)
+    expect(wrapper.find('.detail-header-card').exists()).toBe(true)
+    expect(wrapper.find('.detail-grid').exists()).toBe(true)
+    expect(wrapper.find('.detail-sidebar').exists()).toBe(true)
+    expect(wrapper.get('.title-row h2').text()).toBe('语音输入')
+    expect(wrapper.find('.diag-box').exists()).toBe(true)
+    expect(mocks.apiGet).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -224,6 +270,8 @@ describe('SystemConfigDetailView', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    expect(wrapper.findComponent(AgentExecutionCenter).exists()).toBe(false)
+    expect(wrapper.find('.detail-header-card').exists()).toBe(true)
     const notice = wrapper.get('.managed-root-notice')
     expect(notice.text()).toContain('data_root')
     expect(notice.text()).toContain('2')
@@ -231,6 +279,7 @@ describe('SystemConfigDetailView', () => {
     await notice.get('.managed-root-link').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/config/system/agent')
     expect(wrapper.get('.diag-desc').text()).toContain('data_root')
+    expect(mocks.apiGet).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

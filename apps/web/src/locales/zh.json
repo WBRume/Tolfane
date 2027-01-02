@@ -5038,6 +5038,35 @@
       "member": "普通成员"
     }
   },
+  "agent_center": {
+    "status_partial": "部分异常",
+    "engine_label": "默认 Agent 引擎",
+    "engine_hint": "仅作为新工作区的默认引擎；工作区可在创建时单独覆盖此选择。",
+    "save_engine": "保存引擎切换",
+    "test_connection": "测试连接",
+    "dsh_section_title": "DSH 连接参数",
+    "cluster_loading": "正在加载执行节点状态...",
+    "cluster_summary_empty": "暂未注册执行节点 · 新增执行节点后即可调度托管工作区",
+    "cluster_summary_disabled": "没有已启用的执行节点 · 共 {total} 个节点",
+    "cluster_summary_ready": "{healthy}/{enabled} 个启用节点在线健康 · 共 {total} 个节点",
+    "cluster_summary_degraded": "{healthy}/{enabled} 个启用节点在线健康，部分启用节点降级或离线 · 共 {total} 个节点",
+    "cluster_summary_no_healthy": "没有可用的健康启用节点 · 启用 {enabled} 个，共 {total} 个节点",
+    "cluster_alert": "有 {count} 个启用节点异常（降级 {degraded} · 离线 {unhealthy} · 未知 {unknown}），可在下方执行行内测试连接，或切换为排空/禁用。",
+    "legacy_nodes_notice": "当前默认引擎为 {engine}，以下执行节点仍负责存量 OpenCode 工作区的路由与运维。",
+    "modes": {
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH",
+      "claude-code": "Claude Code CLI",
+      "mock": "Mock"
+    },
+    "engine_desc": {
+      "opencode": "托管工作区与会话按配额与健康态调度至下方执行节点池；单节点地址配置已由各执行节点独立承载",
+      "dsh": "DSH Web Host 引擎通过下方地址与凭据直连，保存后新会话立即切换；工作区仍可单独覆盖此选择",
+      "claude-code": "Claude Code CLI 为已废弃的本机引擎，仅用于兼容既有工作区；新工作区建议使用 OpenCode 执行节点池",
+      "mock": "模拟引擎仅用于本地联调与验证，不调用真实模型服务",
+      "fallback": "{engine} 引擎用于新会话的默认执行"
+    }
+  },
   "ops_nodes": {
     "title": "执行节点",
     "panel_title": "执行节点池",

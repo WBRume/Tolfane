@@ -22,7 +22,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import AdminGuard from '@/components/config/AdminGuard.vue'
 import FeatureConfigForm from '@/components/system-config/FeatureConfigForm.vue'
-import ExecutionNodesPanel from '@/components/ops-nodes/ExecutionNodesPanel.vue'
+import AgentExecutionCenter from '@/components/ops-nodes/AgentExecutionCenter.vue'
 import WorkspaceCreationSettings from '@/components/system-config/WorkspaceCreationSettings.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import SearchIndexManagement from '@/components/global-search/SearchIndexManagement.vue'
@@ -192,6 +192,16 @@ watch(() => route.params.feature, () => {
         </div>
       </nav>
 
+      <!-- Unified Agent & Execution Nodes workspace -->
+      <AgentExecutionCenter
+        v-if="currentTarget === 'agent'"
+        :service="currentService"
+        :service-loading="serviceLoading"
+        @saved="onConfigSaved"
+        @refresh-capability="refresh(true)"
+      />
+
+      <template v-else>
       <!-- Main service header banner -->
       <header class="detail-header-card">
         <div class="header-main-info">
@@ -233,7 +243,6 @@ watch(() => route.params.feature, () => {
               v-if="currentService.config"
               :config="currentService.config"
               :action-target="configActionsEl"
-              :hide-opencode-settings="true"
               @saved="onConfigSaved"
             >
               <template v-if="currentService.feature === 'search'" #search-index-management>
@@ -465,10 +474,7 @@ watch(() => route.params.feature, () => {
           </section>
         </aside>
       </div>
-
-      <section v-if="currentTarget === 'agent'" class="execution-nodes-section" data-section="execution-nodes">
-        <ExecutionNodesPanel @changed="refresh(true)" />
-      </section>
+      </template>
     </div>
   </AdminGuard>
 </template>
@@ -1062,11 +1068,6 @@ watch(() => route.params.feature, () => {
   background: #ffffff;
   border-radius: 12px;
   border: 1px solid #dbe4ed;
-}
-
-.execution-nodes-section {
-  margin-top: 24px;
-  min-width: 0;
 }
 
 .managed-root-notice {

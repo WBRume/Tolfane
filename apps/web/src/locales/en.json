@@ -5034,6 +5034,35 @@
       "member": "Members"
     }
   },
+  "agent_center": {
+    "status_partial": "Partially degraded",
+    "engine_label": "Default Agent engine",
+    "engine_hint": "Used as the default engine for new workspaces; each workspace can still override this choice when created.",
+    "save_engine": "Save engine switch",
+    "test_connection": "Test connection",
+    "dsh_section_title": "DSH connection settings",
+    "cluster_loading": "Loading execution node status...",
+    "cluster_summary_empty": "No execution nodes registered · add a node to schedule managed workspaces",
+    "cluster_summary_disabled": "No enabled execution nodes · {total} nodes total",
+    "cluster_summary_ready": "{healthy}/{enabled} enabled nodes healthy · {total} nodes total",
+    "cluster_summary_degraded": "{healthy}/{enabled} enabled nodes healthy; some enabled nodes are degraded or offline · {total} nodes total",
+    "cluster_summary_no_healthy": "No healthy enabled node is available · {enabled} enabled of {total} nodes",
+    "cluster_alert": "{count} enabled nodes need attention (degraded {degraded} · offline {unhealthy} · unknown {unknown}). Run an inline test connection below, or switch them to draining/disabled.",
+    "legacy_nodes_notice": "The default engine is {engine}. The execution nodes below still route and operate existing OpenCode workspaces.",
+    "modes": {
+      "opencode": "OpenCode v2 Server",
+      "dsh": "DSH",
+      "claude-code": "Claude Code CLI",
+      "mock": "Mock"
+    },
+    "engine_desc": {
+      "opencode": "Managed workspaces and sessions are scheduled to the execution node pool below by quota and health; per-node address settings are now maintained on each execution node",
+      "dsh": "The DSH Web Host engine connects directly with the address and credentials below; new sessions switch on save, and workspaces can still override this choice",
+      "claude-code": "Claude Code CLI is a deprecated local engine kept for existing workspaces; use the OpenCode execution node pool for new workspaces",
+      "mock": "The mock engine is only for local integration and validation; it does not call real model services",
+      "fallback": "The {engine} engine is used as the default for new sessions"
+    }
+  },
   "ops_nodes": {
     "title": "Execution Nodes",
     "panel_title": "Execution node pool",
